@@ -14,7 +14,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::Stream;
 use paper_reader_shared::{
     ChatMessage, ChatRequest, ChatRole, MAX_CHAT_ANSWER_CHARS, MAX_CHAT_MESSAGES,
-    MAX_CHAT_QUESTION_CHARS, MAX_CONTEXT_CHARS, MAX_TEXT_CHARS, clip_context, sse_event,
+    MAX_CHAT_QUESTION_CHARS, MAX_CONTEXT_CHARS, MAX_TEXT_CHARS, WebSource, clip_context, sse_event,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -26,6 +26,7 @@ use crate::explain::{
 };
 use crate::knowledge;
 use crate::prompts;
+use crate::web_search;
 
 /// 回答の最大トークン数
 const CHAT_MAX_TOKENS: u32 = 900;
@@ -51,16 +52,30 @@ pub async fn post_chat(
 }
 
 async fn run(state: AppState, req: ChatRequest, tx: mpsc::Sender<Event>) {
+    // Web 検索は LLM の枠の外で先に済ませる（検索のあいだ、ほかの解説を待たせない）
+    let web = if req.web_search {
+        match search_web(&state, &req, &tx).await {
+            Ok(section) => section,
+            Err(StreamError::ClientGone) => return,
+            Err(StreamError::Llm(msg)) => {
+                let _ = send(&tx, sse_event::ERROR, &msg).await;
+                return;
+            }
+        }
+    } else {
+        String::new()
+    };
     let Some(_permit) = acquire_gate(&state, &tx).await else {
         return;
     };
     if send(&tx, sse_event::STARTED, "").await.is_err() {
         return;
     }
-    let result = match tokio::time::timeout(GENERATION_TIMEOUT, generate(&state, &req, &tx)).await {
-        Ok(r) => r,
-        Err(_) => Err(StreamError::Llm("回答の生成がタイムアウトしました".into())),
-    };
+    let result =
+        match tokio::time::timeout(GENERATION_TIMEOUT, generate(&state, &req, &web, &tx)).await {
+            Ok(r) => r,
+            Err(_) => Err(StreamError::Llm("回答の生成がタイムアウトしました".into())),
+        };
     match result {
         Ok(()) => {
             let _ = send(&tx, sse_event::DONE, "").await;
@@ -73,9 +88,27 @@ async fn run(state: AppState, req: ChatRequest, tx: mpsc::Sender<Event>) {
     }
 }
 
+/// 今回の質問で Web 検索し、出典を `sources` で送って、プロンプトに添える節を返す。
+async fn search_web(
+    state: &AppState,
+    req: &ChatRequest,
+    tx: &mpsc::Sender<Event>,
+) -> Result<String, StreamError> {
+    let question = req.messages.last().map_or("", |m| m.content.as_str());
+    let query = web_search::build_query(req.mode, &req.text, question);
+    let hits = web_search::search(state, &query)
+        .await
+        .map_err(StreamError::Llm)?;
+    let sources: Vec<WebSource> = hits.iter().map(web_search::Hit::source).collect();
+    let data = serde_json::to_string(&sources).unwrap_or_else(|_| "[]".into());
+    send(tx, sse_event::SOURCES, &data).await?;
+    Ok(web_search::prompt_section(&query, &hits))
+}
+
 async fn generate(
     state: &AppState,
     req: &ChatRequest,
+    web: &str,
     tx: &mpsc::Sender<Event>,
 ) -> Result<(), StreamError> {
     let cfg = &state.config;
@@ -93,7 +126,7 @@ async fn generate(
         knowledge::CHAT_NOTE_CHARS,
     )
     .await;
-    let (system, history) = fit(req, &notes.prompt_section());
+    let (system, history) = fit(req, &format!("{}{web}", notes.prompt_section()));
     let question = history.last().map(|m| m.content.as_str()).unwrap_or("");
     let mut body = chat_stream_body(
         &cfg.llm_model,
@@ -274,6 +307,7 @@ mod tests {
             explanation: "## 文構造\n- 主語: We".into(),
             style: Default::default(),
             messages,
+            web_search: false,
         }
     }
 

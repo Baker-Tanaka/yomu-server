@@ -39,7 +39,10 @@
   - 最後まで生成できた解説は `explain_cache` に保存します。キーは `sha256(LLM_MODEL, mode, text, context, プロンプトのバージョン)`。
     次に同じ解説を頼まれたら LLM を呼ばずに `event: cached` → `event: token`（全文）→ `event: done` を返します。
     `regenerate: true` ならキャッシュを使わずに生成し、結果で上書きします
-- `POST /api/chat` body: `{ mode, text, context, explanation, style?, messages: [{ role: "user" | "assistant", content }] }` → `text/event-stream`
+- `POST /api/chat` body: `{ mode, text, context, explanation, style?, web_search?, messages: [{ role: "user" | "assistant", content }] }` → `text/event-stream`
+  - `web_search: true` なら、LLM の枠を取る前に ollama.com の Web 検索（`OLLAMA_API_KEY`、宛先は固定でリダイレクトは追わない）で 5 件まで調べ、
+    `event: sources`（data は `[{ title, url }]`）を送ってから、結果を出典つきでプロンプトに添える。検索語は短い対象（60 文字まで）と質問、長い英文・数式なら質問だけ。
+    キー未設定・検索の失敗は `event: error`
   - 解説のあとの質問。`messages` は質問と回答が交互で、最後が今回の質問（21 件まで）。会話はサーバーに保存せず、画面が毎回送ります
   - イベントは `queued` → `started` → `token`… → `done`（失敗は `error`）。LLM の同時実行 1 件の枠は解説と共通で、クライアントが切断すると生成も止めます
   - text は 2,000 文字、context は 4,000 文字、質問は 1,000 文字、解説・回答は 12,000 文字まで
@@ -81,7 +84,7 @@
   - 新しい順に最大 200 件。`paper` を省くと全論文。`has_explanation` は今のモデルの解説がキャッシュにあるか
 - `POST /api/history` body: `{ paper_id, paper_title, mode, text, context }` → 204（同じ論文・mode・text なら時刻と文脈を更新）
 - `DELETE /api/history/<id>` → 204
-- `GET /api/health` → `{ server, llm, model, model_available, version, git_hash, git_date }`（LLM ランタイムの `/models` で疎通とモデルの有無を確認）
+- `GET /api/health` → `{ server, llm, model, model_available, version, git_hash, git_date, web_search }`（web_search は OLLAMA_API_KEY があるか）（LLM ランタイムの `/models` で疎通とモデルの有無を確認）
   - `version` は Cargo.toml のバージョン、`git_hash` / `git_date` はサーバーをビルドしたコミットの短いハッシュと日付（`crates/shared/build.rs` がビルド時に埋め込みます。
     git が無い環境では空文字。環境変数 `PAPER_READER_GIT_HASH` / `PAPER_READER_GIT_DATE` をビルド時に与えると上書きできます）
   - 画面の ⚙（設定）の下に、画面（wasm）とサーバーのそれぞれのバージョンとハッシュを表示します。食い違っていたら再読み込みを促します。

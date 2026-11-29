@@ -107,6 +107,7 @@ cargo run -p paper-reader-server   # http://127.0.0.1:8080 で UI も配信
 | `GRAMMAR_TAGS_PATH` | `data/grammar_tags.yaml` | 文法タグのマスター |
 | `GITHUB_REPO` | （空） | フィードバックを Issue にするリポジトリ `owner/name`。`scripts/setup_env.sh` が git remote から入れる |
 | `GITHUB_TOKEN` | （空） | Fine-grained token（そのリポジトリの Issues: Read and write だけ）。ブラウザ・LLM・ログには出さない |
+| `OLLAMA_API_KEY` | （空） | チャットの Web 検索に使う ollama.com の API キー（[作成](https://ollama.com/settings/keys)）。未設定なら Web 検索は出さない。ブラウザ・LLM・ログには出さない |
 | `WORD_STORE_MAX` | `20000` | 単語帳に残す語数の上限（100〜1,000,000）。超えたら検索回数の少ない語から消す |
 
 `.env` の作成・更新は `scripts/setup_env.sh` で行えます（[GitHub の設定](feedback.md#github-の設定) を参照）。

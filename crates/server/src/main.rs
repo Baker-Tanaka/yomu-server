@@ -21,6 +21,7 @@ mod sanitize;
 mod search;
 mod static_files;
 mod tagger;
+mod web_search;
 mod words;
 
 use std::net::SocketAddr;
@@ -67,6 +68,8 @@ pub struct AppState {
     pub feedback: Arc<feedback::FeedbackState>,
     /// 知識（RAG）の索引
     pub knowledge: knowledge::SharedIndex,
+    /// チャットの Web 検索用（宛先は ollama.com に固定）
+    pub web_search_http: reqwest::Client,
 }
 
 impl AppState {
@@ -135,6 +138,7 @@ async fn main() -> Result<()> {
         grammar: Arc::new(RwLock::new(Arc::new(grammar_data))),
         structured_output: Arc::new(AtomicBool::new(true)),
         github_http: feedback::build_client()?,
+        web_search_http: web_search::client()?,
         feedback: Arc::default(),
         knowledge: Arc::default(),
     };
@@ -257,6 +261,7 @@ async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         version: paper_reader_shared::APP_VERSION.to_string(),
         git_hash: paper_reader_shared::GIT_HASH.to_string(),
         git_date: paper_reader_shared::GIT_DATE.to_string(),
+        web_search: state.config.ollama_api_key.is_some(),
     })
 }
 

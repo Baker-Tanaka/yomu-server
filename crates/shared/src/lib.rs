@@ -1104,9 +1104,65 @@ pub fn normalize_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// 選んだ語・文の Web 検索で送る文字数の上限
+pub const MAX_WEB_SEARCH_QUERY_CHARS: usize = 200;
+
+/// 選んだ語・文を Web で検索する URL（Google）。空白はまとめ、長い文は先頭だけにする。空なら None。
+pub fn web_search_url(text: &str) -> Option<String> {
+    let q: String = normalize_whitespace(text)
+        .chars()
+        .take(MAX_WEB_SEARCH_QUERY_CHARS)
+        .collect();
+    if q.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "https://www.google.com/search?q={}",
+        percent_encode_query(q.trim())
+    ))
+}
+
+/// URL のクエリの値として、英数字と `-_.~` 以外を UTF-8 のバイトごとに %XX にする（空白は +）。
+fn percent_encode_query(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 3);
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_search_url_encodes_and_clips() {
+        assert_eq!(
+            web_search_url("  NVIDIA\n RTX 4090 ").as_deref(),
+            Some("https://www.google.com/search?q=NVIDIA+RTX+4090")
+        );
+        assert_eq!(
+            web_search_url("a&b=c#d?").as_deref(),
+            Some("https://www.google.com/search?q=a%26b%3Dc%23d%3F")
+        );
+        assert_eq!(
+            web_search_url("自己").as_deref(),
+            Some("https://www.google.com/search?q=%E8%87%AA%E5%B7%B1")
+        );
+        assert_eq!(web_search_url(" \n "), None);
+        let long = "a".repeat(500);
+        let url = web_search_url(&long).unwrap();
+        assert_eq!(
+            url.len(),
+            "https://www.google.com/search?q=".len() + MAX_WEB_SEARCH_QUERY_CHARS
+        );
+    }
 
     #[test]
     fn version_labels() {

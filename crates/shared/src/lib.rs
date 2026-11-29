@@ -1084,6 +1084,47 @@ pub fn clip_context(context: &str, text: &str, max_chars: usize) -> String {
     out
 }
 
+/// `GET /api/ranking` の応答。学習すべき単語と文法項目のランキング。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RankingResponse {
+    /// 数え始めた時刻（UNIX 秒）。0 ならこれまでの全部
+    pub since: i64,
+    /// 何度も辞書で引いた語（引いた回数の多い順）
+    pub words: Vec<RankedWord>,
+    /// 解説した英文によく出た文法項目（英文の数の多い順）
+    pub grammar: Vec<RankedGrammar>,
+    /// 期間中に辞書を引いた回数
+    pub lookups: i64,
+    /// 期間中に解説した英文の数
+    pub sentences: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RankedWord {
+    pub word: String,
+    pub count: i64,
+    /// 単語帳の訳か辞書の最初の訳
+    #[serde(default)]
+    pub meaning: Option<String>,
+    #[serde(default)]
+    pub kana: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RankedGrammar {
+    pub tag_id: String,
+    pub name: String,
+    pub category: String,
+    pub hint: String,
+    pub count: i64,
+}
+
+/// `POST /api/ranking/reset` の body。`since` から数え直す（画面がその日の 0 時を送る。0 ならこれまでの全部）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RankingReset {
+    pub since: i64,
+}
+
 /// 連続する空白（改行含む）を 1 つの半角スペースにまとめ、前後を削る。
 pub fn normalize_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")

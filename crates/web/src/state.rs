@@ -242,6 +242,18 @@ pub struct Knowledge {
     pub stale: bool,
 }
 
+/// 学習ランキング（単語帳タブの上）。
+#[derive(Default)]
+pub struct Ranking {
+    pub data: Option<paper_reader_shared::RankingResponse>,
+    pub loading: bool,
+    pub error: Option<String>,
+    /// 次に単語帳タブを表示するときに読み直す
+    pub stale: bool,
+    /// リセットの確認を出している
+    pub confirm_reset: bool,
+}
+
 /// 文法項目タブのデータの状態。
 #[derive(Debug, Clone, Default)]
 pub enum GrammarStatus {
@@ -481,6 +493,7 @@ pub struct Shared {
     pub grammar_stale: bool,
     pub feedback: Feedback,
     pub knowledge: Knowledge,
+    pub ranking: Ranking,
 }
 
 impl Shared {
@@ -505,6 +518,10 @@ impl Shared {
             read_later: ReadLater {
                 stale: true,
                 ..ReadLater::default()
+            },
+            ranking: Ranking {
+                stale: true,
+                ..Ranking::default()
             },
             ..Self::default()
         }
@@ -1155,6 +1172,37 @@ pub fn refresh_knowledge(this: &SharedRef, ctx: &egui::Context) {
     });
 }
 
+/// 学習ランキングを読み直す。`reset` なら、その時刻（UNIX 秒。0 ならこれまでの全部）から数え直す。
+pub fn refresh_ranking(this: &SharedRef, ctx: &egui::Context, reset: Option<i64>) {
+    {
+        let mut s = this.borrow_mut();
+        if s.ranking.loading {
+            return;
+        }
+        s.ranking.loading = true;
+        s.ranking.stale = false;
+        s.ranking.confirm_reset = false;
+    }
+    let this = this.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = match reset {
+            Some(since) => crate::api::reset_ranking(since).await,
+            None => crate::api::fetch_ranking().await,
+        };
+        let mut s = this.borrow_mut();
+        s.ranking.loading = false;
+        match result {
+            Ok(r) => {
+                s.ranking.data = Some(r);
+                s.ranking.error = None;
+            }
+            Err(e) => s.ranking.error = Some(e),
+        }
+        ctx.request_repaint();
+    });
+}
+
 /// 知識を 1 件消す。
 pub fn delete_knowledge(this: &SharedRef, ctx: &egui::Context, id: i64) {
     let this = this.clone();
@@ -1371,7 +1419,10 @@ pub fn show_tab(this: &SharedRef, tab: Tab) {
     let mut s = this.borrow_mut();
     s.tab = tab;
     match tab {
-        Tab::Words => s.words.stale = true,
+        Tab::Words => {
+            s.words.stale = true;
+            s.ranking.stale = true;
+        }
         Tab::History => s.history_stale = true,
         Tab::Grammar => s.grammar_stale = true,
         // ほかの端末で積んだ分も出るように読み直す

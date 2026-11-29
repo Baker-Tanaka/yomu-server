@@ -22,6 +22,7 @@ pub fn words_tab(shared: &SharedRef, ui: &mut egui::Ui) {
     if shared.borrow().words.stale {
         state::refresh_words(shared, &ctx);
     }
+    ranking_card(shared, ui, &p);
 
     // 絞り込みと並び順
     {
@@ -416,4 +417,214 @@ pub fn store_warning_modal(shared: &SharedRef, ctx: &egui::Context) {
 
 fn group(n: i64) -> String {
     crate::app::group_digits(n.max(0) as u64)
+}
+
+/// 最初に出す件数（「すべて表示」で全件）
+const RANKING_PREVIEW: usize = 5;
+
+/// 学習ランキングのカード（単語帳タブの上）。何度も引いた語と、解説した英文によく出た文法項目。
+pub fn ranking_card(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
+    let ctx = ui.ctx().clone();
+    if shared.borrow().ranking.stale {
+        state::refresh_ranking(shared, &ctx, None);
+    }
+    let (data, loading, error, confirm) = {
+        let s = shared.borrow();
+        let r = &s.ranking;
+        (r.data.clone(), r.loading, r.error.clone(), r.confirm_reset)
+    };
+    theme::card(ui, |ui| {
+        // 開閉は自前で持つ（折りたたみ部品の字下げで中身がカードからはみ出すため）
+        let id = ui.make_persistent_id("ranking-card");
+        let mut open = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(true));
+        ui.horizontal(|ui| {
+            let arrow = if open { "▼" } else { "▶" };
+            if ui
+                .add(egui::Button::new(RichText::new(arrow).size(11.0).color(p.weak)).frame(false))
+                .clicked()
+                | ui.add(
+                    egui::Label::new(RichText::new("🏆 学習ランキング").size(13.5).color(p.weak))
+                        .sense(egui::Sense::click()),
+                )
+                .clicked()
+            {
+                open = !open;
+                ui.data_mut(|d| d.insert_temp(id, open));
+            }
+            if loading {
+                ui.spinner();
+            }
+        });
+        if !open {
+            return;
+        }
+        {
+            if let Some(e) = &error {
+                notice(ui, p, e);
+            }
+            let Some(r) = data else {
+                return;
+            };
+            let period = if r.since == 0 {
+                "これまでの全部".to_string()
+            } else {
+                format!("{} から", format_day(r.since))
+            };
+            ui.label(
+                RichText::new(format!(
+                    "{period}（辞書を引いた回数 {}・解説した英文 {}）",
+                    r.lookups, r.sentences
+                ))
+                .size(12.0)
+                .color(p.weak),
+            );
+            ui.add_space(6.0);
+            ranking_words(ui, p, &r.words);
+            ui.add_space(8.0);
+            ranking_grammar(ui, p, &r.grammar);
+            ui.add_space(8.0);
+            // 数え直し（押し間違えないよう確認を挟む）
+            if confirm {
+                ui.label(
+                    RichText::new("今日の 0 時から数え直します。これまでの記録は消えません。")
+                        .size(12.5)
+                        .color(p.text),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    if theme::primary_button(ui, "今日から数え直す", !loading).clicked() {
+                        state::refresh_ranking(shared, &ctx, Some(today_start()));
+                    }
+                    if r.since != 0 && theme::subtle_button(ui, "全期間に戻す").clicked() {
+                        state::refresh_ranking(shared, &ctx, Some(0));
+                    }
+                    if theme::subtle_button(ui, "やめる").clicked() {
+                        shared.borrow_mut().ranking.confirm_reset = false;
+                    }
+                });
+            } else if theme::subtle_button(ui, "↺ リセット")
+                .on_hover_text("今日から数え直します")
+                .clicked()
+            {
+                shared.borrow_mut().ranking.confirm_reset = true;
+            }
+        }
+    });
+    ui.add_space(10.0);
+}
+
+fn ranking_words(ui: &mut egui::Ui, p: &Palette, words: &[paper_reader_shared::RankedWord]) {
+    ui.label(
+        RichText::new("単語（何度も引いた語）")
+            .size(13.0)
+            .strong()
+            .color(p.strong),
+    );
+    if words.is_empty() {
+        ui.label(
+            RichText::new("まだありません。本文の単語を選ぶと数えます。")
+                .size(12.5)
+                .color(p.weak),
+        );
+        return;
+    }
+    ranking_list(ui, "ranking-words", words.len(), |ui, i| {
+        let w = &words[i];
+        ui.horizontal_wrapped(|ui| {
+            rank_number(ui, p, i);
+            ui.label(RichText::new(&w.word).size(14.0).strong().color(p.text));
+            if let Some(kana) = &w.kana {
+                ui.label(RichText::new(kana).size(11.5).color(p.weak));
+            }
+            theme::chip(ui, &format!("{} 回", w.count), p.word, p.word_soft);
+        });
+        // 訳は長いので次の行に折り返して出す
+        if let Some(m) = &w.meaning {
+            ui.indent(("ranking-meaning", i), |ui| {
+                ui.add(egui::Label::new(RichText::new(m).size(12.5).color(p.weak)).wrap());
+            });
+        }
+    });
+}
+
+fn ranking_grammar(ui: &mut egui::Ui, p: &Palette, grammar: &[paper_reader_shared::RankedGrammar]) {
+    ui.label(
+        RichText::new("文法（解説した英文によく出た項目）")
+            .size(13.0)
+            .strong()
+            .color(p.strong),
+    );
+    if grammar.is_empty() {
+        ui.label(
+            RichText::new("まだありません。英文を解説すると数えます。")
+                .size(12.5)
+                .color(p.weak),
+        );
+        return;
+    }
+    ranking_list(ui, "ranking-grammar", grammar.len(), |ui, i| {
+        let g = &grammar[i];
+        ui.horizontal_wrapped(|ui| {
+            rank_number(ui, p, i);
+            ui.label(RichText::new(&g.name).size(14.0).strong().color(p.text))
+                .on_hover_text(&g.hint);
+            ui.label(RichText::new(&g.category).size(11.5).color(p.weak));
+            theme::chip(ui, &format!("{} 文", g.count), p.sentence, p.sentence_soft);
+        });
+    });
+}
+
+/// 上位だけを出し、「すべて表示」で残りも出す。
+fn ranking_list(
+    ui: &mut egui::Ui,
+    salt: &str,
+    len: usize,
+    mut row: impl FnMut(&mut egui::Ui, usize),
+) {
+    let id = ui.make_persistent_id(salt);
+    let mut all = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
+    let shown = if all { len } else { len.min(RANKING_PREVIEW) };
+    for i in 0..shown {
+        row(ui, i);
+    }
+    if len > RANKING_PREVIEW {
+        let label = if all {
+            "上位だけ表示".to_string()
+        } else {
+            format!("すべて表示（{len} 件）")
+        };
+        if ui.small_button(label).clicked() {
+            all = !all;
+            ui.data_mut(|d| d.insert_temp(id, all));
+        }
+    }
+}
+
+fn rank_number(ui: &mut egui::Ui, p: &Palette, i: usize) {
+    let color = if i < 3 { p.accent } else { p.weak };
+    ui.label(
+        RichText::new(format!("{}.", i + 1))
+            .size(13.0)
+            .strong()
+            .color(color),
+    );
+}
+
+/// 端末の時刻で今日の 0 時（UNIX 秒）。
+fn today_start() -> i64 {
+    let d = js_sys::Date::new_0();
+    d.set_hours(0);
+    d.set_minutes(0);
+    d.set_seconds(0);
+    d.set_milliseconds(0);
+    (d.get_time() / 1000.0) as i64
+}
+
+fn format_day(secs: i64) -> String {
+    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(secs as f64 * 1000.0));
+    format!(
+        "{}/{}/{}",
+        d.get_full_year(),
+        d.get_month() + 1,
+        d.get_date()
+    )
 }

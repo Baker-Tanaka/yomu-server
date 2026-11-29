@@ -16,6 +16,7 @@ mod llm;
 mod paper;
 mod papers;
 mod prompts;
+mod ranking;
 mod read_later;
 mod sanitize;
 mod search;
@@ -197,6 +198,8 @@ fn router(state: AppState, config: &Config) -> Router {
         .route("/words", get(words::get_words).post(words::post_word))
         .route("/words/delete", post(words::post_delete))
         .route("/words/prune", post(words::post_prune))
+        .route("/ranking", get(ranking::get_ranking))
+        .route("/ranking/reset", post(ranking::post_reset))
         .route("/search", get(search::get_search))
         .route("/explain", post(explain::post_explain))
         .route("/chat", post(chat::post_chat))

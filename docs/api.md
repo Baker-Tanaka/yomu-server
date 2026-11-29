@@ -24,6 +24,12 @@
 - `POST /api/words` body: `{ word, kana, meanings }` → 保存した 1 語（自分で登録。空の項目は変えない。meanings は改行・「、」区切り）
 - `POST /api/words/delete` body: `{ words: [string] }` → `{ deleted, store }`（1,000 語まで）
 - `POST /api/words/prune` body: `{ count }` → `{ deleted, store }`（検索回数の少ない順・同じなら古い順に消す。自分で登録した語は残す）
+- `GET /api/ranking` → `{ since, words: [{ word, count, meaning, kana }], grammar: [{ tag_id, name, category, hint, count }], lookups, sentences }`
+  - 学習ランキング。単語は期間中に辞書で引いた回数の多い順（同じなら最近）に 30 語。ごく基本的な機能語（the, of, for, we など）と 1 文字の語は出さない
+  - 文法は期間中に解説した英文（履歴）の文法タグの数の多い順に 20 項目
+  - `since` は数え始めた時刻（UNIX 秒）。0 ならこれまでの全部で、単語は単語帳の累計の検索回数を使う。
+    期間を区切るため、`/api/dict` で引くたびに `word_lookups` に 1 件残す（新しい 10 万件まで）
+- `POST /api/ranking/reset` body: `{ since }` → `GET /api/ranking` と同じ形（`since` は 0 か、今から 2 日前までの時刻。web はその日の 0 時を送る。記録は消さない）
 - `POST /api/explain` body: `{ mode: "word" | "sentence" | "formula", text, context, regenerate?, slash?, style? }`（`formula` の `text` は数式の LaTeX。単語と同じく 1 回の生成で、`tags` は送らない） → `text/event-stream`
   - `style`: `"standard"`（省略時。単語・英文は英語の解説、数式は数式の解説）か `"academic"`（学術的な解説: ひとことで・背景となる概念・論文の中での位置づけ・読むときのポイント）。
     `academic` は対象によらず 1 回の生成で、和訳の先出し・`tags`・スラッシュリーディングは無い。キャッシュは `standard` と別に持つ

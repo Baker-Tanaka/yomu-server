@@ -2,10 +2,13 @@
 //!
 //! 本文の下端の細い線（`#reading-progress`）と右下のボタン（`#toc-button`）で今の位置を示し、
 //! ボタンを押すと章・節の一覧（`#toc-panel`）を開いて移れる。
+//! 一覧の上には、直近 5 分のペースから見積もった残りの読書時間を出す（`#toc-eta`）。
+//! 読んだ位置は語数で数える（画面の上端より上にある段落の語数。参考文献は数えない）。
 
 use std::cell::RefCell;
 
 use paper_reader_shared::normalize_whitespace;
+use paper_reader_shared::reading::{PaceSample, pace_wpm, prune_samples, remaining_minutes};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::Closure;
 use web_sys::{Document, Element, Event, HtmlElement, KeyboardEvent, Node, ResizeObserver};
@@ -16,6 +19,12 @@ const COLUMN_ID: &str = "paper-column";
 const PROGRESS_ID: &str = "reading-progress";
 const BUTTON_ID: &str = "toc-button";
 const PANEL_ID: &str = "toc-panel";
+const ETA_ID: &str = "toc-eta";
+/// 語数を数える段落（参考文献の中は除く）
+const BLOCK_SELECTOR: &str = "p";
+const BIBLIOGRAPHY_SELECTOR: &str = ".ltx_bibliography";
+/// 読んだ位置を記録する間隔の下限（ミリ秒）
+const SAMPLE_INTERVAL_MS: f64 = 1_000.0;
 /// 目次に出す見出し（章・節と、アブストラクトの見出し）
 const HEADING_SELECTOR: &str = "h2, h3, h6.ltx_title_abstract";
 /// 見出しの番号を持つ属性
@@ -34,6 +43,87 @@ pub struct Section {
 thread_local! {
     /// 表示中の本文の見出し
     static HEADINGS: RefCell<Vec<(Element, Section)>> = const { RefCell::new(Vec::new()) };
+    /// 本文の段落と、先頭からその段落の終わりまでの語数（文書の順）
+    static BLOCKS: RefCell<Vec<(Element, u32)>> = const { RefCell::new(Vec::new()) };
+    /// 読んだ位置の記録（古い順）
+    static SAMPLES: RefCell<Vec<PaceSample>> = const { RefCell::new(Vec::new()) };
+}
+
+fn now_ms() -> f64 {
+    web_sys::window()
+        .and_then(|w| w.performance())
+        .map_or(0.0, |p| p.now())
+}
+
+/// 段落ごとの語数を数え直す（本文を入れ替えたとき）。
+fn collect_blocks(paper: &Element) -> Vec<(Element, u32)> {
+    let Ok(list) = paper.query_selector_all(BLOCK_SELECTOR) else {
+        return Vec::new();
+    };
+    let mut total = 0u32;
+    (0..list.length())
+        .filter_map(|i| list.item(i))
+        .filter_map(|n| n.dyn_into::<Element>().ok())
+        .filter(|el| el.closest(BIBLIOGRAPHY_SELECTOR).ok().flatten().is_none())
+        .filter_map(|el| {
+            let words = dom::visible_text(&el).split_whitespace().count();
+            (words > 0).then(|| {
+                total = total.saturating_add(u32::try_from(words).unwrap_or(u32::MAX));
+                (el, total)
+            })
+        })
+        .collect()
+}
+
+/// 本文の語数と、読み終えた語数（画面の上端より上で終わっている段落まで）。
+fn words_read(paper: &Element) -> (u32, u32) {
+    let line = paper.get_bounding_client_rect().top() + CURRENT_SLACK_PX;
+    BLOCKS.with(|b| {
+        let blocks = b.borrow();
+        let total = blocks.last().map_or(0, |(_, w)| *w);
+        // 段落は文書の順に並ぶので、下端が線より下にある最初の段落を二分探索で探す
+        let i = blocks.partition_point(|(el, _)| el.get_bounding_client_rect().bottom() <= line);
+        let read = if i == 0 { 0 } else { blocks[i - 1].1 };
+        (total, read)
+    })
+}
+
+/// 今の位置を記録する（1 秒に 1 回まで。スクロールのたびに段落の位置を測らない）。
+fn record(paper: &Element) {
+    let now = now_ms();
+    let due = SAMPLES.with(|s| {
+        s.borrow()
+            .last()
+            .is_none_or(|last| now - last.t_ms >= SAMPLE_INTERVAL_MS)
+    });
+    if !due || BLOCKS.with(|b| b.borrow().is_empty()) {
+        return;
+    }
+    let (_, words) = words_read(paper);
+    SAMPLES.with(|s| {
+        let mut samples = s.borrow_mut();
+        samples.push(PaceSample { t_ms: now, words });
+        prune_samples(&mut samples, now);
+    });
+}
+
+/// 目次の上に出す、残りの読書時間。
+fn eta_text(paper: &Element) -> String {
+    let (total, read) = words_read(paper);
+    if total == 0 {
+        return String::new();
+    }
+    let remaining = total.saturating_sub(read);
+    let pace = SAMPLES.with(|s| pace_wpm(&s.borrow(), now_ms()));
+    match pace.and_then(|wpm| remaining_minutes(remaining, wpm).map(|m| (wpm, m))) {
+        _ if remaining == 0 => "本文は読み終わりました（参考文献を除く）".into(),
+        Some((wpm, minutes)) => format!(
+            "残り 約 {minutes} 分（直近 5 分のペース 約 {wpm:.0} 語/分・残り {remaining} 語）"
+        ),
+        None => format!(
+            "残り {remaining} 語。ペースを計測中です（1 分ほど読み進めると残り時間が出ます）"
+        ),
+    }
 }
 
 fn document() -> Option<Document> {
@@ -72,6 +162,12 @@ pub fn refresh() {
         .unwrap_or_default();
     let empty = headings.is_empty();
     HEADINGS.with(|h| *h.borrow_mut() = headings);
+    // 論文が変わったら、語数とペースの記録をやり直す
+    let blocks = by_id("paper")
+        .map(|p| collect_blocks(&p))
+        .unwrap_or_default();
+    BLOCKS.with(|b| *b.borrow_mut() = blocks);
+    SAMPLES.with(|s| s.borrow_mut().clear());
     for id in [BUTTON_ID, PROGRESS_ID] {
         if let Some(el) = by_id(id) {
             el.set_hidden(empty);
@@ -119,9 +215,17 @@ fn update() {
             button.set_text_content(Some(&label));
         }
     }
+    record(&paper);
     let Some(panel) = by_id(PANEL_ID).filter(|p| !p.hidden()) else {
         return;
     };
+    if let Some(eta) = by_id(ETA_ID) {
+        let text = eta_text(&paper);
+        if eta.text_content().as_deref() != Some(text.as_str()) {
+            eta.set_text_content(Some(&text));
+        }
+        eta.set_hidden(text.is_empty());
+    }
     let current = current_index(&paper);
     let Ok(items) = panel.query_selector_all(&format!("[{INDEX_ATTR}]")) else {
         return;
@@ -183,6 +287,10 @@ fn fill() -> Option<()> {
         return None;
     }
     panel.set_text_content(None);
+    let eta = doc.create_element("div").ok()?;
+    eta.set_id(ETA_ID);
+    let _ = eta.set_attribute("role", "status");
+    panel.append_child(&eta).ok()?;
     for (i, section) in sections.iter().enumerate() {
         let button = doc.create_element("button").ok()?;
         let _ = button.set_attribute("type", "button");

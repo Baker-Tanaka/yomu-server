@@ -694,6 +694,16 @@ body.resizing #paper, body.resizing #explain-pane {
   padding: 7px 10px;
   cursor: pointer;
 }
+#toc-eta {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  padding: 6px 10px 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--rule);
+  font-variant-numeric: tabular-nums;
+}
+#toc-eta[hidden] { display: none; }
 #toc-panel button.toc-sub { padding-left: 24px; font-size: 13px; color: var(--muted); }
 #toc-panel button:hover, #toc-panel button:focus-visible { background: var(--abstract-bg); }
 #toc-panel button[aria-current] {

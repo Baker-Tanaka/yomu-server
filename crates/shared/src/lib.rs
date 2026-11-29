@@ -5,6 +5,7 @@ mod formula;
 mod mathtex;
 mod palette;
 mod pos;
+pub mod reading;
 mod slash;
 mod word;
 

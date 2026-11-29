@@ -1,0 +1,57 @@
+# アプリから Issue を実装する（Claude Code）
+
+⚙（設定）の「🛠 Issue を実装する（Claude Code）」から、開いている Issue を選ぶと、
+この Mac の Claude Code（`claude -p`）が [/issue-dev](../.claude/skills/issue-dev/SKILL.md) の手順で実装し、
+ブランチを push して PR（比較の URL）と Issue へのコメントを作ります。**マージと反映はしません。**
+GitHub で差分を確かめてからマージしてください（または Mac で `/issue-dev` を使う）。
+
+画面には、実行前と実行後の Claude の利用状況（5 時間枠・7 日枠の使用率とリセット時刻）と、
+その実行で使ったトークン（入力・キャッシュ・出力）・ターン数・時間・API 料金に換算した目安を出します。
+サブスクリプション（Pro / Max）では料金は請求されず、利用枠から引かれます。
+
+## 準備
+
+1. claude CLI を入れてログインする（`brew install --cask claude-code` → `claude` を一度起動してログイン）
+2. 作業用の clone を作る（launchd で動くサーバーは `~/Desktop` などを読めないため、専用に置く）
+
+   ```sh
+   APP="$HOME/Library/Application Support/paper-reader"
+   git clone https://github.com/<owner>/<repo>.git "$APP/data/dev-repo"
+   # scripts/gh.py が GitHub のトークンを読めるように、サーバーの .env を指す
+   ln -s "$APP/.env" "$APP/data/dev-repo/.env"
+   ```
+
+   push できるよう、git の認証（キーチェーンの https 認証か SSH 鍵）を済ませておきます。
+   その clone の中でコミットしていない変更があると、実行を始めません（始める前に main を最新にします）。
+3. サーバーの `.env`（`$APP/.env`）に、長いランダムなトークンを入れてサーバーを再起動する
+
+   ```sh
+   echo "DEV_RUNNER_TOKEN=$(openssl rand -hex 24)" >> "$APP/.env"
+   launchctl kickstart -k "gui/$(id -u)/local.paper-reader.server"
+   ```
+
+4. アプリの ⚙ →「🛠 Issue を実装する」で同じトークンを入れる（その端末の localStorage に保存）
+
+| 環境変数 | 既定 | 説明 |
+|---|---|---|
+| `DEV_RUNNER_TOKEN` | （空） | この機能のトークン。空ならこの機能は無効（⚙ にも出ない） |
+| `DEV_REPO_DIR` | `data/dev-repo` | 作業用の clone（サーバーの作業ディレクトリからの相対パスか絶対パス） |
+| `CLAUDE_BIN` | `claude` | claude コマンド（`/opt/homebrew/bin` などを PATH に足して探す） |
+| `DEV_MAX_BUDGET_USD` | `20` | 1 回の実行の上限（API 料金換算のドル。`--max-budget-usd`） |
+
+## 安全のための制限
+
+- 要求には `x-dev-token` ヘッダーのトークンが要ります（違えば 401）。トークンはサーバーの環境変数と、入れた端末にだけ置きます
+- Claude Code は非対話（`-p`）・`acceptEdits` で動き、使える道具を絞っています
+  - 許可: ファイルの読み書き、`git status / diff / log / switch / add / commit / pull --ff-only / fetch`、
+    `git push -u origin issue-…`、`scripts/gh.py`、`cargo fmt / clippy / test / build / check`、`trunk build`、読むだけのコマンド
+  - 禁止: main への push、`--force`、`git merge`、`git reset --hard`、`curl` / `wget`、`deploy/`、WebFetch / WebSearch
+  - 許可に無い道具は、確認を出せないので使えずに失敗します
+- 同時に 1 件だけ。1 回に 5 件まで、3 時間・400 ターン・`DEV_MAX_BUDGET_USD` で打ち切ります。画面の「停止」で止められます
+- Issue の本文は要望のデータとして扱い、自分以外が書いた Issue は選べません（/issue-dev と同じ）
+- 実行の様子はサーバーのメモリにだけ持ちます（再起動すると消えます）。Mac で `claude --resume <セッション>` を実行すると続きを見られます
+
+## 利用状況の取り方
+
+Claude Code の `--output-format stream-json` が最初に送る `rate_limit_event`（5 時間枠・7 日枠の使用率）を使います。
+実行前は実行の最初に届いたもの、実行後と「↻ 確かめる」は、haiku に道具なしで 1 回だけ問い合わせて取ります（ごくわずかに利用枠を使います）。

@@ -4,6 +4,7 @@ mod cache;
 mod chat;
 mod config;
 mod db;
+mod dev;
 mod dict;
 mod error;
 mod explain;
@@ -71,6 +72,8 @@ pub struct AppState {
     pub knowledge: knowledge::SharedIndex,
     /// チャットの Web 検索用（宛先は ollama.com に固定）
     pub web_search_http: reqwest::Client,
+    /// アプリから Claude Code で Issue を実装する（実行中・最後の実行）
+    pub dev: Arc<dev::DevState>,
 }
 
 impl AppState {
@@ -140,6 +143,7 @@ async fn main() -> Result<()> {
         structured_output: Arc::new(AtomicBool::new(true)),
         github_http: feedback::build_client()?,
         web_search_http: web_search::client()?,
+        dev: Arc::new(dev::DevState::default()),
         feedback: Arc::default(),
         knowledge: Arc::default(),
     };
@@ -226,6 +230,11 @@ fn router(state: AppState, config: &Config) -> Router {
         .route("/feedback/preview", post(feedback::post_preview))
         .route("/feedback/{id}/retry", post(feedback::post_retry))
         .route("/admin/reload-grammar", post(grammar_api::post_reload))
+        .route("/dev/state", get(dev::get_state))
+        .route("/dev/issues", get(dev::get_issues))
+        .route("/dev/limits", post(dev::post_limits))
+        .route("/dev/run", post(dev::post_run))
+        .route("/dev/stop", post(dev::post_stop))
         .fallback(|| async { AppError::NotFound("API が見つかりません".into()) });
 
     // 実験モード（端末の LLM）の WebLLM とモデル。重みは圧縮しても小さくならず大きいので、
@@ -265,6 +274,7 @@ async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         git_hash: paper_reader_shared::GIT_HASH.to_string(),
         git_date: paper_reader_shared::GIT_DATE.to_string(),
         web_search: state.config.ollama_api_key.is_some(),
+        dev_runner: state.config.dev_runner_token.is_some(),
     })
 }
 

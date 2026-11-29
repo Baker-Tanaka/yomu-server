@@ -104,6 +104,7 @@ http://127.0.0.1:8080 を開き、`https://arxiv.org/abs/1706.03762` を貼っ�
 | [実験モード](docs/webllm.md) | iPhone などの GPU で LLM を動かす |
 | [API](docs/api.md) | サーバーの API |
 | [開発](docs/development.md) | 構成、テスト、Issue からの開発 |
+| [アプリから Issue を実装](docs/dev-runner.md) | ⚙ から Claude Code に Issue の実装と PR を頼む |
 
 不具合や要望は [Issue](https://github.com/Baker-Tanaka/yomu-server/issues) で受け付けています。
 

@@ -86,6 +86,14 @@
 - `POST /api/feedback/<id>/retry` → 送り直した結果（GitHub 未設定なら 400）
 - `GET /api/grammar-tags` → `{ categories: [string], tags: [{ id, name, category, aliases, hint, guide, count }] }`（count は履歴の英文での出現回数）
 - `POST /api/admin/reload-grammar` → `{ tags }`（127.0.0.1 から直接の要求のみ。それ以外は 403）
+- `GET /api/dev/state` → `{ run, limits }`（アプリから Claude Code で Issue を実装する。[dev-runner.md](dev-runner.md)。`/api/dev/*` はすべて `x-dev-token` ヘッダーが要る。
+  `DEV_RUNNER_TOKEN` が未設定なら 404、違えば 401）
+  - `run`: `{ id, issues, status: running|done|failed|stopped, started_at, finished_at, log: [{ at, kind: text|tool|info|error, text }], before, after, usage, summary, session_id }`
+  - `before` / `after` / `limits`: `{ five_hour: { utilization, resets_at }, seven_day: {…}, status, checked_at }`。`usage`: `{ input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, turns, duration_ms }`
+- `GET /api/dev/issues` → `{ items: [{ number, title, labels, status, excluded }] }`（作業用の clone で `scripts/gh.py list`。excluded は選べない理由）
+- `POST /api/dev/limits` → 利用状況（haiku に 1 回問い合わせる）
+- `POST /api/dev/run` body: `{ issues: [番号] }` → `run`（1〜5 件。実行中なら 409。clone に変更があれば 409。始める前に main を最新にする）
+- `POST /api/dev/stop` → `{ run, limits }`
 - `GET /api/history?paper=<論文 ID>` → `{ entries: [{ id, paper_id, paper_title, mode, text, context, updated_at, has_explanation }] }`
   - 新しい順に最大 200 件。`paper` を省くと全論文。`has_explanation` は今のモデルの解説がキャッシュにあるか
 - `POST /api/history` body: `{ paper_id, paper_title, mode, text, context }` → 204（同じ論文・mode・text なら時刻と文脈を更新）

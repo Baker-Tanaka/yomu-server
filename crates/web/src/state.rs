@@ -10,8 +10,8 @@ use paper_reader_shared::{
     FeedbackSubmit, GrammarTagsResponse, HealthResponse, HistoryEntry, HistoryRecord, KnowledgeAdd,
     KnowledgeListResponse, KnowledgeRef, MAX_CHAT_ANSWER_CHARS, MAX_CHAT_QUESTION_CHARS,
     MAX_CONTEXT_CHARS, MAX_TEXT_CHARS, Mode, ReadLaterItem, SEARCH_PAGE_SIZE, SearchItem,
-    SearchSort, WordListResponse, WordNote, WordSort, WordStoreStats, WordUpsert, clip_context,
-    paper_url_from_input, recent_chat_messages, sse_event,
+    SearchSort, WebSource, WordListResponse, WordNote, WordSort, WordStoreStats, WordUpsert,
+    clip_context, paper_url_from_input, recent_chat_messages, sse_event,
 };
 use web_sys::AbortController;
 
@@ -124,6 +124,12 @@ pub struct Chat {
     pub focus_input: bool,
     /// 質問欄に戻す文字（回答が届く前に止めた質問）
     pub restore_input: Option<String>,
+    /// 質問の前に Web 検索する（切り替えは別の対象を選んでも残す）
+    pub web_search: bool,
+    /// 生成中の回答のための Web 検索の出典
+    pub pending_sources: Vec<WebSource>,
+    /// 回答（turns の番号）ごとの Web 検索の出典
+    pub sources: Vec<(usize, Vec<WebSource>)>,
     /// 質問ごとに増える番号（中止した回答の遅れて届いたイベントを捨てる）
     seq: u64,
     controller: Option<AbortController>,
@@ -141,6 +147,7 @@ impl Chat {
         self.abort();
         *self = Self {
             seq: self.seq,
+            web_search: self.web_search,
             ..Self::default()
         };
     }
@@ -151,6 +158,10 @@ impl Chat {
         if self.answer.trim().is_empty() {
             self.phase = ExplainPhase::Error("回答が空でした".into());
             return;
+        }
+        if !self.pending_sources.is_empty() {
+            self.sources
+                .push((self.turns.len(), std::mem::take(&mut self.pending_sources)));
         }
         self.turns.push(ChatMessage {
             role: ChatRole::Assistant,
@@ -1239,8 +1250,10 @@ pub fn send_chat(this: &SharedRef, ctx: &egui::Context, question: &str) -> bool 
             .take(MAX_CHAT_ANSWER_CHARS)
             .collect();
         let style = s.explain.style;
+        let web_available = matches!(&s.health, HealthStatus::Ok(h) if h.web_search);
         let chat = &mut s.explain.chat;
         chat.abort();
+        chat.pending_sources.clear();
         if chat.turns.last().is_some_and(|t| t.role == ChatRole::User) {
             chat.turns.pop();
         }
@@ -1259,6 +1272,7 @@ pub fn send_chat(this: &SharedRef, ctx: &egui::Context, question: &str) -> bool 
             explanation,
             style,
             messages: recent_chat_messages(&chat.turns).to_vec(),
+            web_search: web_available && chat.web_search,
         };
         (req, chat.seq, signal)
     };
@@ -1282,6 +1296,9 @@ pub fn send_chat(this: &SharedRef, ctx: &egui::Context, question: &str) -> bool 
                     sse_event::TOKEN => {
                         chat.phase = ExplainPhase::Streaming;
                         chat.answer.push_str(&ev.data);
+                    }
+                    sse_event::SOURCES => {
+                        chat.pending_sources = serde_json::from_str(&ev.data).unwrap_or_default();
                     }
                     sse_event::DONE => chat.finish(),
                     sse_event::ERROR => {

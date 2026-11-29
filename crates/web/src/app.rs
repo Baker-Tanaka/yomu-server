@@ -891,10 +891,16 @@ impl PaperReaderApp {
     fn chat_bar(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui.ctx());
         let ctx = ui.ctx().clone();
-        let (running, restore) = {
+        let (running, restore, web_available, web_on) = {
             let mut s = self.shared.borrow_mut();
+            let web = matches!(&s.health, HealthStatus::Ok(h) if h.web_search);
             let chat = &mut s.explain.chat;
-            (chat.phase.is_running(), chat.restore_input.take())
+            (
+                chat.phase.is_running(),
+                chat.restore_input.take(),
+                web,
+                chat.web_search,
+            )
         };
         if let Some(text) = restore {
             crate::search_input::set_value(Field::Chat, &text);
@@ -902,6 +908,22 @@ impl PaperReaderApp {
         let text = crate::search_input::value(Field::Chat);
         let mut submit = crate::search_input::take_submitted(Field::Chat);
         ui.horizontal(|ui| {
+            // Web 検索の切り替え（サーバーに OLLAMA_API_KEY があるときだけ出す）
+            if web_available {
+                let toggle = ui
+                    .add_sized(
+                        [34.0, 34.0],
+                        egui::Button::selectable(web_on, RichText::new("🌐").size(16.0)),
+                    )
+                    .on_hover_text(if web_on {
+                        "Web で調べて答える: オン（選んだ語と質問を ollama.com に送って検索します）"
+                    } else {
+                        "Web で調べて答える: オフ（タップでオン）"
+                    });
+                if toggle.clicked() {
+                    self.shared.borrow_mut().explain.chat.web_search = !web_on;
+                }
+            }
             let button_width = 64.0;
             let size = egui::vec2(ui.available_width() - button_width - 8.0, 34.0);
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -933,14 +955,18 @@ impl PaperReaderApp {
     /// チャットの会話。
     fn chat_card(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let ctx = ui.ctx().clone();
-        let (turns, answer, phase, scroll) = {
+        let (turns, answer, phase, scroll, sources, pending, searching) = {
             let mut s = self.shared.borrow_mut();
+            let web = matches!(&s.health, HealthStatus::Ok(h) if h.web_search);
             let chat = &mut s.explain.chat;
             (
                 chat.turns.clone(),
                 chat.answer.clone(),
                 chat.phase.clone(),
                 std::mem::take(&mut chat.scroll_to_question),
+                chat.sources.clone(),
+                chat.pending_sources.clone(),
+                web && chat.web_search,
             )
         };
         let card_top = ui.cursor().top();
@@ -960,6 +986,13 @@ impl PaperReaderApp {
             // 開いた直後は、解説の下にあるチャットまで送る
             if scroll && turns.is_empty() {
                 header.response.scroll_to_me(Some(egui::Align::TOP));
+            }
+            if searching {
+                ui.label(
+                    RichText::new("🌐 Web 検索オン: 選んだ語と質問を ollama.com に送って検索し、出典つきで答えます")
+                        .size(12.0)
+                        .color(p.weak),
+                );
             }
             if turns.is_empty() {
                 ui.label(
@@ -1000,14 +1033,25 @@ impl PaperReaderApp {
                             }
                         }
                     }
-                    ChatRole::Assistant => self.answer_view(ui, i, &turn.content),
+                    ChatRole::Assistant => {
+                        self.answer_view(ui, i, &turn.content);
+                        if let Some((_, list)) = sources.iter().find(|(n, _)| *n == i) {
+                            sources_view(ui, p, list);
+                        }
+                    }
                 }
             }
             if !answer.is_empty() {
                 ui.add_space(6.0);
                 self.answer_view(ui, turns.len(), &answer);
             }
+            if phase.is_running() && !pending.is_empty() {
+                sources_view(ui, p, &pending);
+            }
             let waiting = match &phase {
+                ExplainPhase::Connecting if searching && pending.is_empty() => {
+                    Some("Web で検索しています…")
+                }
                 ExplainPhase::Connecting => Some("回答を準備中…"),
                 ExplainPhase::Queued => Some("順番待ち中…（LLM がほかの処理をしています）"),
                 ExplainPhase::Streaming => Some("生成中…"),
@@ -3176,6 +3220,26 @@ fn empty_explain(ui: &mut egui::Ui, p: &Palette, has_paper: bool, mobile: bool) 
 /// 吹き出しの幅の上限（会話の幅に対する割合）
 const QUESTION_BUBBLE_WIDTH: f32 = 0.82;
 const ANSWER_BUBBLE_WIDTH: f32 = 0.94;
+
+/// チャットの回答の下に出す Web 検索の出典（番号は回答の [1] などと対応）。リンクは新しいタブで開く。
+fn sources_view(ui: &mut egui::Ui, p: &Palette, sources: &[paper_reader_shared::WebSource]) {
+    ui.add_space(2.0);
+    ui.label(RichText::new("🌐 Web 検索の出典").size(11.5).color(p.weak));
+    for (i, src) in sources.iter().enumerate() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!("[{}]", i + 1))
+                    .size(12.0)
+                    .color(p.weak),
+            );
+            ui.add(
+                egui::Hyperlink::from_label_and_url(RichText::new(&src.title).size(12.0), &src.url)
+                    .open_in_new_tab(true),
+            )
+            .on_hover_text(&src.url);
+        });
+    }
+}
 
 /// 自分の質問（右寄せの吹き出し）。
 fn question_bubble(ui: &mut egui::Ui, p: &Palette, text: &str) -> egui::Response {

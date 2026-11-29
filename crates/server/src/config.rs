@@ -29,6 +29,8 @@ pub struct Config {
     pub embed_model: String,
     /// 解説に知識を添える、類似度（コサイン）の下限
     pub embed_min_score: f32,
+    /// チャットの Web 検索に使う ollama.com の API キー。未設定なら Web 検索は使わない
+    pub ollama_api_key: Option<Secret>,
 }
 
 /// ログなどに出してはいけない値。Debug では伏せ字になる。
@@ -63,15 +65,20 @@ impl Config {
             allowed_hosts: parse_hosts(&get("ALLOWED_HOSTS", "arxiv.org,www.arxiv.org")),
             grammar_tags_path: get("GRAMMAR_TAGS_PATH", "data/grammar_tags.yaml").into(),
             github_repo: parse_repo(&get("GITHUB_REPO", ""))?,
-            github_token: Some(get("GITHUB_TOKEN", ""))
-                .map(|t| t.trim().to_string())
-                .filter(|t| !t.is_empty())
-                .map(Secret),
+            github_token: secret(&get("GITHUB_TOKEN", "")),
             word_store_max: parse_word_store_max(&get("WORD_STORE_MAX", "20000"))?,
             embed_model: get("EMBED_MODEL", "embeddinggemma").trim().to_string(),
             embed_min_score: parse_min_score(&get("EMBED_MIN_SCORE", "0.33"))?,
+            ollama_api_key: secret(&get("OLLAMA_API_KEY", "")),
         })
     }
+}
+
+/// 空なら未設定。
+fn secret(s: &str) -> Option<Secret> {
+    Some(s.trim())
+        .filter(|t| !t.is_empty())
+        .map(|t| Secret(t.into()))
 }
 
 /// `owner/name` の形か確かめる（空なら未設定）。

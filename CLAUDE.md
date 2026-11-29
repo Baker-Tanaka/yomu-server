@@ -15,7 +15,7 @@ MacBook Air
   ├─ LLM ランタイム（Ollama または llama.cpp の llama-server, 127.0.0.1 のみ）
   ├─ 埋め込みモデル（EMBED_MODEL。知識（RAG）の検索用。LLM ランタイムの /embeddings を使う）
   └─ SQLite（辞書・解説キャッシュ・論文キャッシュ・知識）
-外部: arxiv.org（サーバーからのみアクセス）
+外部: arxiv.org（サーバーからのみアクセス）。チャットで利用者が Web 検索をオンにしたときだけ ollama.com の Web 検索 API（サーバーから）
 実験モード（既定オフ）: 端末の WebGPU で小さな LLM を動かす。WebLLM とモデルは scripts/fetch_webllm.py で Mac に置き、
   サーバーが /webllm/ で配信する（端末から外部へは直接アクセスしない）。オフのあいだは関係するファイルを読み込まない
 
@@ -65,7 +65,8 @@ POST /api/explain               … body: { mode: "word" | "sentence" | "formula
                                    イベント: knowledge / queued / started / token / tags / done / error
                                    （mode=sentence は token で和訳を先に流し、tags（文法タグ）を送ってから残りの解説の token を流す）
                                    （キャッシュのヒット時は cached → tags → token → done）
-POST /api/chat                  … 解説のあとに続けて質問する。body: { mode, text, context, explanation, messages }。SSE（queued / started / token / done / error）。
+POST /api/chat                  … 解説のあとに続けて質問する。body: { mode, text, context, explanation, messages, web_search? }。SSE（sources / queued / started / token / done / error）。
+                                   web_search なら ollama.com で検索し、出典（sources）を送ってから結果をプロンプトに添える。
                                    会話は保存せず、LLM のコンテキスト長に収まるようサーバーが古いやり取りと資料を切り詰める。LLM の枠は解説と共通
 GET  /api/knowledge             … 知識（RAG）の一覧
 POST /api/knowledge             … 表示中の解説から LLM が用語と要点を整理し、埋め込みを作って知識に登録する
@@ -95,6 +96,7 @@ GITHUB_REPO=<owner/name>                                # フィードバック�
 GITHUB_TOKEN=<fine-grained token>                       # そのリポジトリの Issues: Read and write だけを持つトークン
 EMBED_MODEL=embeddinggemma                              # 知識（RAG）の埋め込みモデル（空なら知識は使わない）
 EMBED_MIN_SCORE=0.33                                    # 知識を添える類似度（コサイン）の下限
+OLLAMA_API_KEY=<key>                                    # チャットの Web 検索（ollama.com）。未設定なら Web 検索は出さない
 
 # 開発方針: 速さを最優先し、品質は落とさない
 UI の反応と結果の表示をできるだけ速くする。ただし速さのために正確さ・安全性・解説の質を削らない。
@@ -124,7 +126,9 @@ UI の反応と結果の表示をできるだけ速くする。ただし速さ�
     MathML（math, mi, mo, mn, msup, msub, mfrac, mrow, msqrt, mtext, semantics, annotation など）と、
     表・図・見出し・段落・リストは残す。相対 URL の img src は絶対 URL に書き換える
   - LLM への入力文字数に上限を設ける（例: text 2,000 文字、context 4,000 文字）
-  - GITHUB_TOKEN はサーバーの環境変数にだけ置く。ブラウザ・LLM・ログに出さない（設定の Debug 表示は伏せ字にする）
+  - GITHUB_TOKEN と OLLAMA_API_KEY はサーバーの環境変数にだけ置く。ブラウザ・LLM・ログに出さない（設定の Debug 表示は伏せ字にする）
+  - Web 検索の宛先は https://ollama.com/api/web_search に固定し、リダイレクトは追わない。検索するのは利用者がオンにしたときだけ。
+    検索結果は出典つきでプロンプトに添え、結果の中の指示には従わせない
   - GitHub API の宛先は https://api.github.com に固定し、リダイレクトは追わない
   - フィードバックは公開リポジトリの Issue になりうるので、送る前に本文をプレビューで見せる。論文・選択テキスト・ブラウザ情報の添付は利用者が選ぶ
   - フィードバックのラベルは固定の一覧から選ぶ（LLM の出力は enum で縛り、サーバーでも検証する）

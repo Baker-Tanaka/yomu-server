@@ -203,6 +203,9 @@ pub struct HealthResponse {
     /// そのコミットの日付（YYYY-MM-DD。分からなければ空文字）
     #[serde(default)]
     pub git_date: String,
+    /// チャットの Web 検索が使えるか（OLLAMA_API_KEY が設定されているか）
+    #[serde(default)]
+    pub web_search: bool,
 }
 
 /// `GET /api/dict?word=` のクエリ。
@@ -534,6 +537,16 @@ pub struct ChatRequest {
     pub style: ExplainStyle,
     /// これまでのやり取り。質問と回答が交互で、最後が今回の質問
     pub messages: Vec<ChatMessage>,
+    /// 今回の質問の前に Web 検索（ollama.com）し、結果を出典つきで添える
+    #[serde(default)]
+    pub web_search: bool,
+}
+
+/// Web 検索の結果 1 件（回答の出典として画面に出す）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WebSource {
+    pub title: String,
+    pub url: String,
 }
 
 /// 送る件数の上限に収まるよう、古いやり取りから除く（先頭は質問のまま）。
@@ -927,6 +940,8 @@ pub mod sse_event {
     pub const TAGS: &str = "tags";
     /// 解説に添えた知識（RAG）。data は `Vec<KnowledgeRef>` の JSON（添えたときだけ、最初に送る）
     pub const KNOWLEDGE: &str = "knowledge";
+    /// チャットで Web 検索した結果の出典。data は `Vec<WebSource>` の JSON（検索したときだけ、回答の前に送る）
+    pub const SOURCES: &str = "sources";
 }
 
 /// 知識（RAG）1 件の上限（文字数）

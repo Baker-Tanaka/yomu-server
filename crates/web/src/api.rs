@@ -96,6 +96,18 @@ pub async fn add_knowledge(
     post_json("/api/knowledge", Some(req)).await
 }
 
+pub async fn fetch_ranking() -> Result<paper_reader_shared::RankingResponse, String> {
+    get_json("/api/ranking").await
+}
+
+pub async fn reset_ranking(since: i64) -> Result<paper_reader_shared::RankingResponse, String> {
+    post_json(
+        "/api/ranking/reset",
+        Some(&paper_reader_shared::RankingReset { since }),
+    )
+    .await
+}
+
 pub async fn delete_knowledge(id: i64) -> Result<(), String> {
     send_without_body("DELETE", &format!("/api/knowledge?id={id}"), None).await
 }

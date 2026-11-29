@@ -59,6 +59,8 @@ GET  /api/words                 … 単語帳の一覧（検索回数・読み�
 POST /api/words                 … 単語帳に自分で登録・編集する（自分で登録した語は自動では消さない）
 POST /api/words/delete          … 選んだ語を単語帳から消す
 POST /api/words/prune           … 検索回数の少ない語から消す（上限 WORD_STORE_MAX を超えたときも自動で同じ順に消す）
+GET  /api/ranking               … 学習ランキング（何度も引いた語・解説した英文によく出た文法項目。数え始めた時刻から）
+POST /api/ranking/reset         … body: { since }（画面がその日の 0 時を送る。0 ならこれまでの全部）。ランキングを数え直す
 POST /api/explain               … body: { mode: "word" | "sentence" | "formula", text, context, slash?, style? }（slash ならスラッシュリーディングも付ける。formula の text は数式の LaTeX。
                                    style は "standard"（既定。英語／数式の解説）か "academic"（学術的な解説。利用者が選んだときだけ））
                                    レスポンスは text/event-stream（SSE 形式）で解説を逐次送る

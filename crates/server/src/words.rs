@@ -135,8 +135,21 @@ pub async fn record_lookup(pool: &SqlitePool, word: &str, max: i64) -> sqlx::Res
     .bind(now)
     .execute(pool)
     .await?;
+    // 学習ランキング（リセットした日から数える）用に 1 回ずつ残す。古いものは新しい 10 万件を残して消す
+    sqlx::query("INSERT INTO word_lookups (word, at) VALUES (?, ?)")
+        .bind(word)
+        .bind(now)
+        .execute(pool)
+        .await?;
+    sqlx::query("DELETE FROM word_lookups WHERE id <= (SELECT MAX(id) FROM word_lookups) - ?")
+        .bind(MAX_LOOKUP_LOG)
+        .execute(pool)
+        .await?;
     evict_over(pool, max, word).await
 }
+
+/// 辞書を引いた記録（word_lookups）に残す件数
+const MAX_LOOKUP_LOG: i64 = 100_000;
 
 /// 上限を超えた分を、検索回数の少ない順（同じなら古い順）に消す。`keep` の語と自分で登録した語は残す。
 async fn evict_over(pool: &SqlitePool, max: i64, keep: &str) -> sqlx::Result<()> {

@@ -96,6 +96,49 @@ pub async fn add_knowledge(
     post_json("/api/knowledge", Some(req)).await
 }
 
+/// 開発の API（`x-dev-token` ヘッダーでトークンを送る）。`body` が None なら GET。
+pub async fn dev_request<T: DeserializeOwned>(
+    path: &str,
+    token: &str,
+    body: Option<String>,
+) -> Result<T, String> {
+    let window = web_sys::window().ok_or("window が取得できません")?;
+    let init = RequestInit::new();
+    let headers = Headers::new().map_err(|e| js_error(&e))?;
+    headers
+        .set(paper_reader_shared::DEV_TOKEN_HEADER, token)
+        .map_err(|e| js_error(&e))?;
+    if let Some(json) = body {
+        init.set_method("POST");
+        headers
+            .set("Content-Type", "application/json")
+            .map_err(|e| js_error(&e))?;
+        init.set_body(&JsValue::from_str(&json));
+    } else {
+        init.set_method("GET");
+    }
+    init.set_headers(&headers);
+    let request = Request::new_with_str_and_init(path, &init).map_err(|e| js_error(&e))?;
+    let resp: Response = JsFuture::from(window.fetch_with_request(&request))
+        .await
+        .map_err(|e| format!("サーバーに接続できません（{}）", js_error(&e)))?
+        .dyn_into()
+        .map_err(|_| "不正な応答です".to_string())?;
+    let text = JsFuture::from(resp.text().map_err(|e| js_error(&e))?)
+        .await
+        .map_err(|e| js_error(&e))?
+        .as_string()
+        .unwrap_or_default();
+    if resp.ok() {
+        serde_json::from_str(&text).map_err(|e| format!("応答を解釈できません: {e}"))
+    } else {
+        match serde_json::from_str::<ErrorResponse>(&text) {
+            Ok(err) => Err(err.error),
+            Err(_) => Err(format!("サーバーエラー（HTTP {}）", resp.status())),
+        }
+    }
+}
+
 pub async fn delete_knowledge(id: i64) -> Result<(), String> {
     send_without_body("DELETE", &format!("/api/knowledge?id={id}"), None).await
 }

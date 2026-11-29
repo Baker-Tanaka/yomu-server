@@ -1180,6 +1180,25 @@ pub fn save_bool(key: &str, value: bool) {
     }
 }
 
+/// localStorage に保存した文字列（無ければ空）。
+pub fn load_string(key: &str) -> String {
+    web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|s| s.get_item(key).ok().flatten())
+        .unwrap_or_default()
+}
+
+/// localStorage に文字列を保存する（空なら消す）。
+pub fn save_string(key: &str, value: &str) {
+    if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+        let _ = if value.is_empty() {
+            storage.remove_item(key)
+        } else {
+            storage.set_item(key, value)
+        };
+    }
+}
+
 /// 発音の読み上げ（Web Speech API）に対応しているか。
 pub fn can_speak() -> bool {
     web_sys::window().is_some_and(|w| w.speech_synthesis().is_ok())

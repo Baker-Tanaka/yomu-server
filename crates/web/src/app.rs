@@ -65,6 +65,7 @@ pub struct PaperReaderApp {
     theme: dom::ThemeChoice,
     /// フィードバックの画面の大きさ
     feedback_size: ModalSize,
+    dev_size: ModalSize,
     /// 設定画面で、知識（RAG）の一覧を開いているか
     knowledge_open: bool,
     /// 設定の画面を開いているか
@@ -223,6 +224,7 @@ impl PaperReaderApp {
             markdown_cache: CommonMarkCache::default(),
             theme,
             feedback_size: ModalSize::default(),
+            dev_size: ModalSize::default(),
             knowledge_open: false,
             settings_open: false,
             settings_size: ModalSize::default(),
@@ -470,6 +472,17 @@ impl PaperReaderApp {
         {
             self.close_settings(false);
             state::open_feedback(&self.shared, ui.ctx());
+        }
+        let dev_runner =
+            matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.dev_runner);
+        if dev_runner
+            && ui
+                .button("🛠 Issue を実装する（Claude Code）…")
+                .on_hover_text("選んだ Issue を Mac の Claude Code が実装して PR にします")
+                .clicked()
+        {
+            self.close_settings(false);
+            crate::dev_view::open(&self.shared, ui.ctx());
         }
         ui.separator();
         self.version_info(ui);
@@ -860,6 +873,7 @@ impl PaperReaderApp {
             let s = self.shared.borrow();
             self.settings_open
                 || s.feedback.open
+                || s.dev.open
                 || s.store_warning.is_some()
                 || egui::Popup::is_any_open(ui.ctx())
         };
@@ -2383,7 +2397,8 @@ impl eframe::App for PaperReaderApp {
             dom::raise_sheet(dom::Sheet::Full);
         }
         let feedback_open = self.shared.borrow().feedback.open;
-        if !feedback_open && !self.settings_open && !ctx.egui_wants_keyboard_input() {
+        let dev_open = self.shared.borrow().dev.open;
+        if !feedback_open && !dev_open && !self.settings_open && !ctx.egui_wants_keyboard_input() {
             let (explain, clear) = ctx.input(|i| {
                 (
                     i.key_pressed(egui::Key::E) && i.modifiers.is_none(),
@@ -2510,6 +2525,8 @@ impl eframe::App for PaperReaderApp {
             // コマンドパレットなどから開いたときは、設定を閉じる
             self.close_settings(false);
             self.feedback_modal(&ctx);
+        } else if dev_open {
+            self.dev_modal(&ctx);
         } else if self.settings_open {
             self.settings_modal(&ctx);
         } else {
@@ -2605,6 +2622,24 @@ impl PaperReaderApp {
             ctx.request_repaint();
         }
         resp
+    }
+
+    /// アプリから Claude Code で Issue を実装する画面（モーダル）。
+    fn dev_modal(&mut self, ctx: &egui::Context) {
+        let layout = self.shared.borrow().dev.layout_key();
+        let mut size = std::mem::take(&mut self.dev_size);
+        let resp = self.app_modal(ctx, "dev_modal", layout, &mut size, Self::dev_body);
+        self.dev_size = size;
+        // 背景のクリックでは閉じない。Esc・✕ で閉じる（実行は続く）
+        if resp.is_top_modal && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.shared.borrow_mut().dev.open = false;
+        }
+    }
+
+    fn dev_body(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        if crate::dev_view::body(&self.shared, ui, p) {
+            self.shared.borrow_mut().dev.open = false;
+        }
     }
 
     /// 不具合・要望を送る画面（モーダル）。

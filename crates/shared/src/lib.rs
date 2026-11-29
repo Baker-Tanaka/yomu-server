@@ -203,6 +203,9 @@ pub struct HealthResponse {
     /// そのコミットの日付（YYYY-MM-DD。分からなければ空文字）
     #[serde(default)]
     pub git_date: String,
+    /// アプリから Claude Code で Issue を実装できるか（DEV_RUNNER_TOKEN が設定されているか）
+    #[serde(default)]
+    pub dev_runner: bool,
 }
 
 /// `GET /api/dict?word=` のクエリ。
@@ -1082,6 +1085,138 @@ pub fn clip_context(context: &str, text: &str, max_chars: usize) -> String {
         out.push('…');
     }
     out
+}
+
+// ───────────── 開発（アプリから Claude Code で Issue を実装する） ─────────────
+
+/// 開発の機能に使うトークンを送るヘッダー
+pub const DEV_TOKEN_HEADER: &str = "x-dev-token";
+/// 1 回に実装を頼める Issue の数
+pub const MAX_DEV_ISSUES: usize = 5;
+
+/// Claude の利用枠の 1 つ（5 時間枠・7 日枠）。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct LimitWindow {
+    /// 使った割合（0〜1）
+    pub utilization: f64,
+    /// リセットされる時刻（UNIX 秒）
+    pub resets_at: i64,
+}
+
+/// Claude の利用状況（Claude Code の rate_limit_event から取る）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ClaudeLimits {
+    #[serde(default)]
+    pub five_hour: Option<LimitWindow>,
+    #[serde(default)]
+    pub seven_day: Option<LimitWindow>,
+    /// "allowed" など
+    #[serde(default)]
+    pub status: String,
+    /// 確かめた時刻（UNIX 秒）
+    pub checked_at: i64,
+}
+
+/// 1 回の実行で使ったトークンと費用の目安。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ClaudeUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_creation_tokens: u64,
+    /// API の料金に換算した目安（サブスクリプションでは請求されない）
+    pub cost_usd: f64,
+    pub turns: u64,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DevStatus {
+    Running,
+    Done,
+    Failed,
+    Stopped,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DevLogKind {
+    /// Claude の文章
+    Text,
+    /// 道具の使用（コマンド・ファイル）
+    Tool,
+    /// 実行の始まり・終わりなど
+    Info,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DevLogLine {
+    pub at: i64,
+    pub kind: DevLogKind,
+    pub text: String,
+}
+
+/// 実行中・最後の実行。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DevRun {
+    pub id: u64,
+    pub issues: Vec<u32>,
+    pub status: DevStatus,
+    pub started_at: i64,
+    #[serde(default)]
+    pub finished_at: Option<i64>,
+    /// 新しいものが後ろ（古いものは捨てる）
+    pub log: Vec<DevLogLine>,
+    /// 実行を始めたときの利用状況
+    #[serde(default)]
+    pub before: Option<ClaudeLimits>,
+    /// 実行を終えたあとの利用状況
+    #[serde(default)]
+    pub after: Option<ClaudeLimits>,
+    #[serde(default)]
+    pub usage: Option<ClaudeUsage>,
+    /// Claude の最後のまとめ（Markdown）
+    #[serde(default)]
+    pub summary: String,
+    /// Claude Code のセッション（`claude --resume` で続きを見られる）
+    #[serde(default)]
+    pub session_id: String,
+}
+
+/// `GET /api/dev/state` の応答。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct DevStateResponse {
+    pub run: Option<DevRun>,
+    /// 最後に確かめた利用状況
+    pub limits: Option<ClaudeLimits>,
+}
+
+/// 実装を頼める Issue。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DevIssue {
+    pub number: u32,
+    pub title: String,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    /// claude:working などの状態（無ければ None）
+    #[serde(default)]
+    pub status: Option<String>,
+    /// 候補から外す理由（自分以外が書いた・PR 待ち）。None なら頼める
+    #[serde(default)]
+    pub excluded: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DevIssuesResponse {
+    pub items: Vec<DevIssue>,
+}
+
+/// `POST /api/dev/run` の body。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DevRunRequest {
+    pub issues: Vec<u32>,
 }
 
 /// 連続する空白（改行含む）を 1 つの半角スペースにまとめ、前後を削る。

@@ -481,6 +481,8 @@ pub struct Shared {
     pub grammar_stale: bool,
     pub feedback: Feedback,
     pub knowledge: Knowledge,
+    /// アプリから Claude Code で Issue を実装する画面
+    pub dev: crate::dev_view::DevPanel,
 }
 
 impl Shared {

@@ -78,6 +78,9 @@ POST /api/feedback/preview      … 不具合・要望の下書きに LLM がラ
                                    rewrite なら本文の文章も整える（既定。確認画面で書いたままの文章にも戻せる）
 POST /api/feedback              … 確認した内容を保存し、GitHub が設定されていれば Issue を作る（未設定・失敗なら未送信として残す）
 POST /api/feedback/{id}/retry   … 未送信のフィードバックを送り直す
+GET  /api/dev/state / GET /api/dev/issues / POST /api/dev/limits / POST /api/dev/run / POST /api/dev/stop
+                                 … アプリから Claude Code（claude -p）で Issue を実装して PR にする（マージ・反映はしない）。x-dev-token が要る。
+                                   実行前後の利用枠（5 時間・7 日）と使ったトークンを返す。docs/dev-runner.md
 GET  /api/health                … サーバーと LLM ランタイムの疎通確認、サーバーのバージョンと Git ハッシュ
                                    （ハッシュは crates/shared/build.rs がビルド時に埋め込む。画面の ⚙ に画面とサーバーの両方を表示する）
 
@@ -95,6 +98,10 @@ GITHUB_REPO=<owner/name>                                # フィードバック�
 GITHUB_TOKEN=<fine-grained token>                       # そのリポジトリの Issues: Read and write だけを持つトークン
 EMBED_MODEL=embeddinggemma                              # 知識（RAG）の埋め込みモデル（空なら知識は使わない）
 EMBED_MIN_SCORE=0.33                                    # 知識を添える類似度（コサイン）の下限
+DEV_RUNNER_TOKEN=<random>                               # アプリから Claude Code で Issue を実装する機能（空なら無効）
+DEV_REPO_DIR=data/dev-repo                              # その作業用の clone（launchd は ~/Desktop を読めないため専用）
+CLAUDE_BIN=claude                                       # claude コマンド
+DEV_MAX_BUDGET_USD=20                                   # 1 回の実行の上限（API 料金換算）
 
 # 開発方針: 速さを最優先し、品質は落とさない
 UI の反応と結果の表示をできるだけ速くする。ただし速さのために正確さ・安全性・解説の質を削らない。
@@ -126,6 +133,8 @@ UI の反応と結果の表示をできるだけ速くする。ただし速さ�
   - LLM への入力文字数に上限を設ける（例: text 2,000 文字、context 4,000 文字）
   - GITHUB_TOKEN はサーバーの環境変数にだけ置く。ブラウザ・LLM・ログに出さない（設定の Debug 表示は伏せ字にする）
   - GitHub API の宛先は https://api.github.com に固定し、リダイレクトは追わない
+  - アプリから Claude Code を動かす機能（/api/dev/*）は DEV_RUNNER_TOKEN を設定したときだけ有効にし、x-dev-token を定数時間で比べる。
+    Claude Code は acceptEdits と道具の許可リストで動かし、main への push・マージ・反映・外部への取得はさせない。同時に 1 件
   - フィードバックは公開リポジトリの Issue になりうるので、送る前に本文をプレビューで見せる。論文・選択テキスト・ブラウザ情報の添付は利用者が選ぶ
   - フィードバックのラベルは固定の一覧から選ぶ（LLM の出力は enum で縛り、サーバーでも検証する）
 - 信頼性

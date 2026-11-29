@@ -4,6 +4,7 @@ mod cache;
 mod chat;
 mod config;
 mod db;
+mod dev;
 mod dict;
 mod error;
 mod explain;
@@ -67,6 +68,8 @@ pub struct AppState {
     pub feedback: Arc<feedback::FeedbackState>,
     /// 知識（RAG）の索引
     pub knowledge: knowledge::SharedIndex,
+    /// アプリから Claude Code で Issue を実装する（実行中・最後の実行）
+    pub dev: Arc<dev::DevState>,
 }
 
 impl AppState {
@@ -135,6 +138,7 @@ async fn main() -> Result<()> {
         grammar: Arc::new(RwLock::new(Arc::new(grammar_data))),
         structured_output: Arc::new(AtomicBool::new(true)),
         github_http: feedback::build_client()?,
+        dev: Arc::new(dev::DevState::default()),
         feedback: Arc::default(),
         knowledge: Arc::default(),
     };
@@ -219,6 +223,11 @@ fn router(state: AppState, config: &Config) -> Router {
         .route("/feedback/preview", post(feedback::post_preview))
         .route("/feedback/{id}/retry", post(feedback::post_retry))
         .route("/admin/reload-grammar", post(grammar_api::post_reload))
+        .route("/dev/state", get(dev::get_state))
+        .route("/dev/issues", get(dev::get_issues))
+        .route("/dev/limits", post(dev::post_limits))
+        .route("/dev/run", post(dev::post_run))
+        .route("/dev/stop", post(dev::post_stop))
         .fallback(|| async { AppError::NotFound("API が見つかりません".into()) });
 
     // 実験モード（端末の LLM）の WebLLM とモデル。重みは圧縮しても小さくならず大きいので、
@@ -257,6 +266,7 @@ async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         version: paper_reader_shared::APP_VERSION.to_string(),
         git_hash: paper_reader_shared::GIT_HASH.to_string(),
         git_date: paper_reader_shared::GIT_DATE.to_string(),
+        dev_runner: state.config.dev_runner_token.is_some(),
     })
 }
 

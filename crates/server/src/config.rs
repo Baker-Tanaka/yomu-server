@@ -29,6 +29,14 @@ pub struct Config {
     pub embed_model: String,
     /// 解説に知識を添える、類似度（コサイン）の下限
     pub embed_min_score: f32,
+    /// アプリから Claude Code で Issue を実装する機能のトークン（画面が x-dev-token で送る）。未設定ならこの機能は使えない
+    pub dev_runner_token: Option<Secret>,
+    /// Claude Code が作業する、このリポジトリの clone（launchd のジョブは ~/Desktop を読めないため専用に置く）
+    pub dev_repo_dir: PathBuf,
+    /// claude コマンド（PATH から探す。/opt/homebrew/bin などは足してから探す）
+    pub claude_bin: String,
+    /// 1 回の実行の費用の上限（API 料金換算のドル。claude --max-budget-usd）
+    pub dev_max_budget_usd: f64,
 }
 
 /// ログなどに出してはいけない値。Debug では伏せ字になる。
@@ -70,8 +78,28 @@ impl Config {
             word_store_max: parse_word_store_max(&get("WORD_STORE_MAX", "20000"))?,
             embed_model: get("EMBED_MODEL", "embeddinggemma").trim().to_string(),
             embed_min_score: parse_min_score(&get("EMBED_MIN_SCORE", "0.33"))?,
+            dev_runner_token: Some(get("DEV_RUNNER_TOKEN", ""))
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .map(Secret),
+            dev_repo_dir: get("DEV_REPO_DIR", "data/dev-repo").into(),
+            claude_bin: get("CLAUDE_BIN", "claude"),
+            dev_max_budget_usd: parse_budget(&get("DEV_MAX_BUDGET_USD", "20"))?,
         })
     }
+}
+
+/// 1 回の実行の費用の上限（0.5 〜 500 ドル）。
+fn parse_budget(s: &str) -> Result<f64> {
+    let v: f64 = s
+        .trim()
+        .parse()
+        .with_context(|| format!("DEV_MAX_BUDGET_USD はドルの数で指定してください: {s}"))?;
+    anyhow::ensure!(
+        (0.5..=500.0).contains(&v),
+        "DEV_MAX_BUDGET_USD は 0.5 〜 500 の範囲で指定してください: {v}"
+    );
+    Ok(v)
 }
 
 /// `owner/name` の形か確かめる（空なら未設定）。
@@ -142,6 +170,14 @@ mod tests {
         assert_eq!(super::parse_min_score(" 0.4 ").unwrap(), 0.4);
         for bad in ["", "x", "-0.1", "1.5"] {
             assert!(super::parse_min_score(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn budget() {
+        assert_eq!(super::parse_budget(" 20 ").unwrap(), 20.0);
+        for bad in ["", "x", "0", "1000"] {
+            assert!(super::parse_budget(bad).is_err(), "{bad}");
         }
     }
 

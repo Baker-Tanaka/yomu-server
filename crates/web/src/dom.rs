@@ -592,6 +592,8 @@ pub fn raise_sheet(min: Sheet) {
 
 thread_local! {
     static KEYBOARD_OPEN: Cell<bool> = const { Cell::new(false) };
+    /// キーボードが出ているあいだに #layout へ指定した（高さ, 上端のずれ）。変わったときだけ DOM を触る
+    static FITTED: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
 }
 
 /// これより見えている高さが減ったら、画面のキーボードが出ているとみなす
@@ -609,8 +611,12 @@ fn keyboard_inset(inner_h: f64, visible_h: f64, offset_top: f64, scale: f64) -> 
         .then_some(hidden.max(0.0))
 }
 
-/// スマホでキーボードが出ているあいだ、レイアウト（#layout）の高さを見えている高さにする。
+/// スマホでキーボードが出ているあいだ、レイアウト（#layout）を見えている範囲（visualViewport）に重ねる。
 /// iOS の Safari はキーボードが出ても画面（layout viewport）の高さを変えず、入力欄が見えるよう画面ごとずらすため。
+///
+/// ずらされた画面は戻さず（`scrollTo` で戻すと Safari がまたずらし、取り合いで画面が固まる）、
+/// ずれた分だけレイアウトを `transform` で動かして追従する。高さが変わったときだけシートを測り直す
+/// （スクロールのたびに canvas の大きさを変えると、入力欄の位置が動いて Safari がまたずらす）。
 fn fit_visual_viewport() {
     let Some(window) = web_sys::window() else {
         return;
@@ -632,19 +638,34 @@ fn fit_visual_viewport() {
         .then(|| keyboard_inset(inner_h, vv.height(), vv.offset_top(), vv.scale()))
         .flatten();
     let open = inset.is_some();
-    let was_open = KEYBOARD_OPEN.with(|c| c.replace(open));
-    if open {
-        let _ = layout
-            .style()
-            .set_property("--app-h", &format!("{:.0}px", vv.height()));
-        // ずらされた画面を戻し、縮めたレイアウトをちょうど見える位置に置く
-        if vv.offset_top() > 0.0 || window.scroll_y().unwrap_or(0.0) > 0.0 {
-            window.scroll_to_with_x_and_y(0.0, 0.0);
-        }
-    } else if was_open {
-        let _ = layout.style().remove_property("--app-h");
+    KEYBOARD_OPEN.with(|c| c.set(open));
+    let fit = open.then(|| {
+        // 見えている範囲の上端（文書の先頭から）。#layout は文書の先頭にあるので、この分だけ下げる
+        let px = |v: f64| v.round() as i32;
+        (px(vv.height()), px(vv.page_top().max(0.0)))
+    });
+    let before = FITTED.with(|c| c.replace(fit));
+    if fit == before {
+        return;
     }
-    if open || was_open {
+    let style = layout.style();
+    match fit {
+        Some((h, top)) => {
+            if before.map(|(h, _)| h) != Some(h) {
+                let _ = style.set_property("--app-h", &format!("{h}px"));
+            }
+            if top > 0 {
+                let _ = style.set_property("transform", &format!("translateY({top}px)"));
+            } else {
+                let _ = style.remove_property("transform");
+            }
+        }
+        None => {
+            let _ = style.remove_property("--app-h");
+            let _ = style.remove_property("transform");
+        }
+    }
+    if before.map(|(h, _)| h) != fit.map(|(h, _)| h) {
         apply_sheet_px(None);
     }
 }

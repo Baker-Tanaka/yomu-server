@@ -2545,7 +2545,11 @@ impl PaperReaderApp {
             (layout, width as u32, max_h as u32).hash(&mut h);
             h.finish()
         };
-        if layout != size.layout {
+        // 入力欄にフォーカスがあるあいだは測り直さない。測り直しの描画では中身が操作できない状態で描かれ、
+        // egui がフォーカスを外すため（スマホではキーボードが閉じ、見えている高さが戻ってまた測り直す、を繰り返す）。
+        // 測り直しは入力が終わってから行う（size.layout を古いままにしておく）
+        let typing = ctx.memory(|m| m.focused().is_some());
+        if layout != size.layout && !typing {
             size.layout = layout;
             size.resize_frames = 3;
         }
@@ -2594,7 +2598,10 @@ impl PaperReaderApp {
         let measured = resp.inner.ceil();
         if !resize && (measured - size.content_h).abs() > 1.0 {
             size.content_h = measured;
-            size.resize_frames = 1;
+            // 入力中（本文が伸びたときなど）は高さだけ合わせ、測り直しの描画はしない（フォーカスを保つ）
+            if !typing {
+                size.resize_frames = 1;
+            }
             ctx.request_repaint();
         }
         resp

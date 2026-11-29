@@ -1,5 +1,5 @@
 //! 本文で選択した語・文のすぐそばに出す操作メニュー（`#selection-menu`）。
-//! 解説ペインまで指やマウスを運ばずに、解説・付箋・コピー・発音ができる。
+//! 解説ペインまで指やマウスを運ばずに、解説・付箋・コピー・発音・Web 検索ができる。
 
 use std::cell::{Cell, RefCell};
 
@@ -116,10 +116,12 @@ pub fn show(text: &str) {
         return;
     };
     set_copy_label(&menu, "コピー");
-    // 数式（LaTeX）は読み上げない
-    if let Ok(Some(button)) = menu.query_selector(&format!("[{ACTION_ATTR}=\"speak\"]")) {
-        let formula = dom::selected_mode() == Some(paper_reader_shared::Mode::Formula);
-        let _ = button.toggle_attribute_with_force("hidden", formula);
+    // 数式（LaTeX）は読み上げず、Web でも検索しない
+    let formula = dom::selected_mode() == Some(paper_reader_shared::Mode::Formula);
+    for action in ["speak", "search"] {
+        if let Ok(Some(button)) = menu.query_selector(&format!("[{ACTION_ATTR}=\"{action}\"]")) {
+            let _ = button.toggle_attribute_with_force("hidden", formula);
+        }
     }
     let _ = menu.remove_attribute("hidden");
     place();
@@ -196,6 +198,16 @@ fn copy(text: &str) {
     });
 }
 
+/// 選んだ語・文を Web（Google）で検索する。新しいタブで開く（ボタンを押した処理の中でないとブラウザが止める）。
+/// 検索は端末のブラウザから行い、サーバーは関わらない。
+fn search_web(text: &str) {
+    let (Some(window), Some(url)) = (web_sys::window(), paper_reader_shared::web_search_url(text))
+    else {
+        return;
+    };
+    let _ = window.open_with_url_and_target_and_features(&url, "_blank", "noopener,noreferrer");
+}
+
 fn build(doc: &Document) -> Option<Element> {
     let menu = doc.create_element("div").ok()?;
     menu.set_id(MENU_ID);
@@ -210,6 +222,7 @@ fn build(doc: &Document) -> Option<Element> {
     if dom::can_speak() {
         buttons.push(("speak", "🔊 発音"));
     }
+    buttons.push(("search", "🔍 検索"));
     for (action, label) in buttons {
         let button = doc.create_element("button").ok()?;
         let _ = button.set_attribute("type", "button");
@@ -255,6 +268,10 @@ pub fn init(on_action: impl Fn(MenuAction) + 'static) -> Result<(), String> {
             "copy" => copy(&text),
             "speak" => {
                 dom::speak(&paper_reader_shared::speakable(&text));
+            }
+            "search" => {
+                hide();
+                search_web(&text);
             }
             "explain" => {
                 hide();

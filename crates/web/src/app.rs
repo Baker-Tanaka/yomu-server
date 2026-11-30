@@ -354,6 +354,7 @@ impl PaperReaderApp {
             "settings_modal",
             layout,
             &mut size,
+            Self::settings_header,
             Self::settings_body,
         );
         self.settings_size = size;
@@ -364,17 +365,15 @@ impl PaperReaderApp {
         }
     }
 
-    fn settings_body(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("設定").size(18.0).strong().color(p.strong));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::subtle_button(ui, "✕ 閉じる").clicked() {
-                    self.close_settings(true);
-                    ui.ctx().request_repaint();
-                }
-            });
-        });
+    fn settings_header(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        if theme::modal_header(ui, p, "設定", true, "閉じる") {
+            self.close_settings(true);
+            ui.ctx().request_repaint();
+        }
         ui.separator();
+    }
+
+    fn settings_body(&mut self, ui: &mut egui::Ui, p: &Palette) {
         crate::account_view::settings_section(&self.account, ui, p);
         ui.separator();
         let mut s = self.shared.borrow_mut();
@@ -2630,6 +2629,7 @@ impl eframe::App for PaperReaderApp {
 
 impl PaperReaderApp {
     /// 画面の上寄せに出すモーダル。中身は収まらなければスクロールする。
+    /// `header`（題名と閉じるボタン）はスクロールの外に置く（スクロールバーが ✕ に重なって押せなくならないように）。
     /// `layout` は中身が変わったかを調べるための値。
     fn app_modal(
         &mut self,
@@ -2637,6 +2637,7 @@ impl PaperReaderApp {
         name: &'static str,
         layout: u64,
         size: &mut ModalSize,
+        header: fn(&mut Self, &mut egui::Ui, &Palette),
         body: fn(&mut Self, &mut egui::Ui, &Palette),
     ) -> egui::ModalResponse<f32> {
         let p = theme::palette(ctx);
@@ -2692,8 +2693,11 @@ impl PaperReaderApp {
             )
             .show(ctx, |ui| {
                 ui.set_width(width);
+                let header_top = ui.cursor().top();
+                header(self, ui, &p);
+                let header_h = ui.cursor().top() - header_top;
                 // 中身の高さ（前の描画で測ったもの）に合わせ、画面に収まらなければスクロールする
-                let h = content_h.clamp(120.0, max_h);
+                let h = content_h.clamp(120.0, (max_h - header_h).max(120.0));
                 egui::ScrollArea::vertical()
                     .min_scrolled_height(h)
                     .max_height(h)
@@ -2721,7 +2725,14 @@ impl PaperReaderApp {
     fn dev_modal(&mut self, ctx: &egui::Context) {
         let layout = self.shared.borrow().dev.layout_key();
         let mut size = std::mem::take(&mut self.dev_size);
-        let resp = self.app_modal(ctx, "dev_modal", layout, &mut size, Self::dev_body);
+        let resp = self.app_modal(
+            ctx,
+            "dev_modal",
+            layout,
+            &mut size,
+            Self::dev_header,
+            Self::dev_body,
+        );
         self.dev_size = size;
         // 背景のクリックでは閉じない。Esc・✕ で閉じる（実行は続く）
         if resp.is_top_modal && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -2729,10 +2740,14 @@ impl PaperReaderApp {
         }
     }
 
-    fn dev_body(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        if crate::dev_view::body(&self.shared, ui, p) {
+    fn dev_header(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        if crate::dev_view::header(ui, p) {
             self.shared.borrow_mut().dev.open = false;
         }
+    }
+
+    fn dev_body(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        crate::dev_view::body(&self.shared, ui, p);
     }
 
     /// 不具合・要望を送る画面（モーダル）。
@@ -2756,6 +2771,7 @@ impl PaperReaderApp {
             "feedback_modal",
             layout,
             &mut size,
+            Self::feedback_header,
             Self::feedback_body,
         );
         self.feedback_size = size;
@@ -2770,32 +2786,24 @@ impl PaperReaderApp {
         }
     }
 
+    fn feedback_header(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let busy = matches!(
+            self.shared.borrow().feedback.stage,
+            FeedbackStage::Labeling | FeedbackStage::Sending
+        );
+        if theme::modal_header(
+            ui,
+            p,
+            "不具合・要望を送る",
+            !busy,
+            "閉じる（書いた内容は残ります）",
+        ) {
+            self.shared.borrow_mut().feedback.open = false;
+        }
+    }
+
     fn feedback_body(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let ctx = ui.ctx().clone();
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("不具合・要望を送る")
-                    .size(18.0)
-                    .strong()
-                    .color(p.strong),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let busy = matches!(
-                    self.shared.borrow().feedback.stage,
-                    FeedbackStage::Labeling | FeedbackStage::Sending
-                );
-                if ui
-                    .add_enabled(
-                        !busy,
-                        egui::Button::new(RichText::new("✕").color(p.weak)).frame(false),
-                    )
-                    .on_hover_text("閉じる（書いた内容は残ります）")
-                    .clicked()
-                {
-                    self.shared.borrow_mut().feedback.open = false;
-                }
-            });
-        });
         let list = self.shared.borrow().feedback.list.clone();
         destination_note(ui, p, list.as_ref());
         ui.add_space(6.0);

@@ -13,6 +13,7 @@ use paper_reader_shared::{
 };
 
 use crate::AppState;
+use crate::auth::CurrentUser;
 use crate::bookmark::valid_base_id;
 use crate::db;
 use crate::error::{AppError, AppResult};
@@ -21,13 +22,17 @@ const MAX_TITLE_CHARS: usize = 500;
 const MAX_AUTHORS: usize = 100;
 const MAX_AUTHOR_CHARS: usize = 100;
 
-pub async fn get_list(State(state): State<AppState>) -> AppResult<Json<ReadLaterResponse>> {
-    let items = db::list_read_later(&state.db).await?;
+pub async fn get_list(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> AppResult<Json<ReadLaterResponse>> {
+    let items = db::list_read_later(&state.db, user.id).await?;
     Ok(Json(ReadLaterResponse { items }))
 }
 
 pub async fn put_item(
     State(state): State<AppState>,
+    user: CurrentUser,
     body: Result<Json<ReadLaterPut>, JsonRejection>,
 ) -> AppResult<StatusCode> {
     let Json(req) =
@@ -38,7 +43,7 @@ pub async fn put_item(
         return Err(AppError::BadRequest("論文の題名がありません".into()));
     }
     let authors = clean_authors(&req.authors);
-    if !db::put_read_later(&state.db, base, &title, &authors, MAX_READ_LATER).await? {
+    if !db::put_read_later(&state.db, user.id, base, &title, &authors, MAX_READ_LATER).await? {
         return Err(AppError::BadRequest(format!(
             "「後で読む」がいっぱいです（上限 {MAX_READ_LATER} 件）。読み終えたものを外してください"
         )));
@@ -48,12 +53,13 @@ pub async fn put_item(
 
 pub async fn delete_item(
     State(state): State<AppState>,
+    user: CurrentUser,
     query: Result<Query<ReadLaterQuery>, QueryRejection>,
 ) -> AppResult<StatusCode> {
     let Query(q) = query.map_err(|_| AppError::BadRequest("paper_id を指定してください".into()))?;
     let base = valid_base_id(&q.paper_id)?;
     // 外す前から無くても、結果は同じなので成功とする
-    db::delete_read_later(&state.db, base).await?;
+    db::delete_read_later(&state.db, user.id, base).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -115,34 +121,44 @@ mod tests {
         let authors = vec!["A".to_string()];
         for id in ["1111.00001", "1111.00002"] {
             assert!(
-                db::put_read_later(&pool, id, id, &authors, 2)
+                db::put_read_later(&pool, 1, id, id, &authors, 2)
                     .await
                     .unwrap()
             );
         }
-        let list = db::list_read_later(&pool).await.unwrap();
+        let list = db::list_read_later(&pool, 1).await.unwrap();
         assert_eq!(list[0].authors, authors);
         assert_eq!(ids(list), ["1111.00002", "1111.00001"]);
+        // 上限は利用者ごと
+        assert!(
+            db::put_read_later(&pool, 2, "1111.00003", "t", &[], 2)
+                .await
+                .unwrap()
+        );
         // いっぱいなら新しいものは積めないが、あるものは積み直して上に移せる
         assert!(
-            !db::put_read_later(&pool, "1111.00003", "t", &[], 2)
+            !db::put_read_later(&pool, 1, "1111.00003", "t", &[], 2)
                 .await
                 .unwrap()
         );
         assert!(
-            db::put_read_later(&pool, "1111.00001", "t", &[], 2)
+            db::put_read_later(&pool, 1, "1111.00001", "t", &[], 2)
                 .await
                 .unwrap()
         );
         assert_eq!(
-            ids(db::list_read_later(&pool).await.unwrap()),
+            ids(db::list_read_later(&pool, 1).await.unwrap()),
             ["1111.00001", "1111.00002"]
         );
-        assert!(db::delete_read_later(&pool, "1111.00001").await.unwrap());
-        assert!(!db::delete_read_later(&pool, "1111.00001").await.unwrap());
+        assert!(db::delete_read_later(&pool, 1, "1111.00001").await.unwrap());
+        assert!(!db::delete_read_later(&pool, 1, "1111.00001").await.unwrap());
         assert_eq!(
-            ids(db::list_read_later(&pool).await.unwrap()),
+            ids(db::list_read_later(&pool, 1).await.unwrap()),
             ["1111.00002"]
+        );
+        assert_eq!(
+            ids(db::list_read_later(&pool, 2).await.unwrap()),
+            ["1111.00003"]
         );
     }
 }

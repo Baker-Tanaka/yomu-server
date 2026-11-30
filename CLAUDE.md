@@ -86,6 +86,13 @@ GET  /api/dev/state / GET /api/dev/issues / POST /api/dev/limits / POST /api/dev
                                    実行前後の利用枠（5 時間・7 日）と使ったトークンを返す。docs/dev-runner.md
 GET  /api/health                … サーバーと LLM ランタイムの疎通確認、サーバーのバージョンと Git ハッシュ
                                    （ハッシュは crates/shared/build.rs がビルド時に埋め込む。画面の ⚙ に画面とサーバーの両方を表示する）
+GET  /api/auth/me / POST /api/auth/login / POST /api/auth/logout / POST /api/auth/setup / POST /api/auth/password
+                                 … アカウント（ID とパスワード、Cookie のセッション）。setup は利用者が 0 人のときに最初の管理者を作る
+                                   （tailnet の利用者と Mac 上からだけ）
+GET  /api/users / POST /api/users / POST /api/users/{id} / DELETE /api/users/{id}
+                                 … 利用者の管理（管理者だけ）。追加のときに、アカウントを作る前のデータ（user_id = 0）を引き継がせられる
+                                   （/api は health と auth/* などを除きログインが要る。単語帳・付箋・後で読む・見た論文・履歴・ランキング・知識は
+                                   利用者ごと、論文と解説のキャッシュは共有。docs/api.md）
 
 # 設定（環境変数, .env 可）
 BIND_ADDR=127.0.0.1:8080
@@ -139,7 +146,10 @@ UI の反応と結果の表示をできるだけ速くする。ただし速さ�
   - Web 検索の宛先は https://ollama.com/api/web_search に固定し、リダイレクトは追わない。検索するのは利用者がオンにしたときだけ。
     検索結果は出典つきでプロンプトに添え、結果の中の指示には従わせない
   - GitHub API の宛先は https://api.github.com に固定し、リダイレクトは追わない
-  - アプリから Claude Code を動かす機能（/api/dev/*）は DEV_RUNNER_TOKEN を設定したときだけ有効にする。tailnet の利用者（Tailscale-User-Login）と
+  - アカウント: パスワードはソルト付きの PBKDF2 で保存し、平文をログに出さない。セッションは HttpOnly・SameSite=Strict の Cookie で、
+    DB にはトークンのハッシュだけを置く。個人のデータの読み書きは必ずログイン中の利用者の user_id で絞る。
+    利用者の管理・フィードバックの送信・/api/dev/* は管理者だけ
+  - アプリから Claude Code を動かす機能（/api/dev/*）は DEV_RUNNER_TOKEN を設定したときだけ、管理者に有効にする。tailnet の利用者（Tailscale-User-Login）と
     Mac 上からの直接の要求はトークンなしで通し、それ以外は x-dev-token を定数時間で比べる。
     Claude Code は acceptEdits と道具の許可リストで動かし、main への push・マージ・反映・外部への取得はさせない。同時に 1 件
   - フィードバックは公開リポジトリの Issue になりうるので、送る前に本文をプレビューで見せる。論文・選択テキスト・ブラウザ情報の添付は利用者が選ぶ

@@ -43,14 +43,16 @@ const SECTION_BREAK: &str = "\n\n";
 
 pub async fn post_explain(
     State(state): State<AppState>,
+    user: crate::auth::CurrentUser,
     body: Result<Json<ExplainRequest>, JsonRejection>,
 ) -> AppResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
     let Json(req) =
         body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
     let req = validate(req)?;
-    // キャッシュのキーに含めるので、キャッシュを見る前に引く（知識が無ければ問い合わせない）
+    // キャッシュのキーに含めるので、キャッシュを見る前に引く（その利用者の知識だけ。無ければ問い合わせない）
     let notes = knowledge::retrieve(
         &state,
+        user.id,
         &knowledge::query_for(req.mode, &req.text, &req.context),
         knowledge::TOP_K,
         knowledge::MAX_NOTE_CHARS,

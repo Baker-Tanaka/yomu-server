@@ -26,6 +26,7 @@ use sqlx::SqlitePool;
 use tokio::sync::Mutex;
 
 use crate::AppState;
+use crate::auth::CurrentUser;
 use crate::error::{AppError, AppResult};
 use crate::llm::{JsonChat, JsonRequest, extract_json_object};
 
@@ -719,7 +720,12 @@ fn is_configured(state: &AppState) -> bool {
 
 // ───────────── ハンドラ ─────────────
 
-pub async fn get_feedback(State(state): State<AppState>) -> AppResult<Json<FeedbackListResponse>> {
+pub async fn get_feedback(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> AppResult<Json<FeedbackListResponse>> {
+    // フィードバックは公開リポジトリの Issue になりうるので、送るのは管理者だけ
+    user.require_admin()?;
     let items = list(&state.db, 30)
         .await
         .map_err(|e| AppError::Internal(e.into()))?
@@ -754,8 +760,10 @@ fn validate_text(title: &str, body: &str) -> AppResult<()> {
 /// LLM でラベルとタイトルを付け、Issue の本文を組み立てて返す（まだ送らない）。
 pub async fn post_preview(
     State(state): State<AppState>,
+    user: CurrentUser,
     body: Result<Json<FeedbackDraft>, JsonRejection>,
 ) -> AppResult<Json<FeedbackPreview>> {
+    user.require_admin()?;
     let Json(draft) =
         body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
     validate_text(&draft.title, &draft.body)?;
@@ -848,8 +856,10 @@ async fn label_with_llm(
 /// 保存して、GitHub が設定されていれば Issue を作る。
 pub async fn post_submit(
     State(state): State<AppState>,
+    user: CurrentUser,
     body: Result<Json<FeedbackSubmit>, JsonRejection>,
 ) -> AppResult<Json<FeedbackItem>> {
+    user.require_admin()?;
     let Json(sub) =
         body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
     validate_text(&sub.title, &sub.body)?;
@@ -888,8 +898,10 @@ pub async fn post_submit(
 /// 未送信のものを送り直す。
 pub async fn post_retry(
     State(state): State<AppState>,
+    user: CurrentUser,
     id: Result<Path<i64>, PathRejection>,
 ) -> AppResult<Json<FeedbackItem>> {
+    user.require_admin()?;
     let Path(id) = id.map_err(|_| AppError::BadRequest("ID が不正です".into()))?;
     if !is_configured(&state) {
         return Err(AppError::BadRequest(

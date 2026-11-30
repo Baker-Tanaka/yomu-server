@@ -2,6 +2,35 @@
 
 型は [crates/shared](../crates/shared) に定義しています。
 
+## アカウント
+
+`/api` は、下の「ログインせずに使える」もの以外はログインが要ります（無ければ 401 と `{ "error": "ログインしてください" }`）。
+ログインすると `pr_session` の Cookie（HttpOnly・Secure・SameSite=Strict、30 日）が付き、以降の要求はその利用者として扱います。
+
+- 利用者ごとに分けるデータ: 単語帳（検索回数・読み・訳）、付箋、後で読む、見た論文、履歴、学習ランキング、知識（RAG）
+- 全員で共有するデータ: 論文・図のキャッシュ、解説のキャッシュ、辞書、文法タグ
+- 管理者だけ: 利用者の管理（`/api/users`）、フィードバック（`/api/feedback*`）、アプリから実装（`/api/dev/*`）。文法タグの読み直しは今までどおり Mac 上から直接の要求だけ
+
+ログインせずに使える: `GET /api/health`、`GET /api/auth/me`、`POST /api/auth/login`、`POST /api/auth/logout`、`POST /api/auth/setup`、`POST /api/admin/reload-grammar`
+
+- `GET /api/auth/me` → `{ user: { id, name, admin } | null, setup_required }`（`setup_required` は利用者が 1 人もいないとき true）
+- `POST /api/auth/login` body: `{ name, password }` → `/api/auth/me` と同じ形と Cookie。違えば 401。
+  同じ利用者名で 5 回続けて失敗すると 1 分間はログインできない
+- `POST /api/auth/logout` → セッションを消し、Cookie を消す
+- `POST /api/auth/setup` body: `{ name, password }` → 最初の管理者を作ってログインする。利用者がいれば 409。
+  tailnet の利用者（`Tailscale-User-Login`）か Mac 上からの直接の要求だけ（それ以外は 403）
+- `POST /api/auth/password` body: `{ current, new }` → 自分のパスワードを変える（ほかの端末のセッションは切る）
+- `GET /api/users`（管理者）→ `{ users: [{ id, name, admin, created_at }], legacy_data }`（`legacy_data` はアカウントを作る前のデータがまだ誰にも引き継がれていないか）
+- `POST /api/users`（管理者）body: `{ name, password, admin, inherit_legacy }` → 追加した 1 人。
+  `inherit_legacy` ならアカウントを作る前のデータ（`user_id = 0`）をこの利用者に付け替える。同じ名前（大文字小文字は区別しない）は 409
+- `POST /api/users/<id>`（管理者）body: `{ password?, admin? }` → パスワードの再設定（その人のセッションは切る）・権限の変更。最後の管理者は外せない
+- `DELETE /api/users/<id>`（管理者）→ 利用者と、その人の個人のデータを消す（自分は消せない）
+
+利用者名は半角英数字と `._-` の 1〜32 文字、パスワードは 8〜128 文字。パスワードは PBKDF2-HMAC-SHA256（60 万回・ソルト付き）で保存し、
+セッションは Cookie のトークンの sha256 だけを `sessions` に保存します。
+
+## 論文・辞書・解説
+
 - `GET /api/paper?url=<arXiv URL>` → `{ id, title, html, source_url, bookmark? }`（bookmark は付箋 `{ block, offset, snippet, updated_at }`）
   - abs / pdf / html の URL から論文 ID を取り出し、`https://arxiv.org/html/<id>` を取得します
   - HTML 版が無い場合は 404 と `{ "error": "..." }`
@@ -86,7 +115,8 @@
 - `POST /api/feedback/<id>/retry` → 送り直した結果（GitHub 未設定なら 400）
 - `GET /api/grammar-tags` → `{ categories: [string], tags: [{ id, name, category, aliases, hint, guide, count }] }`（count は履歴の英文での出現回数）
 - `POST /api/admin/reload-grammar` → `{ tags }`（127.0.0.1 から直接の要求のみ。それ以外は 403）
-- `GET /api/dev/state` → `{ run, limits }`（アプリから Claude Code で Issue を実装する。[dev-runner.md](dev-runner.md)。`/api/dev/*` は、tailnet の利用者（`Tailscale-User-Login`）と Mac 上からの直接の要求以外は `x-dev-token` ヘッダーが要る。
+- `GET /api/dev/state` → `{ run, limits }`（アプリから Claude Code で Issue を実装する。[dev-runner.md](dev-runner.md)。`/api/dev/*` は管理者のアカウントだけ（違えば 403）。
+  そのうえで、tailnet の利用者（`Tailscale-User-Login`）と Mac 上からの直接の要求以外は `x-dev-token` ヘッダーが要る。
   `DEV_RUNNER_TOKEN` が未設定なら 404、違えば 401）
   - `run`: `{ id, issues, status: running|done|failed|stopped, started_at, finished_at, log: [{ at, kind: text|tool|info|error, text }], before, after, usage, summary, session_id }`
   - `before` / `after` / `limits`: `{ five_hour: { utilization, resets_at }, seven_day: {…}, status, checked_at }`。`usage`: `{ input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, turns, duration_ms }`

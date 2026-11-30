@@ -16,6 +16,7 @@ const MAX_RELATED: usize = 2;
 
 pub async fn get_dict(
     State(state): State<AppState>,
+    user: crate::auth::CurrentUser,
     query: Result<Query<DictQuery>, QueryRejection>,
 ) -> AppResult<Json<DictResponse>> {
     let Query(q) =
@@ -26,11 +27,12 @@ pub async fn get_dict(
     // 単語帳に検索回数を残す（見出し語があればその語、無ければ検索語）。失敗しても辞書の結果は返す
     let note_word = resp.note_word().to_string();
     if let Err(e) =
-        crate::words::record_lookup(&state.db, &note_word, state.config.word_store_max).await
+        crate::words::record_lookup(&state.db, user.id, &note_word, state.config.word_store_max)
+            .await
     {
         tracing::warn!(error = %e, "word lookup count failed");
     }
-    if let Err(e) = crate::words::attach(&state, &mut resp).await {
+    if let Err(e) = crate::words::attach(&state, user.id, &mut resp).await {
         tracing::warn!(error = %e, "word note read failed");
     }
     Ok(Json(resp))

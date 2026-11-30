@@ -21,12 +21,13 @@ const MAX_TITLE_CHARS: usize = 500;
 
 pub async fn post_history(
     State(state): State<AppState>,
+    user: crate::auth::CurrentUser,
     body: Result<Json<HistoryRecord>, JsonRejection>,
 ) -> AppResult<StatusCode> {
     let Json(record) =
         body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
     let record = validate(record)?;
-    db::put_history(&state.db, &record)
+    db::put_history(&state.db, user.id, &record)
         .await
         .map_err(|e| AppError::Internal(e.into()))?;
     Ok(StatusCode::NO_CONTENT)
@@ -34,11 +35,12 @@ pub async fn post_history(
 
 pub async fn get_history(
     State(state): State<AppState>,
+    user: crate::auth::CurrentUser,
     query: Result<Query<HistoryQuery>, QueryRejection>,
 ) -> AppResult<Json<HistoryResponse>> {
     let Query(q) = query.map_err(|e| AppError::BadRequest(format!("クエリが不正です: {e}")))?;
     let paper = q.paper.as_deref().map(str::trim).filter(|p| !p.is_empty());
-    let rows = db::list_history(&state.db, paper, LIST_LIMIT)
+    let rows = db::list_history(&state.db, user.id, paper, LIST_LIMIT)
         .await
         .map_err(|e| AppError::Internal(e.into()))?;
 
@@ -89,10 +91,11 @@ pub async fn get_history(
 
 pub async fn delete_history(
     State(state): State<AppState>,
+    user: crate::auth::CurrentUser,
     id: Result<Path<i64>, PathRejection>,
 ) -> AppResult<StatusCode> {
     let Path(id) = id.map_err(|_| AppError::BadRequest("履歴の ID が不正です".into()))?;
-    let deleted = db::delete_history(&state.db, id)
+    let deleted = db::delete_history(&state.db, user.id, id)
         .await
         .map_err(|e| AppError::Internal(e.into()))?;
     if deleted {

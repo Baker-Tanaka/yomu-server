@@ -24,13 +24,16 @@ const MAX_ASSET_BYTES: usize = 15 * 1024 * 1024;
 /// 図を配信するパス
 pub const ASSET_PATH: &str = "/api/paper-asset";
 
-pub async fn get_papers(State(state): State<AppState>) -> AppResult<Json<RecentPapersResponse>> {
-    let papers = db::list_visits(&state.db, LIST_LIMIT * 2)
+pub async fn get_papers(
+    State(state): State<AppState>,
+    user: crate::auth::CurrentUser,
+) -> AppResult<Json<RecentPapersResponse>> {
+    let papers = db::list_visits(&state.db, user.id, LIST_LIMIT * 2)
         .await
         .map_err(|e| AppError::Internal(e.into()))?;
     let mut papers = merge_versions(papers);
     papers.truncate(LIST_LIMIT as usize);
-    let bookmarked = db::bookmarked_papers(&state.db)
+    let bookmarked = db::bookmarked_papers(&state.db, user.id)
         .await
         .map_err(|e| AppError::Internal(e.into()))?;
     for p in &mut papers {
@@ -44,6 +47,7 @@ pub async fn get_papers(State(state): State<AppState>) -> AppResult<Json<RecentP
 
 pub async fn delete_paper(
     State(state): State<AppState>,
+    user: crate::auth::CurrentUser,
     query: Result<Query<DeletePaperQuery>, QueryRejection>,
 ) -> AppResult<StatusCode> {
     let Query(q) = query.map_err(|_| AppError::BadRequest("id を指定してください".into()))?;
@@ -51,7 +55,7 @@ pub async fn delete_paper(
     if !is_valid_paper_id(id) {
         return Err(AppError::BadRequest("論文 ID が不正です".into()));
     }
-    let deleted = db::delete_visit(&state.db, id, q.purge)
+    let deleted = db::delete_visit(&state.db, user.id, id, q.purge)
         .await
         .map_err(|e| AppError::Internal(e.into()))?;
     if deleted {

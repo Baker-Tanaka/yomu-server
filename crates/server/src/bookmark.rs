@@ -13,6 +13,7 @@ use paper_reader_shared::{
 
 use crate::AppState;
 use crate::arxiv;
+use crate::auth::CurrentUser;
 use crate::db;
 use crate::error::{AppError, AppResult};
 
@@ -23,6 +24,7 @@ const MAX_OFFSET: u32 = 1_000_000;
 
 pub async fn put_bookmark(
     State(state): State<AppState>,
+    user: CurrentUser,
     body: Result<Json<BookmarkPut>, JsonRejection>,
 ) -> AppResult<Json<Bookmark>> {
     let Json(req) =
@@ -32,7 +34,7 @@ pub async fn put_bookmark(
         return Err(AppError::BadRequest("付箋の位置が不正です".into()));
     }
     let snippet = clean_snippet(&req.snippet);
-    let bookmark = db::put_bookmark(&state.db, base, req.block, req.offset, &snippet)
+    let bookmark = db::put_bookmark(&state.db, user.id, base, req.block, req.offset, &snippet)
         .await
         .map_err(|e| AppError::Internal(e.into()))?;
     Ok(Json(bookmark))
@@ -40,11 +42,12 @@ pub async fn put_bookmark(
 
 pub async fn delete_bookmark(
     State(state): State<AppState>,
+    user: CurrentUser,
     query: Result<Query<BookmarkQuery>, QueryRejection>,
 ) -> AppResult<StatusCode> {
     let Query(q) = query.map_err(|_| AppError::BadRequest("paper_id を指定してください".into()))?;
     let base = valid_base_id(&q.paper_id)?;
-    db::delete_bookmark(&state.db, base)
+    db::delete_bookmark(&state.db, user.id, base)
         .await
         .map_err(|e| AppError::Internal(e.into()))?;
     // はがす前から無くても、結果は同じなので成功とする
@@ -95,10 +98,17 @@ mod tests {
             .unwrap();
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
         for offset in [120, 480] {
-            db::put_bookmark(&pool, "2509.19480", 3, offset, "We propose")
+            db::put_bookmark(&pool, 1, "2509.19480", 3, offset, "We propose")
                 .await
                 .unwrap();
-            let b = db::get_bookmark(&pool, "2509.19480")
+            assert!(
+                db::get_bookmark(&pool, 2, "2509.19480")
+                    .await
+                    .unwrap()
+                    .is_none(),
+                "ほかの利用者の付箋は見えない"
+            );
+            let b = db::get_bookmark(&pool, 1, "2509.19480")
                 .await
                 .unwrap()
                 .unwrap();

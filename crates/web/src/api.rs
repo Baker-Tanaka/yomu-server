@@ -190,6 +190,10 @@ async fn post_json_with_signal<T: DeserializeOwned, B: Serialize>(
         .map_err(|e| format!("サーバーに接続できません（{}）", js_error(&e)))?
         .dyn_into()
         .map_err(|_| "不正な応答です".to_string())?;
+    // ログインの失敗（401）はログインが切れたのではないので数えない
+    if path != "/api/auth/login" {
+        note_status(&resp);
+    }
     let text = JsFuture::from(resp.text().map_err(|e| js_error(&e))?)
         .await
         .map_err(|e| js_error(&e))?
@@ -298,6 +302,7 @@ async fn send_without_body(method: &str, path: &str, json: Option<&str>) -> Resu
         .map_err(|e| format!("サーバーに接続できません（{}）", js_error(&e)))?
         .dyn_into()
         .map_err(|_| "不正な応答です".to_string())?;
+    note_status(&resp);
     if resp.ok() {
         return Ok(());
     }
@@ -361,6 +366,7 @@ async fn stream_sse<B: Serialize>(
         .map_err(|e| format!("サーバーに接続できません（{}）", js_error(&e)))?
         .dyn_into()
         .map_err(|_| "不正な応答です".to_string())?;
+    note_status(&resp);
 
     if !resp.ok() {
         let text = match resp.text() {
@@ -419,6 +425,7 @@ async fn get_json<T: DeserializeOwned>(path: &str) -> Result<T, String> {
         .map_err(|e| format!("サーバーに接続できません（{}）", js_error(&e)))?
         .dyn_into()
         .map_err(|_| "不正な応答です".to_string())?;
+    note_status(&resp);
     let text_promise = resp.text().map_err(|e| js_error(&e))?;
     let text = JsFuture::from(text_promise)
         .await
@@ -434,6 +441,65 @@ async fn get_json<T: DeserializeOwned>(path: &str) -> Result<T, String> {
             Err(_) => Err(format!("サーバーエラー（HTTP {}）", resp.status())),
         }
     }
+}
+
+thread_local! {
+    /// ログインが切れた（API が 401 を返した）。画面がログインの画面に切り替える
+    static AUTH_LOST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// API が 401 を返したことがあれば true を返し、印を消す。
+pub fn take_auth_lost() -> bool {
+    AUTH_LOST.with(|c| c.replace(false))
+}
+
+fn note_status(resp: &Response) {
+    if resp.status() == 401 {
+        AUTH_LOST.with(|c| c.set(true));
+    }
+}
+
+// ───────────── アカウント ─────────────
+
+use paper_reader_shared::account::{
+    AuthStatus, ChangePasswordRequest, LoginRequest, NewUserRequest, UpdateUserRequest,
+    UserListItem, UserListResponse,
+};
+
+pub async fn fetch_me() -> Result<AuthStatus, String> {
+    get_json("/api/auth/me").await
+}
+
+pub async fn login(req: &LoginRequest) -> Result<AuthStatus, String> {
+    post_json("/api/auth/login", Some(req)).await
+}
+
+pub async fn setup(req: &LoginRequest) -> Result<AuthStatus, String> {
+    post_json("/api/auth/setup", Some(req)).await
+}
+
+pub async fn logout() -> Result<AuthStatus, String> {
+    post_json::<_, ()>("/api/auth/logout", None).await
+}
+
+pub async fn change_password(req: &ChangePasswordRequest) -> Result<serde_json::Value, String> {
+    post_json("/api/auth/password", Some(req)).await
+}
+
+pub async fn fetch_users() -> Result<UserListResponse, String> {
+    get_json("/api/users").await
+}
+
+pub async fn add_user(req: &NewUserRequest) -> Result<UserListItem, String> {
+    post_json("/api/users", Some(req)).await
+}
+
+pub async fn update_user(id: i64, req: &UpdateUserRequest) -> Result<serde_json::Value, String> {
+    post_json(&format!("/api/users/{id}"), Some(req)).await
+}
+
+pub async fn delete_user(id: i64) -> Result<(), String> {
+    send_without_body("DELETE", &format!("/api/users/{id}"), None).await
 }
 
 fn js_error(e: &JsValue) -> String {

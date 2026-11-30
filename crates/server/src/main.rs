@@ -163,6 +163,11 @@ async fn main() -> Result<()> {
         ),
     }
 
+    if config.dev_runner_token.is_some() {
+        // 利用枠の回復を待っていた実行があれば、再開の予定を立て直す
+        dev::restore(&state);
+    }
+
     let app = router(state, &config);
     let listener = tokio::net::TcpListener::bind(config.bind_addr)
         .await
@@ -235,6 +240,7 @@ fn router(state: AppState, config: &Config) -> Router {
         .route("/dev/limits", post(dev::post_limits))
         .route("/dev/run", post(dev::post_run))
         .route("/dev/stop", post(dev::post_stop))
+        .route("/dev/resume", post(dev::post_resume))
         .fallback(|| async { AppError::NotFound("API が見つかりません".into()) });
 
     // 実験モード（端末の LLM）の WebLLM とモデル。重みは圧縮しても小さくならず大きいので、

@@ -191,6 +191,36 @@ fn start(shared: &SharedRef, ctx: &egui::Context) {
     });
 }
 
+/// 止まった実行（利用枠の上限・失敗・停止）を、同じセッションで続きから再開する。
+fn resume(shared: &SharedRef, ctx: &egui::Context) {
+    shared.borrow_mut().dev.busy = Some("続きから再開しています…");
+    let shared = shared.clone();
+    let ctx = ctx.clone();
+    let token = token(&shared);
+    wasm_bindgen_futures::spawn_local(async move {
+        let r =
+            crate::api::dev_request::<DevRun>("/api/dev/resume", &token, Some("{}".into())).await;
+        shared.borrow_mut().dev.busy = None;
+        match r {
+            Ok(run) => {
+                let mut s = shared.borrow_mut();
+                s.dev.error = None;
+                s.dev
+                    .state
+                    .get_or_insert_with(DevStateResponse::default)
+                    .run = Some(run);
+            }
+            Err(e) => fail(&shared, e),
+        }
+        ctx.request_repaint();
+    });
+}
+
+/// 実行中か、利用枠の回復を待っているか。
+fn is_active(status: DevStatus) -> bool {
+    matches!(status, DevStatus::Running | DevStatus::Waiting)
+}
+
 fn stop(shared: &SharedRef, ctx: &egui::Context) {
     let shared = shared.clone();
     let ctx = ctx.clone();
@@ -257,7 +287,7 @@ pub fn body(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) -> bool {
         });
     }
     let run = state.as_ref().and_then(|s| s.run.clone());
-    let running = run.as_ref().is_some_and(|r| r.status == DevStatus::Running);
+    let running = run.as_ref().is_some_and(|r| is_active(r.status));
 
     // 利用状況
     ui.add_space(4.0);
@@ -406,6 +436,7 @@ fn run_view(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, ctx: &egui::Cont
         ui.horizontal_wrapped(|ui| {
             let (label, color) = match run.status {
                 DevStatus::Running => ("実行中", p.accent),
+                DevStatus::Waiting => ("利用枠の回復待ち", p.accent),
                 DevStatus::Done => ("完了", p.ok),
                 DevStatus::Failed => ("失敗", p.error),
                 DevStatus::Stopped => ("停止", p.weak),
@@ -419,10 +450,50 @@ fn run_view(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, ctx: &egui::Cont
                     .size(12.5)
                     .color(p.text),
             );
-            if run.status == DevStatus::Running && theme::subtle_button(ui, "停止").clicked() {
+            if is_active(run.status) && theme::subtle_button(ui, "停止").clicked() {
                 stop(shared, ctx);
             }
         });
+        if run.status == DevStatus::Waiting {
+            ui.horizontal_wrapped(|ui| {
+                let when = run
+                    .resume_at
+                    .map(|t| format!("{} ごろ", format_time(t)))
+                    .unwrap_or_else(|| "枠が戻ったら".into());
+                ui.label(
+                    RichText::new(format!(
+                        "利用枠を使い切ったので待っています。{when}、同じセッションで自動で続きから再開します。"
+                    ))
+                    .size(12.5)
+                    .color(p.text),
+                );
+                if theme::subtle_button(ui, "今すぐ再開")
+                    .on_hover_text("待たずに再開します（枠が戻っていなければ、また待ちます）")
+                    .clicked()
+                {
+                    resume(shared, ctx);
+                }
+            });
+        }
+        let resumable = matches!(run.status, DevStatus::Failed | DevStatus::Stopped)
+            && !run.session_id.is_empty();
+        if resumable {
+            ui.horizontal_wrapped(|ui| {
+                if theme::primary_button(ui, "▶ 続きから再開", true)
+                    .on_hover_text("同じ Claude Code のセッションで、止まったところから続けます")
+                    .clicked()
+                {
+                    resume(shared, ctx);
+                }
+            });
+        }
+        if run.resumes > 0 {
+            ui.label(
+                RichText::new(format!("続きから再開した回数: {}", run.resumes))
+                    .size(11.5)
+                    .color(p.weak),
+            );
+        }
         // 実行前 → 実行後
         if run.before.is_some() || run.after.is_some() {
             ui.add_space(4.0);
@@ -445,13 +516,11 @@ fn run_view(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, ctx: &egui::Cont
                     RichText::new(format!(
                         "{name}: {} → {}",
                         before.as_deref().unwrap_or("?"),
-                        after
-                            .as_deref()
-                            .unwrap_or(if run.status == DevStatus::Running {
-                                "（実行中）"
-                            } else {
-                                "?"
-                            })
+                        after.as_deref().unwrap_or(if is_active(run.status) {
+                            "（実行中）"
+                        } else {
+                            "?"
+                        })
                     ))
                     .size(12.5)
                     .color(p.text),
@@ -488,7 +557,7 @@ fn run_view(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, ctx: &egui::Cont
                 .color(p.weak),
         )
         .id_salt(("dev-log", run.id))
-        .default_open(run.status == DevStatus::Running)
+        .default_open(is_active(run.status))
         .show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .max_height(260.0)

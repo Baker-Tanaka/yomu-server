@@ -1191,6 +1191,8 @@ pub struct ClaudeUsage {
 #[serde(rename_all = "snake_case")]
 pub enum DevStatus {
     Running,
+    /// 利用枠（5 時間枠・7 日枠）を使い切ったので、回復を待っている（`resume_at` に続きから再開する）
+    Waiting,
     Done,
     Failed,
     Stopped,
@@ -1240,6 +1242,12 @@ pub struct DevRun {
     /// Claude Code のセッション（`claude --resume` で続きを見られる）
     #[serde(default)]
     pub session_id: String,
+    /// 利用枠の回復を待っているとき、続きから再開する時刻（秒）
+    #[serde(default)]
+    pub resume_at: Option<i64>,
+    /// 続きから再開した回数
+    #[serde(default)]
+    pub resumes: u32,
 }
 
 /// `GET /api/dev/state` の応答。

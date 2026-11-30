@@ -504,7 +504,9 @@ impl PaperReaderApp {
         let (has_paper, bookmark, error) = {
             let s = self.shared.borrow();
             (
-                s.paper_ref().is_some(),
+                // PDF の文字のレイヤーは段落の番号を持たないので、付箋は arXiv の論文だけ
+                s.paper_ref()
+                    .is_some_and(|(id, _)| paper_reader_shared::pdf::pdf_id_of(&id).is_none()),
                 s.bookmark.clone(),
                 s.bookmark_error.clone(),
             )
@@ -1155,9 +1157,17 @@ impl PaperReaderApp {
                 ui.add_space(8.0);
                 theme::card(ui, |ui| {
                     ui.horizontal(|ui| {
-                        theme::chip(ui, &format!("arXiv:{id}"), p.accent, p.accent_soft);
+                        let is_pdf = paper_reader_shared::pdf::pdf_id_of(&id).is_some();
+                        let chip = if is_pdf {
+                            "PDF".to_string()
+                        } else {
+                            format!("arXiv:{id}")
+                        };
+                        theme::chip(ui, &chip, p.accent, p.accent_soft);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.hyperlink_to(RichText::new("原文 ↗").size(12.5), source_url);
+                            if !is_pdf {
+                                ui.hyperlink_to(RichText::new("原文 ↗").size(12.5), source_url);
+                            }
                             if theme::subtle_button(ui, "別の論文を開く")
                                 .on_hover_text(
                                     "「検索」タブに切り替えて、URL・ID・キーワードの欄を出します",
@@ -2059,6 +2069,7 @@ impl PaperReaderApp {
             &[
                 (SearchView::Results, "検索結果"),
                 (SearchView::Later, later_label.as_str()),
+                (SearchView::Pdf, "📄 PDF"),
             ],
         ) {
             let mut s = self.shared.borrow_mut();
@@ -2066,6 +2077,10 @@ impl PaperReaderApp {
             s.read_later.stale = true;
         }
         ui.add_space(8.0);
+        if new_view == SearchView::Pdf {
+            crate::pdf_view::list_ui(&self.shared, ui, &p);
+            return;
+        }
         if let Some(e) = self.shared.borrow().read_later.error.clone() {
             notice(ui, &p, &e);
             ui.add_space(6.0);

@@ -502,6 +502,23 @@ pub async fn delete_user(id: i64) -> Result<(), String> {
     send_without_body("DELETE", &format!("/api/users/{id}"), None).await
 }
 
+// ───────────── PDF ─────────────
+
+pub async fn fetch_pdfs() -> Result<paper_reader_shared::pdf::PdfListResponse, String> {
+    get_json("/api/pdfs").await
+}
+
+pub async fn rename_pdf(id: i64, title: &str) -> Result<paper_reader_shared::pdf::PdfItem, String> {
+    let req = paper_reader_shared::pdf::PdfRename {
+        title: title.to_string(),
+    };
+    post_json(&format!("/api/pdfs/{id}"), Some(&req)).await
+}
+
+pub async fn delete_pdf(id: i64) -> Result<(), String> {
+    send_without_body("DELETE", &format!("/api/pdfs/{id}"), None).await
+}
+
 fn js_error(e: &JsValue) -> String {
     e.as_string()
         .or_else(|| {

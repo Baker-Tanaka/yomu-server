@@ -5,6 +5,7 @@ mod cite;
 mod formula;
 mod mathtex;
 mod palette;
+pub mod pdf;
 mod pos;
 pub mod reading;
 mod slash;

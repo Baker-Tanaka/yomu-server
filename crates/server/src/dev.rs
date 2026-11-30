@@ -76,7 +76,8 @@ const ALLOWED_TOOLS: &[&str] = &[
     "Bash(git fetch:*)",
     "Bash(git add:*)",
     "Bash(git commit:*)",
-    "Bash(git push -u origin issue-:*)",
+    // `:*` は語の区切りが要るため `issue-43` に当てはまらない。`*` で書く
+    "Bash(git push -u origin issue-*)",
     "Bash(git rev-parse:*)",
     "Bash(scripts/gh.py:*)",
     "Bash(python3 scripts/gh.py:*)",
@@ -101,6 +102,11 @@ const ALLOWED_TOOLS: &[&str] = &[
 /// 明示的に禁じる道具（許可より優先される）
 const DISALLOWED_TOOLS: &[&str] = &[
     "Bash(git push origin main:*)",
+    // 許可の `issue-*` は後ろに何でも続けられるので、main・別名への push（issue-1:main）・強制（+）・HEAD を禁じる
+    "Bash(git push *main*)",
+    "Bash(git push *:*)",
+    "Bash(git push *+*)",
+    "Bash(git push *HEAD*)",
     "Bash(git push -f:*)",
     "Bash(git push --force:*)",
     "Bash(git merge:*)",
@@ -1217,6 +1223,8 @@ mod tests {
         assert_eq!(&a[..2], ["--resume", "abc-123"]);
         assert!(a.iter().any(|x| x == "--disallowedTools"));
         assert!(a.iter().any(|x| x == "Bash(git push origin main:*)"));
+        assert!(a.iter().any(|x| x == "Bash(git push *main*)"));
+        assert!(a.iter().any(|x| x == "Bash(git push -u origin issue-*)"));
         assert!(a.iter().any(|x| x == "acceptEdits"));
     }
 

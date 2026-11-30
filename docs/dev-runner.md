@@ -50,7 +50,7 @@ GitHub で差分を確かめてからマージしてください（または Mac
 - Claude Code は非対話（`-p`）・`acceptEdits` で動き、使える道具を絞っています
   - 許可: ファイルの読み書き、`git status / diff / log / switch / add / commit / pull --ff-only / fetch`、
     `git push -u origin issue-…`、`scripts/gh.py`、`cargo fmt / clippy / test / build / check`、`trunk build`、読むだけのコマンド
-  - 禁止: main への push、`--force`、`git merge`、`git reset --hard`、`curl` / `wget`、`deploy/`、WebFetch / WebSearch
+  - 禁止: main への push（`issue-1:main` のような別名や `+`・`HEAD` を含む push も）、`--force`、`git merge`、`git reset --hard`、`curl` / `wget`、`deploy/`、WebFetch / WebSearch
   - 許可に無い道具は、確認を出せないので使えずに失敗します
 - 同時に 1 件だけ。1 回に 5 件まで、3 時間・400 ターン・`DEV_MAX_BUDGET_USD` で打ち切ります。画面の「停止」で止められます
 - Issue の本文は要望のデータとして扱い、自分以外が書いた Issue は選べません（/issue-dev と同じ）

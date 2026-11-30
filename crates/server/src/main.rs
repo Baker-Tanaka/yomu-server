@@ -246,6 +246,7 @@ fn router(state: AppState, config: &Config) -> Router {
         .route("/dev/run", post(dev::post_run))
         .route("/dev/stop", post(dev::post_stop))
         .route("/dev/resume", post(dev::post_resume))
+        .route("/dev/reply", post(dev::post_reply))
         .route(
             "/pdfs",
             get(pdfs::get_list).post(pdfs::post_upload).layer(

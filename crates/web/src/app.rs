@@ -887,6 +887,7 @@ impl PaperReaderApp {
             self.settings_open
                 || s.feedback.open
                 || s.dev.open
+                || s.dev.popup
                 || s.store_warning.is_some()
                 || egui::Popup::is_any_open(ui.ctx())
         };
@@ -2514,6 +2515,10 @@ impl eframe::App for PaperReaderApp {
             crate::search_input::hide_unplaced(&self.placed_inputs);
             return;
         }
+        // アプリから実装している Issue で Claude Code が確認を求めたら知らせる（管理者で、機能が有効なときだけ）
+        let dev_runner = self.account.borrow().is_admin()
+            && matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.dev_runner);
+        crate::dev_view::watch(&self.shared, &ctx, dev_runner);
         egui::CentralPanel::default_margins()
             .frame(egui::Frame::new().fill(p.bg).inner_margin(if mobile {
                 // つまみの下から始まるので上は詰める
@@ -2622,8 +2627,10 @@ impl eframe::App for PaperReaderApp {
             self.dev_modal(&ctx);
         } else if self.settings_open {
             self.settings_modal(&ctx);
-        } else {
+        } else if self.shared.borrow().store_warning.is_some() {
             crate::words_view::store_warning_modal(&self.shared, &ctx);
+        } else {
+            crate::dev_view::question_popup(&self.shared, &ctx);
         }
     }
 }

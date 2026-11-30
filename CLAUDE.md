@@ -81,8 +81,9 @@ POST /api/feedback/preview      … 不具合・要望の下書きに LLM がラ
                                    rewrite なら本文の文章も整える（既定。確認画面で書いたままの文章にも戻せる）
 POST /api/feedback              … 確認した内容を保存し、GitHub が設定されていれば Issue を作る（未設定・失敗なら未送信として残す）
 POST /api/feedback/{id}/retry   … 未送信のフィードバックを送り直す
-GET  /api/dev/state / GET /api/dev/issues / POST /api/dev/limits / POST /api/dev/run / POST /api/dev/stop / POST /api/dev/resume
+GET  /api/dev/state / GET /api/dev/issues / POST /api/dev/limits / POST /api/dev/run / POST /api/dev/stop / POST /api/dev/resume / POST /api/dev/reply
                                  … アプリから Claude Code（claude -p）で Issue を実装して PR にする（マージ・反映はしない）。tailnet の利用者と Mac 上以外は x-dev-token が要る。
+                                   利用者にしか決められない判断が要ると「確認待ち」で止まり、画面がポップアップで知らせる。reply で答えると同じセッションで続ける。
                                    実行前後の利用枠（5 時間・7 日）と使ったトークンを返す。利用枠を使い切ったら、戻る時刻に同じセッションで
                                    続きから自動で再開する（resume で手動でも）。docs/dev-runner.md
 GET  /api/health                … サーバーと LLM ランタイムの疎通確認、サーバーのバージョンと Git ハッシュ

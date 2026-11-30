@@ -89,6 +89,9 @@ GET  /api/health                … サーバーと LLM ランタイムの疎通
 GET  /api/auth/me / POST /api/auth/login / POST /api/auth/logout / POST /api/auth/setup / POST /api/auth/password
                                  … アカウント（ID とパスワード、Cookie のセッション）。setup は利用者が 0 人のときに最初の管理者を作る
                                    （tailnet の利用者と Mac 上からだけ）
+GET  /api/pdfs / POST /api/pdfs?name= / GET /api/pdfs/{id}/file / POST /api/pdfs/{id} / DELETE /api/pdfs/{id}
+                                 … アップロードした PDF の一覧・アップロード（本文に PDF をそのまま）・中身・題名の変更・削除。
+                                   本人だけが見られる。画面は PDF.js（/pdfjs/ で配信）で描き、文字のレイヤーから選択を取る
 GET  /api/users / POST /api/users / POST /api/users/{id} / DELETE /api/users/{id}
                                  … 利用者の管理（管理者だけ）。追加のときに、アカウントを作る前のデータ（user_id = 0）を引き継がせられる
                                    （/api は health と auth/* などを除きログインが要る。単語帳・付箋・後で読む・見た論文・履歴・ランキング・知識は
@@ -113,6 +116,9 @@ DEV_RUNNER_TOKEN=<random>                               # アプリから Claude
 DEV_REPO_DIR=data/dev-repo                              # その作業用の clone（launchd は ~/Desktop を読めないため専用）
 CLAUDE_BIN=claude                                       # claude コマンド
 DEV_MAX_BUDGET_USD=20                                   # 1 回の実行の上限（API 料金換算）
+PDFJS_DIR=data/pdfjs                                    # PDF.js（scripts/fetch_pdfjs.py が置く。/pdfjs/ で配信）
+PDF_MAX_MB=50                                           # アップロードできる PDF 1 つの上限
+PDF_STORE_MAX_MB=2048                                   # 保存する PDF 全体（全員の合計）の上限
 
 # 開発方針: 速さを最優先し、品質は落とさない
 UI の反応と結果の表示をできるだけ速くする。ただし速さのために正確さ・安全性・解説の質を削らない。

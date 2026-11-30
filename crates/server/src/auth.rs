@@ -310,6 +310,7 @@ const PERSONAL_TABLES: &[&str] = &[
     "word_lookups",
     "ranking_state",
     "knowledge",
+    "pdf_docs",
 ];
 
 /// アカウントを作る前のデータが残っているか。

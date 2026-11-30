@@ -17,6 +17,7 @@ mod knowledge;
 mod llm;
 mod paper;
 mod papers;
+mod pdfs;
 mod prompts;
 mod ranking;
 mod read_later;
@@ -239,6 +240,18 @@ fn router(state: AppState, config: &Config) -> Router {
         .route("/dev/limits", post(dev::post_limits))
         .route("/dev/run", post(dev::post_run))
         .route("/dev/stop", post(dev::post_stop))
+        .route(
+            "/pdfs",
+            get(pdfs::get_list).post(pdfs::post_upload).layer(
+                // PDF の中身をそのまま受け取るので、本文の上限を PDF_MAX_MB に合わせる（少し余裕を持たせ、上限超えは pdfs で 400 にする）
+                axum::extract::DefaultBodyLimit::max(config.pdf_max_bytes as usize + 1024),
+            ),
+        )
+        .route(
+            "/pdfs/{id}",
+            post(pdfs::post_rename).delete(pdfs::delete_pdf),
+        )
+        .route("/pdfs/{id}/file", get(pdfs::get_file))
         .route("/auth/me", get(auth::get_me))
         .route("/auth/login", post(auth::post_login))
         .route("/auth/logout", post(auth::post_logout))
@@ -261,6 +274,10 @@ fn router(state: AppState, config: &Config) -> Router {
     let webllm = Router::new()
         .fallback_service(tower_http::services::ServeDir::new(&config.webllm_dir))
         .layer(axum::middleware::from_fn(static_files::webllm_headers));
+    // PDF の表示に使う PDF.js（scripts/fetch_pdfjs.py が置く）。PDF を開いたときだけ読み込む
+    let pdfjs = Router::new()
+        .fallback_service(tower_http::services::ServeDir::new(&config.pdfjs_dir))
+        .layer(axum::middleware::from_fn(static_files::webllm_headers));
 
     Router::new()
         .nest("/api", api)
@@ -269,6 +286,7 @@ fn router(state: AppState, config: &Config) -> Router {
         // SSE（text/event-stream）は圧縮しない（tower-http の既定）。.br / .gz があるファイルはそのまま返す
         .layer(CompressionLayer::new())
         .nest("/webllm", webllm)
+        .nest("/pdfjs", pdfjs)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

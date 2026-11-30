@@ -950,3 +950,18 @@ body.app-select #paper {
   line-height: 1;
   text-indent: 0;
 }
+
+/* アップロードした PDF（pdf_view.js）。ページは白い紙として描き、文字のレイヤー（PDF.js の .textLayer）を重ねる */
+.pdf-doc {
+  padding: 16px 0;
+}
+.pdf-page {
+  position: relative;
+  margin: 0 auto 16px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  max-width: 100%;
+}
+.pdf-page canvas {
+  display: block;
+}

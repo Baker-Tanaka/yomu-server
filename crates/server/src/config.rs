@@ -39,6 +39,12 @@ pub struct Config {
     pub claude_bin: String,
     /// 1 回の実行の費用の上限（API 料金換算のドル。claude --max-budget-usd）
     pub dev_max_budget_usd: f64,
+    /// PDF.js（scripts/fetch_pdfjs.py が置く。/pdfjs/ で配信）
+    pub pdfjs_dir: PathBuf,
+    /// アップロードできる PDF 1 つの上限（バイト）
+    pub pdf_max_bytes: u64,
+    /// 保存する PDF の合計の上限（バイト。全員の合計）
+    pub pdf_store_max_bytes: u64,
 }
 
 /// ログなどに出してはいけない値。Debug では伏せ字になる。
@@ -82,8 +88,30 @@ impl Config {
             dev_repo_dir: get("DEV_REPO_DIR", "data/dev-repo").into(),
             claude_bin: get("CLAUDE_BIN", "claude"),
             dev_max_budget_usd: parse_budget(&get("DEV_MAX_BUDGET_USD", "20"))?,
+            pdfjs_dir: get("PDFJS_DIR", "data/pdfjs").into(),
+            pdf_max_bytes: parse_mb("PDF_MAX_MB", &get("PDF_MAX_MB", "50"), 1..=500)?,
+            pdf_store_max_bytes: parse_mb(
+                "PDF_STORE_MAX_MB",
+                &get("PDF_STORE_MAX_MB", "2048"),
+                10..=1_000_000,
+            )?,
         })
     }
+}
+
+/// MB 単位の大きさ（範囲内の整数）をバイトにする。
+fn parse_mb(key: &str, s: &str, range: std::ops::RangeInclusive<u64>) -> Result<u64> {
+    let n: u64 = s
+        .trim()
+        .parse()
+        .with_context(|| format!("{key} は MB の数（整数）で指定してください: {s}"))?;
+    anyhow::ensure!(
+        range.contains(&n),
+        "{key} は {} 〜 {} の範囲で指定してください: {n}",
+        range.start(),
+        range.end()
+    );
+    Ok(n * 1024 * 1024)
 }
 
 /// 空なら未設定。
@@ -169,6 +197,14 @@ fn parse_hosts(s: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn megabytes() {
+        assert_eq!(super::parse_mb("K", " 50 ", 1..=500).unwrap(), 50 << 20);
+        for bad in ["", "x", "0", "501", "-1", "1.5"] {
+            assert!(super::parse_mb("K", bad, 1..=500).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn min_score() {
         assert_eq!(super::parse_min_score(" 0.4 ").unwrap(), 0.4);

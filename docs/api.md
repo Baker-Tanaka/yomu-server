@@ -29,6 +29,21 @@
 利用者名は半角英数字と `._-` の 1〜32 文字、パスワードは 8〜128 文字。パスワードは PBKDF2-HMAC-SHA256（60 万回・ソルト付き）で保存し、
 セッションは Cookie のトークンの sha256 だけを `sessions` に保存します。
 
+## PDF
+
+ログインしていれば誰でもアップロードできます。見られるのはアップロードした本人だけです（`pdf_docs` に中身ごと保存）。
+
+- `GET /api/pdfs` → `{ items: [{ id, title, filename, size, created_at, last_opened_at }], used_bytes, store_max_bytes, file_max_bytes }`（最近開いた順、500 件まで。`used_bytes` は全員の合計）
+- `POST /api/pdfs?name=<ファイル名>` 本文に PDF の中身をそのまま（`Content-Type: application/pdf`）→ 保存した 1 件
+  - 先頭 1KB に `%PDF-` が無ければ 400。1 つ `PDF_MAX_MB`（既定 50）まで、全員の合計 `PDF_STORE_MAX_MB`（既定 2048）まで（超えたら 400）
+  - 同じ人が同じファイル（sha256 が同じ）を上げたら、前のものを返す。題名はファイル名から拡張子を除いたもの
+- `GET /api/pdfs/<id>/file` → PDF の中身（`Content-Security-Policy: sandbox`、`nosniff`。開いた時刻を記録する）
+- `POST /api/pdfs/<id>` body: `{ title }` → 題名を変えた 1 件（200 文字まで）
+- `DELETE /api/pdfs/<id>` → `{ deleted }`
+
+画面は PDF.js（`scripts/fetch_pdfjs.py` が `PDFJS_DIR` に置き、サーバーが `/pdfjs/` で配信）で左ペインに描き、文字のレイヤーで語・文を選べます。
+表示中の論文の ID は `pdf-<id>` で、履歴にもこの ID で残ります。付箋と目次は PDF では使えません。
+
 ## 論文・辞書・解説
 
 - `GET /api/paper?url=<arXiv URL>` → `{ id, title, html, source_url, bookmark? }`（bookmark は付箋 `{ block, offset, snippet, updated_at }`）

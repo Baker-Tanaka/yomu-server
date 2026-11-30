@@ -414,6 +414,8 @@ pub enum SearchView {
     Results,
     /// 後で読む論文
     Later,
+    /// アップロードした PDF
+    Pdf,
 }
 
 /// 後で読む論文。保存の正はサーバーで、操作は先に画面へ反映してから読み直して合わせる。
@@ -1632,6 +1634,42 @@ fn restore_bookmark(this: &SharedRef, prev: Option<paper_reader_shared::Bookmark
     s.bookmark_error = Some(error);
 }
 
+/// アップロードした PDF を左ペインに表示する（PDF.js で描く）。
+pub fn open_pdf(this: &SharedRef, ctx: &egui::Context, item: paper_reader_shared::pdf::PdfItem) {
+    this.borrow_mut().paper = PaperStatus::Loading;
+    let this = this.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        // 前の論文の選択・付箋の印などを片付けてから描く
+        dom::set_paper_html("", &item.title);
+        let result = crate::pdf_view::open(&item.file_url()).await;
+        let mut s = this.borrow_mut();
+        match result {
+            Ok(_) => {
+                s.bookmark = None;
+                s.bookmark_error = None;
+                s.selection = None;
+                s.dict = DictStatus::Idle;
+                s.abort_dict_ai();
+                s.selection_seq += 1;
+                s.explain.reset();
+                s.history_stale = true;
+                s.tab = Tab::Explain;
+                if dom::is_mobile() {
+                    dom::set_sheet(dom::Sheet::Peek);
+                }
+                s.paper = PaperStatus::Loaded {
+                    id: item.paper_id(),
+                    source_url: item.file_url(),
+                    title: item.title,
+                };
+            }
+            Err(e) => s.paper = PaperStatus::Error(e),
+        }
+        ctx.request_repaint();
+    });
+}
+
 /// 論文を読み込んで左ペインに表示する。
 pub fn open_paper(this: &SharedRef, ctx: &egui::Context, url: String) {
     this.borrow_mut().paper = PaperStatus::Loading;
@@ -1642,6 +1680,8 @@ pub fn open_paper(this: &SharedRef, ctx: &egui::Context, url: String) {
         let mut s = this.borrow_mut();
         match result {
             Ok(paper) => {
+                // PDF を表示していたら閉じる
+                crate::pdf_view::close();
                 dom::set_paper_html(&paper.html, &paper.title);
                 // 付箋があれば、続きから読めるようその位置まで移る
                 s.bookmark_error = None;

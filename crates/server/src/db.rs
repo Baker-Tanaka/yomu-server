@@ -124,15 +124,16 @@ pub async fn explanation_exists(pool: &SqlitePool, key: &str) -> sqlx::Result<bo
 
 /// 履歴を追加する。同じ論文・mode・text があれば文脈と時刻を更新して先頭に上げる。
 /// 文法タグは空でなければ置き換え、空なら既存の値を残す。
-pub async fn put_history(pool: &SqlitePool, r: &HistoryRecord) -> sqlx::Result<()> {
+pub async fn put_history(pool: &SqlitePool, uid: i64, r: &HistoryRecord) -> sqlx::Result<()> {
     let tags = serde_json::to_string(&r.tags).unwrap_or_else(|_| "[]".into());
     sqlx::query(
-        "INSERT INTO history (paper_id, paper_title, mode, text, context, updated_at, tags)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(paper_id, mode, text) DO UPDATE SET paper_title = excluded.paper_title,
+        "INSERT INTO history (user_id, paper_id, paper_title, mode, text, context, updated_at, tags)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, paper_id, mode, text) DO UPDATE SET paper_title = excluded.paper_title,
            context = excluded.context, updated_at = excluded.updated_at,
            tags = CASE WHEN excluded.tags = '[]' THEN history.tags ELSE excluded.tags END",
     )
+    .bind(uid)
     .bind(&r.paper_id)
     .bind(&r.paper_title)
     .bind(r.mode.as_str())
@@ -150,48 +151,53 @@ pub type HistoryRow = (i64, String, String, String, String, String, i64, String)
 
 pub async fn list_history(
     pool: &SqlitePool,
+    uid: i64,
     paper: Option<&str>,
     limit: i64,
 ) -> sqlx::Result<Vec<HistoryRow>> {
     sqlx::query_as(
         "SELECT id, paper_id, paper_title, mode, text, context, updated_at, tags FROM history
-         WHERE ?1 IS NULL OR paper_id = ?1
+         WHERE user_id = ?3 AND (?1 IS NULL OR paper_id = ?1)
          ORDER BY updated_at DESC, id DESC LIMIT ?2",
     )
     .bind(paper)
     .bind(limit)
+    .bind(uid)
     .fetch_all(pool)
     .await
 }
 
-/// 履歴を 1 件削除する。消えたら true。
-pub async fn delete_history(pool: &SqlitePool, id: i64) -> sqlx::Result<bool> {
-    let r = sqlx::query("DELETE FROM history WHERE id = ?")
+/// 履歴を 1 件削除する（自分の履歴だけ）。消えたら true。
+pub async fn delete_history(pool: &SqlitePool, uid: i64, id: i64) -> sqlx::Result<bool> {
+    let r = sqlx::query("DELETE FROM history WHERE id = ? AND user_id = ?")
         .bind(id)
+        .bind(uid)
         .execute(pool)
         .await?;
     Ok(r.rows_affected() > 0)
 }
 
-/// 文法タグごとの出現回数（そのタグを含む履歴の英文の数）。
-pub async fn tag_counts(pool: &SqlitePool) -> sqlx::Result<Vec<(String, i64)>> {
+/// 文法タグごとの出現回数（そのタグを含む自分の履歴の英文の数）。
+pub async fn tag_counts(pool: &SqlitePool, uid: i64) -> sqlx::Result<Vec<(String, i64)>> {
     sqlx::query_as(
         "SELECT j.value, COUNT(*) FROM history, json_each(history.tags) AS j
-         WHERE json_valid(history.tags) GROUP BY j.value",
+         WHERE history.user_id = ? AND json_valid(history.tags) GROUP BY j.value",
     )
+    .bind(uid)
     .fetch_all(pool)
     .await
 }
 
 /// 論文を開いたことを記録する（見た論文の一覧）。
-pub async fn record_visit(pool: &SqlitePool, paper: &PaperResponse) -> sqlx::Result<()> {
+pub async fn record_visit(pool: &SqlitePool, uid: i64, paper: &PaperResponse) -> sqlx::Result<()> {
     let now = now_secs();
     sqlx::query(
-        "INSERT INTO paper_visits (paper_id, title, source_url, first_opened_at, last_opened_at, open_count)
-         VALUES (?, ?, ?, ?, ?, 1)
-         ON CONFLICT(paper_id) DO UPDATE SET title = excluded.title, source_url = excluded.source_url,
+        "INSERT INTO paper_visits (user_id, paper_id, title, source_url, first_opened_at, last_opened_at, open_count)
+         VALUES (?, ?, ?, ?, ?, ?, 1)
+         ON CONFLICT(user_id, paper_id) DO UPDATE SET title = excluded.title, source_url = excluded.source_url,
            last_opened_at = excluded.last_opened_at, open_count = paper_visits.open_count + 1",
     )
+    .bind(uid)
     .bind(&paper.id)
     .bind(&paper.title)
     .bind(&paper.source_url)
@@ -205,14 +211,21 @@ pub async fn record_visit(pool: &SqlitePool, paper: &PaperResponse) -> sqlx::Res
 type VisitRow = (String, String, String, i64, i64, i64, i64, bool);
 
 /// 見た論文（最後に開いた順）。履歴の単語・英文の数と、本文がキャッシュにあるかも付ける。
-pub async fn list_visits(pool: &SqlitePool, limit: i64) -> sqlx::Result<Vec<RecentPaper>> {
+pub async fn list_visits(
+    pool: &SqlitePool,
+    uid: i64,
+    limit: i64,
+) -> sqlx::Result<Vec<RecentPaper>> {
     let rows: Vec<VisitRow> = sqlx::query_as(
         "SELECT v.paper_id, v.title, v.source_url, v.last_opened_at, v.open_count,
-           (SELECT COUNT(*) FROM history h WHERE h.paper_id = v.paper_id AND h.mode = 'word'),
-           (SELECT COUNT(*) FROM history h WHERE h.paper_id = v.paper_id AND h.mode = 'sentence'),
+           (SELECT COUNT(*) FROM history h
+             WHERE h.user_id = v.user_id AND h.paper_id = v.paper_id AND h.mode = 'word'),
+           (SELECT COUNT(*) FROM history h
+             WHERE h.user_id = v.user_id AND h.paper_id = v.paper_id AND h.mode = 'sentence'),
            EXISTS (SELECT 1 FROM paper_cache c WHERE c.id = v.paper_id)
-         FROM paper_visits v ORDER BY v.last_opened_at DESC LIMIT ?",
+         FROM paper_visits v WHERE v.user_id = ? ORDER BY v.last_opened_at DESC LIMIT ?",
     )
+    .bind(uid)
     .bind(limit)
     .fetch_all(pool)
     .await?;
@@ -246,18 +259,26 @@ pub async fn list_visits(pool: &SqlitePool, limit: i64) -> sqlx::Result<Vec<Rece
 }
 
 /// 見た論文から外す（版違い `<id>v1` なども含めて）。`purge` なら本文と図のキャッシュも消す
-/// （単語・英文の履歴は残す）。消えたら true。
-pub async fn delete_visit(pool: &SqlitePool, id: &str, purge: bool) -> sqlx::Result<bool> {
+/// （単語・英文の履歴は残す。キャッシュは全員で共有なので、ほかの利用者も次は取得し直す）。消えたら true。
+pub async fn delete_visit(
+    pool: &SqlitePool,
+    uid: i64,
+    id: &str,
+    purge: bool,
+) -> sqlx::Result<bool> {
     let base = crate::arxiv::base_id(id);
     // LIKE の特殊文字（% _）は論文 ID に含まれない（呼び出し側で検証済み）
     let versions = format!("{base}v%");
     let mut tx = pool.begin().await?;
-    let removed = sqlx::query("DELETE FROM paper_visits WHERE paper_id = ? OR paper_id LIKE ?")
-        .bind(base)
-        .bind(&versions)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+    let removed = sqlx::query(
+        "DELETE FROM paper_visits WHERE user_id = ? AND (paper_id = ? OR paper_id LIKE ?)",
+    )
+    .bind(uid)
+    .bind(base)
+    .bind(&versions)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
     let mut purged = 0;
     if purge {
         purged += sqlx::query("DELETE FROM paper_cache WHERE id = ? OR id LIKE ?")
@@ -272,7 +293,8 @@ pub async fn delete_visit(pool: &SqlitePool, id: &str, purge: bool) -> sqlx::Res
             .await?;
     }
     // 一覧から外した論文の付箋も消す（読み終えた・もう読まない論文とみなす）
-    sqlx::query("DELETE FROM paper_bookmarks WHERE paper_id = ?")
+    sqlx::query("DELETE FROM paper_bookmarks WHERE user_id = ? AND paper_id = ?")
+        .bind(uid)
         .bind(base)
         .execute(&mut *tx)
         .await?;
@@ -281,10 +303,16 @@ pub async fn delete_visit(pool: &SqlitePool, id: &str, purge: bool) -> sqlx::Res
 }
 
 /// 論文の付箋（`base` は版なしの ID）。
-pub async fn get_bookmark(pool: &SqlitePool, base: &str) -> sqlx::Result<Option<Bookmark>> {
+pub async fn get_bookmark(
+    pool: &SqlitePool,
+    uid: i64,
+    base: &str,
+) -> sqlx::Result<Option<Bookmark>> {
     let row: Option<(i64, i64, String, i64)> = sqlx::query_as(
-        "SELECT block, char_offset, snippet, updated_at FROM paper_bookmarks WHERE paper_id = ?",
+        "SELECT block, char_offset, snippet, updated_at FROM paper_bookmarks
+         WHERE user_id = ? AND paper_id = ?",
     )
+    .bind(uid)
     .bind(base)
     .fetch_optional(pool)
     .await?;
@@ -299,6 +327,7 @@ pub async fn get_bookmark(pool: &SqlitePool, base: &str) -> sqlx::Result<Option<
 /// 付箋を貼る（1 論文に 1 枚。貼り直したら置き換える）。
 pub async fn put_bookmark(
     pool: &SqlitePool,
+    uid: i64,
     base: &str,
     block: u32,
     offset: u32,
@@ -306,12 +335,13 @@ pub async fn put_bookmark(
 ) -> sqlx::Result<Bookmark> {
     let now = now_secs();
     sqlx::query(
-        "INSERT INTO paper_bookmarks (paper_id, block, char_offset, snippet, updated_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(paper_id) DO UPDATE SET block = excluded.block,
+        "INSERT INTO paper_bookmarks (user_id, paper_id, block, char_offset, snippet, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, paper_id) DO UPDATE SET block = excluded.block,
            char_offset = excluded.char_offset, snippet = excluded.snippet,
            updated_at = excluded.updated_at",
     )
+    .bind(uid)
     .bind(base)
     .bind(i64::from(block))
     .bind(i64::from(offset))
@@ -327,8 +357,9 @@ pub async fn put_bookmark(
     })
 }
 
-pub async fn delete_bookmark(pool: &SqlitePool, base: &str) -> sqlx::Result<bool> {
-    let n = sqlx::query("DELETE FROM paper_bookmarks WHERE paper_id = ?")
+pub async fn delete_bookmark(pool: &SqlitePool, uid: i64, base: &str) -> sqlx::Result<bool> {
+    let n = sqlx::query("DELETE FROM paper_bookmarks WHERE user_id = ? AND paper_id = ?")
+        .bind(uid)
         .bind(base)
         .execute(pool)
         .await?
@@ -337,10 +368,12 @@ pub async fn delete_bookmark(pool: &SqlitePool, base: &str) -> sqlx::Result<bool
 }
 
 /// 後で読む論文（後から積んだ順）。
-pub async fn list_read_later(pool: &SqlitePool) -> sqlx::Result<Vec<ReadLaterItem>> {
+pub async fn list_read_later(pool: &SqlitePool, uid: i64) -> sqlx::Result<Vec<ReadLaterItem>> {
     let rows: Vec<(String, String, String, i64)> = sqlx::query_as(
-        "SELECT paper_id, title, authors, added_at FROM read_later ORDER BY seq DESC",
+        "SELECT paper_id, title, authors, added_at FROM read_later WHERE user_id = ?
+         ORDER BY seq DESC",
     )
+    .bind(uid)
     .fetch_all(pool)
     .await?;
     Ok(rows
@@ -358,6 +391,7 @@ pub async fn list_read_later(pool: &SqlitePool) -> sqlx::Result<Vec<ReadLaterIte
 /// 新しい論文で、すでに `max` 件あれば積まずに false。
 pub async fn put_read_later(
     pool: &SqlitePool,
+    uid: i64,
     base: &str,
     title: &str,
     authors: &[String],
@@ -366,11 +400,11 @@ pub async fn put_read_later(
     let authors = serde_json::to_string(authors).unwrap_or_else(|_| "[]".into());
     // 件数の確認と追加を 1 つの文で行い、同時の要求でも上限を超えないようにする
     let n = sqlx::query(
-        "INSERT INTO read_later (paper_id, title, authors, added_at, seq)
-         SELECT ?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(seq), 0) + 1 FROM read_later)
-         WHERE EXISTS (SELECT 1 FROM read_later WHERE paper_id = ?1)
-            OR (SELECT COUNT(*) FROM read_later) < ?5
-         ON CONFLICT(paper_id) DO UPDATE SET title = excluded.title, authors = excluded.authors,
+        "INSERT INTO read_later (user_id, paper_id, title, authors, added_at, seq)
+         SELECT ?6, ?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(seq), 0) + 1 FROM read_later WHERE user_id = ?6)
+         WHERE EXISTS (SELECT 1 FROM read_later WHERE user_id = ?6 AND paper_id = ?1)
+            OR (SELECT COUNT(*) FROM read_later WHERE user_id = ?6) < ?5
+         ON CONFLICT(user_id, paper_id) DO UPDATE SET title = excluded.title, authors = excluded.authors,
            added_at = excluded.added_at, seq = excluded.seq",
     )
     .bind(base)
@@ -378,14 +412,16 @@ pub async fn put_read_later(
     .bind(authors)
     .bind(now_secs())
     .bind(max)
+    .bind(uid)
     .execute(pool)
     .await?
     .rows_affected();
     Ok(n > 0)
 }
 
-pub async fn delete_read_later(pool: &SqlitePool, base: &str) -> sqlx::Result<bool> {
-    let n = sqlx::query("DELETE FROM read_later WHERE paper_id = ?")
+pub async fn delete_read_later(pool: &SqlitePool, uid: i64, base: &str) -> sqlx::Result<bool> {
+    let n = sqlx::query("DELETE FROM read_later WHERE user_id = ? AND paper_id = ?")
+        .bind(uid)
         .bind(base)
         .execute(pool)
         .await?
@@ -394,8 +430,9 @@ pub async fn delete_read_later(pool: &SqlitePool, base: &str) -> sqlx::Result<bo
 }
 
 /// 付箋を貼っている論文（版なしの ID）。
-pub async fn bookmarked_papers(pool: &SqlitePool) -> sqlx::Result<Vec<String>> {
-    sqlx::query_scalar("SELECT paper_id FROM paper_bookmarks")
+pub async fn bookmarked_papers(pool: &SqlitePool, uid: i64) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar("SELECT paper_id FROM paper_bookmarks WHERE user_id = ?")
+        .bind(uid)
         .fetch_all(pool)
         .await
 }

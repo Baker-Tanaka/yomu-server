@@ -41,6 +41,7 @@ pub fn build_client(allowed_hosts: Vec<String>) -> anyhow::Result<reqwest::Clien
 
 pub async fn get_paper(
     State(state): State<AppState>,
+    user: crate::auth::CurrentUser,
     query: Result<Query<PaperQuery>, QueryRejection>,
 ) -> AppResult<Json<PaperResponse>> {
     let Query(q) =
@@ -50,7 +51,7 @@ pub async fn get_paper(
 
     if let Some(cached) = crate::db::get_paper(&state.db, &id).await? {
         tracing::debug!(%id, "paper cache hit");
-        return Ok(Json(respond(&state, cached).await));
+        return Ok(Json(respond(&state, user.id, cached).await));
     }
 
     let source = arxiv::html_url(&id);
@@ -86,19 +87,20 @@ pub async fn get_paper(
         // キャッシュの失敗は応答を妨げない
         tracing::warn!(error = %e, "failed to cache paper");
     }
-    Ok(Json(respond(&state, paper).await))
+    Ok(Json(respond(&state, user.id, paper).await))
 }
 
 /// 見た論文として記録し、図をサーバー経由（キャッシュ）に書き換えて返す。
-async fn respond(state: &AppState, mut paper: PaperResponse) -> PaperResponse {
+async fn respond(state: &AppState, uid: i64, mut paper: PaperResponse) -> PaperResponse {
     // 読み始める前に、解説のプロンプトを LLM に読み込ませておく（LLM が空いていれば）
     crate::explain::warm_up(state);
-    if let Err(e) = crate::db::record_visit(&state.db, &paper).await {
+    if let Err(e) = crate::db::record_visit(&state.db, uid, &paper).await {
         tracing::warn!(error = %e, "failed to record paper visit");
     }
     paper.html = crate::papers::proxy_images(&paper.html, &state.config.allowed_hosts);
     // 付箋も一緒に返す（開いてすぐ付箋の位置へ移れるように）
-    paper.bookmark = match crate::db::get_bookmark(&state.db, arxiv::base_id(&paper.id)).await {
+    paper.bookmark = match crate::db::get_bookmark(&state.db, uid, arxiv::base_id(&paper.id)).await
+    {
         Ok(b) => b,
         Err(e) => {
             tracing::warn!(error = %e, "failed to load bookmark");

@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use sqlx::SqlitePool;
 
 use crate::AppState;
+use crate::auth::CurrentUser;
 use crate::dict::{self, normalize_query};
 use crate::error::{AppError, AppResult};
 use crate::llm::{JsonChat, JsonRequest, extract_json_object};
@@ -52,7 +53,7 @@ macro_rules! note_select {
     () => {
         "SELECT n.word, n.kana, n.kana_source, n.meanings, n.meanings_source,
            n.lookup_count, n.last_looked_at, n.ai_checked_at, d.meaning
-         FROM word_notes n LEFT JOIN dict d ON d.word = n.word "
+         FROM word_notes n LEFT JOIN dict d ON d.word = n.word WHERE n.user_id = ?1 "
     };
 }
 
@@ -107,36 +108,41 @@ fn note_from_row(row: NoteRow) -> WordNote {
     }
 }
 
-pub async fn get_note(pool: &SqlitePool, word: &str) -> sqlx::Result<Option<WordNote>> {
-    let row: Option<NoteRow> = sqlx::query_as(concat!(note_select!(), "WHERE n.word = ?"))
+pub async fn get_note(pool: &SqlitePool, uid: i64, word: &str) -> sqlx::Result<Option<WordNote>> {
+    let row: Option<NoteRow> = sqlx::query_as(concat!(note_select!(), "AND n.word = ?2"))
+        .bind(uid)
         .bind(word)
         .fetch_optional(pool)
         .await?;
     Ok(row.map(note_from_row))
 }
 
-pub async fn stats(pool: &SqlitePool, max: i64) -> sqlx::Result<WordStoreStats> {
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM word_notes")
+pub async fn stats(pool: &SqlitePool, uid: i64, max: i64) -> sqlx::Result<WordStoreStats> {
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM word_notes WHERE user_id = ?")
+        .bind(uid)
         .fetch_one(pool)
         .await?;
     Ok(WordStoreStats { count, max })
 }
 
 /// 引いたことを記録する（検索回数を 1 増やす）。上限を超えたら少ない語から消す。
-pub async fn record_lookup(pool: &SqlitePool, word: &str, max: i64) -> sqlx::Result<()> {
+pub async fn record_lookup(pool: &SqlitePool, uid: i64, word: &str, max: i64) -> sqlx::Result<()> {
     let now = now_secs();
     sqlx::query(
-        "INSERT INTO word_notes (word, lookup_count, created_at, last_looked_at) VALUES (?, 1, ?, ?)
-         ON CONFLICT(word) DO UPDATE SET lookup_count = word_notes.lookup_count + 1,
+        "INSERT INTO word_notes (user_id, word, lookup_count, created_at, last_looked_at)
+         VALUES (?, ?, 1, ?, ?)
+         ON CONFLICT(user_id, word) DO UPDATE SET lookup_count = word_notes.lookup_count + 1,
            last_looked_at = excluded.last_looked_at",
     )
+    .bind(uid)
     .bind(word)
     .bind(now)
     .bind(now)
     .execute(pool)
     .await?;
     // 学習ランキング（リセットした日から数える）用に 1 回ずつ残す。古いものは新しい 10 万件を残して消す
-    sqlx::query("INSERT INTO word_lookups (word, at) VALUES (?, ?)")
+    sqlx::query("INSERT INTO word_lookups (user_id, word, at) VALUES (?, ?, ?)")
+        .bind(uid)
         .bind(word)
         .bind(now)
         .execute(pool)
@@ -145,27 +151,26 @@ pub async fn record_lookup(pool: &SqlitePool, word: &str, max: i64) -> sqlx::Res
         .bind(MAX_LOOKUP_LOG)
         .execute(pool)
         .await?;
-    evict_over(pool, max, word).await
+    evict_over(pool, uid, max, word).await
 }
 
-/// 辞書を引いた記録（word_lookups）に残す件数
+/// 辞書を引いた記録（word_lookups）に残す件数（全員の合計）
 const MAX_LOOKUP_LOG: i64 = 100_000;
 
-/// 上限を超えた分を、検索回数の少ない順（同じなら古い順）に消す。`keep` の語と自分で登録した語は残す。
-async fn evict_over(pool: &SqlitePool, max: i64, keep: &str) -> sqlx::Result<()> {
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM word_notes")
-        .fetch_one(pool)
-        .await?;
+/// 上限（利用者ごと）を超えた分を、検索回数の少ない順（同じなら古い順）に消す。`keep` の語と自分で登録した語は残す。
+async fn evict_over(pool: &SqlitePool, uid: i64, max: i64, keep: &str) -> sqlx::Result<()> {
+    let count = stats(pool, uid, max).await?.count;
     let over = count - max;
     if over <= 0 {
         return Ok(());
     }
     let r = sqlx::query(concat!(
-        "DELETE FROM word_notes WHERE word IN (
-           SELECT word FROM word_notes WHERE word <> ? AND ",
+        "DELETE FROM word_notes WHERE user_id = ?1 AND word IN (
+           SELECT word FROM word_notes WHERE user_id = ?1 AND word <> ?2 AND ",
         not_user!(),
-        " ORDER BY lookup_count ASC, last_looked_at ASC LIMIT ?)"
+        " ORDER BY lookup_count ASC, last_looked_at ASC LIMIT ?3)"
     ))
+    .bind(uid)
     .bind(keep)
     .bind(over)
     .execute(pool)
@@ -181,6 +186,7 @@ async fn evict_over(pool: &SqlitePool, max: i64, keep: &str) -> sqlx::Result<()>
 /// LLM の推定を保存する。自分で登録した読み・訳は上書きしない。`meanings` が None なら訳は変えない。
 async fn save_ai(
     pool: &SqlitePool,
+    uid: i64,
     word: &str,
     kana: Option<&str>,
     meanings: Option<&[String]>,
@@ -192,10 +198,10 @@ async fn save_ai(
         .and_then(|m| serde_json::to_string(m).ok());
     sqlx::query(
         "INSERT INTO word_notes (word, kana, kana_source, meanings, meanings_source, lookup_count,
-           created_at, last_looked_at, ai_checked_at)
+           created_at, last_looked_at, ai_checked_at, user_id)
          VALUES (?1, ?2, CASE WHEN ?2 IS NULL THEN NULL ELSE 'llm' END,
-                 ?3, CASE WHEN ?3 IS NULL THEN NULL ELSE 'llm' END, 0, ?4, ?4, ?4)
-         ON CONFLICT(word) DO UPDATE SET
+                 ?3, CASE WHEN ?3 IS NULL THEN NULL ELSE 'llm' END, 0, ?4, ?4, ?4, ?5)
+         ON CONFLICT(user_id, word) DO UPDATE SET
            kana = CASE WHEN ?2 IS NOT NULL AND COALESCE(word_notes.kana_source, '') <> 'user'
                        THEN ?2 ELSE word_notes.kana END,
            kana_source = CASE WHEN ?2 IS NOT NULL AND COALESCE(word_notes.kana_source, '') <> 'user'
@@ -210,14 +216,16 @@ async fn save_ai(
     .bind(kana)
     .bind(meanings_json)
     .bind(now)
+    .bind(uid)
     .execute(pool)
     .await?;
-    evict_over(pool, max, word).await
+    evict_over(pool, uid, max, word).await
 }
 
 /// 自分で登録・編集する。None の項目は変えない。
 async fn save_user(
     pool: &SqlitePool,
+    uid: i64,
     word: &str,
     kana: Option<&str>,
     meanings: Option<&[String]>,
@@ -227,10 +235,10 @@ async fn save_user(
     let meanings_json = meanings.and_then(|m| serde_json::to_string(m).ok());
     sqlx::query(
         "INSERT INTO word_notes (word, kana, kana_source, meanings, meanings_source, lookup_count,
-           created_at, last_looked_at)
+           created_at, last_looked_at, user_id)
          VALUES (?1, ?2, CASE WHEN ?2 IS NULL THEN NULL ELSE 'user' END,
-                 ?3, CASE WHEN ?3 IS NULL THEN NULL ELSE 'user' END, 0, ?4, ?4)
-         ON CONFLICT(word) DO UPDATE SET
+                 ?3, CASE WHEN ?3 IS NULL THEN NULL ELSE 'user' END, 0, ?4, ?4, ?5)
+         ON CONFLICT(user_id, word) DO UPDATE SET
            kana = COALESCE(?2, word_notes.kana),
            kana_source = CASE WHEN ?2 IS NULL THEN word_notes.kana_source ELSE 'user' END,
            meanings = COALESCE(?3, word_notes.meanings),
@@ -240,9 +248,10 @@ async fn save_user(
     .bind(kana)
     .bind(meanings_json)
     .bind(now)
+    .bind(uid)
     .execute(pool)
     .await?;
-    evict_over(pool, max, word).await
+    evict_over(pool, uid, max, word).await
 }
 
 /// LIKE の前方一致のパターン（% _ \ をエスケープする）。
@@ -260,6 +269,7 @@ pub fn like_prefix(q: &str) -> String {
 
 async fn list(
     pool: &SqlitePool,
+    uid: i64,
     q: &str,
     sort: WordSort,
     offset: i64,
@@ -268,9 +278,9 @@ async fn list(
         ($order:literal) => {
             concat!(
                 note_select!(),
-                "WHERE n.word LIKE ?1 ESCAPE '\\' ORDER BY ",
+                "AND n.word LIKE ?2 ESCAPE '\\' ORDER BY ",
                 $order,
-                " LIMIT ?2 OFFSET ?3"
+                " LIMIT ?3 OFFSET ?4"
             )
         };
     }
@@ -281,24 +291,28 @@ async fn list(
     };
     let pattern = like_prefix(q);
     let rows: Vec<NoteRow> = sqlx::query_as(sql)
+        .bind(uid)
         .bind(&pattern)
         .bind(WORD_PAGE_SIZE)
         .bind(offset)
         .fetch_all(pool)
         .await?;
-    let total: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM word_notes WHERE word LIKE ? ESCAPE '\\'")
-            .bind(&pattern)
-            .fetch_one(pool)
-            .await?;
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM word_notes WHERE user_id = ? AND word LIKE ? ESCAPE '\\'",
+    )
+    .bind(uid)
+    .bind(&pattern)
+    .fetch_one(pool)
+    .await?;
     Ok((rows.into_iter().map(note_from_row).collect(), total))
 }
 
-async fn delete_words(pool: &SqlitePool, words: &[String]) -> sqlx::Result<i64> {
+async fn delete_words(pool: &SqlitePool, uid: i64, words: &[String]) -> sqlx::Result<i64> {
     let mut tx = pool.begin().await?;
     let mut deleted = 0;
     for w in words {
-        deleted += sqlx::query("DELETE FROM word_notes WHERE word = ?")
+        deleted += sqlx::query("DELETE FROM word_notes WHERE user_id = ? AND word = ?")
+            .bind(uid)
             .bind(w)
             .execute(&mut *tx)
             .await?
@@ -308,12 +322,14 @@ async fn delete_words(pool: &SqlitePool, words: &[String]) -> sqlx::Result<i64> 
     Ok(deleted)
 }
 
-async fn prune(pool: &SqlitePool, count: i64) -> sqlx::Result<i64> {
+async fn prune(pool: &SqlitePool, uid: i64, count: i64) -> sqlx::Result<i64> {
     let r = sqlx::query(concat!(
-        "DELETE FROM word_notes WHERE word IN (SELECT word FROM word_notes WHERE ",
+        "DELETE FROM word_notes WHERE user_id = ?1 AND word IN (
+           SELECT word FROM word_notes WHERE user_id = ?1 AND ",
         not_user!(),
-        " ORDER BY lookup_count ASC, last_looked_at ASC LIMIT ?)"
+        " ORDER BY lookup_count ASC, last_looked_at ASC LIMIT ?2)"
     ))
+    .bind(uid)
     .bind(count)
     .execute(pool)
     .await?;
@@ -382,15 +398,16 @@ pub fn parse_ai_note(content: &str) -> AiNote {
 // ───────────── ハンドラ ─────────────
 
 /// 辞書の結果に単語帳の情報と使用量を付ける。
-pub async fn attach(state: &AppState, resp: &mut DictResponse) -> sqlx::Result<()> {
+pub async fn attach(state: &AppState, uid: i64, resp: &mut DictResponse) -> sqlx::Result<()> {
     let word = resp.note_word().to_string();
-    resp.note = get_note(&state.db, &word).await?;
-    resp.store = Some(stats(&state.db, state.config.word_store_max).await?);
+    resp.note = get_note(&state.db, uid, &word).await?;
+    resp.store = Some(stats(&state.db, uid, state.config.word_store_max).await?);
     Ok(())
 }
 
 pub async fn post_dict_ai(
     State(state): State<AppState>,
+    user: CurrentUser,
     body: Result<Json<DictAiRequest>, JsonRejection>,
 ) -> AppResult<Json<DictResponse>> {
     let Json(req) =
@@ -405,7 +422,7 @@ pub async fn post_dict_ai(
     );
 
     let mut resp = dict::lookup_word(&state.db, query).await?;
-    attach(&state, &mut resp).await?;
+    attach(&state, user.id, &mut resp).await?;
     let need_meanings = resp.needs_ai_meanings();
     let need_kana = resp.note.as_ref().is_none_or(|n| n.kana.is_none());
     if !need_meanings && !need_kana {
@@ -436,11 +453,11 @@ pub async fn post_dict_ai(
         structured_output: &state.structured_output,
     };
     let system = prompts::word_note_system_prompt(need_meanings);
-    let user = prompts::word_note_user_message(&word, &context, need_meanings);
+    let message = prompts::word_note_user_message(&word, &context, need_meanings);
     let content = chat
         .complete(&JsonRequest {
             system: &system,
-            user: &user,
+            user: &message,
             response_format: word_note_schema(),
             max_tokens: AI_MAX_TOKENS,
             timeout: AI_TIMEOUT,
@@ -460,27 +477,29 @@ pub async fn post_dict_ai(
     );
     save_ai(
         &state.db,
+        user.id,
         &word,
         note.kana.as_deref(),
         need_meanings.then_some(note.meanings.as_slice()),
         state.config.word_store_max,
     )
     .await?;
-    attach(&state, &mut resp).await?;
+    attach(&state, user.id, &mut resp).await?;
     Ok(Json(resp))
 }
 
 pub async fn get_words(
     State(state): State<AppState>,
+    user: CurrentUser,
     query: Result<Query<WordListQuery>, QueryRejection>,
 ) -> AppResult<Json<WordListResponse>> {
     let Query(q) = query.map_err(|e| AppError::BadRequest(format!("クエリが不正です: {e}")))?;
     let prefix: String = q.q.trim().to_lowercase().chars().take(64).collect();
-    let (items, total) = list(&state.db, &prefix, q.sort, q.offset.max(0)).await?;
+    let (items, total) = list(&state.db, user.id, &prefix, q.sort, q.offset.max(0)).await?;
     Ok(Json(WordListResponse {
         items,
         total,
-        store: stats(&state.db, state.config.word_store_max).await?,
+        store: stats(&state.db, user.id, state.config.word_store_max).await?,
     }))
 }
 
@@ -522,6 +541,7 @@ pub fn validate_upsert(u: &WordUpsert) -> AppResult<(String, Option<String>, Opt
 
 pub async fn post_word(
     State(state): State<AppState>,
+    user: CurrentUser,
     body: Result<Json<WordUpsert>, JsonRejection>,
 ) -> AppResult<Json<WordNote>> {
     let Json(u) =
@@ -529,13 +549,14 @@ pub async fn post_word(
     let (word, kana, meanings) = validate_upsert(&u)?;
     save_user(
         &state.db,
+        user.id,
         &word,
         kana.as_deref(),
         meanings.as_deref(),
         state.config.word_store_max,
     )
     .await?;
-    get_note(&state.db, &word)
+    get_note(&state.db, user.id, &word)
         .await?
         .map(Json)
         .ok_or_else(|| AppError::Internal(anyhow::anyhow!("保存した語が見つかりません")))
@@ -543,6 +564,7 @@ pub async fn post_word(
 
 pub async fn post_delete(
     State(state): State<AppState>,
+    user: CurrentUser,
     body: Result<Json<WordDelete>, JsonRejection>,
 ) -> AppResult<Json<WordDeleteResult>> {
     let Json(d) =
@@ -552,15 +574,16 @@ pub async fn post_delete(
             "一度に削除できるのは {MAX_DELETE} 語までです"
         )));
     }
-    let deleted = delete_words(&state.db, &d.words).await?;
+    let deleted = delete_words(&state.db, user.id, &d.words).await?;
     Ok(Json(WordDeleteResult {
         deleted,
-        store: stats(&state.db, state.config.word_store_max).await?,
+        store: stats(&state.db, user.id, state.config.word_store_max).await?,
     }))
 }
 
 pub async fn post_prune(
     State(state): State<AppState>,
+    user: CurrentUser,
     body: Result<Json<WordPrune>, JsonRejection>,
 ) -> AppResult<Json<WordDeleteResult>> {
     let Json(p) =
@@ -570,11 +593,11 @@ pub async fn post_prune(
             "削除する語数を指定してください".into(),
         ));
     }
-    let deleted = prune(&state.db, p.count).await?;
+    let deleted = prune(&state.db, user.id, p.count).await?;
     tracing::info!(deleted, "word store pruned");
     Ok(Json(WordDeleteResult {
         deleted,
-        store: stats(&state.db, state.config.word_store_max).await?,
+        store: stats(&state.db, user.id, state.config.word_store_max).await?,
     }))
 }
 
@@ -643,44 +666,49 @@ mod tests {
     #[tokio::test]
     async fn lookup_counts_and_eviction() {
         let pool = pool().await;
+        // 別の利用者（2）の単語帳は、1 の上限・整理に関係しない
+        record_lookup(&pool, 2, "other", 3).await.unwrap();
         for _ in 0..3 {
-            record_lookup(&pool, "model", 3).await.unwrap();
+            record_lookup(&pool, 1, "model", 3).await.unwrap();
         }
-        record_lookup(&pool, "paper", 3).await.unwrap();
-        record_lookup(&pool, "paper", 3).await.unwrap();
-        save_user(&pool, "mine", Some("マイン"), None, 3)
+        record_lookup(&pool, 1, "paper", 3).await.unwrap();
+        record_lookup(&pool, 1, "paper", 3).await.unwrap();
+        save_user(&pool, 1, "mine", Some("マイン"), None, 3)
             .await
             .unwrap();
-        let n = get_note(&pool, "model").await.unwrap().unwrap();
+        let n = get_note(&pool, 1, "model").await.unwrap().unwrap();
         assert_eq!(n.lookup_count, 3);
         assert!(!n.ai_checked && n.kana.is_none());
+        assert!(get_note(&pool, 2, "model").await.unwrap().is_none());
 
         // 4 語目で上限 3 を超える → 自分で登録した語と今引いた語は残し、少ない語から消す
-        record_lookup(&pool, "new", 3).await.unwrap();
-        assert_eq!(stats(&pool, 3).await.unwrap().count, 3);
-        assert!(get_note(&pool, "paper").await.unwrap().is_none());
-        assert!(get_note(&pool, "mine").await.unwrap().is_some());
-        assert!(get_note(&pool, "new").await.unwrap().is_some());
+        record_lookup(&pool, 1, "new", 3).await.unwrap();
+        assert_eq!(stats(&pool, 1, 3).await.unwrap().count, 3);
+        assert!(get_note(&pool, 1, "paper").await.unwrap().is_none());
+        assert!(get_note(&pool, 1, "mine").await.unwrap().is_some());
+        assert!(get_note(&pool, 1, "new").await.unwrap().is_some());
 
         // 手動の整理も自分で登録した語は消さない
-        assert_eq!(prune(&pool, 10).await.unwrap(), 2);
-        assert_eq!(stats(&pool, 3).await.unwrap().count, 1);
+        assert_eq!(prune(&pool, 1, 10).await.unwrap(), 2);
+        assert_eq!(stats(&pool, 1, 3).await.unwrap().count, 1);
         assert_eq!(
-            delete_words(&pool, &["mine".into(), "none".into()])
+            delete_words(&pool, 1, &["mine".into(), "none".into()])
                 .await
                 .unwrap(),
             1
         );
+        assert_eq!(stats(&pool, 2, 3).await.unwrap().count, 1);
     }
 
     #[tokio::test]
     async fn ai_does_not_overwrite_user() {
         let pool = pool().await;
-        save_user(&pool, "modality", None, Some(&["様式".into()]), 100)
+        save_user(&pool, 1, "modality", None, Some(&["様式".into()]), 100)
             .await
             .unwrap();
         save_ai(
             &pool,
+            1,
             "modality",
             Some("モダリティ"),
             Some(&["（名）様相".into()]),
@@ -688,7 +716,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let n = get_note(&pool, "modality").await.unwrap().unwrap();
+        let n = get_note(&pool, 1, "modality").await.unwrap().unwrap();
         assert_eq!(n.meanings, vec!["様式"]);
         assert_eq!(n.meanings_source, Some(WordSource::User));
         assert_eq!(n.kana.as_deref(), Some("モダリティ"));
@@ -696,20 +724,22 @@ mod tests {
         assert!(n.ai_checked && n.is_user());
 
         // 訳を頼まなかったとき（None）は既存の訳を変えない・空の訳は保存しない
-        save_ai(&pool, "relevant", Some("レレバント"), None, 100)
+        save_ai(&pool, 1, "relevant", Some("レレバント"), None, 100)
             .await
             .unwrap();
-        save_ai(&pool, "relevant", None, Some(&[]), 100)
+        save_ai(&pool, 1, "relevant", None, Some(&[]), 100)
             .await
             .unwrap();
-        let n = get_note(&pool, "relevant").await.unwrap().unwrap();
+        let n = get_note(&pool, 1, "relevant").await.unwrap().unwrap();
         assert_eq!(n.kana.as_deref(), Some("レレバント"));
         assert!(n.meanings.is_empty() && n.meanings_source.is_none());
         assert_eq!(n.lookup_count, 0);
 
-        let (items, total) = list(&pool, "mod", WordSort::Alpha, 0).await.unwrap();
+        let (items, total) = list(&pool, 1, "mod", WordSort::Alpha, 0).await.unwrap();
         assert_eq!((items.len(), total), (1, 1));
-        let (_, total) = list(&pool, "%", WordSort::Count, 0).await.unwrap();
+        let (_, total) = list(&pool, 2, "mod", WordSort::Alpha, 0).await.unwrap();
+        assert_eq!(total, 0, "ほかの利用者の単語帳は見えない");
+        let (_, total) = list(&pool, 1, "%", WordSort::Count, 0).await.unwrap();
         assert_eq!(total, 0, "% はワイルドカードにしない");
     }
 }

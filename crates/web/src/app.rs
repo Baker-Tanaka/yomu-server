@@ -82,6 +82,8 @@ pub struct PaperReaderApp {
     placed_inputs: Vec<Field>,
     /// コマンドパレットを開く（⚙ の設定から）
     open_palette: Option<crate::command_palette::Opener>,
+    /// ログインしている利用者
+    account: crate::account_view::AccountRef,
 }
 
 /// モーダルの大きさの測り直しに使う状態。
@@ -218,7 +220,11 @@ impl PaperReaderApp {
         let theme = dom::load_theme();
         set_theme(&cc.egui_ctx, theme);
 
+        let account = crate::account_view::Account::new();
+        crate::account_view::check(&account, &cc.egui_ctx);
+
         Self {
+            account,
             shared,
             input: String::new(),
             markdown_cache: CommonMarkCache::default(),
@@ -369,6 +375,8 @@ impl PaperReaderApp {
             });
         });
         ui.separator();
+        crate::account_view::settings_section(&self.account, ui, p);
+        ui.separator();
         let mut s = self.shared.borrow_mut();
         let mut auto = s.auto_explain;
         if ui.checkbox(&mut auto, "選択したら自動で解説").changed() {
@@ -465,16 +473,19 @@ impl PaperReaderApp {
         }
         self.knowledge_settings(ui, p);
         ui.separator();
-        if ui
-            .button("💬 不具合・要望を送る…")
-            .on_hover_text("GitHub の Issue になります（送る前に内容を確認できます）")
-            .clicked()
+        // 不具合・要望の送信と、アプリからの実装は管理者だけ
+        let admin = self.account.borrow().is_admin();
+        if admin
+            && ui
+                .button("💬 不具合・要望を送る…")
+                .on_hover_text("GitHub の Issue になります（送る前に内容を確認できます）")
+                .clicked()
         {
             self.close_settings(false);
             state::open_feedback(&self.shared, ui.ctx());
         }
         let dev_runner =
-            matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.dev_runner);
+            admin && matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.dev_runner);
         if dev_runner
             && ui
                 .button("🛠 Issue を実装する（Claude Code）…")
@@ -2465,6 +2476,29 @@ impl eframe::App for PaperReaderApp {
         }
         let p = theme::palette(&ctx);
         self.placed_inputs.clear();
+        // ログインしていなければ、ログイン（初期設定）の画面だけを出す
+        crate::account_view::watch_auth_lost(&self.account);
+        if !self.account.borrow().logged_in() {
+            self.close_settings(false);
+            if mobile && dom::sheet() != dom::Sheet::Full {
+                dom::raise_sheet(dom::Sheet::Full);
+            }
+            egui::CentralPanel::default_margins()
+                .frame(
+                    egui::Frame::new()
+                        .fill(p.bg)
+                        .inner_margin(Margin::symmetric(16, 14)),
+                )
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            crate::account_view::login_screen(&self.account, ui, &p);
+                        });
+                });
+            crate::search_input::hide_unplaced(&self.placed_inputs);
+            return;
+        }
         egui::CentralPanel::default_margins()
             .frame(egui::Frame::new().fill(p.bg).inner_margin(if mobile {
                 // つまみの下から始まるので上は詰める

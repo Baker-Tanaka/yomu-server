@@ -2354,6 +2354,8 @@ dependencies = [
  "axum",
  "dotenvy",
  "futures-util",
+ "getrandom 0.4.3",
+ "hmac",
  "paper-reader-shared",
  "reqwest",
  "roxmltree",

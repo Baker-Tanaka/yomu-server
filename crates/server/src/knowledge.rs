@@ -21,6 +21,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::AppState;
+use crate::auth::CurrentUser;
 use crate::error::{AppError, AppResult};
 use crate::llm::{JsonChat, JsonRequest, extract_json_object};
 
@@ -49,6 +50,8 @@ const ORGANIZE_MAX_TOKENS: u32 = 600;
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub id: i64,
+    /// 登録した利用者（知識は利用者ごと）
+    pub user_id: i64,
     pub term: String,
     pub summary: String,
     /// 正規化した埋め込み
@@ -85,12 +88,22 @@ impl Index {
         self.entries.retain(|x| x.id != id);
     }
 
-    /// 類似度が `min_score` 以上のものを、高い順に `k` 件まで。
-    pub fn search(&self, query: &[f32], k: usize, min_score: f32) -> Vec<(f32, &Entry)> {
+    fn has_user(&self, user_id: i64) -> bool {
+        self.entries.iter().any(|e| e.user_id == user_id)
+    }
+
+    /// `user_id` の知識のうち、類似度が `min_score` 以上のものを、高い順に `k` 件まで。
+    pub fn search(
+        &self,
+        user_id: i64,
+        query: &[f32],
+        k: usize,
+        min_score: f32,
+    ) -> Vec<(f32, &Entry)> {
         let mut hits: Vec<(f32, &Entry)> = self
             .entries
             .iter()
-            .filter(|e| e.vector.len() == query.len())
+            .filter(|e| e.user_id == user_id && e.vector.len() == query.len())
             .map(|e| (dot(&e.vector, query), e))
             .filter(|(s, _)| *s >= min_score)
             .collect();
@@ -303,8 +316,14 @@ async fn embed(
 }
 
 /// 解説・チャットに添える知識を引く。知識が無い・埋め込みが使えないときは空。
-pub async fn retrieve(state: &AppState, query: &str, k: usize, max_chars: usize) -> Notes {
-    if state.config.embed_model.is_empty() || read(&state.knowledge).is_empty() {
+pub async fn retrieve(
+    state: &AppState,
+    user_id: i64,
+    query: &str,
+    k: usize,
+    max_chars: usize,
+) -> Notes {
+    if state.config.embed_model.is_empty() || !read(&state.knowledge).has_user(user_id) {
         return Notes::default();
     }
     let started = std::time::Instant::now();
@@ -317,7 +336,7 @@ pub async fn retrieve(state: &AppState, query: &str, k: usize, max_chars: usize)
         }
     };
     let index = read(&state.knowledge);
-    let hits = index.search(&vector, k, state.config.embed_min_score);
+    let hits = index.search(user_id, &vector, k, state.config.embed_min_score);
     let notes = pick_notes(&hits, max_chars);
     tracing::info!(
         elapsed_ms = started.elapsed().as_millis() as u64,
@@ -346,27 +365,38 @@ pub fn query_for(mode: Mode, text: &str, context: &str) -> String {
 
 // ───────────── 起動時の読み込み ─────────────
 
-type Row = (i64, String, String, Option<Vec<u8>>, String);
+type Row = (i64, i64, String, String, Option<Vec<u8>>, String);
+
+/// 埋め込みを作り直す知識（id, user_id, term, summary）
+type Stale = (i64, i64, String, String);
+
+/// 利用者を消したら、その人の知識を索引から外す。
+pub fn forget_user(state: &AppState, user_id: i64) {
+    write(&state.knowledge)
+        .entries
+        .retain(|e| e.user_id != user_id);
+}
 
 /// SQLite から索引を作る。埋め込みモデルが違う（変えた）ものは、後で作り直す。
 pub async fn load(state: &AppState) -> anyhow::Result<()> {
     let rows: Vec<Row> =
-        sqlx::query_as("SELECT id, term, summary, embedding, embed_model FROM knowledge")
+        sqlx::query_as("SELECT id, user_id, term, summary, embedding, embed_model FROM knowledge")
             .fetch_all(&state.db)
             .await?;
     let model = &state.config.embed_model;
-    let mut stale = Vec::new();
+    let mut stale: Vec<Stale> = Vec::new();
     {
         let mut index = write(&state.knowledge);
-        for (id, term, summary, embedding, embed_model) in rows {
+        for (id, user_id, term, summary, embedding, embed_model) in rows {
             match embedding.as_deref().and_then(decode) {
                 Some(vector) if embed_model == *model => index.upsert(Entry {
                     id,
+                    user_id,
                     term,
                     summary,
                     vector,
                 }),
-                _ => stale.push((id, term, summary)),
+                _ => stale.push((id, user_id, term, summary)),
             }
         }
         tracing::info!(
@@ -383,10 +413,10 @@ pub async fn load(state: &AppState) -> anyhow::Result<()> {
 }
 
 /// 埋め込みを今のモデルで作り直す。
-async fn reembed(state: &AppState, items: Vec<(i64, String, String)>) {
+async fn reembed(state: &AppState, items: Vec<Stale>) {
     let model = state.config.embed_model.clone();
     let mut done = 0;
-    for (id, term, summary) in items {
+    for (id, user_id, term, summary) in items {
         let input = document_input(&model, &term, &summary);
         let vector = match embed(state, &[input], STORE_TIMEOUT).await {
             Ok(mut v) => v.pop().unwrap_or_default(),
@@ -407,6 +437,7 @@ async fn reembed(state: &AppState, items: Vec<(i64, String, String)>) {
         }
         write(&state.knowledge).upsert(Entry {
             id,
+            user_id,
             term,
             summary,
             vector,
@@ -542,21 +573,25 @@ fn to_item((id, term, summary, source_text, paper_id, created_at): ItemRow) -> K
     }
 }
 
-async fn count(state: &AppState) -> AppResult<i64> {
-    let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM knowledge")
+async fn count(state: &AppState, user_id: i64) -> AppResult<i64> {
+    let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM knowledge WHERE user_id = ?")
+        .bind(user_id)
         .fetch_one(&state.db)
         .await
         .map_err(|e| AppError::Internal(e.into()))?;
     Ok(n)
 }
 
-/// `GET /api/knowledge` — 登録した知識の一覧（新しい順）。
+/// `GET /api/knowledge` — 自分が登録した知識の一覧（新しい順）。
 pub async fn get_knowledge(
     State(state): State<AppState>,
+    user: CurrentUser,
 ) -> AppResult<Json<KnowledgeListResponse>> {
     let rows: Vec<ItemRow> = sqlx::query_as(
-        "SELECT id, term, summary, source_text, paper_id, created_at FROM knowledge ORDER BY id DESC",
+        "SELECT id, term, summary, source_text, paper_id, created_at FROM knowledge
+         WHERE user_id = ? ORDER BY id DESC",
     )
+    .bind(user.id)
     .fetch_all(&state.db)
     .await
     .map_err(|e| AppError::Internal(e.into()))?;
@@ -570,13 +605,14 @@ pub async fn get_knowledge(
 /// `POST /api/knowledge` — 表示中の解説から、LLM が用語と要点を整理して登録する。
 pub async fn post_knowledge(
     State(state): State<AppState>,
+    user: CurrentUser,
     body: Result<Json<KnowledgeAdd>, JsonRejection>,
 ) -> AppResult<Json<KnowledgeItem>> {
     let Json(req) =
         body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
     let req = validate_add(req)?;
     ensure_enabled(&state)?;
-    if count(&state).await? >= MAX_ITEMS {
+    if count(&state, user.id).await? >= MAX_ITEMS {
         return Err(AppError::BadRequest(format!(
             "知識は {MAX_ITEMS} 件まで登録できます。使わないものを消してください"
         )));
@@ -627,9 +663,10 @@ pub async fn post_knowledge(
 
     let created_at = now_secs();
     let (id,): (i64,) = sqlx::query_as(
-        "INSERT INTO knowledge (term, summary, source_text, paper_id, created_at, embedding, embed_model)
-         VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        "INSERT INTO knowledge (user_id, term, summary, source_text, paper_id, created_at, embedding, embed_model)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
+    .bind(user.id)
     .bind(&term)
     .bind(&summary)
     .bind(&req.text)
@@ -642,6 +679,7 @@ pub async fn post_knowledge(
     .map_err(|e| AppError::Internal(e.into()))?;
     write(&state.knowledge).upsert(Entry {
         id,
+        user_id: user.id,
         term: term.clone(),
         summary: summary.clone(),
         vector,
@@ -665,15 +703,21 @@ pub struct DeleteQuery {
 /// `DELETE /api/knowledge?id=` — 知識を消す。
 pub async fn delete_knowledge(
     State(state): State<AppState>,
+    user: CurrentUser,
     q: Result<Query<DeleteQuery>, QueryRejection>,
 ) -> AppResult<Json<Value>> {
     let Query(q) = q.map_err(|_| AppError::BadRequest("id を指定してください".into()))?;
-    sqlx::query("DELETE FROM knowledge WHERE id = ?")
+    let n = sqlx::query("DELETE FROM knowledge WHERE id = ? AND user_id = ?")
         .bind(q.id)
+        .bind(user.id)
         .execute(&state.db)
         .await
-        .map_err(|e| AppError::Internal(e.into()))?;
-    write(&state.knowledge).remove(q.id);
+        .map_err(|e| AppError::Internal(e.into()))?
+        .rows_affected();
+    // ほかの利用者の知識は消さない
+    if n > 0 {
+        write(&state.knowledge).remove(q.id);
+    }
     Ok(Json(json!({ "deleted": q.id })))
 }
 
@@ -691,6 +735,7 @@ mod tests {
     fn entry(id: i64, v: &[f32]) -> Entry {
         Entry {
             id,
+            user_id: 1,
             term: format!("t{id}"),
             summary: format!("s{id}"),
             vector: normalize(v.to_vec()).unwrap(),
@@ -717,12 +762,20 @@ mod tests {
         // 次元が違うもの（別のモデルの埋め込み）は比べない
         index.upsert(entry(4, &[1.0, 0.0, 0.0]));
         let q = normalize(vec![1.0, 0.1]).unwrap();
-        let hits = index.search(&q, 3, 0.5);
+        // ほかの利用者の知識は引かない
+        index.upsert(Entry {
+            user_id: 2,
+            ..entry(5, &[1.0, 0.0])
+        });
+        let hits = index.search(1, &q, 3, 0.5);
         assert_eq!(hits.iter().map(|(_, e)| e.id).collect::<Vec<_>>(), [1, 2]);
-        assert_eq!(index.search(&q, 1, 0.0).len(), 1);
+        assert_eq!(index.search(1, &q, 1, 0.0).len(), 1);
+        assert_eq!(index.search(2, &q, 3, 0.5)[0].1.id, 5);
+        assert!(index.has_user(2) && !index.has_user(3));
+        index.remove(5);
         // 置き換えと削除
         index.upsert(entry(1, &[0.0, 1.0]));
-        assert_eq!(index.search(&q, 3, 0.5)[0].1.id, 2);
+        assert_eq!(index.search(1, &q, 3, 0.5)[0].1.id, 2);
         index.remove(2);
         index.remove(1);
         index.remove(3);

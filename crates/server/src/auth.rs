@@ -1,0 +1,835 @@
+//! アカウント: ログイン（ID とパスワード）、セッション、利用者の管理（`/api/auth/*`, `/api/users`）。
+//!
+//! - パスワードは PBKDF2-HMAC-SHA256（ソルト付き）でハッシュにして保存する。平文は保存もログ出力もしない
+//! - ログインすると、ランダムなトークンを HttpOnly・SameSite=Strict の Cookie に入れる。DB にはトークンの sha256 だけを残す
+//! - `/api` は（ログイン・初期設定・疎通確認などを除き）ログインが要る。ハンドラは [`CurrentUser`] で利用者を受け取る
+//! - 最初の管理者を作る初期設定は、利用者が 1 人もいないときに、tailnet の利用者か Mac 上からだけ行える
+//! - アカウントを作る前のデータ（user_id = 0）は、管理者が利用者を作るときに「引き継ぐ」を選ぶと、その利用者のものになる
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use axum::Json;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{ConnectInfo, FromRequestParts, Path, Request, State};
+use axum::http::header::{COOKIE, SET_COOKIE};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use hmac::{Hmac, KeyInit, Mac};
+use paper_reader_shared::account::{
+    AuthStatus, ChangePasswordRequest, LoginRequest, NewUserRequest, UpdateUserRequest, UserInfo,
+    UserListItem, UserListResponse, validate_password, validate_user_name,
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::SqlitePool;
+
+use crate::AppState;
+use crate::error::{AppError, AppResult};
+
+/// セッションの Cookie の名前
+pub const SESSION_COOKIE: &str = "pr_session";
+/// セッションの有効期間
+const SESSION_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// PBKDF2 の繰り返し回数（OWASP の推奨値）
+const PBKDF2_ROUNDS: u32 = 600_000;
+/// 続けて失敗したらしばらくログインさせない回数と時間
+const MAX_FAILURES: u32 = 5;
+const LOCKOUT: Duration = Duration::from_secs(60);
+
+/// アカウントを作る前のデータの持ち主（まだ誰のものでもない）
+pub const LEGACY_USER_ID: i64 = 0;
+
+/// ログインしている利用者。ハンドラの引数にすると、ログインしていない要求は 401 になる。
+#[derive(Debug, Clone)]
+pub struct CurrentUser {
+    pub id: i64,
+    pub name: String,
+    pub admin: bool,
+}
+
+impl CurrentUser {
+    pub fn require_admin(&self) -> AppResult<()> {
+        if self.admin {
+            Ok(())
+        } else {
+            Err(AppError::Forbidden("管理者だけが使える機能です".into()))
+        }
+    }
+
+    fn info(&self) -> UserInfo {
+        UserInfo {
+            id: self.id,
+            name: self.name.clone(),
+            admin: self.admin,
+        }
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for CurrentUser {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        parts
+            .extensions
+            .get::<CurrentUser>()
+            .cloned()
+            .ok_or_else(not_logged_in)
+    }
+}
+
+fn not_logged_in() -> AppError {
+    AppError::Unauthorized("ログインしてください".into())
+}
+
+/// ログインの失敗回数（利用者名ごと。メモリだけに持つ）
+#[derive(Default)]
+pub struct LoginGuard {
+    failures: Mutex<HashMap<String, (u32, Instant)>>,
+}
+
+impl LoginGuard {
+    fn with<R>(&self, f: impl FnOnce(&mut HashMap<String, (u32, Instant)>) -> R) -> R {
+        let mut g = self.failures.lock().unwrap_or_else(|p| p.into_inner());
+        f(&mut g)
+    }
+
+    fn locked(&self, name: &str) -> bool {
+        self.with(|m| {
+            m.get(name)
+                .is_some_and(|(n, at)| *n >= MAX_FAILURES && at.elapsed() < LOCKOUT)
+        })
+    }
+
+    fn fail(&self, name: &str) {
+        self.with(|m| {
+            // 古い記録は捨てる（メモリを増やし続けない）
+            m.retain(|_, (_, at)| at.elapsed() < LOCKOUT);
+            let e = m.entry(name.to_string()).or_insert((0, Instant::now()));
+            e.0 += 1;
+            e.1 = Instant::now();
+        });
+    }
+
+    fn clear(&self, name: &str) {
+        self.with(|m| m.remove(name));
+    }
+}
+
+// ───────────── パスワード・トークン ─────────────
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+fn random_bytes<const N: usize>() -> anyhow::Result<[u8; N]> {
+    let mut buf = [0u8; N];
+    getrandom::fill(&mut buf).map_err(|e| anyhow::anyhow!("乱数を作れません: {e}"))?;
+    Ok(buf)
+}
+
+/// PBKDF2-HMAC-SHA256（出力 32 バイト、1 ブロック）。
+fn pbkdf2(password: &[u8], salt: &[u8], rounds: u32) -> [u8; 32] {
+    let Ok(prf) = <Hmac<Sha256> as KeyInit>::new_from_slice(password) else {
+        // HMAC は任意の長さの鍵を受け付けるので、ここには来ない
+        return [0; 32];
+    };
+    let mut mac = prf.clone();
+    mac.update(salt);
+    mac.update(&1u32.to_be_bytes());
+    let mut u: [u8; 32] = mac.finalize().into_bytes().into();
+    let mut out = u;
+    for _ in 1..rounds {
+        let mut mac = prf.clone();
+        mac.update(&u);
+        u = mac.finalize().into_bytes().into();
+        for (o, x) in out.iter_mut().zip(u.iter()) {
+            *o ^= x;
+        }
+    }
+    out
+}
+
+fn hash_password_with(password: &str, rounds: u32) -> anyhow::Result<String> {
+    let salt = random_bytes::<16>()?;
+    let hash = pbkdf2(password.as_bytes(), &salt, rounds);
+    Ok(format!(
+        "pbkdf2-sha256${rounds}${}${}",
+        hex(&salt),
+        hex(&hash)
+    ))
+}
+
+fn verify_password(password: &str, stored: &str) -> bool {
+    let mut parts = stored.split('$');
+    let (Some("pbkdf2-sha256"), Some(rounds), Some(salt), Some(hash), None) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return false;
+    };
+    let (Ok(rounds), Some(salt), Some(hash)) = (rounds.parse::<u32>(), unhex(salt), unhex(hash))
+    else {
+        return false;
+    };
+    if rounds == 0 {
+        return false;
+    }
+    let got = pbkdf2(password.as_bytes(), &salt, rounds);
+    constant_time_eq(&got, &hash)
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// 重い計算なので、ほかの要求を詰まらせないよう blocking のスレッドで行う。
+async fn hash_password(password: String) -> AppResult<String> {
+    tokio::task::spawn_blocking(move || hash_password_with(&password, PBKDF2_ROUNDS))
+        .await
+        .map_err(|e| AppError::Internal(e.into()))?
+        .map_err(AppError::Internal)
+}
+
+async fn check_password(password: String, stored: String) -> AppResult<bool> {
+    tokio::task::spawn_blocking(move || verify_password(&password, &stored))
+        .await
+        .map_err(|e| AppError::Internal(e.into()))
+}
+
+fn token_hash(token: &str) -> String {
+    hex(&Sha256::digest(token.as_bytes()))
+}
+
+/// Cookie ヘッダーからセッションのトークンを取り出す。
+pub fn session_token(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|kv| kv.trim().split_once('='))
+        .find(|(k, _)| *k == SESSION_COOKIE)
+        .map(|(_, v)| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+fn session_cookie(token: &str) -> String {
+    format!(
+        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={}",
+        SESSION_TTL.as_secs()
+    )
+}
+
+fn clear_cookie() -> String {
+    format!("{SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0")
+}
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+// ───────────── DB ─────────────
+
+type UserRow = (i64, String, bool);
+
+async fn user_by_session(pool: &SqlitePool, token: &str) -> sqlx::Result<Option<CurrentUser>> {
+    let row: Option<UserRow> = sqlx::query_as(
+        "SELECT u.id, u.name, u.is_admin FROM sessions s JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = ? AND s.expires_at > ?",
+    )
+    .bind(token_hash(token))
+    .bind(now_secs())
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(id, name, admin)| CurrentUser { id, name, admin }))
+}
+
+async fn create_session(pool: &SqlitePool, user_id: i64) -> AppResult<String> {
+    let token = hex(&random_bytes::<32>()?);
+    let now = now_secs();
+    // 期限切れのセッションはついでに消す
+    sqlx::query("DELETE FROM sessions WHERE expires_at <= ?")
+        .bind(now)
+        .execute(pool)
+        .await?;
+    sqlx::query(
+        "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+    )
+    .bind(token_hash(&token))
+    .bind(user_id)
+    .bind(now)
+    .bind(now + SESSION_TTL.as_secs() as i64)
+    .execute(pool)
+    .await?;
+    Ok(token)
+}
+
+async fn user_count(pool: &SqlitePool) -> sqlx::Result<i64> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(pool)
+        .await
+}
+
+async fn admin_count(pool: &SqlitePool) -> sqlx::Result<i64> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE is_admin <> 0")
+        .fetch_one(pool)
+        .await
+}
+
+/// 個人のデータを持つテーブル（user_id の列がある）
+const PERSONAL_TABLES: &[&str] = &[
+    "word_notes",
+    "paper_bookmarks",
+    "read_later",
+    "paper_visits",
+    "history",
+    "word_lookups",
+    "ranking_state",
+    "knowledge",
+];
+
+/// アカウントを作る前のデータが残っているか。
+pub async fn has_legacy_data(pool: &SqlitePool) -> sqlx::Result<bool> {
+    for table in PERSONAL_TABLES {
+        // テーブル名は上の固定の一覧から選ぶ（外からの値は入らない）
+        let found: Option<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT 1 FROM {table} WHERE user_id = ? LIMIT 1"
+        )))
+        .bind(LEGACY_USER_ID)
+        .fetch_optional(pool)
+        .await?;
+        if found.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// 利用者を作る。`inherit_legacy` なら、アカウントを作る前のデータをその利用者に付け替える。
+pub async fn insert_user(
+    pool: &SqlitePool,
+    name: &str,
+    password_hash: &str,
+    admin: bool,
+    inherit_legacy: bool,
+) -> AppResult<i64> {
+    let mut tx = pool.begin().await?;
+    let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE name = ?")
+        .bind(name)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if exists.is_some() {
+        return Err(AppError::Conflict(format!(
+            "利用者名「{name}」はもう使われています"
+        )));
+    }
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO users (name, password_hash, is_admin, created_at) VALUES (?, ?, ?, ?) RETURNING id",
+    )
+    .bind(name)
+    .bind(password_hash)
+    .bind(admin)
+    .bind(now_secs())
+    .fetch_one(&mut *tx)
+    .await?;
+    if inherit_legacy {
+        for table in PERSONAL_TABLES {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE {table} SET user_id = ? WHERE user_id = ?"
+            )))
+            .bind(id)
+            .bind(LEGACY_USER_ID)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// 利用者と、その人の個人のデータ・セッションを消す。
+async fn remove_user(pool: &SqlitePool, id: i64) -> sqlx::Result<bool> {
+    let mut tx = pool.begin().await?;
+    let n = sqlx::query("DELETE FROM users WHERE id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    for table in PERSONAL_TABLES {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM {table} WHERE user_id = ?"
+        )))
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(n > 0)
+}
+
+// ───────────── ミドルウェア ─────────────
+
+/// ログインせずに使える API（`/api` より後ろのパス）
+fn is_public(path: &str) -> bool {
+    let path = path.strip_prefix("/api").unwrap_or(path);
+    matches!(
+        path,
+        "/health" | "/auth/me" | "/auth/login" | "/auth/logout" | "/auth/setup"
+            // 127.0.0.1 から直接の要求だけを受け付ける（grammar_api で確かめる）
+            | "/admin/reload-grammar"
+    )
+}
+
+/// `/api` の要求でセッションを確かめ、利用者を [`CurrentUser`] として渡す。
+pub async fn require_login(
+    State(state): State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let user = match session_token(req.headers()) {
+        Some(token) => match user_by_session(&state.db, &token).await {
+            Ok(u) => u,
+            Err(e) => return AppError::Internal(e.into()).into_response(),
+        },
+        None => None,
+    };
+    match user {
+        Some(user) => {
+            req.extensions_mut().insert(user);
+        }
+        None if is_public(req.uri().path()) => {}
+        None => return not_logged_in().into_response(),
+    }
+    next.run(req).await
+}
+
+// ───────────── ハンドラ ─────────────
+
+fn with_cookie(mut resp: Response, cookie: &str) -> Response {
+    if let Ok(v) = HeaderValue::from_str(cookie) {
+        resp.headers_mut().append(SET_COOKIE, v);
+    }
+    resp
+}
+
+fn parse<T>(body: Result<Json<T>, JsonRejection>) -> AppResult<T> {
+    body.map(|Json(v)| v)
+        .map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))
+}
+
+/// `GET /api/auth/me` — ログインしている利用者（いなければ null）と、初期設定が要るか。
+pub async fn get_me(
+    State(state): State<AppState>,
+    user: Option<CurrentUser>,
+) -> AppResult<Json<AuthStatus>> {
+    let setup_required = user.is_none() && user_count(&state.db).await? == 0;
+    Ok(Json(AuthStatus {
+        user: user.map(|u| u.info()),
+        setup_required,
+    }))
+}
+
+impl<S: Send + Sync> axum::extract::OptionalFromRequestParts<S> for CurrentUser {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        _state: &S,
+    ) -> Result<Option<Self>, Self::Rejection> {
+        Ok(parts.extensions.get::<CurrentUser>().cloned())
+    }
+}
+
+/// `POST /api/auth/login`
+pub async fn post_login(
+    State(state): State<AppState>,
+    body: Result<Json<LoginRequest>, JsonRejection>,
+) -> AppResult<Response> {
+    let req = parse(body)?;
+    let name = req.name.trim().to_string();
+    let key = name.to_lowercase();
+    if state.login_guard.locked(&key) {
+        return Err(AppError::Unauthorized(
+            "ログインに続けて失敗したので、1 分ほど待ってからもう一度試してください".into(),
+        ));
+    }
+    let row: Option<(i64, String, bool, String)> =
+        sqlx::query_as("SELECT id, name, is_admin, password_hash FROM users WHERE name = ?")
+            .bind(&name)
+            .fetch_optional(&state.db)
+            .await?;
+    let ok = match &row {
+        Some((_, _, _, hash)) => check_password(req.password, hash.clone()).await?,
+        None => {
+            // 利用者がいないときも同じくらい時間をかけ、利用者名の有無を時間で漏らさない
+            let _ = check_password(req.password, DUMMY_HASH.to_string()).await?;
+            false
+        }
+    };
+    let Some((id, name, admin, _)) = row.filter(|_| ok) else {
+        state.login_guard.fail(&key);
+        tracing::warn!("login failed");
+        return Err(AppError::Unauthorized(
+            "利用者名かパスワードが違います".into(),
+        ));
+    };
+    state.login_guard.clear(&key);
+    let token = create_session(&state.db, id).await?;
+    tracing::info!(user = %name, "logged in");
+    let info = UserInfo { id, name, admin };
+    Ok(with_cookie(
+        Json(AuthStatus {
+            user: Some(info),
+            setup_required: false,
+        })
+        .into_response(),
+        &session_cookie(&token),
+    ))
+}
+
+/// 存在しない利用者でログインを試したときに比べるハッシュ（中身に意味は無い）
+const DUMMY_HASH: &str = "pbkdf2-sha256$600000$00000000000000000000000000000000$0000000000000000000000000000000000000000000000000000000000000000";
+
+/// `POST /api/auth/logout`
+pub async fn post_logout(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
+    if let Some(token) = session_token(&headers) {
+        sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
+            .bind(token_hash(&token))
+            .execute(&state.db)
+            .await?;
+    }
+    Ok(with_cookie(
+        Json(AuthStatus::default()).into_response(),
+        &clear_cookie(),
+    ))
+}
+
+/// `POST /api/auth/setup` — 利用者が 1 人もいないときに、最初の管理者を作ってログインする。
+/// tailnet の利用者か Mac 上からの要求だけ受け付ける。
+pub async fn post_setup(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: Result<Json<LoginRequest>, JsonRejection>,
+) -> AppResult<Response> {
+    if !crate::dev::trusted_without_token(&peer, &headers) {
+        return Err(AppError::Forbidden(
+            "初期設定は tailnet の利用者か、Mac 上からだけ行えます".into(),
+        ));
+    }
+    let req = parse(body)?;
+    let name = req.name.trim().to_string();
+    validate_user_name(&name).map_err(AppError::BadRequest)?;
+    validate_password(&req.password).map_err(AppError::BadRequest)?;
+    if user_count(&state.db).await? > 0 {
+        return Err(AppError::Conflict(
+            "初期設定は済んでいます。ログインしてください".into(),
+        ));
+    }
+    let hash = hash_password(req.password).await?;
+    // 既存のデータは管理者には引き継がない（管理者が利用者を作るときに選ぶ）
+    let id = insert_user(&state.db, &name, &hash, true, false).await?;
+    // 2 つの要求が同時に来たときは、先に作った 1 人だけを残す
+    let first: Option<i64> = sqlx::query_scalar("SELECT MIN(id) FROM users")
+        .fetch_one(&state.db)
+        .await?;
+    if first != Some(id) {
+        let _ = remove_user(&state.db, id).await;
+        return Err(AppError::Conflict(
+            "初期設定は済んでいます。ログインしてください".into(),
+        ));
+    }
+    tracing::info!(user = %name, "first admin created");
+    let token = create_session(&state.db, id).await?;
+    Ok(with_cookie(
+        Json(AuthStatus {
+            user: Some(UserInfo {
+                id,
+                name,
+                admin: true,
+            }),
+            setup_required: false,
+        })
+        .into_response(),
+        &session_cookie(&token),
+    ))
+}
+
+/// `POST /api/auth/password` — 自分のパスワードを変える。ほかの端末のセッションは切る。
+pub async fn post_password(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    headers: HeaderMap,
+    body: Result<Json<ChangePasswordRequest>, JsonRejection>,
+) -> AppResult<Json<Value>> {
+    let req = parse(body)?;
+    validate_password(&req.new).map_err(AppError::BadRequest)?;
+    let stored: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
+        .bind(user.id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(not_logged_in)?;
+    if !check_password(req.current, stored).await? {
+        return Err(AppError::BadRequest("今のパスワードが違います".into()));
+    }
+    let hash = hash_password(req.new).await?;
+    sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+        .bind(hash)
+        .bind(user.id)
+        .execute(&state.db)
+        .await?;
+    let keep = session_token(&headers).map(|t| token_hash(&t));
+    sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash <> COALESCE(?, '')")
+        .bind(user.id)
+        .bind(keep)
+        .execute(&state.db)
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// `GET /api/users`（管理者）
+pub async fn get_users(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> AppResult<Json<UserListResponse>> {
+    user.require_admin()?;
+    let rows: Vec<(i64, String, bool, i64)> =
+        sqlx::query_as("SELECT id, name, is_admin, created_at FROM users ORDER BY id")
+            .fetch_all(&state.db)
+            .await?;
+    Ok(Json(UserListResponse {
+        users: rows
+            .into_iter()
+            .map(|(id, name, admin, created_at)| UserListItem {
+                id,
+                name,
+                admin,
+                created_at,
+            })
+            .collect(),
+        legacy_data: has_legacy_data(&state.db).await?,
+    }))
+}
+
+/// `POST /api/users`（管理者）— 利用者を追加する。
+pub async fn post_user(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    body: Result<Json<NewUserRequest>, JsonRejection>,
+) -> AppResult<Json<UserListItem>> {
+    user.require_admin()?;
+    let req = parse(body)?;
+    let name = req.name.trim().to_string();
+    validate_user_name(&name).map_err(AppError::BadRequest)?;
+    validate_password(&req.password).map_err(AppError::BadRequest)?;
+    let hash = hash_password(req.password).await?;
+    let id = insert_user(&state.db, &name, &hash, req.admin, req.inherit_legacy).await?;
+    tracing::info!(by = %user.name, user = %name, admin = req.admin, inherit = req.inherit_legacy, "user created");
+    Ok(Json(UserListItem {
+        id,
+        name,
+        admin: req.admin,
+        created_at: now_secs(),
+    }))
+}
+
+/// `POST /api/users/{id}`（管理者）— パスワードの再設定・権限の変更。
+pub async fn post_update_user(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+    body: Result<Json<UpdateUserRequest>, JsonRejection>,
+) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    let req = parse(body)?;
+    let target: Option<bool> = sqlx::query_scalar("SELECT is_admin FROM users WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?;
+    let Some(was_admin) = target else {
+        return Err(AppError::NotFound("その利用者はいません".into()));
+    };
+    if let Some(admin) = req.admin
+        && was_admin
+        && !admin
+        && admin_count(&state.db).await? <= 1
+    {
+        return Err(AppError::BadRequest(
+            "管理者が 1 人もいなくなるので、外せません".into(),
+        ));
+    }
+    if let Some(password) = req.password {
+        validate_password(&password).map_err(AppError::BadRequest)?;
+        let hash = hash_password(password).await?;
+        sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+            .bind(hash)
+            .bind(id)
+            .execute(&state.db)
+            .await?;
+        // 再設定したら、その人のほかのセッションは切る（自分自身なら今の端末は残す）
+        sqlx::query("DELETE FROM sessions WHERE user_id = ? AND user_id <> ?")
+            .bind(id)
+            .bind(user.id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(admin) = req.admin {
+        sqlx::query("UPDATE users SET is_admin = ? WHERE id = ?")
+            .bind(admin)
+            .bind(id)
+            .execute(&state.db)
+            .await?;
+    }
+    tracing::info!(by = %user.name, id, "user updated");
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// `DELETE /api/users/{id}`（管理者）— 利用者とその人の個人のデータを消す。
+pub async fn delete_user(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    if id == user.id {
+        return Err(AppError::BadRequest("自分は消せません".into()));
+    }
+    if !remove_user(&state.db, id).await? {
+        return Err(AppError::NotFound("その利用者はいません".into()));
+    }
+    // 知識の索引からも外す
+    crate::knowledge::forget_user(&state, id);
+    tracing::info!(by = %user.name, id, "user deleted");
+    Ok(Json(json!({ "deleted": id })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn password_hash_roundtrip() {
+        let h = hash_password_with("correct horse", 1000).unwrap();
+        assert!(h.starts_with("pbkdf2-sha256$1000$"));
+        assert!(verify_password("correct horse", &h));
+        assert!(!verify_password("correct horsE", &h));
+        assert!(!verify_password("", &h));
+        // 同じパスワードでもソルトが違えば別のハッシュになる
+        assert_ne!(h, hash_password_with("correct horse", 1000).unwrap());
+        // 壊れた値は受け付けない
+        assert!(!verify_password("x", "plain"));
+        assert!(!verify_password("x", "pbkdf2-sha256$0$00$00"));
+        assert!(!verify_password("x", DUMMY_HASH));
+    }
+
+    #[test]
+    fn pbkdf2_known_vector() {
+        // RFC 7914 の PBKDF2-HMAC-SHA256 のテストベクタ（P="passwd", S="salt", c=1）の先頭 32 バイト
+        let out = pbkdf2(b"passwd", b"salt", 1);
+        assert_eq!(
+            hex(&out),
+            "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"
+        );
+    }
+
+    #[test]
+    fn cookie_parsing() {
+        let mut h = HeaderMap::new();
+        h.insert(
+            COOKIE,
+            HeaderValue::from_static("a=1; pr_session=abc123 ; b=2"),
+        );
+        assert_eq!(session_token(&h).as_deref(), Some("abc123"));
+        let mut h = HeaderMap::new();
+        h.insert(COOKIE, HeaderValue::from_static("pr_session="));
+        assert_eq!(session_token(&h), None);
+        assert_eq!(session_token(&HeaderMap::new()), None);
+        assert!(session_cookie("t").contains("HttpOnly"));
+        assert!(session_cookie("t").contains("SameSite=Strict"));
+    }
+
+    #[test]
+    fn public_paths() {
+        assert!(is_public("/health"));
+        assert!(is_public("/api/auth/login"));
+        assert!(is_public("/auth/setup"));
+        assert!(!is_public("/words"));
+        assert!(!is_public("/api/users"));
+        assert!(!is_public("/auth/password"));
+    }
+
+    #[test]
+    fn lockout_after_failures() {
+        let g = LoginGuard::default();
+        for _ in 0..MAX_FAILURES - 1 {
+            g.fail("a");
+        }
+        assert!(!g.locked("a"));
+        g.fail("a");
+        assert!(g.locked("a"));
+        assert!(!g.locked("b"));
+        g.clear("a");
+        assert!(!g.locked("a"));
+    }
+
+    #[tokio::test]
+    async fn legacy_data_moves_to_new_user_and_is_removed_with_user() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO read_later (user_id, paper_id, title, authors, added_at, seq) VALUES (0, '1', 't', '[]', 0, 1)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(has_legacy_data(&pool).await.unwrap());
+        let admin = insert_user(&pool, "admin", "h", true, false).await.unwrap();
+        assert!(has_legacy_data(&pool).await.unwrap());
+        let me = insert_user(&pool, "me", "h", false, true).await.unwrap();
+        assert!(!has_legacy_data(&pool).await.unwrap());
+        let owner: i64 = sqlx::query_scalar("SELECT user_id FROM read_later")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(owner, me);
+        assert_ne!(owner, admin);
+        // 同じ名前（大文字小文字違い）は作れない
+        assert!(insert_user(&pool, "ME", "h", false, false).await.is_err());
+        assert!(remove_user(&pool, me).await.unwrap());
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM read_later")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(n, 0);
+    }
+}

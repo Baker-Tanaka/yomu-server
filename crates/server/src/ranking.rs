@@ -14,6 +14,7 @@ use paper_reader_shared::{RankedGrammar, RankedWord, RankingReset, RankingRespon
 use sqlx::SqlitePool;
 
 use crate::AppState;
+use crate::auth::CurrentUser;
 use crate::error::{AppError, AppResult};
 use crate::grammar::GrammarData;
 
@@ -46,27 +47,32 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-pub async fn get_ranking(State(state): State<AppState>) -> AppResult<Json<RankingResponse>> {
-    let since = load_since(&state.db).await?;
-    Ok(Json(build(&state, since).await?))
+pub async fn get_ranking(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> AppResult<Json<RankingResponse>> {
+    let since = load_since(&state.db, user.id).await?;
+    Ok(Json(build(&state, user.id, since).await?))
 }
 
 pub async fn post_reset(
     State(state): State<AppState>,
+    user: CurrentUser,
     body: Result<Json<RankingReset>, JsonRejection>,
 ) -> AppResult<Json<RankingResponse>> {
     let Json(req) =
         body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
     let since = validate_since(req.since, now_secs())?;
     sqlx::query(
-        "INSERT INTO ranking_state (id, since) VALUES (1, ?)
-         ON CONFLICT(id) DO UPDATE SET since = excluded.since",
+        "INSERT INTO ranking_state (user_id, since) VALUES (?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET since = excluded.since",
     )
+    .bind(user.id)
     .bind(since)
     .execute(&state.db)
     .await?;
     tracing::info!(since, "ranking reset");
-    Ok(Json(build(&state, since).await?))
+    Ok(Json(build(&state, user.id, since).await?))
 }
 
 /// 0（これまでの全部）か、今から 2 日前までの時刻だけを受け付ける。
@@ -80,25 +86,26 @@ fn validate_since(since: i64, now: i64) -> AppResult<i64> {
     }
 }
 
-async fn load_since(pool: &SqlitePool) -> sqlx::Result<i64> {
+async fn load_since(pool: &SqlitePool, uid: i64) -> sqlx::Result<i64> {
     Ok(
-        sqlx::query_scalar::<_, i64>("SELECT since FROM ranking_state WHERE id = 1")
+        sqlx::query_scalar::<_, i64>("SELECT since FROM ranking_state WHERE user_id = ?")
+            .bind(uid)
             .fetch_optional(pool)
             .await?
             .unwrap_or(0),
     )
 }
 
-async fn build(state: &AppState, since: i64) -> sqlx::Result<RankingResponse> {
+async fn build(state: &AppState, uid: i64, since: i64) -> sqlx::Result<RankingResponse> {
     let pool = &state.db;
-    let (words, lookups) = word_counts(pool, since).await?;
+    let (words, lookups) = word_counts(pool, uid, since).await?;
     let mut ranked = Vec::with_capacity(TOP_WORDS);
     for (word, count) in words
         .into_iter()
         .filter(|(w, _)| is_rankable(w))
         .take(TOP_WORDS)
     {
-        let note = crate::words::get_note(pool, &word).await?;
+        let note = crate::words::get_note(pool, uid, &word).await?;
         let (meaning, kana) = note.map_or((None, None), |n| {
             (n.meanings.first().cloned().or(n.dict_summary), n.kana)
         });
@@ -111,14 +118,17 @@ async fn build(state: &AppState, since: i64) -> sqlx::Result<RankingResponse> {
     }
     let tag_counts: Vec<(String, i64)> = sqlx::query_as(
         "SELECT j.value, COUNT(*) FROM history, json_each(history.tags) AS j
-         WHERE json_valid(history.tags) AND history.updated_at >= ? GROUP BY j.value",
+         WHERE history.user_id = ? AND json_valid(history.tags) AND history.updated_at >= ?
+         GROUP BY j.value",
     )
+    .bind(uid)
     .bind(since)
     .fetch_all(pool)
     .await?;
     let sentences: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM history WHERE mode = 'sentence' AND updated_at >= ?",
+        "SELECT COUNT(*) FROM history WHERE user_id = ? AND mode = 'sentence' AND updated_at >= ?",
     )
+    .bind(uid)
     .bind(since)
     .fetch_one(pool)
     .await?;
@@ -132,33 +142,43 @@ async fn build(state: &AppState, since: i64) -> sqlx::Result<RankingResponse> {
 }
 
 /// 期間中に引いた回数の多い語と、引いた回数の合計。
-async fn word_counts(pool: &SqlitePool, since: i64) -> sqlx::Result<(Vec<(String, i64)>, i64)> {
+async fn word_counts(
+    pool: &SqlitePool,
+    uid: i64,
+    since: i64,
+) -> sqlx::Result<(Vec<(String, i64)>, i64)> {
     if since == 0 {
         let words = sqlx::query_as(
-            "SELECT word, lookup_count FROM word_notes WHERE lookup_count > 0
+            "SELECT word, lookup_count FROM word_notes WHERE user_id = ? AND lookup_count > 0
              ORDER BY lookup_count DESC, last_looked_at DESC LIMIT ?",
         )
+        .bind(uid)
         .bind(FETCH_WORDS)
         .fetch_all(pool)
         .await?;
-        let total: i64 =
-            sqlx::query_scalar("SELECT COALESCE(SUM(lookup_count), 0) FROM word_notes")
-                .fetch_one(pool)
-                .await?;
+        let total: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(lookup_count), 0) FROM word_notes WHERE user_id = ?",
+        )
+        .bind(uid)
+        .fetch_one(pool)
+        .await?;
         return Ok((words, total));
     }
     let words = sqlx::query_as(
-        "SELECT word, COUNT(*) AS c FROM word_lookups WHERE at >= ?
+        "SELECT word, COUNT(*) AS c FROM word_lookups WHERE user_id = ? AND at >= ?
          GROUP BY word ORDER BY c DESC, MAX(at) DESC LIMIT ?",
     )
+    .bind(uid)
     .bind(since)
     .bind(FETCH_WORDS)
     .fetch_all(pool)
     .await?;
-    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM word_lookups WHERE at >= ?")
-        .bind(since)
-        .fetch_one(pool)
-        .await?;
+    let total: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM word_lookups WHERE user_id = ? AND at >= ?")
+            .bind(uid)
+            .bind(since)
+            .fetch_one(pool)
+            .await?;
     Ok((words, total))
 }
 
@@ -202,22 +222,27 @@ mod tests {
             .unwrap();
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
         for w in ["model", "model", "paper", "model", "paper", "data"] {
-            crate::words::record_lookup(&pool, w, 100).await.unwrap();
+            crate::words::record_lookup(&pool, 1, w, 100).await.unwrap();
         }
+        // ほかの利用者が引いた語は数えない
+        crate::words::record_lookup(&pool, 2, "paper", 100)
+            .await
+            .unwrap();
         // 古い記録（リセットより前）
         sqlx::query("UPDATE word_lookups SET at = 100 WHERE word = 'data'")
             .execute(&pool)
             .await
             .unwrap();
-        let (all, total) = word_counts(&pool, 0).await.unwrap();
+        let (all, total) = word_counts(&pool, 1, 0).await.unwrap();
         assert_eq!(all[0], ("model".to_string(), 3));
         assert_eq!(total, 6);
-        let (recent, total) = word_counts(&pool, 1_000).await.unwrap();
+        let (recent, total) = word_counts(&pool, 1, 1_000).await.unwrap();
         assert_eq!(
             recent,
             vec![("model".to_string(), 3), ("paper".to_string(), 2)]
         );
         assert_eq!(total, 5);
+        assert_eq!(word_counts(&pool, 2, 0).await.unwrap().1, 1);
     }
 
     #[test]

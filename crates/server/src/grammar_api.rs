@@ -18,9 +18,10 @@ use crate::grammar::{CATEGORIES, GrammarData};
 /// タグ一覧・カテゴリと、履歴での出現回数。
 pub async fn get_grammar_tags(
     State(state): State<AppState>,
+    user: crate::auth::CurrentUser,
 ) -> AppResult<Json<GrammarTagsResponse>> {
     let g = state.grammar();
-    let counts: HashMap<String, i64> = db::tag_counts(&state.db)
+    let counts: HashMap<String, i64> = db::tag_counts(&state.db, user.id)
         .await
         .map_err(|e| AppError::Internal(e.into()))?
         .into_iter()

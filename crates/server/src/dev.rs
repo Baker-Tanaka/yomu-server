@@ -1,6 +1,6 @@
 //! 開発: アプリから Claude Code（`claude -p`）を動かして、選んだ Issue を実装し PR にする（`/api/dev/*`）。
 //!
-//! - `DEV_RUNNER_TOKEN` を設定したときだけ使える。tailnet の利用者（tailscale serve が付ける `Tailscale-User-Login`）と
+//! - `DEV_RUNNER_TOKEN` を設定したときだけ、管理者のアカウントで使える。tailnet の利用者（tailscale serve が付ける `Tailscale-User-Login`）と
 //!   Mac 上からの直接の要求はそのまま通し、それ以外（tagged の端末など）は `x-dev-token` ヘッダーでそのトークンが要る
 //! - 作業は `DEV_REPO_DIR`（このリポジトリの専用の clone）で行う。始める前に、変更が無く main にいることを確かめて main を最新にする
 //! - Claude Code には `/issue-dev` の手順 3（実装・PR・Issue へのコメント）だけを頼む。マージと反映はしない。
@@ -29,6 +29,7 @@ use tokio::process::Command;
 use tokio::sync::oneshot;
 
 use crate::AppState;
+use crate::auth::CurrentUser;
 use crate::error::{AppError, AppResult};
 
 /// ログに残す行数
@@ -247,13 +248,19 @@ fn clip(s: &str, max: usize) -> String {
 
 // ───────────── 認可 ─────────────
 
-/// トークンを確かめる。機能が無効なら 404、違えば 401。
-fn authorize(state: &AppState, peer: &SocketAddr, headers: &HeaderMap) -> AppResult<()> {
+/// 管理者か、トークンを確かめる。機能が無効なら 404、管理者でなければ 403、トークンが違えば 401。
+fn authorize(
+    state: &AppState,
+    user: &CurrentUser,
+    peer: &SocketAddr,
+    headers: &HeaderMap,
+) -> AppResult<()> {
     let Some(token) = &state.config.dev_runner_token else {
         return Err(AppError::NotFound(
             "この機能は無効です（サーバーの DEV_RUNNER_TOKEN が未設定です）".into(),
         ));
     };
+    user.require_admin()?;
     if trusted_without_token(peer, headers) {
         return Ok(());
     }
@@ -274,7 +281,7 @@ fn authorize(state: &AppState, peer: &SocketAddr, headers: &HeaderMap) -> AppRes
 /// - tailscale serve 経由で、tailnet の利用者として届いた要求（`Tailscale-User-Login` は tailscale serve が付け直し、
 ///   端末からは偽れない。tagged の端末やインターネットからの要求には付かない）
 /// - 転送ヘッダーの無い、Mac 上からの直接の要求
-fn trusted_without_token(peer: &SocketAddr, headers: &HeaderMap) -> bool {
+pub(crate) fn trusted_without_token(peer: &SocketAddr, headers: &HeaderMap) -> bool {
     if !peer.ip().is_loopback() {
         return false;
     }
@@ -297,10 +304,11 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 pub async fn get_state(
     State(state): State<AppState>,
+    user: CurrentUser,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> AppResult<Json<DevStateResponse>> {
-    authorize(&state, &peer, &headers)?;
+    authorize(&state, &user, &peer, &headers)?;
     Ok(Json(state.dev.with(|i| DevStateResponse {
         run: i.run.clone(),
         limits: i.limits.clone(),
@@ -310,10 +318,11 @@ pub async fn get_state(
 /// 開いている Issue（scripts/gh.py list）。自分以外が書いたもの・PR 待ちは理由を付けて返す。
 pub async fn get_issues(
     State(state): State<AppState>,
+    user: CurrentUser,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> AppResult<Json<DevIssuesResponse>> {
-    authorize(&state, &peer, &headers)?;
+    authorize(&state, &user, &peer, &headers)?;
     let dir = repo_dir(&state)?;
     let out = run_command(&dir, "python3", &["scripts/gh.py", "list"]).await?;
     Ok(Json(DevIssuesResponse {
@@ -324,10 +333,11 @@ pub async fn get_issues(
 /// 小さな問い合わせで利用状況（5 時間枠・7 日枠）を確かめる。
 pub async fn post_limits(
     State(state): State<AppState>,
+    user: CurrentUser,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> AppResult<Json<ClaudeLimits>> {
-    authorize(&state, &peer, &headers)?;
+    authorize(&state, &user, &peer, &headers)?;
     let limits = probe_limits(&state).await.map_err(AppError::Upstream)?;
     state.dev.with(|i| i.limits = Some(limits.clone()));
     Ok(Json(limits))
@@ -335,11 +345,12 @@ pub async fn post_limits(
 
 pub async fn post_run(
     State(state): State<AppState>,
+    user: CurrentUser,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     body: Result<Json<DevRunRequest>, JsonRejection>,
 ) -> AppResult<Json<DevRun>> {
-    authorize(&state, &peer, &headers)?;
+    authorize(&state, &user, &peer, &headers)?;
     let Json(req) =
         body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
     let issues = validate_issues(&req.issues)?;
@@ -386,10 +397,11 @@ pub async fn post_run(
 /// 利用枠の回復を待っているときは、待たずにすぐ再開する。
 pub async fn post_resume(
     State(state): State<AppState>,
+    user: CurrentUser,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> AppResult<Json<DevRun>> {
-    authorize(&state, &peer, &headers)?;
+    authorize(&state, &user, &peer, &headers)?;
     let dir = repo_dir(&state)?;
     let (stop_tx, stop_rx) = oneshot::channel();
     let run = state.dev.with(|i| {
@@ -442,10 +454,11 @@ fn is_active(status: DevStatus) -> bool {
 
 pub async fn post_stop(
     State(state): State<AppState>,
+    user: CurrentUser,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> AppResult<Json<DevStateResponse>> {
-    authorize(&state, &peer, &headers)?;
+    authorize(&state, &user, &peer, &headers)?;
     if let Some(tx) = state.dev.with(|i| i.stop.take()) {
         let _ = tx.send(());
     }

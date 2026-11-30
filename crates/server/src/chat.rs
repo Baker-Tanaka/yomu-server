@@ -38,20 +38,21 @@ const CONTEXT_BUDGET: usize = 500;
 
 pub async fn post_chat(
     State(state): State<AppState>,
+    user: crate::auth::CurrentUser,
     body: Result<Json<ChatRequest>, JsonRejection>,
 ) -> AppResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
     let Json(req) =
         body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
     let req = validate(req)?;
     let (tx, rx) = mpsc::channel::<Event>(64);
-    tokio::spawn(run(state, req, tx));
+    tokio::spawn(run(state, user.id, req, tx));
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|ev| (Ok(ev), rx))
     });
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
 
-async fn run(state: AppState, req: ChatRequest, tx: mpsc::Sender<Event>) {
+async fn run(state: AppState, user_id: i64, req: ChatRequest, tx: mpsc::Sender<Event>) {
     // Web 検索は LLM の枠の外で先に済ませる（検索のあいだ、ほかの解説を待たせない）
     let web = if req.web_search {
         match search_web(&state, &req, &tx).await {
@@ -71,11 +72,15 @@ async fn run(state: AppState, req: ChatRequest, tx: mpsc::Sender<Event>) {
     if send(&tx, sse_event::STARTED, "").await.is_err() {
         return;
     }
-    let result =
-        match tokio::time::timeout(GENERATION_TIMEOUT, generate(&state, &req, &web, &tx)).await {
-            Ok(r) => r,
-            Err(_) => Err(StreamError::Llm("回答の生成がタイムアウトしました".into())),
-        };
+    let result = match tokio::time::timeout(
+        GENERATION_TIMEOUT,
+        generate(&state, user_id, &req, &web, &tx),
+    )
+    .await
+    {
+        Ok(r) => r,
+        Err(_) => Err(StreamError::Llm("回答の生成がタイムアウトしました".into())),
+    };
     match result {
         Ok(()) => {
             let _ = send(&tx, sse_event::DONE, "").await;
@@ -107,6 +112,7 @@ async fn search_web(
 
 async fn generate(
     state: &AppState,
+    user_id: i64,
     req: &ChatRequest,
     web: &str,
     tx: &mpsc::Sender<Event>,
@@ -121,6 +127,7 @@ async fn generate(
     let question = req.messages.last().map_or("", |m| m.content.as_str());
     let notes = knowledge::retrieve(
         state,
+        user_id,
         &format!("{}\n{question}", req.text),
         knowledge::CHAT_TOP_K,
         knowledge::CHAT_NOTE_CHARS,

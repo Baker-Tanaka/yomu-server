@@ -1,4 +1,5 @@
 mod arxiv;
+mod auth;
 mod bookmark;
 mod cache;
 mod chat;
@@ -74,6 +75,8 @@ pub struct AppState {
     pub web_search_http: reqwest::Client,
     /// アプリから Claude Code で Issue を実装する（実行中・最後の実行）
     pub dev: Arc<dev::DevState>,
+    /// ログインに続けて失敗した利用者名
+    pub login_guard: Arc<auth::LoginGuard>,
 }
 
 impl AppState {
@@ -144,6 +147,7 @@ async fn main() -> Result<()> {
         github_http: feedback::build_client()?,
         web_search_http: web_search::client()?,
         dev: Arc::new(dev::DevState::default()),
+        login_guard: Arc::default(),
         feedback: Arc::default(),
         knowledge: Arc::default(),
     };
@@ -241,7 +245,22 @@ fn router(state: AppState, config: &Config) -> Router {
         .route("/dev/run", post(dev::post_run))
         .route("/dev/stop", post(dev::post_stop))
         .route("/dev/resume", post(dev::post_resume))
-        .fallback(|| async { AppError::NotFound("API が見つかりません".into()) });
+        .route("/auth/me", get(auth::get_me))
+        .route("/auth/login", post(auth::post_login))
+        .route("/auth/logout", post(auth::post_logout))
+        .route("/auth/setup", post(auth::post_setup))
+        .route("/auth/password", post(auth::post_password))
+        .route("/users", get(auth::get_users).post(auth::post_user))
+        .route(
+            "/users/{id}",
+            post(auth::post_update_user).delete(auth::delete_user),
+        )
+        .fallback(|| async { AppError::NotFound("API が見つかりません".into()) })
+        // ログインを確かめ、利用者をハンドラへ渡す（ログインせずに使える API は auth::is_public）
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_login,
+        ));
 
     // 実験モード（端末の LLM）の WebLLM とモデル。重みは圧縮しても小さくならず大きいので、
     // CompressionLayer の外に置く（layer より後に足したルートには layer がかからない）

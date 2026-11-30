@@ -1,5 +1,6 @@
 //! server と web の両方で使う API の型。
 
+pub mod account;
 mod cite;
 mod formula;
 mod mathtex;

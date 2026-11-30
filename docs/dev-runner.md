@@ -30,7 +30,7 @@ GitHub で差分を確かめてからマージしてください（または Mac
    launchctl kickstart -k "gui/$(id -u)/local.paper-reader.server"
    ```
 
-4. アプリの ⚙ →「🛠 Issue を実装する」を開く。tailnet の利用者としてつないだ端末（tailscale serve 経由）と
+4. 管理者のアカウントでログインし、アプリの ⚙ →「🛠 Issue を実装する」を開く（管理者でない利用者には出ません）。tailnet の利用者としてつないだ端末（tailscale serve 経由）と
    Mac 上の 127.0.0.1 からは、トークンを入れずに使えます。それ以外（tagged の端末など）では入力欄が出るので、同じトークンを入れます
    （その端末の localStorage に保存）
 

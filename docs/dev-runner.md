@@ -23,14 +23,16 @@ GitHub で差分を確かめてからマージしてください（または Mac
 
    push できるよう、git の認証（キーチェーンの https 認証か SSH 鍵）を済ませておきます。
    その clone の中でコミットしていない変更があると、実行を始めません（始める前に main を最新にします）。
-3. サーバーの `.env`（`$APP/.env`）に、長いランダムなトークンを入れてサーバーを再起動する
+3. サーバーの `.env`（`$APP/.env`）に、長いランダムなトークンを入れてサーバーを再起動する（これでこの機能が有効になる）
 
    ```sh
    echo "DEV_RUNNER_TOKEN=$(openssl rand -hex 24)" >> "$APP/.env"
    launchctl kickstart -k "gui/$(id -u)/local.paper-reader.server"
    ```
 
-4. アプリの ⚙ →「🛠 Issue を実装する」で同じトークンを入れる（その端末の localStorage に保存）
+4. アプリの ⚙ →「🛠 Issue を実装する」を開く。tailnet の利用者としてつないだ端末（tailscale serve 経由）と
+   Mac 上の 127.0.0.1 からは、トークンを入れずに使えます。それ以外（tagged の端末など）では入力欄が出るので、同じトークンを入れます
+   （その端末の localStorage に保存）
 
 | 環境変数 | 既定 | 説明 |
 |---|---|---|
@@ -41,7 +43,10 @@ GitHub で差分を確かめてからマージしてください（または Mac
 
 ## 安全のための制限
 
-- 要求には `x-dev-token` ヘッダーのトークンが要ります（違えば 401）。トークンはサーバーの環境変数と、入れた端末にだけ置きます
+- サーバーは 127.0.0.1 だけで待ち受けるので、要求は Mac 上のプロセスか tailscale serve から届きます。
+  tailscale serve が付ける `Tailscale-User-Login`（tailnet の利用者。端末からは偽れません）のある要求と、
+  転送ヘッダーの無い Mac 上からの直接の要求は、トークンなしで通します。tailnet を他人と共有しているときは、その人も使えることに注意してください
+- それ以外の要求には `x-dev-token` ヘッダーのトークンが要ります（違えば 401）。トークンはサーバーの環境変数と、入れた端末にだけ置きます
 - Claude Code は非対話（`-p`）・`acceptEdits` で動き、使える道具を絞っています
   - 許可: ファイルの読み書き、`git status / diff / log / switch / add / commit / pull --ff-only / fetch`、
     `git push -u origin issue-…`、`scripts/gh.py`、`cargo fmt / clippy / test / build / check`、`trunk build`、読むだけのコマンド

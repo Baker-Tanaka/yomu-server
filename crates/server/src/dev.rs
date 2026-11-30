@@ -1,19 +1,21 @@
 //! 開発: アプリから Claude Code（`claude -p`）を動かして、選んだ Issue を実装し PR にする（`/api/dev/*`）。
 //!
-//! - `DEV_RUNNER_TOKEN` を設定したときだけ使える。要求には `x-dev-token` ヘッダーでそのトークンが要る
+//! - `DEV_RUNNER_TOKEN` を設定したときだけ使える。tailnet の利用者（tailscale serve が付ける `Tailscale-User-Login`）と
+//!   Mac 上からの直接の要求はそのまま通し、それ以外（tagged の端末など）は `x-dev-token` ヘッダーでそのトークンが要る
 //! - 作業は `DEV_REPO_DIR`（このリポジトリの専用の clone）で行う。始める前に、変更が無く main にいることを確かめて main を最新にする
 //! - Claude Code には `/issue-dev` の手順 3（実装・PR・Issue へのコメント）だけを頼む。マージと反映はしない。
 //!   使える道具は git・cargo・trunk・scripts/gh.py・ファイルの読み書きなどに絞り、main への push・curl・Web 取得は禁じる
 //! - 同時に 1 件だけ。実行の様子（ログ）・使ったトークン・利用枠（5 時間枠・7 日枠）の前後をメモリに持ち、画面が読みに来る
 
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::Json;
-use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
+use axum::extract::{ConnectInfo, State};
 use axum::http::HeaderMap;
 use paper_reader_shared::{
     ClaudeLimits, ClaudeUsage, DEV_TOKEN_HEADER, DevIssue, DevIssuesResponse, DevLogKind,
@@ -168,12 +170,15 @@ fn clip(s: &str, max: usize) -> String {
 // ───────────── 認可 ─────────────
 
 /// トークンを確かめる。機能が無効なら 404、違えば 401。
-fn authorize(state: &AppState, headers: &HeaderMap) -> AppResult<()> {
+fn authorize(state: &AppState, peer: &SocketAddr, headers: &HeaderMap) -> AppResult<()> {
     let Some(token) = &state.config.dev_runner_token else {
         return Err(AppError::NotFound(
             "この機能は無効です（サーバーの DEV_RUNNER_TOKEN が未設定です）".into(),
         ));
     };
+    if trusted_without_token(peer, headers) {
+        return Ok(());
+    }
     let given = headers
         .get(DEV_TOKEN_HEADER)
         .and_then(|v| v.to_str().ok())
@@ -185,6 +190,21 @@ fn authorize(state: &AppState, headers: &HeaderMap) -> AppResult<()> {
             "開発のトークンが違います（⚙ の「Issue を実装する」で入れ直してください）".into(),
         ))
     }
+}
+
+/// トークンなしで通す要求か。サーバーは 127.0.0.1 だけで待ち受けるので、届くのは Mac 上のプロセスか tailscale serve。
+/// - tailscale serve 経由で、tailnet の利用者として届いた要求（`Tailscale-User-Login` は tailscale serve が付け直し、
+///   端末からは偽れない。tagged の端末やインターネットからの要求には付かない）
+/// - 転送ヘッダーの無い、Mac 上からの直接の要求
+fn trusted_without_token(peer: &SocketAddr, headers: &HeaderMap) -> bool {
+    if !peer.ip().is_loopback() {
+        return false;
+    }
+    let ts_user = headers
+        .get("tailscale-user-login")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| !v.trim().is_empty());
+    ts_user || crate::grammar_api::is_direct_local(peer, headers)
 }
 
 /// 長さ以外の情報を時間で漏らさない比較。
@@ -199,9 +219,10 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 pub async fn get_state(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> AppResult<Json<DevStateResponse>> {
-    authorize(&state, &headers)?;
+    authorize(&state, &peer, &headers)?;
     Ok(Json(state.dev.with(|i| DevStateResponse {
         run: i.run.clone(),
         limits: i.limits.clone(),
@@ -211,9 +232,10 @@ pub async fn get_state(
 /// 開いている Issue（scripts/gh.py list）。自分以外が書いたもの・PR 待ちは理由を付けて返す。
 pub async fn get_issues(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> AppResult<Json<DevIssuesResponse>> {
-    authorize(&state, &headers)?;
+    authorize(&state, &peer, &headers)?;
     let dir = repo_dir(&state)?;
     let out = run_command(&dir, "python3", &["scripts/gh.py", "list"]).await?;
     Ok(Json(DevIssuesResponse {
@@ -224,9 +246,10 @@ pub async fn get_issues(
 /// 小さな問い合わせで利用状況（5 時間枠・7 日枠）を確かめる。
 pub async fn post_limits(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> AppResult<Json<ClaudeLimits>> {
-    authorize(&state, &headers)?;
+    authorize(&state, &peer, &headers)?;
     let limits = probe_limits(&state).await.map_err(AppError::Upstream)?;
     state.dev.with(|i| i.limits = Some(limits.clone()));
     Ok(Json(limits))
@@ -234,10 +257,11 @@ pub async fn post_limits(
 
 pub async fn post_run(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     body: Result<Json<DevRunRequest>, JsonRejection>,
 ) -> AppResult<Json<DevRun>> {
-    authorize(&state, &headers)?;
+    authorize(&state, &peer, &headers)?;
     let Json(req) =
         body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
     let issues = validate_issues(&req.issues)?;
@@ -278,9 +302,10 @@ pub async fn post_run(
 
 pub async fn post_stop(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> AppResult<Json<DevStateResponse>> {
-    authorize(&state, &headers)?;
+    authorize(&state, &peer, &headers)?;
     if let Some(tx) = state.dev.with(|i| i.stop.take()) {
         let _ = tx.send(());
     }
@@ -762,6 +787,32 @@ mod tests {
         assert!(!constant_time_eq(b"abc", b"abd"));
         assert!(!constant_time_eq(b"abc", b"abcd"));
         assert!(!constant_time_eq(b"", b"x"));
+    }
+
+    #[test]
+    fn tailnet_users_and_local_requests_need_no_token() {
+        use axum::http::HeaderValue;
+        let local: SocketAddr = "127.0.0.1:50000".parse().unwrap();
+        let remote: SocketAddr = "100.64.0.2:50000".parse().unwrap();
+        let empty = HeaderMap::new();
+        // Mac 上から直接
+        assert!(trusted_without_token(&local, &empty));
+        assert!(!trusted_without_token(&remote, &empty));
+        // tailscale serve 経由（tailnet の利用者）
+        let mut ts = HeaderMap::new();
+        ts.insert("x-forwarded-for", HeaderValue::from_static("100.64.0.2"));
+        ts.insert(
+            "tailscale-user-login",
+            HeaderValue::from_static("someone@example.com"),
+        );
+        assert!(trusted_without_token(&local, &ts));
+        assert!(!trusted_without_token(&remote, &ts));
+        // tailscale serve 経由でも、利用者が分からない（tagged の端末など）ならトークンが要る
+        let mut tagged = HeaderMap::new();
+        tagged.insert("x-forwarded-for", HeaderValue::from_static("100.64.0.3"));
+        assert!(!trusted_without_token(&local, &tagged));
+        tagged.insert("tailscale-user-login", HeaderValue::from_static(" "));
+        assert!(!trusted_without_token(&local, &tagged));
     }
 
     #[test]

@@ -26,8 +26,10 @@ const LOG_LINES: usize = 60;
 #[derive(Default)]
 pub struct DevPanel {
     pub open: bool,
-    /// 保存したトークン（空なら入力欄を出す）
+    /// 保存したトークン（tailnet の利用者・Mac 上からならサーバーが要らないとするので、たいていは空）
     token: String,
+    /// サーバーがトークンを求めた（401）。入力欄を出す
+    need_token: bool,
     token_input: String,
     issues: Option<Vec<DevIssue>>,
     selected: BTreeSet<u32>,
@@ -44,7 +46,7 @@ impl DevPanel {
     pub fn layout_key(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        self.token.is_empty().hash(&mut h);
+        self.need_token.hash(&mut h);
         self.issues.as_ref().map(Vec::len).hash(&mut h);
         self.error.is_some().hash(&mut h);
         self.busy.hash(&mut h);
@@ -72,7 +74,7 @@ pub fn open(shared: &SharedRef, ctx: &egui::Context) {
             d.token = dom::load_string(TOKEN_KEY);
         }
     }
-    if !shared.borrow().dev.token.is_empty() {
+    if !shared.borrow().dev.need_token {
         refresh_state(shared, ctx);
         load_issues(shared, ctx);
     }
@@ -82,13 +84,14 @@ fn token(shared: &SharedRef) -> String {
     shared.borrow().dev.token.clone()
 }
 
-/// 401（トークン違い）ならトークンを忘れて入れ直してもらう。
+/// 401（トークンが要る・違う）ならトークンを忘れて入れてもらう。
 fn fail(shared: &SharedRef, e: String) {
     let mut s = shared.borrow_mut();
     let d = &mut s.dev;
     if e.contains("トークンが違います") {
         d.token.clear();
         dom::save_string(TOKEN_KEY, "");
+        d.need_token = true;
     }
     d.error = Some(e);
 }
@@ -234,7 +237,7 @@ pub fn body(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) -> bool {
     );
     ui.add_space(6.0);
 
-    if shared.borrow().dev.token.is_empty() {
+    if shared.borrow().dev.need_token {
         token_form(shared, ui, p, &ctx);
         return close;
     }
@@ -302,10 +305,12 @@ pub fn body(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) -> bool {
         issues_view(shared, ui, p, &ctx, issues.as_deref(), busy.is_some());
     }
     ui.add_space(6.0);
-    if ui
-        .small_button("トークンを忘れる")
-        .on_hover_text("この端末に保存したトークンを消します")
-        .clicked()
+    let has_token = !shared.borrow().dev.token.is_empty();
+    if has_token
+        && ui
+            .small_button("トークンを忘れる")
+            .on_hover_text("この端末に保存したトークンを消します")
+            .clicked()
     {
         let mut s = shared.borrow_mut();
         s.dev.token.clear();
@@ -319,7 +324,7 @@ fn token_form(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, ctx: &egui::Co
         notice(ui, p, &e);
     }
     ui.label(
-        RichText::new("サーバーの .env の DEV_RUNNER_TOKEN と同じトークンを入れてください（この端末に保存します）。")
+        RichText::new("この端末は tailnet の利用者として確かめられないため、トークンが要ります。サーバーの .env の DEV_RUNNER_TOKEN と同じ値を入れてください（この端末に保存します）。")
             .size(12.5)
             .color(p.text),
     );
@@ -342,6 +347,7 @@ fn token_form(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, ctx: &egui::Co
             let d = &mut s.dev;
             d.token = std::mem::take(&mut d.token_input).trim().to_string();
             d.error = None;
+            d.need_token = false;
             dom::save_string(TOKEN_KEY, &d.token);
         }
         open(shared, ctx);

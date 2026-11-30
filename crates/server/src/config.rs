@@ -31,7 +31,7 @@ pub struct Config {
     pub embed_min_score: f32,
     /// チャットの Web 検索に使う ollama.com の API キー。未設定なら Web 検索は使わない
     pub ollama_api_key: Option<Secret>,
-    /// アプリから Claude Code で Issue を実装する機能のトークン（画面が x-dev-token で送る）。未設定ならこの機能は使えない
+    /// アプリから Claude Code で Issue を実装する機能のトークン。未設定ならこの機能は使えない。tailnet の利用者と Mac 上からの要求には要らず、それ以外の端末は x-dev-token で送る
     pub dev_runner_token: Option<Secret>,
     /// Claude Code が作業する、このリポジトリの clone（launchd のジョブは ~/Desktop を読めないため専用に置く）
     pub dev_repo_dir: PathBuf,

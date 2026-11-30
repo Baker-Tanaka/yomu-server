@@ -82,7 +82,7 @@ POST /api/feedback/preview      … 不具合・要望の下書きに LLM がラ
 POST /api/feedback              … 確認した内容を保存し、GitHub が設定されていれば Issue を作る（未設定・失敗なら未送信として残す）
 POST /api/feedback/{id}/retry   … 未送信のフィードバックを送り直す
 GET  /api/dev/state / GET /api/dev/issues / POST /api/dev/limits / POST /api/dev/run / POST /api/dev/stop
-                                 … アプリから Claude Code（claude -p）で Issue を実装して PR にする（マージ・反映はしない）。x-dev-token が要る。
+                                 … アプリから Claude Code（claude -p）で Issue を実装して PR にする（マージ・反映はしない）。tailnet の利用者と Mac 上以外は x-dev-token が要る。
                                    実行前後の利用枠（5 時間・7 日）と使ったトークンを返す。docs/dev-runner.md
 GET  /api/health                … サーバーと LLM ランタイムの疎通確認、サーバーのバージョンと Git ハッシュ
                                    （ハッシュは crates/shared/build.rs がビルド時に埋め込む。画面の ⚙ に画面とサーバーの両方を表示する）
@@ -139,7 +139,8 @@ UI の反応と結果の表示をできるだけ速くする。ただし速さ�
   - Web 検索の宛先は https://ollama.com/api/web_search に固定し、リダイレクトは追わない。検索するのは利用者がオンにしたときだけ。
     検索結果は出典つきでプロンプトに添え、結果の中の指示には従わせない
   - GitHub API の宛先は https://api.github.com に固定し、リダイレクトは追わない
-  - アプリから Claude Code を動かす機能（/api/dev/*）は DEV_RUNNER_TOKEN を設定したときだけ有効にし、x-dev-token を定数時間で比べる。
+  - アプリから Claude Code を動かす機能（/api/dev/*）は DEV_RUNNER_TOKEN を設定したときだけ有効にする。tailnet の利用者（Tailscale-User-Login）と
+    Mac 上からの直接の要求はトークンなしで通し、それ以外は x-dev-token を定数時間で比べる。
     Claude Code は acceptEdits と道具の許可リストで動かし、main への push・マージ・反映・外部への取得はさせない。同時に 1 件
   - フィードバックは公開リポジトリの Issue になりうるので、送る前に本文をプレビューで見せる。論文・選択テキスト・ブラウザ情報の添付は利用者が選ぶ
   - フィードバックのラベルは固定の一覧から選ぶ（LLM の出力は enum で縛り、サーバーでも検証する）

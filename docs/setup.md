@@ -103,7 +103,7 @@ cargo run -p paper-reader-server   # http://127.0.0.1:8080 で UI も配信
 | `DATABASE_URL` | `sqlite://data/app.db` | SQLite（無ければ作成） |
 | `STATIC_DIR` | `crates/web/dist` | `trunk build` の出力先 |
 | `WEBLLM_DIR` | `data/webllm` | 実験モード（端末の LLM）の WebLLM とモデル。`/webllm/` で配信する（`scripts/fetch_webllm.py` が置く） |
-| `ALLOWED_HOSTS` | `arxiv.org,www.arxiv.org` | 論文取得を許可するホスト（https のみ） |
+| `ALLOWED_HOSTS` | `arxiv.org,www.arxiv.org,biorxiv.org,www.biorxiv.org,medrxiv.org,www.medrxiv.org,api.biorxiv.org,chemrxiv.org,www.chemrxiv.org` | 論文取得を許可するホスト（https のみ）。`.env` で arXiv だけにしている場合、bioRxiv・medRxiv・ChemRxiv を使うにはこれらのホストを足す |
 | `GRAMMAR_TAGS_PATH` | `data/grammar_tags.yaml` | 文法タグのマスター |
 | `GITHUB_REPO` | （空） | フィードバックを Issue にするリポジトリ `owner/name`。`scripts/setup_env.sh` が git remote から入れる |
 | `GITHUB_TOKEN` | （空） | Fine-grained token（そのリポジトリの Issues: Read and write だけ）。ブラウザ・LLM・ログには出さない |

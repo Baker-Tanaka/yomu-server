@@ -13,7 +13,7 @@ use url::Url;
 use crate::AppState;
 use crate::arxiv;
 use crate::error::{AppError, AppResult};
-use crate::sanitize;
+use crate::{preprints, sanitize};
 
 /// 取得する HTML の上限サイズ
 const MAX_HTML_BYTES: usize = 30 * 1024 * 1024;
@@ -46,24 +46,49 @@ pub async fn get_paper(
 ) -> AppResult<Json<PaperResponse>> {
     let Query(q) =
         query.map_err(|_| AppError::BadRequest("url パラメータを指定してください".into()))?;
-    let id = arxiv::parse_paper_url(&q.url, &state.config.allowed_hosts)
-        .map_err(|e| AppError::BadRequest(e.to_string()))?;
+    let (id, rxiv) = match preprints::parse_source(&q.url, &state.config.allowed_hosts)? {
+        preprints::Source::Arxiv(id) => (id, None),
+        preprints::Source::ChemRxiv(item) => {
+            // 本文は PDF だけ。取ってきて利用者の PDF に保存し、PDF 表示で開いてもらう
+            let pdf = preprints::fetch_chemrxiv(&state, user.id, &item).await?;
+            return Ok(Json(pdf_response(pdf, &q.url)));
+        }
+        preprints::Source::Rxiv(r) => {
+            let (r, title) = preprints::resolve_rxiv(&state, r).await;
+            (r.id(), Some((r, title)))
+        }
+    };
 
     if let Some(cached) = crate::db::get_paper(&state.db, &id).await? {
         tracing::debug!(%id, "paper cache hit");
         return Ok(Json(respond(&state, user.id, cached).await));
     }
 
-    let source = arxiv::html_url(&id);
-    let source_url = Url::parse(&source).map_err(|e| AppError::Internal(e.into()))?;
-    // html_url は固定ホストだが、設定の ALLOWED_HOSTS とも整合するか念のため確認する
-    arxiv::validate_url(&source_url, &state.config.allowed_hosts)
-        .map_err(|e| AppError::BadRequest(e.to_string()))?;
-
-    let (final_url, body) = fetch_html(&state.http, source_url).await?;
+    let (final_url, body, rxiv) = match rxiv {
+        None => {
+            let source = arxiv::html_url(&id);
+            let source_url = Url::parse(&source).map_err(|e| AppError::Internal(e.into()))?;
+            // html_url は固定ホストだが、設定の ALLOWED_HOSTS とも整合するか念のため確認する
+            arxiv::validate_url(&source_url, &state.config.allowed_hosts)
+                .map_err(|e| AppError::BadRequest(e.to_string()))?;
+            let (final_url, body) = fetch_html(&state.http, source_url).await?;
+            (final_url, body, false)
+        }
+        Some((r, title)) => {
+            match preprints::fetch_rxiv(&state, user.id, &r, title.as_deref()).await? {
+                preprints::Fetched::Html { final_url, body } => (final_url, body, true),
+                preprints::Fetched::Pdf(pdf) => return Ok(Json(pdf_response(pdf, &q.url))),
+            }
+        }
+    };
 
     let paper = tokio::task::spawn_blocking(move || -> AppResult<PaperResponse> {
-        let extracted = sanitize::extract_article(&body, &final_url).ok_or_else(|| {
+        let extracted = if rxiv {
+            sanitize::extract_rxiv_article(&body, &final_url)
+        } else {
+            sanitize::extract_article(&body, &final_url)
+        };
+        let extracted = extracted.ok_or_else(|| {
             AppError::NotFound(format!(
                 "論文 {id} の HTML 版から本文を見つけられませんでした"
             ))
@@ -78,6 +103,7 @@ pub async fn get_paper(
             source_url: final_url.to_string(),
             id,
             bookmark: None,
+            pdf: None,
         })
     })
     .await
@@ -88,6 +114,18 @@ pub async fn get_paper(
         tracing::warn!(error = %e, "failed to cache paper");
     }
     Ok(Json(respond(&state, user.id, paper).await))
+}
+
+/// 本文を PDF で開いてもらう応答（PDF は利用者の PDF に保存済み）。
+fn pdf_response(pdf: paper_reader_shared::pdf::PdfItem, page: &str) -> PaperResponse {
+    PaperResponse {
+        id: pdf.paper_id(),
+        title: pdf.title.clone(),
+        html: String::new(),
+        source_url: page.to_string(),
+        bookmark: None,
+        pdf: Some(pdf),
+    }
 }
 
 /// 見た論文として記録し、図をサーバー経由（キャッシュ）に書き換えて返す。

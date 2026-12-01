@@ -19,6 +19,7 @@ mod llm;
 mod paper;
 mod papers;
 mod pdfs;
+mod preprints;
 mod prompts;
 mod ranking;
 mod read_later;

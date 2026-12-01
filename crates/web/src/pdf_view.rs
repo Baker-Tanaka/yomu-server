@@ -37,6 +37,11 @@ fn with_list<R>(f: impl FnOnce(&mut ListState) -> R) -> R {
     LIST.with(|l| f(&mut l.borrow_mut()))
 }
 
+/// PDF の一覧を次に表示するときに読み直す（サーバーが論文の PDF を取ってきて保存したときなど）。
+pub fn mark_list_stale() {
+    with_list(|l| l.stale = true);
+}
+
 fn js_error(e: &JsValue) -> String {
     e.as_string()
         .or_else(|| {

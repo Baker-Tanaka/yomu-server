@@ -129,7 +129,15 @@ pub async fn get_asset(
 pub fn validate_asset_url(input: &str, allowed_hosts: &[String]) -> AppResult<Url> {
     let url = Url::parse(input).map_err(|_| AppError::BadRequest("URL が不正です".into()))?;
     arxiv::validate_url(&url, allowed_hosts).map_err(|e| AppError::BadRequest(e.to_string()))?;
-    if !url.path().starts_with("/html/") || url.query().is_some() {
+    // arXiv は HTML 版（/html/）の下、bioRxiv・medRxiv は論文の置き場（/content/）の下
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host);
+    let prefix = if matches!(host, "biorxiv.org" | "medrxiv.org") {
+        "/content/"
+    } else {
+        "/html/"
+    };
+    if !url.path().starts_with(prefix) || url.query().is_some() {
         return Err(AppError::BadRequest(
             "論文の HTML 版の図だけを取得できます".into(),
         ));
@@ -274,6 +282,23 @@ mod tests {
         ] {
             assert!(validate_asset_url(bad, &hosts()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn rxiv_asset_urls() {
+        let hosts: Vec<String> = vec!["arxiv.org".into(), "www.biorxiv.org".into()];
+        assert!(
+            validate_asset_url(
+                "https://www.biorxiv.org/content/biorxiv/early/2024/01/17/2024.01.15.575123/F1.large.jpg",
+                &hosts
+            )
+            .is_ok()
+        );
+        // bioRxiv は /content/ の下だけ、arXiv は /html/ の下だけ
+        assert!(validate_asset_url("https://www.biorxiv.org/html/x.png", &hosts).is_err());
+        assert!(validate_asset_url("https://arxiv.org/content/x.png", &hosts).is_err());
+        // 許可していないホスト
+        assert!(validate_asset_url("https://www.medrxiv.org/content/x.png", &hosts).is_err());
     }
 
     #[test]

@@ -62,7 +62,7 @@ pub struct PaperQuery {
 /// `GET /api/paper` の応答。`html` はサーバーで無害化済み。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PaperResponse {
-    /// arXiv の論文 ID（例: `2301.00001v2`）
+    /// 論文 ID（arXiv は `2301.00001v2`、bioRxiv・medRxiv は `biorxiv-2024.01.15.575123v1` のように頭を付ける）
     pub id: String,
     pub title: String,
     pub html: String,
@@ -71,6 +71,28 @@ pub struct PaperResponse {
     /// この論文に貼った付箋（版違いでも同じ論文として扱う）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bookmark: Option<Bookmark>,
+    /// 本文が PDF しか無い論文（ChemRxiv など）は、サーバーが PDF を取ってきて利用者の PDF に保存し、ここで返す
+    /// （画面は `html` の代わりに PDF 表示で開く）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf: Option<pdf::PdfItem>,
+}
+
+/// bioRxiv の論文 ID の頭（`biorxiv-<DOI 10.1101/ の後>v<版>`）
+pub const BIORXIV_ID_PREFIX: &str = "biorxiv-";
+/// medRxiv の論文 ID の頭
+pub const MEDRXIV_ID_PREFIX: &str = "medrxiv-";
+
+/// 論文 ID から、`/api/paper` に渡して開き直す URL を作る（見た論文・履歴から開くとき）。
+pub fn paper_open_url(id: &str) -> String {
+    for (prefix, host) in [
+        (BIORXIV_ID_PREFIX, "www.biorxiv.org"),
+        (MEDRXIV_ID_PREFIX, "www.medrxiv.org"),
+    ] {
+        if let Some(rest) = id.strip_prefix(prefix) {
+            return format!("https://{host}/content/10.1101/{rest}");
+        }
+    }
+    format!("https://arxiv.org/abs/{id}")
 }
 
 /// 付箋（どこまで読んだか）。本文のブロック要素（段落・見出し・リスト項目など）の通し番号と、
@@ -1622,6 +1644,22 @@ mod tests {
         // 知らない機能名は受け付けない
         assert!(
             serde_json::from_str::<UserSettings>(r#"{"features":{"priority":["music"]}}"#).is_err()
+        );
+    }
+
+    #[test]
+    fn paper_open_urls() {
+        assert_eq!(
+            paper_open_url("2301.12345v2"),
+            "https://arxiv.org/abs/2301.12345v2"
+        );
+        assert_eq!(
+            paper_open_url("biorxiv-2024.01.15.575123v1"),
+            "https://www.biorxiv.org/content/10.1101/2024.01.15.575123v1"
+        );
+        assert_eq!(
+            paper_open_url("medrxiv-2024.01.15.24301234"),
+            "https://www.medrxiv.org/content/10.1101/2024.01.15.24301234"
         );
     }
 

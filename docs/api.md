@@ -46,10 +46,20 @@
 
 ## 論文・辞書・解説
 
-- `GET /api/paper?url=<arXiv URL>` → `{ id, title, html, source_url, bookmark? }`（bookmark は付箋 `{ block, offset, snippet, updated_at }`）
-  - abs / pdf / html の URL から論文 ID を取り出し、`https://arxiv.org/html/<id>` を取得します
+- `GET /api/paper?url=<論文 URL>` → `{ id, title, html, source_url, bookmark?, pdf? }`（bookmark は付箋 `{ block, offset, snippet, updated_at }`）
+  - arXiv: abs / pdf / html の URL から論文 ID を取り出し、`https://arxiv.org/html/<id>` を取得します
+  - bioRxiv・medRxiv（`https://www.biorxiv.org/content/10.1101/<DOI>v<版>` など。`.full` `.full.pdf` が付いていてもよい）:
+    版が無ければ `api.biorxiv.org` で最新の版を引き、全文の HTML（`.full`）を取って arXiv と同じく無害化して返します。
+    論文 ID は `biorxiv-<DOI の 10.1101/ の後>v<版>`（medRxiv は `medrxiv-`）
+    - 全文の HTML が無い・取れないときは PDF（`.full.pdf`）を取り、利用者の PDF（`pdf_docs`、ファイル名 `<論文 ID>.pdf`）に保存して
+      `pdf: PdfItem` を返します（`html` は空。画面は PDF 表示で開く）。次からは保存済みの PDF を返し、サイトにはアクセスしません
+  - ChemRxiv（`https://chemrxiv.org/engage/chemrxiv/article-details/<記事 ID>`）: 本文は PDF だけなので、公開 API
+    （`/engage/chemrxiv/public-api/v1/items/<記事 ID>`）で PDF の URL と題名を引き、PDF を取って同じく `pdf` で返します（ファイル名 `chemrxiv-<記事 ID>.pdf`）
+  - 取得先・リダイレクト先・API が返した PDF の URL は、すべて ALLOWED_HOSTS の https に限ります。PDF は `PDF_MAX_MB`・`PDF_STORE_MAX_MB` の範囲で保存します
+  - サイトが自動アクセスを防ぐ仕組みで拒否したとき（HTTP 403 / 429 / 503、確認のページ）は 502 で、ブラウザで PDF を保存して
+    「📄 PDF」からアップロードするよう案内します。SSRN は扱いません
   - HTML 版が無い場合は 404 と `{ "error": "..." }`
-  - 結果は SQLite の `paper_cache` に論文 ID をキーとして保存します
+  - HTML の結果は SQLite の `paper_cache` に論文 ID をキーとして保存します
 - `GET /api/dict?word=<単語>` → `{ query, headword, meanings: [string], related: [{ headword, meanings }] }`
   - 前後の記号と所有格の 's を除いて小文字化し、完全一致で検索します
   - 見つからなければ語形変化を還元して順に試します（-ies→-y, -s, -es, -ves→-f/-fe, -ied→-y, -ed/-ing→e/なし,
@@ -136,7 +146,7 @@
     snippet はその書き出し（80 文字まで）。番号がずれたら書き出しで探し直す
 - `GET /api/paper-asset?url=<図の URL>` → 画像
   - `/api/paper` が返す HTML の `<img src>` はこの経路に書き換えてある。初回だけ arXiv から取得して SQLite（paper_assets）に保存する
-  - 取得先は ALLOWED_HOSTS の https で `/html/` 以下、画像（image/*）だけ、1 枚 15MB まで。`Content-Security-Policy: sandbox` と `nosniff` を付ける
+  - 取得先は ALLOWED_HOSTS の https で、arXiv は `/html/` 以下、bioRxiv・medRxiv は `/content/` 以下、画像（image/*）だけ、1 枚 15MB まで。`Content-Security-Policy: sandbox` と `nosniff` を付ける
 - `GET /api/search?q=<検索語>&start=<0〜>&sort=relevance|newest` → `{ total, start, items: [{ id, title, authors, summary, published, primary_category }] }`
   - arXiv API（`https://export.arxiv.org/api/query`）で 20 件ずつ検索します。宛先は固定で、クエリはサーバーで組み立てます
   - 語はすべて含む（AND）。is / of などのストップワードは除きます（arXiv では AND に入れると 0 件になるため）。

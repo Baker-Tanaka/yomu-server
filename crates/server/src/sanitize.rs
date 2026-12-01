@@ -143,6 +143,35 @@ pub fn extract_article(html: &str, page_url: &Url) -> Option<Extracted> {
     })
 }
 
+/// bioRxiv・medRxiv の全文ページ（`.full`）から、本文と題名を取り出す。
+/// 全文が無い（概要だけのページ、アクセスを拒否するページなど）なら `None`。
+pub fn extract_rxiv_article(html: &str, page_url: &Url) -> Option<Extracted> {
+    let doc = Html::parse_document(html);
+    let body = ["div.fulltext-view", "div.article.fulltext-view"]
+        .iter()
+        .filter_map(|s| Selector::parse(s).ok())
+        .find_map(|sel| doc.select(&sel).next())?;
+    // 概要だけでなく、本文の段落があること
+    let paragraphs = Selector::parse("p").ok()?;
+    if body.select(&paragraphs).count() < 3 {
+        return None;
+    }
+    let title = Selector::parse("meta[name=\"citation_title\"]")
+        .ok()
+        .and_then(|sel| doc.select(&sel).next())
+        .and_then(|el| el.value().attr("content"))
+        .map(paper_reader_shared::normalize_whitespace)
+        .filter(|t| !t.is_empty())
+        .or_else(|| select_text(&doc, "h1#page-title"))
+        .or_else(|| select_text(&doc, "title"))
+        .unwrap_or_default();
+    Some(Extracted {
+        title,
+        body_html: body.html(),
+        base_url: page_url.clone(),
+    })
+}
+
 fn select_text(doc: &Html, selector: &str) -> Option<String> {
     let sel = Selector::parse(selector).ok()?;
     let el = doc.select(&sel).next()?;
@@ -201,6 +230,21 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extracts_rxiv_fulltext_only() {
+        let url =
+            Url::parse("https://www.biorxiv.org/content/10.1101/2024.01.15.575123v1.full").unwrap();
+        let full = r#"<html><head><meta name="citation_title" content="  A  study "><title>x</title></head>
+            <body><div class="article fulltext-view"><p>a</p><p>b</p><p>c</p></div></body></html>"#;
+        let e = extract_rxiv_article(full, &url).unwrap();
+        assert_eq!(e.title, "A study");
+        assert!(e.body_html.contains("<p>c</p>"));
+        // 概要だけ（段落が少ない）・全文の枠が無いページは None
+        let abs_only = r#"<div class="fulltext-view"><p>abstract</p></div>"#;
+        assert!(extract_rxiv_article(abs_only, &url).is_none());
+        assert!(extract_rxiv_article("<title>Just a moment...</title>", &url).is_none());
+    }
 
     fn base() -> Url {
         Url::parse("https://arxiv.org/html/1706.03762").unwrap()

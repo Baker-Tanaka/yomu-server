@@ -156,6 +156,15 @@ impl PaperReaderApp {
             log::error!("ショートカットを有効にできません: {e}");
         }
         let ctx = cc.egui_ctx.clone();
+        let ctx_for_paste = cc.egui_ctx.clone();
+        let shared_for_paste = shared.clone();
+        if let Err(e) = dom::watch_paste(
+            move || ctx_for_paste.egui_wants_keyboard_input(),
+            move |text| state::on_paste(&shared_for_paste, &ctx, &text),
+        ) {
+            log::error!("貼り付けを受け取れません: {e}");
+        }
+        let ctx = cc.egui_ctx.clone();
         let shared_for_cites = shared.clone();
         if let Err(e) = crate::cite_peek::watch(move |action| {
             state::on_cite_action(&shared_for_cites, &ctx, action);

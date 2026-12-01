@@ -665,6 +665,43 @@ pub fn look_up_word(this: &SharedRef, ctx: &egui::Context, word: &str) {
     apply_selection(this, ctx, info, false);
 }
 
+/// 入力欄の外でキーボードから貼り付けた文字列。論文の URL・ID なら開き、
+/// それ以外は本文で選んだときと同じく辞書を引く・解説する（本文の選択は外し、解説タブを出す）。
+pub fn on_paste(this: &SharedRef, ctx: &egui::Context, raw: &str) {
+    let Some(pasted) = paper_reader_shared::classify_paste(raw) else {
+        return;
+    };
+    let (text, mode) = match pasted {
+        paper_reader_shared::Pasted::Open(url) => {
+            open_paper(this, ctx, url);
+            return;
+        }
+        paper_reader_shared::Pasted::Text { text, mode } => (text, mode),
+    };
+    dom::clear_selection();
+    let info = SelectionInfo {
+        context: text.clone(),
+        text,
+        mode,
+    };
+    let (english, auto) = {
+        let mut s = this.borrow_mut();
+        s.tab = Tab::Explain;
+        (
+            s.features.english,
+            s.auto_explain && s.features.default_style(mode).is_some(),
+        )
+    };
+    if mode == Mode::Word && english {
+        record_history(this, ctx, &info, Vec::new());
+    }
+    // 貼り付けは本文を見ながらの操作ではないので、スマホでは結果が見えるようシートを上げる
+    if dom::is_mobile() && dom::sheet() == dom::Sheet::Peek {
+        dom::set_sheet(dom::Sheet::Half);
+    }
+    apply_selection(this, ctx, info, auto);
+}
+
 /// 選択を解除する（本文の選択と右ペインの表示の両方）。
 pub fn clear_selection(this: &SharedRef, ctx: &egui::Context) {
     dom::clear_selection();

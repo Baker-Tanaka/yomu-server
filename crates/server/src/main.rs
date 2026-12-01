@@ -23,6 +23,7 @@ mod ranking;
 mod read_later;
 mod sanitize;
 mod search;
+mod settings;
 mod static_files;
 mod tagger;
 mod web_search;
@@ -210,6 +211,10 @@ fn router(state: AppState, config: &Config) -> Router {
             get(read_later::get_list)
                 .put(read_later::put_item)
                 .delete(read_later::delete_item),
+        )
+        .route(
+            "/settings",
+            get(settings::get_settings).put(settings::put_settings),
         )
         .route("/dict", get(dict::get_dict))
         .route("/dict/ai", post(words::post_dict_ai))

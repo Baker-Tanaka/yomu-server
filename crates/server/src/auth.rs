@@ -311,6 +311,7 @@ const PERSONAL_TABLES: &[&str] = &[
     "ranking_state",
     "knowledge",
     "pdf_docs",
+    "user_settings",
 ];
 
 /// アカウントを作る前のデータが残っているか。

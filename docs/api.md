@@ -7,7 +7,7 @@
 `/api` は、下の「ログインせずに使える」もの以外はログインが要ります（無ければ 401 と `{ "error": "ログインしてください" }`）。
 ログインすると `pr_session` の Cookie（HttpOnly・Secure・SameSite=Strict、30 日）が付き、以降の要求はその利用者として扱います。
 
-- 利用者ごとに分けるデータ: 単語帳（検索回数・読み・訳）、付箋、後で読む、見た論文、履歴、学習ランキング、知識（RAG）
+- 利用者ごとに分けるデータ: 単語帳（検索回数・読み・訳）、付箋、後で読む、見た論文、履歴、学習ランキング、知識（RAG）、設定（機能のオン・オフと優先順）
 - 全員で共有するデータ: 論文・図のキャッシュ、解説のキャッシュ、辞書、文法タグ
 - 管理者だけ: 利用者の管理（`/api/users`）、フィードバック（`/api/feedback*`）、アプリから実装（`/api/dev/*`）。文法タグの読み直しは今までどおり Mac 上から直接の要求だけ
 
@@ -108,6 +108,11 @@
 - `GET /api/read-later` → `{ items: [{ id, title, authors, added_at }] }`（後で読む論文。後から積んだ順）
 - `PUT /api/read-later` body: `{ paper_id, title, authors }` → 204（一番上に積む。すでにあれば積み直す。版なしの arXiv ID で `read_later` に保存し、上限 200 件を超える追加は 400）
 - `DELETE /api/read-later?paper_id=<論文 ID>` → 204（後で読むから外す）
+- `GET /api/settings` → `{ features: { english, formula, academic, priority } }`（利用者ごとの設定。保存していなければ既定 = すべて true、
+  `priority: ["english", "formula", "academic"]`）
+- `PUT /api/settings` body: 上と同じ形 → 200（同じ形で、正規化したものを返す。`priority` は重なりを除き、足りないものを既定の順で後ろに足す。
+  知らない機能名は 400。`user_settings` に JSON で保存）
+  - 機能のオン・オフと優先順は画面で効かせる（オフの機能は選択しても動かさない。1 つの選択に複数の機能が使えるときは `priority` の先のものを最初の解説にする）
 - `PUT /api/bookmark` body: `{ paper_id, block, offset, snippet }` → `{ block, offset, snippet, updated_at }`（付箋を貼る。1 論文に 1 枚で、貼り直すと置き換える）
 - `DELETE /api/bookmark?paper_id=<論文 ID>` → 204（付箋をはがす）
   - 付箋は版なしの論文 ID で `paper_bookmarks` に保存する（版違いでも同じ付箋）。block は本文のブロック要素（段落・見出し・リスト項目など）の通し番号、

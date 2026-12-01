@@ -481,6 +481,130 @@ impl ExplainStyle {
     }
 }
 
+/// 利用者が個別にオン・オフできる機能（`GET/PUT /api/settings`）。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum Feature {
+    /// 英語: 単語の辞書・AI 訳と、語・英文の英語の解説
+    English,
+    /// 数式: 数式の解説
+    Formula,
+    /// 学術: 概念・背景・論文の中での位置づけの解説
+    Academic,
+}
+
+impl Feature {
+    /// 既定の優先順
+    pub const ALL: [Feature; 3] = [Feature::English, Feature::Formula, Feature::Academic];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Feature::English => "英語",
+            Feature::Formula => "数式",
+            Feature::Academic => "学術",
+        }
+    }
+
+    /// この選択に使える機能か（英語は語・英文、数式は数式、学術はどれにも使える）。
+    pub fn applies_to(self, mode: Mode) -> bool {
+        match self {
+            Feature::English => matches!(mode, Mode::Word | Mode::Sentence),
+            Feature::Formula => mode == Mode::Formula,
+            Feature::Academic => true,
+        }
+    }
+
+    /// この機能で解説するときの解説の種類。
+    pub fn style(self) -> ExplainStyle {
+        match self {
+            Feature::English | Feature::Formula => ExplainStyle::Standard,
+            Feature::Academic => ExplainStyle::Academic,
+        }
+    }
+}
+
+/// 機能のオン・オフと優先順（利用者ごとに保存する）。
+///
+/// - オフの機能は、選択しても動かさない（英語がオフなら単語の辞書も引かない）
+/// - 1 つの選択に複数の機能が使えるとき（英文なら英語と学術）は、`priority` で先のものを最初の解説にする
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct FeatureSettings {
+    pub english: bool,
+    pub formula: bool,
+    pub academic: bool,
+    /// 先のものほど優先する。`normalized` で 3 つが 1 回ずつ並ぶ形にそろえる
+    pub priority: Vec<Feature>,
+}
+
+impl Default for FeatureSettings {
+    /// いままでと同じ動き（すべてオン。英語・数式の解説が先で、学術は選んだときだけ）
+    fn default() -> Self {
+        Self {
+            english: true,
+            formula: true,
+            academic: true,
+            priority: Feature::ALL.to_vec(),
+        }
+    }
+}
+
+impl FeatureSettings {
+    pub fn enabled(&self, f: Feature) -> bool {
+        match f {
+            Feature::English => self.english,
+            Feature::Formula => self.formula,
+            Feature::Academic => self.academic,
+        }
+    }
+
+    pub fn set_enabled(&mut self, f: Feature, on: bool) {
+        match f {
+            Feature::English => self.english = on,
+            Feature::Formula => self.formula = on,
+            Feature::Academic => self.academic = on,
+        }
+    }
+
+    /// 優先順の重なりを除き、足りない機能を既定の順で後ろに足す。
+    pub fn normalized(mut self) -> Self {
+        let mut order = Vec::with_capacity(Feature::ALL.len());
+        for f in self.priority.iter().chain(Feature::ALL.iter()) {
+            if !order.contains(f) {
+                order.push(*f);
+            }
+        }
+        self.priority = order;
+        self
+    }
+
+    /// この選択に使えて、オンになっている機能（優先順）。
+    pub fn available(&self, mode: Mode) -> Vec<Feature> {
+        self.priority
+            .iter()
+            .copied()
+            .filter(|f| self.enabled(*f) && f.applies_to(mode))
+            .collect()
+    }
+
+    /// 選択したときに最初に出す解説の種類。使える機能が無ければ None。
+    pub fn default_style(&self, mode: Mode) -> Option<ExplainStyle> {
+        self.available(mode).first().map(|f| f.style())
+    }
+
+    /// その種類の解説をこの選択に使ってよいか。
+    pub fn allows(&self, mode: Mode, style: ExplainStyle) -> bool {
+        self.available(mode).iter().any(|f| f.style() == style)
+    }
+}
+
+/// `GET /api/settings` の応答と `PUT /api/settings` の body。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct UserSettings {
+    pub features: FeatureSettings,
+}
+
 /// LLM に渡す選択文字列の上限（文字数）
 pub const MAX_TEXT_CHARS: usize = 2_000;
 /// LLM に渡す文脈の上限（文字数）
@@ -1370,6 +1494,76 @@ fn percent_encode_query(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feature_settings_default_keeps_current_behavior() {
+        let s = FeatureSettings::default();
+        assert_eq!(s.default_style(Mode::Word), Some(ExplainStyle::Standard));
+        assert_eq!(
+            s.default_style(Mode::Sentence),
+            Some(ExplainStyle::Standard)
+        );
+        assert_eq!(s.default_style(Mode::Formula), Some(ExplainStyle::Standard));
+        assert!(s.allows(Mode::Sentence, ExplainStyle::Academic));
+        assert_eq!(
+            s.available(Mode::Formula),
+            vec![Feature::Formula, Feature::Academic]
+        );
+    }
+
+    #[test]
+    fn feature_settings_priority_and_off() {
+        let s = FeatureSettings {
+            priority: vec![Feature::Academic, Feature::English, Feature::Formula],
+            ..Default::default()
+        };
+        // 学術が先なら、英文も数式も学術の解説から出す
+        assert_eq!(
+            s.default_style(Mode::Sentence),
+            Some(ExplainStyle::Academic)
+        );
+        assert_eq!(s.default_style(Mode::Formula), Some(ExplainStyle::Academic));
+
+        let s = FeatureSettings {
+            english: false,
+            ..Default::default()
+        };
+        // 英語がオフなら、英文は学術だけ
+        assert_eq!(s.default_style(Mode::Word), Some(ExplainStyle::Academic));
+        assert!(!s.allows(Mode::Sentence, ExplainStyle::Standard));
+        // 数式はそのまま
+        assert_eq!(s.default_style(Mode::Formula), Some(ExplainStyle::Standard));
+
+        let s = FeatureSettings {
+            formula: false,
+            academic: false,
+            ..Default::default()
+        };
+        assert_eq!(s.default_style(Mode::Formula), None);
+        assert!(s.available(Mode::Formula).is_empty());
+        assert!(!s.allows(Mode::Word, ExplainStyle::Academic));
+    }
+
+    #[test]
+    fn feature_settings_normalize() {
+        let s = FeatureSettings {
+            priority: vec![Feature::Formula, Feature::Formula],
+            ..Default::default()
+        }
+        .normalized();
+        assert_eq!(
+            s.priority,
+            vec![Feature::Formula, Feature::English, Feature::Academic]
+        );
+        // 欄が欠けていても既定で補う
+        let s: UserSettings = serde_json::from_str(r#"{"features":{"english":false}}"#).unwrap();
+        assert!(!s.features.english && s.features.formula && s.features.academic);
+        assert_eq!(s.features.priority, Feature::ALL.to_vec());
+        // 知らない機能名は受け付けない
+        assert!(
+            serde_json::from_str::<UserSettings>(r#"{"features":{"priority":["music"]}}"#).is_err()
+        );
+    }
 
     #[test]
     fn web_search_url_encodes_and_clips() {

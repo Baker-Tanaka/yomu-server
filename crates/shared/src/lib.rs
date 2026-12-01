@@ -3,6 +3,7 @@
 pub mod account;
 mod cite;
 mod formula;
+pub mod library;
 mod mathtex;
 mod palette;
 pub mod pdf;

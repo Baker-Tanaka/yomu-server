@@ -255,6 +255,42 @@ pub async fn delete_read_later(paper_id: &str) -> Result<(), String> {
     .await
 }
 
+pub async fn fetch_library() -> Result<paper_reader_shared::library::LibraryResponse, String> {
+    get_json("/api/library").await
+}
+
+/// ツリーに入れる（すでにあれば親を変える）。
+pub async fn put_library(req: &paper_reader_shared::library::LibraryPut) -> Result<(), String> {
+    let body = serde_json::to_string(req).map_err(|e| e.to_string())?;
+    send_without_body("PUT", "/api/library", Some(&body)).await
+}
+
+pub async fn delete_library(paper_id: &str) -> Result<(), String> {
+    let encoded = String::from(js_sys::encode_uri_component(paper_id));
+    send_without_body("DELETE", &format!("/api/library?paper_id={encoded}"), None).await
+}
+
+/// 文章から LLM が検索キーワードを作る。
+pub async fn library_queries(
+    req: &paper_reader_shared::library::QueriesRequest,
+) -> Result<paper_reader_shared::library::QueriesResponse, String> {
+    post_json("/api/library/queries", Some(req)).await
+}
+
+/// ツリーの論文から関連論文を探す（自動サーチ）。
+pub async fn library_auto_search(
+    req: &paper_reader_shared::library::AutoSearchRequest,
+) -> Result<paper_reader_shared::library::AutoSearchResponse, String> {
+    post_json("/api/library/auto-search", Some(req)).await
+}
+
+/// 論文の概要を LLM が読み、関連度・要点をまとめる（自動調査）。
+pub async fn library_investigate(
+    req: &paper_reader_shared::library::InvestigateRequest,
+) -> Result<paper_reader_shared::library::Investigation, String> {
+    post_json("/api/library/investigate", Some(req)).await
+}
+
 pub async fn fetch_settings() -> Result<paper_reader_shared::UserSettings, String> {
     get_json("/api/settings").await
 }

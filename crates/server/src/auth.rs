@@ -312,6 +312,8 @@ const PERSONAL_TABLES: &[&str] = &[
     "knowledge",
     "pdf_docs",
     "user_settings",
+    "library_nodes",
+    "library_suggestions",
 ];
 
 /// アカウントを作る前のデータが残っているか。

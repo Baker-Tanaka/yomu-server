@@ -23,6 +23,7 @@ pub enum Command {
     /// 配色（画面側の状態も変えるので、次の描画でアプリが適用する）
     Theme(ThemeChoice),
     Feedback,
+    OpenLibrary,
     OpenUrl(String),
     Search(String),
 }
@@ -60,6 +61,11 @@ pub fn items(shared: &SharedRef, query: &str) -> Vec<Item<Command>> {
         all.push(item("移動", label, Command::ShowTab(tab)));
     }
     all.push(item("移動", "後で読むを表示", Command::ShowReadLater));
+    all.push(item(
+        "移動",
+        "論文ライブラリを開く（AI 検索・ツリー）",
+        Command::OpenLibrary,
+    ));
     for (choice, label) in [
         (ThemeChoice::Light, "配色をライトにする"),
         (ThemeChoice::Dark, "配色をダークにする"),
@@ -128,6 +134,7 @@ pub fn run(shared: &SharedRef, ctx: &egui::Context, command: Command) {
         Command::Section(index) => toc::jump(index),
         Command::Theme(choice) => shared.borrow_mut().requested_theme = Some(choice),
         Command::Feedback => state::open_feedback(shared, ctx),
+        Command::OpenLibrary => crate::library_view::open(shared, ctx),
         Command::OpenUrl(url) => state::open_paper(shared, ctx, url),
         Command::Search(query) => state::search(shared, ctx, query, SearchSort::Relevance),
     }

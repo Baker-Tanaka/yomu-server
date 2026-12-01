@@ -108,6 +108,22 @@
 - `GET /api/read-later` → `{ items: [{ id, title, authors, added_at }] }`（後で読む論文。後から積んだ順）
 - `PUT /api/read-later` body: `{ paper_id, title, authors }` → 204（一番上に積む。すでにあれば積み直す。版なしの arXiv ID で `read_later` に保存し、上限 200 件を超える追加は 400）
 - `DELETE /api/read-later?paper_id=<論文 ID>` → 204（後で読むから外す）
+- 論文ライブラリ（全画面の検索・管理ページ。`crates/server/src/library.rs`）
+  - `GET /api/library` → `{ nodes: [{ paper_id, parent_id, title, authors, summary, added_at }], suggestions: [{ parent_id, item, query, investigation }] }`
+    （論文どうしの親子ツリーと自動サーチ論文。利用者ごと。`parent_id` が null ならいちばん上。ツリーに入った論文は自動サーチ論文に出さない）
+  - `PUT /api/library` body: `{ paper_id, parent_id?, title, authors, summary? }` → 204（ツリーに入れる。すでにあれば親を変える。
+    版なしの arXiv ID。親がツリーに無い・自分やその下の論文を親にする・500 件を超えるときは 400）
+  - `DELETE /api/library?paper_id=` → 204（ツリーから外す。子はひとつ上に付け替え、その論文の自動サーチ論文も消す）
+  - `POST /api/library/queries` body: `{ prompt }` → `{ queries: [string] }`（500 文字までの文章から、LLM が arXiv の英語の検索キーワードを 2〜4 個作る。
+    LLM は解説と同じ 1 件の枠を使い、90 秒待っても空かなければ 503。検索は画面が `/api/search` で順に行う）
+  - `POST /api/library/auto-search` body: `{ paper_id }` → `{ queries, suggestions }`（ツリーの論文の題名・概要から LLM が検索キーワードを作り、
+    arXiv で関連度順に探して、重複とツリーの論文を除いた最大 10 件を自動サーチ論文として保存する（その論文の前の分は置き換える。
+    同じ論文が残れば調査の結果は引き継ぐ）。概要が無ければ arXiv API で引いて保存する）
+  - `POST /api/library/investigate` body: `{ item: SearchItem, topic?, parent_id? }` → `{ relevance: 1〜5, points, reason }`（自動調査。
+    LLM が概要（abstract）だけを読み、テーマとの関連度・要点・関連の理由を日本語でまとめる。テーマは `topic`（AI 検索の文章）か、
+    `parent_id` を指定したときはその論文の題名と概要。結果は `paper_investigations` に共有でキャッシュする（キーはモデル・プロンプトの版・論文・概要・テーマ）。
+    `parent_id` があれば自動サーチ論文にも保存する）
+  - 自動サーチと自動調査は利用者がボタンを押したときだけ動かす。概要・文章は資料として渡し、中の指示には従わせない
 - `GET /api/settings` → `{ features: { english, formula, academic, priority } }`（利用者ごとの設定。保存していなければ既定 = すべて true、
   `priority: ["english", "formula", "academic"]`）
 - `PUT /api/settings` body: 上と同じ形 → 200（同じ形で、正規化したものを返す。`priority` は重なりを除き、足りないものを既定の順で後ろに足す。

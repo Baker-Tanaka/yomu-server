@@ -517,6 +517,8 @@ pub struct Shared {
     features_requested: bool,
     /// 機能の設定の読み込み・保存の失敗
     pub features_error: Option<String>,
+    /// 論文ライブラリ（全画面の検索・管理ページ）
+    pub library: crate::library_view::LibraryState,
 }
 
 impl Shared {

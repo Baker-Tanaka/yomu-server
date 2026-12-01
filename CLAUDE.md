@@ -50,6 +50,12 @@ DELETE /api/papers?id=&purge=   … 見た論文から外す（purge なら保�
 GET  /api/read-later            … 後で読む論文の一覧（後から積んだ順）
 PUT  /api/read-later            … 後で読むの一番上に積む。body: { paper_id, title, authors }。版なしの ID で 1 論文 1 件
 DELETE /api/read-later?paper_id= … 後で読むから外す
+GET /api/library / PUT /api/library / DELETE /api/library?paper_id=
+                                 … 論文ライブラリ（全画面の検索・管理ページ）の、論文どうしの親子ツリーと自動サーチ論文（利用者ごと）
+POST /api/library/queries       … 1 つの文章から LLM が arXiv の検索キーワードを複数作る（検索は画面が /api/search で順に行う）
+POST /api/library/auto-search   … ツリーの論文の題名・概要から関連論文を探し、自動サーチ論文として保存する
+POST /api/library/investigate   … 論文の概要（abstract）だけを LLM が読み、関連度・要点・関連の理由をまとめる（自動調査。共有のキャッシュ）
+                                   （自動サーチ・自動調査はボタンを押したときだけ。LLM の枠は解説と共通）
 PUT  /api/bookmark              … 論文に付箋（どこまで読んだか）を貼る。body: { paper_id, block, offset, snippet }。版なしの ID で 1 論文 1 枚
 DELETE /api/bookmark?paper_id=  … 付箋をはがす（付箋は /api/paper の応答にも含める）
 GET  /api/paper-asset?url=      … 論文の図をサーバー経由で配信し SQLite に保存する（ALLOWED_HOSTS の https で /html/ 以下の画像のみ）

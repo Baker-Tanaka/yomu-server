@@ -14,6 +14,7 @@ mod grammar;
 mod grammar_api;
 mod history;
 mod knowledge;
+mod library;
 mod llm;
 mod paper;
 mod papers;
@@ -216,6 +217,15 @@ fn router(state: AppState, config: &Config) -> Router {
             "/settings",
             get(settings::get_settings).put(settings::put_settings),
         )
+        .route(
+            "/library",
+            get(library::get_library)
+                .put(library::put_node)
+                .delete(library::delete_node),
+        )
+        .route("/library/queries", post(library::post_queries))
+        .route("/library/auto-search", post(library::post_auto_search))
+        .route("/library/investigate", post(library::post_investigate))
         .route("/dict", get(dict::get_dict))
         .route("/dict/ai", post(words::post_dict_ai))
         .route("/words", get(words::get_words).post(words::post_word))

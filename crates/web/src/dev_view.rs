@@ -1,6 +1,8 @@
 //! 開発: アプリから Claude Code で Issue を実装する画面（⚙ の「🛠 Issue を実装する」）。
 //!
-//! Issue を選んで「実装を始める」を押すと、Mac の Claude Code が実装して PR にする（マージと反映はしない）。
+//! Issue を選んで「実装を始める」を押すと、Mac の Claude Code が実装して PR にする。
+//! 既定では、終わったあとサーバーが fmt・clippy・テストで検査し、通ったものを main にマージして反映する
+//! （「PR で止める」を選ぶとマージしない）。
 //! 実行前と実行後の Claude の利用状況（5 時間枠・7 日枠）と、その実行で使ったトークンを出す。
 //! サーバーの `DEV_RUNNER_TOKEN` と同じトークンを、この端末に保存して送る。
 
@@ -54,6 +56,8 @@ pub struct DevPanel {
     seen_question: Option<(u64, usize)>,
     /// 確認を知らせるポップアップを出している
     pub popup: bool,
+    /// 自動でマージ・反映せず、PR で止める
+    pr_only: bool,
 }
 
 impl DevPanel {
@@ -370,8 +374,11 @@ fn probe(shared: &SharedRef, ctx: &egui::Context) {
 }
 
 fn start(shared: &SharedRef, ctx: &egui::Context) {
-    let issues: Vec<u32> = shared.borrow().dev.selected.iter().copied().collect();
-    let Ok(body) = serde_json::to_string(&DevRunRequest { issues }) else {
+    let (issues, auto_merge) = {
+        let s = shared.borrow();
+        (s.dev.selected.iter().copied().collect(), !s.dev.pr_only)
+    };
+    let Ok(body) = serde_json::to_string(&DevRunRequest { issues, auto_merge }) else {
         return;
     };
     shared.borrow_mut().dev.busy =
@@ -458,7 +465,7 @@ pub fn body(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     let ctx = ui.ctx().clone();
     ui.label(
         RichText::new(
-            "選んだ Issue を、この Mac の Claude Code が実装して PR にします（マージと反映はしません。GitHub で確かめてからマージしてください）。",
+            "選んだ Issue を、この Mac の Claude Code が実装して PR にします。終わったら、サーバーが fmt・clippy・テストで検査し、通ったものを main にマージして反映します（反映して動かなければ前の版に戻ります）。",
         )
         .size(12.5)
         .color(p.weak),
@@ -688,6 +695,29 @@ fn run_view(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, ctx: &egui::Cont
                     resume(shared, ctx);
                 }
             });
+        }
+        if !run.merged.is_empty() {
+            let list = run
+                .merged
+                .iter()
+                .map(|n| format!("#{n}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            ui.label(
+                RichText::new(format!(
+                    "✅ {list} を検査して main にマージし、反映を頼みました（ビルドが終わるとサーバーが再起動します）"
+                ))
+                .size(12.5)
+                .color(p.strong),
+            );
+        } else if run.auto_merge && run.status == DevStatus::Done {
+            ui.label(
+                RichText::new(
+                    "マージしたものはありません（理由はログを見てください。PR のまま残っています）",
+                )
+                .size(12.0)
+                .color(p.weak),
+            );
         }
         if run.resumes > 0 {
             ui.label(
@@ -973,6 +1003,14 @@ fn issues_view(
             .size(11.5)
             .color(p.weak),
     );
+    {
+        let mut s = shared.borrow_mut();
+        ui.checkbox(
+            &mut s.dev.pr_only,
+            RichText::new("PR で止める（自動でマージ・反映しない）").size(12.0),
+        )
+        .on_hover_text("チェックしなければ、検査に通ったものを main にマージして反映します");
+    }
     let label = if n == 0 {
         "実装を始める".to_string()
     } else {

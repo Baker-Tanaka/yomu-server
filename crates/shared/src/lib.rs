@@ -1280,6 +1280,12 @@ pub struct DevRun {
     /// Claude の確認と利用者の回答（古い順）
     #[serde(default)]
     pub messages: Vec<DevMessage>,
+    /// 終わったらサーバーがマージ・反映するか
+    #[serde(default)]
+    pub auto_merge: bool,
+    /// サーバーが検査して main にマージした Issue
+    #[serde(default)]
+    pub merged: Vec<u32>,
 }
 
 /// `GET /api/dev/state` の応答。
@@ -1314,6 +1320,13 @@ pub struct DevIssuesResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DevRunRequest {
     pub issues: Vec<u32>,
+    /// 終わったら、サーバーが検査してから main にマージし、反映する（既定）
+    #[serde(default = "default_true")]
+    pub auto_merge: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// 連続する空白（改行含む）を 1 つの半角スペースにまとめ、前後を削る。

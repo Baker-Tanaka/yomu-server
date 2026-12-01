@@ -82,7 +82,8 @@ POST /api/feedback/preview      … 不具合・要望の下書きに LLM がラ
 POST /api/feedback              … 確認した内容を保存し、GitHub が設定されていれば Issue を作る（未設定・失敗なら未送信として残す）
 POST /api/feedback/{id}/retry   … 未送信のフィードバックを送り直す
 GET  /api/dev/state / GET /api/dev/issues / POST /api/dev/limits / POST /api/dev/run / POST /api/dev/stop / POST /api/dev/resume / POST /api/dev/reply
-                                 … アプリから Claude Code（claude -p）で Issue を実装して PR にする（マージ・反映はしない）。tailnet の利用者と Mac 上以外は x-dev-token が要る。
+                                 … アプリから Claude Code（claude -p）で Issue を実装して PR にする。既定では終わったあとサーバーが fmt・clippy・テストで検査し、
+                                   通ったものを main にマージして push し、自動更新のジョブで反映する（auto_merge: false なら PR で止める）。tailnet の利用者と Mac 上以外は x-dev-token が要る。
                                    利用者にしか決められない判断が要ると「確認待ち」で止まり、画面がポップアップで知らせる。reply で答えると同じセッションで続ける。
                                    実行前後の利用枠（5 時間・7 日）と使ったトークンを返す。利用枠を使い切ったら、戻る時刻に同じセッションで
                                    続きから自動で再開する（resume で手動でも）。docs/dev-runner.md
@@ -159,7 +160,8 @@ UI の反応と結果の表示をできるだけ速くする。ただし速さ�
     利用者の管理・フィードバックの送信・/api/dev/* は管理者だけ
   - アプリから Claude Code を動かす機能（/api/dev/*）は DEV_RUNNER_TOKEN を設定したときだけ、管理者に有効にする。tailnet の利用者（Tailscale-User-Login）と
     Mac 上からの直接の要求はトークンなしで通し、それ以外は x-dev-token を定数時間で比べる。
-    Claude Code は acceptEdits と道具の許可リストで動かし、main への push・マージ・反映・外部への取得はさせない。同時に 1 件
+    Claude Code は acceptEdits と道具の許可リストで動かし、main への push・マージ・反映・外部への取得はさせない。同時に 1 件。
+    マージと反映はサーバー自身が、push された issue ブランチを検査（fmt・clippy・テスト）に通してから行う（通らない・競合するものは PR のまま残す）
   - フィードバックは公開リポジトリの Issue になりうるので、送る前に本文をプレビューで見せる。論文・選択テキスト・ブラウザ情報の添付は利用者が選ぶ
   - フィードバックのラベルは固定の一覧から選ぶ（LLM の出力は enum で縛り、サーバーでも検証する）
 - 信頼性

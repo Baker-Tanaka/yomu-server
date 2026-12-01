@@ -139,7 +139,9 @@
   - `before` / `after` / `limits`: `{ five_hour: { utilization, resets_at }, seven_day: {…}, status, checked_at }`。`usage`: `{ input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, turns, duration_ms }`
 - `GET /api/dev/issues` → `{ items: [{ number, title, labels, status, excluded }] }`（作業用の clone で `scripts/gh.py list`。excluded は選べない理由）
 - `POST /api/dev/limits` → 利用状況（haiku に 1 回問い合わせる）
-- `POST /api/dev/run` body: `{ issues: [番号] }` → `run`（1〜5 件。実行中・回復待ちなら 409。clone に変更があれば 409。始める前に main を最新にする）
+- `POST /api/dev/run` body: `{ issues: [番号], auto_merge?: bool }` → `run`（1〜5 件。実行中・回復待ちなら 409。clone に変更があれば 409。始める前に main を最新にする）。
+  `auto_merge`（既定 true）なら、Claude Code が終わったあとサーバーが push された `issue-<番号>` を 1 つずつ main にマージし、
+  fmt・clippy（全体と wasm）・テストに通ったものだけを残して main を push し、自動更新のジョブを起こして反映する。マージした Issue は `run.merged`
 - `POST /api/dev/stop` → `{ run, limits }`（回復待ちなら待つのをやめる。確認待ちなら回答せずに終える）
 - `POST /api/dev/resume` → `run`（失敗・停止・回復待ちの実行を、同じ Claude Code のセッションで続きから再開する。実行中なら 409、確認待ちなら 400）
 - `POST /api/dev/reply` body: `{ message }` → `run`（確認待ちの実行に答え、同じセッションで続ける。1〜4,000 文字。確認待ちでなければ 409）

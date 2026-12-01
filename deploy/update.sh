@@ -15,7 +15,8 @@
 #   - origin/main が今の版を含むとき（早送りできるとき）だけ取り込む（push していないコミットを巻き戻さない）
 #   - ビルドに失敗したら何も入れ替えない（今の版が動き続ける）。同じコミットは --force まで試し直さない
 #   - 反映後に /api/health が返らなければ、前の版に戻す
-#   - 電源につながっていないときは自動では更新しない（ビルドが重いため）
+#   - 電源につながっていないときは自動では更新しない（ビルドが重いため）。
+#     ただしアプリの自動マージが置いた反映の依頼（data/deploy.request）があれば更新する
 #   - 反映したコミットの "Closes #N" の Issue に「反映しました」とコメントする（配置先の .env の GITHUB_TOKEN）
 set -euo pipefail
 
@@ -33,7 +34,7 @@ for arg in "$@"; do
     --setup) mode=setup ;;
     --status) mode=status ;;
     --force) force=1 ;;
-    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "不明な引数: ${arg}" >&2; exit 2 ;;
   esac
 done
@@ -104,7 +105,14 @@ if ! mkdir "$lock" 2>/dev/null; then
 fi
 trap 'rm -rf "$lock"; rm -f "${PAPER_READER_UPDATE_COPY:-}"' EXIT
 
-if [ "$force" = 0 ] && ! pmset -g batt | head -1 | grep -q 'AC Power'; then
+# アプリの自動マージ（/api/dev/*）が置く反映の依頼。あれば電源につながっていなくても更新する
+requested=0
+if [ -f "$app_home/data/deploy.request" ]; then
+  rm -f "$app_home/data/deploy.request"
+  requested=1
+fi
+
+if [ "$force" = 0 ] && [ "$requested" = 0 ] && ! pmset -g batt | head -1 | grep -q 'AC Power'; then
   exit 0
 fi
 

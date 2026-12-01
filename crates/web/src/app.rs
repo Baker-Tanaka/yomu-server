@@ -40,7 +40,7 @@ const NARROW_BOTTOM_TAB_WIDTH: f32 = 66.0;
 /// スマホで選択中の英文を出す行数
 const SELECTION_PREVIEW_ROWS: usize = 3;
 /// 検索欄の案内文
-const SEARCH_HINT: &str = "arXiv の URL・ID、またはキーワードで検索";
+const SEARCH_HINT: &str = "論文の URL・arXiv ID、またはキーワードで検索";
 /// チャットの質問欄の案内文
 const CHAT_HINT: &str = "続けて質問する（Enter で送信）";
 /// チャットを始めるときの質問の例
@@ -2362,7 +2362,7 @@ impl PaperReaderApp {
         }
         match action {
             Some((ReadLaterAction::Open, id)) => {
-                state::open_paper(&self.shared, &ctx, format!("https://arxiv.org/abs/{id}"));
+                state::open_paper(&self.shared, &ctx, paper_reader_shared::paper_open_url(&id));
             }
             Some((ReadLaterAction::Remove, id)) => {
                 state::remove_read_later(&self.shared, &ctx, id);
@@ -2440,7 +2440,7 @@ impl PaperReaderApp {
         }
         match action {
             Some(PaperAction::Open(id)) => {
-                state::open_paper(&self.shared, &ctx, format!("https://arxiv.org/abs/{id}"));
+                state::open_paper(&self.shared, &ctx, paper_reader_shared::paper_open_url(&id));
             }
             Some(PaperAction::Remove { id, purge }) => {
                 state::delete_recent_paper(&self.shared, &ctx, id, purge);
@@ -2550,7 +2550,7 @@ impl PaperReaderApp {
             }
             Some(HistoryAction::Delete(id)) => state::delete_history_entry(&self.shared, &ctx, id),
             Some(HistoryAction::OpenPaper(id)) => {
-                state::open_paper(&self.shared, &ctx, format!("https://arxiv.org/abs/{id}"));
+                state::open_paper(&self.shared, &ctx, paper_reader_shared::paper_open_url(&id));
             }
             None => {}
         }

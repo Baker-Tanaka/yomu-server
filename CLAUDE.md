@@ -15,7 +15,7 @@ MacBook Air
   ├─ LLM ランタイム（Ollama または llama.cpp の llama-server, 127.0.0.1 のみ）
   ├─ 埋め込みモデル（EMBED_MODEL。知識（RAG）の検索用。LLM ランタイムの /embeddings を使う）
   └─ SQLite（辞書・解説キャッシュ・論文キャッシュ・知識）
-外部: arxiv.org（サーバーからのみアクセス）。チャットで利用者が Web 検索をオンにしたときだけ ollama.com の Web 検索 API（サーバーから）
+外部: arxiv.org・biorxiv.org・medrxiv.org・chemrxiv.org（サーバーからのみアクセス）。チャットで利用者が Web 検索をオンにしたときだけ ollama.com の Web 検索 API（サーバーから）
 実験モード（既定オフ）: 端末の WebGPU で小さな LLM を動かす。WebLLM とモデルは scripts/fetch_webllm.py で Mac に置き、
   サーバーが /webllm/ で配信する（端末から外部へは直接アクセスしない）。オフのあいだは関係するファイルを読み込まない
 
@@ -44,7 +44,9 @@ web:    eframe（egui）, egui_commonmark, wasm-bindgen, wasm-bindgen-futures, w
 
 # API（型は crates/shared に定義）
 GET  /                          … trunk build の成果物（dist/）を配信
-GET  /api/paper?url=<arxiv URL> … 論文を取得し、無害化した本文 HTML とメタ情報を JSON で返す
+GET  /api/paper?url=<論文 URL>  … 論文を取得し、無害化した本文 HTML とメタ情報を JSON で返す（arXiv・bioRxiv・medRxiv・ChemRxiv。
+                                   HTML の全文が無い・取れないもの（ChemRxiv など）は PDF を取って利用者の PDF に保存し、pdf として返す。
+                                   サイトに拒否されたら PDF を保存してアップロードするよう案内する。docs/api.md）
 GET  /api/papers                … 見た論文の一覧（最後に開いた順、版違いはまとめる）とキャッシュの使用量
 DELETE /api/papers?id=&purge=   … 見た論文から外す（purge なら保存した本文と図も消す）
 GET  /api/read-later            … 後で読む論文の一覧（後から積んだ順）
@@ -52,7 +54,7 @@ PUT  /api/read-later            … 後で読むの一番上に積む。body: { 
 DELETE /api/read-later?paper_id= … 後で読むから外す
 PUT  /api/bookmark              … 論文に付箋（どこまで読んだか）を貼る。body: { paper_id, block, offset, snippet }。版なしの ID で 1 論文 1 枚
 DELETE /api/bookmark?paper_id=  … 付箋をはがす（付箋は /api/paper の応答にも含める）
-GET  /api/paper-asset?url=      … 論文の図をサーバー経由で配信し SQLite に保存する（ALLOWED_HOSTS の https で /html/ 以下の画像のみ）
+GET  /api/paper-asset?url=      … 論文の図をサーバー経由で配信し SQLite に保存する（ALLOWED_HOSTS の https で、arXiv は /html/、bioRxiv・medRxiv は /content/ 以下の画像のみ）
 GET  /api/settings / PUT /api/settings … 利用者ごとの設定（機能: 英語・数式・学術のオン・オフと優先順）。オフの機能は選択しても動かさず、
                                    複数の機能が使える選択では優先順の先のものを最初の解説にする（画面で効かせる）
 GET  /api/dict?word=<word>      … ローカル辞書で引いた結果を返す（見出し語、訳のリスト、単語帳の情報）。引くたびに単語帳の検索回数を数える
@@ -109,7 +111,7 @@ LLM_MODEL=<モデル名>
 DATABASE_URL=sqlite://data/app.db
 STATIC_DIR=crates/web/dist
 WEBLLM_DIR=data/webllm                                  # 実験モードの WebLLM とモデル（/webllm/ で配信）
-ALLOWED_HOSTS=arxiv.org,www.arxiv.org
+ALLOWED_HOSTS=arxiv.org,www.arxiv.org,biorxiv.org,www.biorxiv.org,medrxiv.org,www.medrxiv.org,api.biorxiv.org,chemrxiv.org,www.chemrxiv.org
 GRAMMAR_TAGS_PATH=data/grammar_tags.yaml                # 文法タグのマスター（リポジトリで管理）
 WORD_STORE_MAX=20000                                    # 単語帳に残す語数の上限
 GITHUB_REPO=<owner/name>                                # フィードバックを Issue にするリポジトリ（未設定なら保存だけ）

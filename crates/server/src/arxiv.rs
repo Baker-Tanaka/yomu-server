@@ -45,7 +45,8 @@ pub fn validate_url(url: &Url, allowed_hosts: &[String]) -> Result<(), UrlError>
     }
 }
 
-/// 入力文字列を解析・検証し、arXiv の論文 ID を返す。
+/// 入力文字列を解析・検証し、arXiv の論文 ID を返す（`/api/paper` は arXiv 以外も扱う preprints::parse_source を使う）。
+#[cfg(test)]
 pub fn parse_paper_url(input: &str, allowed_hosts: &[String]) -> Result<String, UrlError> {
     let url = Url::parse(input.trim()).map_err(|_| UrlError::Invalid)?;
     validate_url(&url, allowed_hosts)?;

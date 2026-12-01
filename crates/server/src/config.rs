@@ -5,6 +5,10 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 
+/// 論文の取得を許可するホストの既定（arXiv・bioRxiv・medRxiv（api.biorxiv.org で版を引く）・ChemRxiv）
+pub const DEFAULT_ALLOWED_HOSTS: &str = "arxiv.org,www.arxiv.org,biorxiv.org,www.biorxiv.org,\
+medrxiv.org,www.medrxiv.org,api.biorxiv.org,chemrxiv.org,www.chemrxiv.org";
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub bind_addr: SocketAddr,
@@ -76,7 +80,7 @@ impl Config {
             database_url: get("DATABASE_URL", "sqlite://data/app.db"),
             static_dir: get("STATIC_DIR", "crates/web/dist").into(),
             webllm_dir: get("WEBLLM_DIR", "data/webllm").into(),
-            allowed_hosts: parse_hosts(&get("ALLOWED_HOSTS", "arxiv.org,www.arxiv.org")),
+            allowed_hosts: parse_hosts(&get("ALLOWED_HOSTS", DEFAULT_ALLOWED_HOSTS)),
             grammar_tags_path: get("GRAMMAR_TAGS_PATH", "data/grammar_tags.yaml").into(),
             github_repo: parse_repo(&get("GITHUB_REPO", ""))?,
             github_token: secret(&get("GITHUB_TOKEN", "")),

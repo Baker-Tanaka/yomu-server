@@ -45,6 +45,7 @@ pub async fn get_paper(pool: &SqlitePool, id: &str) -> sqlx::Result<Option<Paper
         html,
         source_url,
         bookmark: None,
+        pdf: None,
     }))
 }
 

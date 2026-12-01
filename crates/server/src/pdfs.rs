@@ -142,6 +142,38 @@ pub async fn post_upload(
     }
     let filename = clean_title(q.name.rsplit(['/', '\\']).next().unwrap_or(""));
     let title = title_from_filename(&q.name);
+    let item = store(&state, user.id, title, filename, body).await?;
+    tracing::info!(id = item.id, size = item.size, user = %user.name, "pdf uploaded");
+    Ok(Json(item))
+}
+
+/// 自分の PDF のうち、ファイル名が `filename` のもの（サーバーが取ってきた論文の PDF を二度取らないために使う）。
+pub async fn find_by_filename(
+    pool: &SqlitePool,
+    uid: i64,
+    filename: &str,
+) -> sqlx::Result<Option<PdfItem>> {
+    let id: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM pdf_docs WHERE user_id = ? AND filename = ? ORDER BY id DESC LIMIT 1",
+    )
+    .bind(uid)
+    .bind(filename)
+    .fetch_optional(pool)
+    .await?;
+    match id {
+        Some(id) => get_item(pool, uid, id).await,
+        None => Ok(None),
+    }
+}
+
+/// PDF（中身は確かめ済み）を利用者の PDF として保存する。同じ中身があればそれを返す。全体の上限を超えるなら 400。
+pub async fn store(
+    state: &AppState,
+    uid: i64,
+    title: String,
+    filename: String,
+    body: Bytes,
+) -> AppResult<PdfItem> {
     let data = body.clone();
     let sha = tokio::task::spawn_blocking(move || {
         Sha256::digest(&data)
@@ -155,14 +187,14 @@ pub async fn post_upload(
     // 同じファイルがあればそれを返す
     let existing: Option<i64> =
         sqlx::query_scalar("SELECT id FROM pdf_docs WHERE user_id = ? AND sha256 = ?")
-            .bind(user.id)
+            .bind(uid)
             .bind(&sha)
             .fetch_optional(&state.db)
             .await?;
     if let Some(id) = existing
-        && let Some(item) = get_item(&state.db, user.id, id).await?
+        && let Some(item) = get_item(&state.db, uid, id).await?
     {
-        return Ok(Json(item));
+        return Ok(item);
     }
 
     let size = body.len() as i64;
@@ -175,7 +207,7 @@ pub async fn post_upload(
          WHERE (SELECT COALESCE(SUM(size), 0) FROM pdf_docs) + ?4 <= ?8
          RETURNING id",
     )
-    .bind(user.id)
+    .bind(uid)
     .bind(&title)
     .bind(&filename)
     .bind(size)
@@ -191,15 +223,14 @@ pub async fn post_upload(
             store_max >> 20
         )));
     };
-    tracing::info!(id, size, user = %user.name, "pdf uploaded");
-    Ok(Json(PdfItem {
+    Ok(PdfItem {
         id,
         title,
         filename,
         size,
         created_at,
         last_opened_at: None,
-    }))
+    })
 }
 
 /// `GET /api/pdfs/{id}/file` — 中身。開いた時刻を記録する。

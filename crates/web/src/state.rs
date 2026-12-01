@@ -1774,6 +1774,14 @@ pub fn open_paper(this: &SharedRef, ctx: &egui::Context, url: String) {
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
         let result = crate::api::fetch_paper(&url).await;
+        // 本文が PDF しか無い論文（ChemRxiv など）は、サーバーが保存した PDF を PDF 表示で開く
+        if let Ok(paper) = &result
+            && let Some(pdf) = paper.pdf.clone()
+        {
+            crate::pdf_view::mark_list_stale();
+            open_pdf(&this, &ctx, pdf);
+            return;
+        }
         let mut s = this.borrow_mut();
         match result {
             Ok(paper) => {

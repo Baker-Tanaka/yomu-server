@@ -1,0 +1,271 @@
+//! 論文ライブラリ（全画面の検索・管理ページ）の API の型と、論文の親子ツリーの計算。
+//!
+//! - `GET /api/library` … ツリーと自動サーチ論文
+//! - `PUT /api/library` … ツリーに入れる・親を変える / `DELETE /api/library?paper_id=` … ツリーから外す
+//! - `POST /api/library/queries` … 1 つの文章から LLM が検索キーワードを作る
+//! - `POST /api/library/auto-search` … ツリーの末端の論文から関連論文を探す（自動サーチ論文）
+//! - `POST /api/library/investigate` … 論文の概要を LLM が読み、関連度・要点・関連の理由をまとめる（自動調査）
+
+use std::collections::{HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::SearchItem;
+
+/// ツリーに入れられる論文の数（1 人あたり）
+pub const MAX_LIBRARY_NODES: usize = 500;
+/// 検索の文章（プロンプト）の最大の長さ（文字数）
+pub const MAX_LIBRARY_PROMPT_CHARS: usize = 500;
+/// LLM が作る検索キーワードの数の上限
+pub const MAX_LIBRARY_QUERIES: usize = 4;
+/// 1 つの論文から出す自動サーチ論文の数の上限
+pub const MAX_AUTO_SEARCH_RESULTS: usize = 10;
+/// 調査のテーマ（検索の文章や親の論文）の最大の長さ（文字数）
+pub const MAX_INVESTIGATE_TOPIC_CHARS: usize = 1_500;
+/// 調査で LLM に読ませる概要の最大の長さ（文字数）
+pub const MAX_INVESTIGATE_SUMMARY_CHARS: usize = 3_000;
+/// 「関連度の高い論文を調査」を 1 回押したときに調べる数
+pub const INVESTIGATE_BATCH: usize = 5;
+
+/// ツリーの 1 件（論文）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryNode {
+    /// 版なしの arXiv ID
+    pub paper_id: String,
+    /// 親の論文（None ならいちばん上）
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub authors: Vec<String>,
+    /// 概要（自動サーチで使う。分からなければ空で、自動サーチのときにサーバーが arXiv から取る）
+    #[serde(default)]
+    pub summary: String,
+    pub added_at: i64,
+}
+
+/// 自動調査の結果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Investigation {
+    /// テーマとの関連度（1〜5。5 が最も高い）
+    pub relevance: u8,
+    /// 論文の要点（日本語）
+    pub points: String,
+    /// テーマと関連する理由（日本語）
+    pub reason: String,
+}
+
+/// 自動サーチ論文（ツリーの論文から探した関連論文）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoSuggestion {
+    /// 探したもとの論文（ツリーの論文）
+    pub parent_id: String,
+    pub item: SearchItem,
+    /// 見つけた検索キーワード
+    pub query: String,
+    #[serde(default)]
+    pub investigation: Option<Investigation>,
+}
+
+/// `GET /api/library` の応答。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryResponse {
+    pub nodes: Vec<LibraryNode>,
+    pub suggestions: Vec<AutoSuggestion>,
+}
+
+/// `PUT /api/library` の body。すでにツリーにあれば親を変える（題名なども新しいものにする）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryPut {
+    pub paper_id: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub authors: Vec<String>,
+    #[serde(default)]
+    pub summary: String,
+}
+
+/// `DELETE /api/library` のクエリ。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LibraryDeleteQuery {
+    pub paper_id: String,
+}
+
+/// `POST /api/library/queries` の body。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueriesRequest {
+    pub prompt: String,
+}
+
+/// `POST /api/library/queries` の応答。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueriesResponse {
+    pub queries: Vec<String>,
+}
+
+/// `POST /api/library/auto-search` の body。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoSearchRequest {
+    pub paper_id: String,
+}
+
+/// `POST /api/library/auto-search` の応答（その論文の自動サーチ論文と、使った検索キーワード）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoSearchResponse {
+    pub queries: Vec<String>,
+    pub suggestions: Vec<AutoSuggestion>,
+}
+
+/// `POST /api/library/investigate` の body。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InvestigateRequest {
+    /// 調べる論文
+    pub item: SearchItem,
+    /// 何との関連を調べるか（検索の文章）。`parent_id` を指定したときは空でよい（親の論文の題名と概要を使う）
+    #[serde(default)]
+    pub topic: String,
+    /// 自動サーチ論文を調べるときの、もとの論文（結果を自動サーチ論文に保存する）
+    #[serde(default)]
+    pub parent_id: Option<String>,
+}
+
+/// ツリーで、各論文の深さと表示の順（親のすぐ下に子、子は入れた順）。
+/// 親がツリーに無い論文（親を外したあとなど）はいちばん上に出す。
+pub fn tree_order(nodes: &[LibraryNode]) -> Vec<(usize, usize)> {
+    let ids: HashSet<&str> = nodes.iter().map(|n| n.paper_id.as_str()).collect();
+    let mut children: HashMap<Option<&str>, Vec<usize>> = HashMap::new();
+    for (i, n) in nodes.iter().enumerate() {
+        let parent = n
+            .parent_id
+            .as_deref()
+            .filter(|p| ids.contains(p) && *p != n.paper_id);
+        children.entry(parent).or_default().push(i);
+    }
+    for list in children.values_mut() {
+        list.sort_by_key(|&i| (nodes[i].added_at, i));
+    }
+    let mut out = Vec::with_capacity(nodes.len());
+    let mut seen = vec![false; nodes.len()];
+    let mut stack: Vec<(usize, usize)> = children
+        .get(&None)
+        .map(|l| l.iter().rev().map(|&i| (i, 0)).collect())
+        .unwrap_or_default();
+    while let Some((i, depth)) = stack.pop() {
+        if std::mem::replace(&mut seen[i], true) {
+            continue;
+        }
+        out.push((i, depth));
+        if let Some(list) = children.get(&Some(nodes[i].paper_id.as_str())) {
+            stack.extend(list.iter().rev().map(|&c| (c, depth + 1)));
+        }
+    }
+    // 輪になっていて上から辿れないもの（本来は起きない）も落とさずに出す
+    for (i, s) in seen.iter().enumerate() {
+        if !s {
+            out.push((i, 0));
+        }
+    }
+    out
+}
+
+/// `id` の子孫（自分を含む）。親を変えるときに、自分の下へは動かせないようにするのに使う。
+pub fn descendants(nodes: &[LibraryNode], id: &str) -> HashSet<String> {
+    let mut out = HashSet::from([id.to_string()]);
+    loop {
+        let before = out.len();
+        for n in nodes {
+            if let Some(p) = &n.parent_id
+                && out.contains(p)
+            {
+                out.insert(n.paper_id.clone());
+            }
+        }
+        if out.len() == before {
+            return out;
+        }
+    }
+}
+
+/// 版を除いた arXiv ID（`2301.12345v2` → `2301.12345`）。arXiv ID でなければ None。
+pub fn arxiv_base_id(id: &str) -> Option<&str> {
+    let id = id.trim();
+    let base = match id.rsplit_once('v') {
+        Some((b, v)) if !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit()) => b,
+        _ => id,
+    };
+    crate::is_arxiv_id(base).then_some(base)
+}
+
+/// 子を持たない論文（自動サーチを出す末端）か。
+pub fn is_leaf(nodes: &[LibraryNode], id: &str) -> bool {
+    !nodes.iter().any(|n| n.parent_id.as_deref() == Some(id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(id: &str, parent: Option<&str>, at: i64) -> LibraryNode {
+        LibraryNode {
+            paper_id: id.into(),
+            parent_id: parent.map(Into::into),
+            title: id.into(),
+            authors: vec![],
+            summary: String::new(),
+            added_at: at,
+        }
+    }
+
+    #[test]
+    fn tree_order_puts_children_under_parents() {
+        let nodes = vec![
+            node("c", Some("a"), 3),
+            node("a", None, 1),
+            node("b", None, 2),
+            node("d", Some("c"), 4),
+            node("e", Some("a"), 5),
+            // 親がツリーに無い
+            node("f", Some("zz"), 6),
+        ];
+        let order: Vec<(&str, usize)> = tree_order(&nodes)
+            .into_iter()
+            .map(|(i, d)| (nodes[i].paper_id.as_str(), d))
+            .collect();
+        assert_eq!(
+            order,
+            vec![("a", 0), ("c", 1), ("d", 2), ("e", 1), ("b", 0), ("f", 0)]
+        );
+    }
+
+    #[test]
+    fn base_ids() {
+        assert_eq!(arxiv_base_id("2301.12345v2"), Some("2301.12345"));
+        assert_eq!(arxiv_base_id("1706.03762"), Some("1706.03762"));
+        assert_eq!(arxiv_base_id("hep-th/9901001v1"), Some("hep-th/9901001"));
+        assert_eq!(arxiv_base_id("pdf-3"), None);
+    }
+
+    #[test]
+    fn tree_order_keeps_cycles() {
+        let nodes = vec![node("a", Some("b"), 1), node("b", Some("a"), 2)];
+        assert_eq!(tree_order(&nodes).len(), 2);
+    }
+
+    #[test]
+    fn descendants_and_leaves() {
+        let nodes = vec![
+            node("a", None, 1),
+            node("b", Some("a"), 2),
+            node("c", Some("b"), 3),
+            node("d", None, 4),
+        ];
+        let d = descendants(&nodes, "a");
+        assert_eq!(d.len(), 3);
+        assert!(d.contains("c") && !d.contains("d"));
+        assert!(is_leaf(&nodes, "c"));
+        assert!(is_leaf(&nodes, "d"));
+        assert!(!is_leaf(&nodes, "a"));
+    }
+}

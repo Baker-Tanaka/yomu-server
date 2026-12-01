@@ -19,6 +19,8 @@ mod dom;
 #[cfg(target_arch = "wasm32")]
 mod formula;
 #[cfg(target_arch = "wasm32")]
+mod library_view;
+#[cfg(target_arch = "wasm32")]
 mod local_llm;
 #[cfg(target_arch = "wasm32")]
 mod math_view;

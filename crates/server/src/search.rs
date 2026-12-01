@@ -131,18 +131,63 @@ impl Searcher {
         sort: SearchSort,
     ) -> AppResult<SearchResponse> {
         let url = api_url(query, start, sort).map_err(|e| AppError::Internal(e.into()))?;
-        let body = self.call(client, url).await?;
-        let feed = tokio::task::spawn_blocking(move || parse_feed(&body))
-            .await
-            .map_err(|e| AppError::Internal(e.into()))?
-            .map_err(|e| AppError::Upstream(format!("arXiv の検索結果を解釈できません: {e}")))?;
-        match feed {
+        match self.feed(client, url).await? {
             Feed::Results(r) => Ok(r),
             Feed::ApiError(msg) => Err(AppError::BadRequest(format!(
                 "arXiv が検索語を受け付けませんでした: {msg}"
             ))),
         }
     }
+
+    async fn feed(&self, client: &reqwest::Client, url: Url) -> AppResult<Feed> {
+        let body = self.call(client, url).await?;
+        tokio::task::spawn_blocking(move || parse_feed(&body))
+            .await
+            .map_err(|e| AppError::Internal(e.into()))?
+            .map_err(|e| AppError::Upstream(format!("arXiv の検索結果を解釈できません: {e}")))
+    }
+
+    /// 入力（キーワード）で関連度順の 1 ページ目を探す（論文ライブラリの検索から使う。0 件なら探し直す）。
+    pub async fn search_first_page(
+        &self,
+        client: &reqwest::Client,
+        input: &str,
+    ) -> AppResult<Vec<SearchItem>> {
+        let plan = plan_search(input).map_err(AppError::BadRequest)?;
+        let mut resp = self
+            .search(client, &plan.primary, 0, SearchSort::Relevance)
+            .await?;
+        if resp.total == 0
+            && let Some(fallback) = &plan.fallback
+        {
+            resp = self
+                .search(client, fallback, 0, SearchSort::Relevance)
+                .await?;
+        }
+        Ok(resp.items)
+    }
+
+    /// arXiv ID（版なし）で論文の題名と概要を引く。見つからなければ None。
+    pub async fn lookup(
+        &self,
+        client: &reqwest::Client,
+        id: &str,
+    ) -> AppResult<Option<SearchItem>> {
+        let url = id_list_url(id).map_err(|e| AppError::Internal(e.into()))?;
+        Ok(match self.feed(client, url).await? {
+            Feed::Results(r) => r.items.into_iter().find(|it| it.id == id),
+            Feed::ApiError(_) => None,
+        })
+    }
+}
+
+/// ID で引く URL（`id_list`）。
+fn id_list_url(id: &str) -> Result<Url, url::ParseError> {
+    let mut url = Url::parse(API_URL)?;
+    url.query_pairs_mut()
+        .append_pair("id_list", id)
+        .append_pair("max_results", "1");
+    Ok(url)
 }
 
 pub type SharedSearcher = Arc<Searcher>;

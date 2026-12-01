@@ -64,7 +64,7 @@ pub async fn delete_item(
 }
 
 /// arXiv ID の形か確かめ、版なしの ID を返す（一覧から開くときに URL に入れるため、形を厳しく見る）。
-fn valid_arxiv_base_id(id: &str) -> AppResult<&str> {
+pub(crate) fn valid_arxiv_base_id(id: &str) -> AppResult<&str> {
     let base = valid_base_id(id)?;
     if is_arxiv_id(base) {
         Ok(base)
@@ -74,11 +74,11 @@ fn valid_arxiv_base_id(id: &str) -> AppResult<&str> {
 }
 
 /// 空白をまとめ、長さを抑える。
-fn clean_text(s: &str, max: usize) -> String {
+pub(crate) fn clean_text(s: &str, max: usize) -> String {
     normalize_whitespace(s).chars().take(max).collect()
 }
 
-fn clean_authors(authors: &[String]) -> Vec<String> {
+pub(crate) fn clean_authors(authors: &[String]) -> Vec<String> {
     authors
         .iter()
         .map(|a| clean_text(a, MAX_AUTHOR_CHARS))

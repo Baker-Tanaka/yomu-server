@@ -22,24 +22,27 @@ const KEYCODE_COMPOSING: u32 = 229;
 pub enum Field {
     Search,
     Chat,
+    /// 論文ライブラリの AI 検索の文章
+    Library,
 }
 
-const FIELDS: usize = 2;
+const FIELDS: usize = 3;
 
 impl Field {
-    const ALL: [Self; FIELDS] = [Self::Search, Self::Chat];
+    const ALL: [Self; FIELDS] = [Self::Search, Self::Chat, Self::Library];
 
     fn id(self) -> &'static str {
         match self {
             Self::Search => "search-input",
             Self::Chat => "chat-input",
+            Self::Library => "library-input",
         }
     }
 
     /// スマホのキーボードの確定キーの表示
     fn enter_key_hint(self) -> &'static str {
         match self {
-            Self::Search => "search",
+            Self::Search | Self::Library => "search",
             Self::Chat => "send",
         }
     }

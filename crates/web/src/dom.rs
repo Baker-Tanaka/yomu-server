@@ -583,6 +583,29 @@ pub fn set_sheet(state: Sheet) {
     }
 }
 
+/// 論文ライブラリ（全画面のページ）を開いているあいだ body に付けるクラス（paper.css）
+const LIBRARY_CLASS: &str = "library-open";
+
+/// 論文ライブラリの全画面表示を切り替える（論文ペインとつまみを隠し、解説ペインを画面いっぱいにする）。
+pub fn set_library_open(open: bool) {
+    let Some(body) = document().and_then(|d| d.body()) else {
+        return;
+    };
+    let list = body.class_list();
+    if list.contains(LIBRARY_CLASS) == open {
+        return;
+    }
+    let _ = if open {
+        list.add_1(LIBRARY_CLASS)
+    } else {
+        list.remove_1(LIBRARY_CLASS)
+    };
+    // 本文の上に出ている選択のメニューなどは閉じる
+    if open {
+        crate::selection_menu::hide();
+    }
+}
+
 /// スマホでシートが `min` より低ければ `min` まで上げる。
 pub fn raise_sheet(min: Sheet) {
     if is_mobile() && sheet() < min {

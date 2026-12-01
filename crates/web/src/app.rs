@@ -186,6 +186,11 @@ impl PaperReaderApp {
         for (field, hint, max_len) in [
             (Field::Search, SEARCH_HINT, None),
             (Field::Chat, CHAT_HINT, Some(MAX_CHAT_QUESTION_CHARS)),
+            (
+                Field::Library,
+                crate::library_view::PROMPT_HINT,
+                Some(paper_reader_shared::library::MAX_LIBRARY_PROMPT_CHARS),
+            ),
         ] {
             if let Err(e) = crate::search_input::init(&cc.egui_ctx, field, hint, max_len) {
                 log::error!("入力欄を作れません: {e}");
@@ -304,8 +309,33 @@ impl PaperReaderApp {
                     self.open_settings();
                 }
                 self.bookmark_menu(ui, &p);
+                if theme::subtle_button(
+                    ui,
+                    if mobile {
+                        "📚"
+                    } else {
+                        "📚 ライブラリ"
+                    },
+                )
+                .on_hover_text(
+                    "論文ライブラリ（AI 検索・論文のツリー・自動サーチ）を全画面で開きます",
+                )
+                .clicked()
+                {
+                    crate::library_view::open(&self.shared, ui.ctx());
+                }
                 self.llm_status(ui, &p);
             });
+    }
+
+    /// 論文ライブラリ（全画面のページ）。
+    fn library_page(&mut self, ui: &mut egui::Ui) {
+        let p = theme::palette(ui.ctx());
+        let shared = self.shared.clone();
+        let mut overlay = |ui: &mut egui::Ui, rect: egui::Rect, text: &str, hint: &str| {
+            self.overlay_input(ui, &p, Field::Library, rect, text, hint)
+        };
+        crate::library_view::page(&shared, ui, &mut overlay);
     }
 
     fn open_settings(&mut self) {
@@ -2625,103 +2655,124 @@ impl eframe::App for PaperReaderApp {
         let dev_runner = self.account.borrow().is_admin()
             && matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.dev_runner);
         crate::dev_view::watch(&self.shared, &ctx, dev_runner);
-        egui::CentralPanel::default_margins()
-            .frame(egui::Frame::new().fill(p.bg).inner_margin(if mobile {
-                // つまみの下から始まるので上は詰める
-                Margin {
-                    left: 14,
-                    right: 14,
-                    top: 2,
-                    bottom: 8,
-                }
-            } else {
-                Margin::symmetric(16, 14)
-            }))
-            .show(ui, |ui| {
-                let (tab, has_paper, selected) = {
-                    let s = self.shared.borrow();
-                    (
-                        s.tab,
-                        s.paper_ref().is_some(),
-                        s.selection.as_ref().map(|sel| sel.mode),
-                    )
-                };
-                // スマホでシートを下げているときに選んだら、見出しの代わりに小さな表示を出す
-                // （単語は和訳、英文は「解説する」）。
-                // ほかは何も出さない（高さが足りず、下の部品が半分だけ見えるため）
-                if mobile
-                    && dom::sheet() == dom::Sheet::Peek
-                    && let Some(mode) = selected
-                {
-                    match mode {
-                        Mode::Word => self.word_strip(ui, &p),
-                        Mode::Sentence | Mode::Formula => self.sentence_strip(ui, &p),
+        let library_open = self.shared.borrow().library.open;
+        if library_open {
+            if !feedback_open
+                && !dev_open
+                && !self.settings_open
+                && !ctx.egui_wants_keyboard_input()
+                && !egui::Popup::is_any_open(&ctx)
+                && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+            {
+                crate::library_view::close(&self.shared, &ctx);
+            }
+            egui::CentralPanel::default_margins()
+                .frame(egui::Frame::new().fill(p.bg).inner_margin(if mobile {
+                    Margin::symmetric(14, 10)
+                } else {
+                    Margin::symmetric(24, 16)
+                }))
+                .show(ui, |ui| self.library_page(ui));
+        }
+        if !library_open {
+            egui::CentralPanel::default_margins()
+                .frame(egui::Frame::new().fill(p.bg).inner_margin(if mobile {
+                    // つまみの下から始まるので上は詰める
+                    Margin {
+                        left: 14,
+                        right: 14,
+                        top: 2,
+                        bottom: 8,
                     }
-                    return;
-                }
-                // キーボードが出ているあいだは、下のタブを隠して入力欄と会話を広く見せる
-                if mobile && !dom::keyboard_open() {
-                    egui::Panel::bottom("bottom-tabs")
-                        .show_separator_line(false)
-                        .frame(egui::Frame::new().fill(p.bg).inner_margin(Margin {
-                            top: 2,
-                            ..Margin::ZERO
-                        }))
-                        .show(ui, |ui| self.bottom_tabs(ui));
-                    // シートが「少し」のときは見出しとタブだけにする
-                    if dom::sheet() == dom::Sheet::Peek {
-                        self.header(ui);
+                } else {
+                    Margin::symmetric(16, 14)
+                }))
+                .show(ui, |ui| {
+                    let (tab, has_paper, selected) = {
+                        let s = self.shared.borrow();
+                        (
+                            s.tab,
+                            s.paper_ref().is_some(),
+                            s.selection.as_ref().map(|sel| sel.mode),
+                        )
+                    };
+                    // スマホでシートを下げているときに選んだら、見出しの代わりに小さな表示を出す
+                    // （単語は和訳、英文は「解説する」）。
+                    // ほかは何も出さない（高さが足りず、下の部品が半分だけ見えるため）
+                    if mobile
+                        && dom::sheet() == dom::Sheet::Peek
+                        && let Some(mode) = selected
+                    {
+                        match mode {
+                            Mode::Word => self.word_strip(ui, &p),
+                            Mode::Sentence | Mode::Formula => self.sentence_strip(ui, &p),
+                        }
                         return;
                     }
-                }
-                // 半分の高さで論文を読んでいる間は見出しを畳み、訳や解説を先に見せる
-                let compact = mobile && has_paper && dom::sheet() == dom::Sheet::Half;
-                if !compact {
-                    self.header(ui);
-                    ui.add_space(if mobile { 8.0 } else { 12.0 });
-                }
-                // 論文を読んでいる間は入力欄を隠す（読むモード）。「検索」タブで出す（検索モード）
-                if show_input_bar(has_paper, tab) {
-                    self.input_bar(ui);
-                }
-                self.paper_card(ui);
-                if !mobile {
-                    ui.add_space(12.0);
-                    self.tabs(ui);
-                    ui.add_space(10.0);
-                } else if show_input_bar(has_paper, tab) {
-                    ui.add_space(8.0);
-                }
-                let (tab, chatting) = {
-                    let s = self.shared.borrow();
-                    (s.tab, s.selection.is_some() && s.explain.chat.open)
-                };
-                if tab == Tab::Explain && chatting {
-                    // チャットのアプリと同じく、質問欄は会話の下端に置く
-                    // （スマホでキーボードが出たら、dom.rs がレイアウトを見えている高さに縮める）
-                    egui::Panel::bottom("chat-bar")
-                        .show_separator_line(false)
-                        .frame(egui::Frame::new().fill(p.bg).inner_margin(Margin {
-                            top: 8,
-                            bottom: if mobile { 6 } else { 0 },
-                            ..Margin::ZERO
-                        }))
-                        .show(ui, |ui| self.chat_bar(ui));
-                }
-                egui::ScrollArea::vertical()
-                    .id_salt(tab_salt(tab))
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        match tab {
-                            Tab::Explain => self.explain_tab(ui),
-                            Tab::Search => self.search_tab(ui),
-                            Tab::History => self.history_tab(ui),
-                            Tab::Grammar => self.grammar_tab(ui),
-                            Tab::Words => crate::words_view::words_tab(&self.shared, ui),
+                    // キーボードが出ているあいだは、下のタブを隠して入力欄と会話を広く見せる
+                    if mobile && !dom::keyboard_open() {
+                        egui::Panel::bottom("bottom-tabs")
+                            .show_separator_line(false)
+                            .frame(egui::Frame::new().fill(p.bg).inner_margin(Margin {
+                                top: 2,
+                                ..Margin::ZERO
+                            }))
+                            .show(ui, |ui| self.bottom_tabs(ui));
+                        // シートが「少し」のときは見出しとタブだけにする
+                        if dom::sheet() == dom::Sheet::Peek {
+                            self.header(ui);
+                            return;
                         }
-                        ui.add_space(16.0);
-                    });
-            });
+                    }
+                    // 半分の高さで論文を読んでいる間は見出しを畳み、訳や解説を先に見せる
+                    let compact = mobile && has_paper && dom::sheet() == dom::Sheet::Half;
+                    if !compact {
+                        self.header(ui);
+                        ui.add_space(if mobile { 8.0 } else { 12.0 });
+                    }
+                    // 論文を読んでいる間は入力欄を隠す（読むモード）。「検索」タブで出す（検索モード）
+                    if show_input_bar(has_paper, tab) {
+                        self.input_bar(ui);
+                    }
+                    self.paper_card(ui);
+                    if !mobile {
+                        ui.add_space(12.0);
+                        self.tabs(ui);
+                        ui.add_space(10.0);
+                    } else if show_input_bar(has_paper, tab) {
+                        ui.add_space(8.0);
+                    }
+                    let (tab, chatting) = {
+                        let s = self.shared.borrow();
+                        (s.tab, s.selection.is_some() && s.explain.chat.open)
+                    };
+                    if tab == Tab::Explain && chatting {
+                        // チャットのアプリと同じく、質問欄は会話の下端に置く
+                        // （スマホでキーボードが出たら、dom.rs がレイアウトを見えている高さに縮める）
+                        egui::Panel::bottom("chat-bar")
+                            .show_separator_line(false)
+                            .frame(egui::Frame::new().fill(p.bg).inner_margin(Margin {
+                                top: 8,
+                                bottom: if mobile { 6 } else { 0 },
+                                ..Margin::ZERO
+                            }))
+                            .show(ui, |ui| self.chat_bar(ui));
+                    }
+                    egui::ScrollArea::vertical()
+                        .id_salt(tab_salt(tab))
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            match tab {
+                                Tab::Explain => self.explain_tab(ui),
+                                Tab::Search => self.search_tab(ui),
+                                Tab::History => self.history_tab(ui),
+                                Tab::Grammar => self.grammar_tab(ui),
+                                Tab::Words => crate::words_view::words_tab(&self.shared, ui),
+                            }
+                            ui.add_space(16.0);
+                        });
+                });
+        }
 
         crate::search_input::hide_unplaced(&self.placed_inputs);
 
@@ -3685,7 +3736,7 @@ fn search_result(
 }
 
 /// "A, B, C ほか 5 名"
-fn authors_line(authors: &[String]) -> String {
+pub(crate) fn authors_line(authors: &[String]) -> String {
     const SHOW: usize = 3;
     match authors.len() {
         0 => "著者不明".into(),
@@ -3761,7 +3812,7 @@ fn history_row(ui: &mut egui::Ui, p: &Palette, entry: &HistoryEntry) -> Option<H
 }
 
 /// UNIX 秒をローカル時刻の "11/24 09:15" にする。
-fn format_time(secs: i64) -> String {
+pub(crate) fn format_time(secs: i64) -> String {
     let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(secs as f64 * 1000.0));
     format!(
         "{}/{} {:02}:{:02}",

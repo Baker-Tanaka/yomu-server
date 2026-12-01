@@ -1024,3 +1024,21 @@ body.app-select #paper {
 @media (max-width: 800px) {
   .pdf-toolbar button { min-height: 36px; font-size: 15px; }
 }
+
+/* 論文ライブラリ（全画面の検索・管理ページ）: 論文ペインとつまみを隠し、解説ペイン（egui）を画面いっぱいにする */
+body.library-open #paper-column,
+body.library-open #splitter {
+  display: none;
+}
+body.library-open #explain-pane {
+  flex: 1 1 auto;
+  max-height: none;
+  transition: none;
+}
+@media (max-width: 800px) {
+  body.library-open #explain-pane {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  body.library-open #top-edge { background: var(--pane-bg); }
+}

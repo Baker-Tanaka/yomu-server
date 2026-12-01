@@ -442,6 +442,57 @@ pub fn commit_app_selection() {
     }
 }
 
+/// 入力欄の外でのキーボードからの貼り付け（⌘V / Ctrl+V）を受け取る。
+/// 入力欄（検索・チャット・egui の入力欄の裏にある input など）への貼り付けはブラウザと egui に任せ、ここでは触らない。
+/// `editing` は egui の入力欄にフォーカスがあるか（あれば egui が受け取るので無視する）。
+pub fn watch_paste(
+    editing: impl Fn() -> bool + 'static,
+    on_paste: impl Fn(String) + 'static,
+) -> Result<(), String> {
+    let window = web_sys::window().ok_or("window が取得できません")?;
+    let doc = document().ok_or("document が取得できません")?;
+    let on_event =
+        Closure::<dyn FnMut(web_sys::ClipboardEvent)>::new(move |ev: web_sys::ClipboardEvent| {
+            if let Some(active) = doc.active_element() {
+                let tag = active.tag_name();
+                let editable = active
+                    .dyn_ref::<HtmlElement>()
+                    .is_some_and(|el| el.is_content_editable());
+                if editable || tag == "INPUT" || tag == "TEXTAREA" || tag == "SELECT" {
+                    return;
+                }
+            }
+            if editing() {
+                return;
+            }
+            let Some(text) = ev
+                .clipboard_data()
+                .and_then(|d| d.get_data("text/plain").ok())
+            else {
+                return;
+            };
+            if text.trim().is_empty() {
+                return;
+            }
+            // egui にも Paste として渡らないようにする（入力欄の外なので受け取る先が無い）
+            ev.prevent_default();
+            ev.stop_propagation();
+            on_paste(text);
+        });
+    // eframe が document で受け取る前に見るため、window の捕獲段階で購読する
+    let options = web_sys::AddEventListenerOptions::new();
+    options.set_capture(true);
+    window
+        .add_event_listener_with_callback_and_add_event_listener_options(
+            "paste",
+            on_event.as_ref().unchecked_ref(),
+            &options,
+        )
+        .map_err(|_| "paste を購読できません")?;
+    on_event.forget();
+    Ok(())
+}
+
 /// キーボードショートカット。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shortcut {

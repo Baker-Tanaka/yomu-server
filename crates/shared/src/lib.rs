@@ -1491,9 +1491,68 @@ fn percent_encode_query(s: &str) -> String {
     out
 }
 
+/// キーボードで貼り付けた（⌘V / Ctrl+V）文字列の扱い。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pasted {
+    /// 論文の URL・arXiv ID だけなら、その論文を開く
+    Open(String),
+    /// それ以外は、本文で選んだときと同じく単語・英文として引く（空白はまとめる）
+    Text { text: String, mode: Mode },
+}
+
+/// 貼り付けた文字列を、開く論文か、引く単語・英文かに分ける。空白だけなら None。
+pub fn classify_paste(raw: &str) -> Option<Pasted> {
+    let text = normalize_whitespace(raw);
+    if text.is_empty() {
+        return None;
+    }
+    if !text.contains(' ')
+        && let Some(url) = paper_url_from_input(&text)
+    {
+        return Some(Pasted::Open(url));
+    }
+    let mode = Mode::detect(&text);
+    Some(Pasted::Text { text, mode })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classify_paste_splits_papers_and_text() {
+        assert_eq!(classify_paste("  \n "), None);
+        assert_eq!(
+            classify_paste(" 1706.03762 "),
+            Some(Pasted::Open("https://arxiv.org/abs/1706.03762".into()))
+        );
+        assert_eq!(
+            classify_paste("https://arxiv.org/abs/2301.12345v2"),
+            Some(Pasted::Open("https://arxiv.org/abs/2301.12345v2".into()))
+        );
+        assert_eq!(
+            classify_paste("attention\n"),
+            Some(Pasted::Text {
+                text: "attention".into(),
+                mode: Mode::Word
+            })
+        );
+        assert_eq!(
+            classify_paste("We propose a new\n  architecture."),
+            Some(Pasted::Text {
+                text: "We propose a new architecture.".into(),
+                mode: Mode::Sentence
+            })
+        );
+        // URL を含む英文は論文として開かない
+        assert_eq!(
+            classify_paste("See https://arxiv.org/abs/1706.03762 for details."),
+            Some(Pasted::Text {
+                text: "See https://arxiv.org/abs/1706.03762 for details.".into(),
+                mode: Mode::Sentence
+            })
+        );
+    }
 
     #[test]
     fn feature_settings_default_keeps_current_behavior() {

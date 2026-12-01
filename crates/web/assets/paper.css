@@ -953,15 +953,74 @@ body.app-select #paper {
 
 /* アップロードした PDF（pdf_view.js）。ページは白い紙として描き、文字のレイヤー（PDF.js の .textLayer）を重ねる */
 .pdf-doc {
-  padding: 16px 0;
+  padding: 0 0 16px;
+  /* 拡大して本文より広くなったら横にスクロールする */
+  width: max-content;
+  min-width: 100%;
 }
 .pdf-page {
   position: relative;
   margin: 0 auto 16px;
   background: #fff;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
-  max-width: 100%;
 }
 .pdf-page canvas {
   display: block;
+}
+/* 拡大・縮小とページの色の道具の行。スクロールしても上に残す */
+.pdf-toolbar {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 5;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  width: max-content;
+  margin: 0 0 12px;
+  padding: 4px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--paper-bg);
+  box-shadow: 0 1px 6px var(--shadow);
+  font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.pdf-toolbar button {
+  min-width: 36px;
+  min-height: 32px;
+  padding: 2px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--paper-fg);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.pdf-toolbar button:hover:not(:disabled) { background: var(--accent-soft); }
+.pdf-toolbar button:disabled { opacity: 0.4; cursor: default; }
+.pdf-toolbar .pdf-zoom-level { min-width: 56px; font-variant-numeric: tabular-nums; }
+/* ページを暗くする（白い紙を反転し、色合いは hue-rotate で元に近づける）。
+   「自動」はアプリの配色（data-theme、無ければ OS）が暗いときだけ */
+.pdf-doc[data-dark="on"] .pdf-page,
+:root[data-theme="dark"] .pdf-doc[data-dark="auto"] .pdf-page {
+  background: #1c1c1e;
+}
+.pdf-doc[data-dark="on"] .pdf-page canvas,
+:root[data-theme="dark"] .pdf-doc[data-dark="auto"] .pdf-page canvas {
+  filter: invert(0.9) hue-rotate(180deg);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .pdf-doc[data-dark="auto"] .pdf-page {
+    background: #1c1c1e;
+  }
+  :root:not([data-theme="light"]) .pdf-doc[data-dark="auto"] .pdf-page canvas {
+    filter: invert(0.9) hue-rotate(180deg);
+  }
+}
+@media (max-width: 800px) {
+  .pdf-toolbar button { min-height: 36px; font-size: 15px; }
 }

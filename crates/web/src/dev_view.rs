@@ -442,27 +442,20 @@ fn stop(shared: &SharedRef, ctx: &egui::Context) {
     });
 }
 
-/// モーダルの中身。閉じるボタンが押されたら true。
-pub fn body(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) -> bool {
+/// モーダルの見出し（スクロールの外に置く）。閉じるボタンが押されたら true。
+pub fn header(ui: &mut egui::Ui, p: &Palette) -> bool {
+    theme::modal_header(
+        ui,
+        p,
+        "🛠 Issue を実装する",
+        true,
+        "閉じる（実行は続きます）",
+    )
+}
+
+/// モーダルの中身。
+pub fn body(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     let ctx = ui.ctx().clone();
-    let mut close = false;
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new("🛠 Issue を実装する")
-                .size(18.0)
-                .strong()
-                .color(p.strong),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .add(egui::Button::new(RichText::new("✕").color(p.weak)).frame(false))
-                .on_hover_text("閉じる（実行は続きます）")
-                .clicked()
-            {
-                close = true;
-            }
-        });
-    });
     ui.label(
         RichText::new(
             "選んだ Issue を、この Mac の Claude Code が実装して PR にします（マージと反映はしません。GitHub で確かめてからマージしてください）。",
@@ -474,7 +467,7 @@ pub fn body(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) -> bool {
 
     if shared.borrow().dev.need_token {
         token_form(shared, ui, p, &ctx);
-        return close;
+        return;
     }
 
     let (state, issues, error, busy) = {
@@ -551,7 +544,6 @@ pub fn body(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) -> bool {
         s.dev.token.clear();
         dom::save_string(TOKEN_KEY, "");
     }
-    close
 }
 
 fn token_form(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {

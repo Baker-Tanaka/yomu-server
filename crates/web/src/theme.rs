@@ -246,6 +246,31 @@ pub fn subtle_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     )
 }
 
+/// モーダルの見出し（題名と右上の ✕）。✕ が押されたら true。
+/// モーダルのスクロールの外に置き、指でも押しやすいよう ✕ の当たり判定を大きくとる。
+pub fn modal_header(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    title: &str,
+    can_close: bool,
+    hover: &str,
+) -> bool {
+    let mut close = false;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(title).size(18.0).strong().color(p.strong));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let button = egui::Button::new(RichText::new("✕").size(18.0).color(p.weak))
+                .frame(false)
+                .min_size(Vec2::splat(36.0));
+            close = ui
+                .add_enabled(can_close, button)
+                .on_hover_text(hover)
+                .clicked();
+        });
+    });
+    close
+}
+
 /// 横並びの切り替え（タブなど）。選ばれたものはアクセント色。
 pub fn segmented<T: PartialEq + Copy>(
     ui: &mut egui::Ui,

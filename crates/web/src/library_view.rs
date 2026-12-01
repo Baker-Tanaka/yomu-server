@@ -4,6 +4,7 @@
 //! - ツリー: 見た論文・検索結果を、論文どうしの親子で整理する（`/api/library`）
 //! - 自動サーチ: ツリーの末端の論文から関連論文を探し、「自動サーチ論文」として出す（`/api/library/auto-search`）
 //! - 自動調査: 関連度の高い論文の概要を LLM が読み、関連度・要点・関連の理由をまとめる（`/api/library/investigate`）
+//! - 引用グラフ: 中心の論文の周りに引用している論文を点で並べ、選んだ論文の引用をさらに広げる（`crate::citation_graph`）
 //!
 //! 自動サーチと自動調査は、ボタンを押したときだけ動かす（LLM は解説と同じ 1 件の枠を使うため）。
 
@@ -33,6 +34,7 @@ pub enum LibraryView {
     #[default]
     Search,
     Tree,
+    Graph,
     Visited,
 }
 
@@ -66,7 +68,7 @@ pub struct LibraryState {
     pub open: bool,
     pub view: LibraryView,
     loaded: bool,
-    loading: bool,
+    pub(crate) loading: bool,
     pub error: Option<String>,
     pub nodes: Vec<LibraryNode>,
     pub suggestions: Vec<AutoSuggestion>,
@@ -93,6 +95,8 @@ pub struct LibraryState {
     collapsed: HashSet<String>,
     /// 開いたときに検索欄にフォーカスを移す
     pub focus_input: bool,
+    /// 引用グラフ
+    pub graph: crate::citation_graph::GraphState,
 }
 
 /// 調査の状態のキー（範囲 + 論文）。
@@ -149,6 +153,13 @@ pub fn refresh(this: &SharedRef, ctx: &egui::Context) {
         }
         ctx.request_repaint();
     });
+}
+
+/// ライブラリを引用グラフで開き、`id` の論文を中心にする。
+pub fn open_graph(this: &SharedRef, ctx: &egui::Context, id: &str, title: &str) {
+    this.borrow_mut().library.view = LibraryView::Graph;
+    open(this, ctx);
+    crate::citation_graph::set_center(this, ctx, id, title);
 }
 
 /// 論文を開いて、読む画面に戻る。
@@ -246,7 +257,7 @@ fn set_query_state(this: &SharedRef, i: usize, state: QueryState) {
 }
 
 /// 調べる 1 件。
-struct InvJob {
+pub(crate) struct InvJob {
     scope: String,
     item: SearchItem,
 }
@@ -432,7 +443,7 @@ fn auto_search(this: &SharedRef, ctx: &egui::Context, id: String) {
 // ───────────── 画面 ─────────────
 
 /// 1 件の論文に対する操作。
-enum Action {
+pub(crate) enum Action {
     Open(String),
     Investigate(InvJob),
     AddLater(ReadLaterPut),
@@ -442,6 +453,8 @@ enum Action {
     AutoSearch(String),
     InvestigateTop(String),
     ToggleCollapse(String),
+    /// 引用グラフの中心にする（ID, 題名）
+    ShowGraph(String, String),
 }
 
 /// 全画面のページ。`overlay` は検索欄（HTML の入力欄）を `rect` に重ね、重ねたら true を返す。
@@ -487,6 +500,7 @@ pub fn page(
         &[
             (LibraryView::Search, "AI 検索"),
             (LibraryView::Tree, tree_label.as_str()),
+            (LibraryView::Graph, "引用グラフ"),
             (LibraryView::Visited, "見た論文"),
         ],
     ) {
@@ -501,7 +515,7 @@ pub fn page(
         crate::app::notice(ui, &p, &msg);
         ui.add_space(6.0);
     }
-    if loading && tree_count == 0 && view != LibraryView::Search {
+    if loading && tree_count == 0 && matches!(view, LibraryView::Tree | LibraryView::Visited) {
         ui.spinner();
     }
 
@@ -512,19 +526,37 @@ pub fn page(
     }
 
     let mut actions = Vec::new();
-    egui::ScrollArea::vertical()
-        .id_salt(("library_scroll", view as u8))
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let width = ui.available_width().min(MAX_CONTENT_WIDTH);
-            ui.set_max_width(width);
-            match view {
-                LibraryView::Search => search_view(this, ui, &p, &mut actions),
-                LibraryView::Tree => tree_view(this, ui, &p, &mut actions),
-                LibraryView::Visited => visited_view(this, ui, &p, &mut actions),
-            }
-            ui.add_space(24.0);
-        });
+    if view == LibraryView::Graph {
+        // グラフはドラッグで動かすので、スクロールの外に置き、詳しい情報だけ下でスクロールする
+        crate::citation_graph::header(this, ui, &p);
+        ui.add_space(6.0);
+        let height = (ui.available_height() * if mobile { 0.55 } else { 0.62 }).max(240.0);
+        crate::citation_graph::canvas(this, ui, &p, height);
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical()
+            .id_salt("library_graph_details")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_max_width(ui.available_width().min(MAX_CONTENT_WIDTH));
+                crate::citation_graph::details(this, ui, &p, &mut actions);
+                ui.add_space(24.0);
+            });
+    } else {
+        egui::ScrollArea::vertical()
+            .id_salt(("library_scroll", view as u8))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let width = ui.available_width().min(MAX_CONTENT_WIDTH);
+                ui.set_max_width(width);
+                match view {
+                    LibraryView::Search => search_view(this, ui, &p, &mut actions),
+                    LibraryView::Tree => tree_view(this, ui, &p, &mut actions),
+                    LibraryView::Visited => visited_view(this, ui, &p, &mut actions),
+                    LibraryView::Graph => {}
+                }
+                ui.add_space(24.0);
+            });
+    }
 
     for action in actions {
         match action {
@@ -535,6 +567,10 @@ pub fn page(
             Action::Remove(id) => remove_node(this, &ctx, id),
             Action::AutoSearch(id) => auto_search(this, &ctx, id),
             Action::InvestigateTop(scope) => investigate_top(this, &ctx, &scope),
+            Action::ShowGraph(id, title) => {
+                this.borrow_mut().library.view = LibraryView::Graph;
+                crate::citation_graph::set_center(this, &ctx, &id, &title);
+            }
             Action::ToggleCollapse(id) => {
                 let mut s = this.borrow_mut();
                 let c = &mut s.library.collapsed;
@@ -885,7 +921,7 @@ fn investigation_view(ui: &mut egui::Ui, p: &Palette, r: &Investigation) {
 
 /// 「ツリーに追加」「親を変える」のメニュー。選んだら Some(親)（いちばん上なら Some(None)）。
 /// `exclude` の論文は親の候補に出さない（自分とその下の論文）。
-fn add_menu(
+pub(crate) fn add_menu(
     ui: &mut egui::Ui,
     label: &str,
     nodes: &[LibraryNode],
@@ -1041,6 +1077,12 @@ fn tree_row(
         ui.horizontal_wrapped(|ui| {
             if theme::subtle_button(ui, "読む").clicked() {
                 actions.push(Action::Open(node.paper_id.clone()));
+            }
+            if theme::subtle_button(ui, "🕸 引用グラフ")
+                .on_hover_text("この論文を中心に、引用している論文をグラフで表示します")
+                .clicked()
+            {
+                actions.push(Action::ShowGraph(node.paper_id.clone(), node.title.clone()));
             }
             if leaf {
                 if l.auto_running.contains(&node.paper_id) {

@@ -59,30 +59,57 @@ pub async fn get_paper(
         }
     };
 
+    let Some((r, title)) = rxiv else {
+        let paper = load_arxiv_paper(&state, &id).await?;
+        return Ok(Json(respond(&state, user.id, paper).await));
+    };
     if let Some(cached) = crate::db::get_paper(&state.db, &id).await? {
         tracing::debug!(%id, "paper cache hit");
         return Ok(Json(respond(&state, user.id, cached).await));
     }
+    let (final_url, body) =
+        match preprints::fetch_rxiv(&state, user.id, &r, title.as_deref()).await? {
+            preprints::Fetched::Html { final_url, body } => (final_url, body),
+            preprints::Fetched::Pdf(pdf) => return Ok(Json(pdf_response(pdf, &q.url))),
+        };
+    let paper = build_paper(id, final_url, body, true).await?;
+    cache_paper(&state, &paper).await;
+    Ok(Json(respond(&state, user.id, paper).await))
+}
 
-    let (final_url, body, rxiv) = match rxiv {
-        None => {
-            let source = arxiv::html_url(&id);
-            let source_url = Url::parse(&source).map_err(|e| AppError::Internal(e.into()))?;
-            // html_url は固定ホストだが、設定の ALLOWED_HOSTS とも整合するか念のため確認する
-            arxiv::validate_url(&source_url, &state.config.allowed_hosts)
-                .map_err(|e| AppError::BadRequest(e.to_string()))?;
-            let (final_url, body) = fetch_html(&state.http, source_url).await?;
-            (final_url, body, false)
-        }
-        Some((r, title)) => {
-            match preprints::fetch_rxiv(&state, user.id, &r, title.as_deref()).await? {
-                preprints::Fetched::Html { final_url, body } => (final_url, body, true),
-                preprints::Fetched::Pdf(pdf) => return Ok(Json(pdf_response(pdf, &q.url))),
-            }
-        }
-    };
+/// arXiv の論文の本文（無害化済み）。キャッシュにあればそれを、無ければ HTML 版を取ってきてキャッシュする。
+/// 見た論文としては記録しない（引用グラフで参考文献を取り出すときにも使う）。
+pub async fn load_arxiv_paper(state: &AppState, id: &str) -> AppResult<PaperResponse> {
+    if let Some(cached) = crate::db::get_paper(&state.db, id).await? {
+        tracing::debug!(%id, "paper cache hit");
+        return Ok(cached);
+    }
+    let source = arxiv::html_url(id);
+    let source_url = Url::parse(&source).map_err(|e| AppError::Internal(e.into()))?;
+    // html_url は固定ホストだが、設定の ALLOWED_HOSTS とも整合するか念のため確認する
+    arxiv::validate_url(&source_url, &state.config.allowed_hosts)
+        .map_err(|e| AppError::BadRequest(e.to_string()))?;
+    let (final_url, body) = fetch_html(&state.http, source_url).await?;
+    let paper = build_paper(id.to_string(), final_url, body, false).await?;
+    cache_paper(state, &paper).await;
+    Ok(paper)
+}
 
-    let paper = tokio::task::spawn_blocking(move || -> AppResult<PaperResponse> {
+async fn cache_paper(state: &AppState, paper: &PaperResponse) {
+    if let Err(e) = crate::db::put_paper(&state.db, paper).await {
+        // キャッシュの失敗は応答を妨げない
+        tracing::warn!(error = %e, "failed to cache paper");
+    }
+}
+
+/// 取ってきた HTML から本文を取り出して無害化する（重いので別スレッドで）。
+async fn build_paper(
+    id: String,
+    final_url: Url,
+    body: String,
+    rxiv: bool,
+) -> AppResult<PaperResponse> {
+    tokio::task::spawn_blocking(move || -> AppResult<PaperResponse> {
         let extracted = if rxiv {
             sanitize::extract_rxiv_article(&body, &final_url)
         } else {
@@ -107,13 +134,7 @@ pub async fn get_paper(
         })
     })
     .await
-    .map_err(|e| AppError::Internal(e.into()))??;
-
-    if let Err(e) = crate::db::put_paper(&state.db, &paper).await {
-        // キャッシュの失敗は応答を妨げない
-        tracing::warn!(error = %e, "failed to cache paper");
-    }
-    Ok(Json(respond(&state, user.id, paper).await))
+    .map_err(|e| AppError::Internal(e.into()))?
 }
 
 /// 本文を PDF で開いてもらう応答（PDF は利用者の PDF に保存済み）。

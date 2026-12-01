@@ -1,6 +1,7 @@
 //! server と web の両方で使う API の型。
 
 pub mod account;
+pub mod citations;
 mod cite;
 mod formula;
 pub mod library;

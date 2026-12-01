@@ -124,6 +124,10 @@
   - `PUT /api/library` body: `{ paper_id, parent_id?, title, authors, summary? }` → 204（ツリーに入れる。すでにあれば親を変える。
     版なしの arXiv ID。親がツリーに無い・自分やその下の論文を親にする・500 件を超えるときは 400）
   - `DELETE /api/library?paper_id=` → 204（ツリーから外す。子はひとつ上に付け替え、その論文の自動サーチ論文も消す）
+  - `GET /api/library/citations?paper_id=` → `{ paper_id, title, citations: [{ label, title?, arxiv_id?, text }] }`（引用グラフ。
+    版なしの arXiv ID の論文の参考文献（LaTeXML の `ltx_bibitem`）を、最大 300 件、書かれた順に返す。本文は `/api/paper` と同じ
+    `paper_cache` を使い、無ければ arXiv の HTML 版を取ってきてキャッシュする（見た論文には記録しない）。`arxiv_id` と `title` は
+    書式から確かに分かるときだけ（`crates/shared/src/cite.rs`。論文自身を指す ID は除く）。LLM は使わない。HTML 版が無ければ 404）
   - `POST /api/library/queries` body: `{ prompt }` → `{ queries: [string] }`（500 文字までの文章から、LLM が arXiv の英語の検索キーワードを 2〜4 個作る。
     LLM は解説と同じ 1 件の枠を使い、90 秒待っても空かなければ 503。検索は画面が `/api/search` で順に行う）
   - `POST /api/library/auto-search` body: `{ paper_id }` → `{ queries, suggestions }`（ツリーの論文の題名・概要から LLM が検索キーワードを作り、

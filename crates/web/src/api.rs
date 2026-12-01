@@ -270,6 +270,14 @@ pub async fn delete_library(paper_id: &str) -> Result<(), String> {
     send_without_body("DELETE", &format!("/api/library?paper_id={encoded}"), None).await
 }
 
+/// 論文の参考文献（引用グラフ。版なしの arXiv ID）。
+pub async fn fetch_citations(
+    paper_id: &str,
+) -> Result<paper_reader_shared::citations::CitationsResponse, String> {
+    let encoded = String::from(js_sys::encode_uri_component(paper_id));
+    get_json(&format!("/api/library/citations?paper_id={encoded}")).await
+}
+
 /// 文章から LLM が検索キーワードを作る。
 pub async fn library_queries(
     req: &paper_reader_shared::library::QueriesRequest,

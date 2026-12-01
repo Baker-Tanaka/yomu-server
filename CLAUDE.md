@@ -33,7 +33,7 @@ paper-reader/（このリポジトリのルート）
 │     └─ assets/         # 日本語フォント（Noto Sans JP サブセット）, paper.css
 ├─ data/                 # 辞書の元データ, SQLite ファイル（git 管理外）
 ├─ scripts/              # 辞書インポートなど
-└─ deploy/               # launchd plist, 起動スクリプト
+└─ deploy/               # launchd plist, 起動スクリプト。docker/ は Linux サーバー向けの任意の Docker（docs/docker.md）
 
 # 主要ライブラリ
 server: axum, tokio, tower-http (ServeDir, compression, trace), reqwest (rustls), ammonia, scraper,

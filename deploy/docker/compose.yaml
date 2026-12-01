@@ -1,0 +1,56 @@
+# Ubuntu などの Linux サーバーで動かす（任意。Mac は今までどおり launchd で動かす）。docs/docker.md
+#
+#   docker compose -f deploy/docker/compose.yaml up -d --build                     # サーバーだけ（Ollama はホストで動かす）
+#   docker compose -f deploy/docker/compose.yaml --profile ollama up -d --build     # Ollama もコンテナで動かす
+#
+# network_mode: host にして、サーバーも Ollama も 127.0.0.1 だけで待ち受ける（Mac と同じ形）。
+# 外からは、ホストの tailscale serve が 127.0.0.1:8080 へ転送する。LLM ランタイムは外部に公開しない。
+# Linux の Docker Engine 向け（Docker Desktop の host ネットワークは前提にしない）。
+
+services:
+  server:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    image: paper-reader:latest
+    network_mode: host
+    restart: unless-stopped
+    # .env があれば読む（GITHUB_TOKEN などの秘密の値はイメージに入れない）
+    env_file:
+      - path: ../../.env
+        required: false
+    environment:
+      # イメージの中の配置に合わせる（.env の値より優先）
+      STATIC_DIR: /app/dist
+      GRAMMAR_TAGS_PATH: /app/grammar_tags.yaml
+      DATABASE_URL: sqlite://data/app.db
+      WEBLLM_DIR: data/webllm
+      PDFJS_DIR: data/pdfjs
+      BIND_ADDR: 127.0.0.1:8080
+      # アプリから Claude Code で Issue を実装する機能はコンテナでは使わない（claude も作業用の clone も無い）
+      DEV_RUNNER_TOKEN: ""
+    # ホストの data/（SQLite・辞書の元データ・PDF.js・WebLLM）をつなぐ。コンテナは uid 1000 で動く
+    volumes:
+      - ../../data:/app/data
+
+  ollama:
+    profiles: ["ollama"]
+    image: ollama/ollama:latest
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_KEEP_ALIVE: 30m
+    volumes:
+      - ollama:/root/.ollama
+    # NVIDIA の GPU を使うなら、NVIDIA Container Toolkit を入れて次を有効にする
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+volumes:
+  ollama:

@@ -1,0 +1,9 @@
+# deploy/docker/Dockerfile のビルドに送らないもの（秘密の値・データ・ビルドの成果物）
+.env
+target
+crates/web/dist
+mydata
+**/__pycache__
+**/.DS_Store
+data/*
+!data/grammar_tags.yaml

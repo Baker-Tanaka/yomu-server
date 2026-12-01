@@ -53,6 +53,8 @@ DELETE /api/read-later?paper_id= … 後で読むから外す
 PUT  /api/bookmark              … 論文に付箋（どこまで読んだか）を貼る。body: { paper_id, block, offset, snippet }。版なしの ID で 1 論文 1 枚
 DELETE /api/bookmark?paper_id=  … 付箋をはがす（付箋は /api/paper の応答にも含める）
 GET  /api/paper-asset?url=      … 論文の図をサーバー経由で配信し SQLite に保存する（ALLOWED_HOSTS の https で /html/ 以下の画像のみ）
+GET  /api/settings / PUT /api/settings … 利用者ごとの設定（機能: 英語・数式・学術のオン・オフと優先順）。オフの機能は選択しても動かさず、
+                                   複数の機能が使える選択では優先順の先のものを最初の解説にする（画面で効かせる）
 GET  /api/dict?word=<word>      … ローカル辞書で引いた結果を返す（見出し語、訳のリスト、単語帳の情報）。引くたびに単語帳の検索回数を数える
 POST /api/dict/ai               … 辞書に無い語の訳とカタカナの読みを LLM に推定させ、単語帳に保存して返す（UI では「AI 訳」「AI 推定」と明記する）
 GET  /api/words                 … 単語帳の一覧（検索回数・読み・訳）と使用量
@@ -97,7 +99,7 @@ GET  /api/pdfs / POST /api/pdfs?name= / GET /api/pdfs/{id}/file / POST /api/pdfs
                                    本人だけが見られる。画面は PDF.js（/pdfjs/ で配信）で描き、文字のレイヤーから選択を取る
 GET  /api/users / POST /api/users / POST /api/users/{id} / DELETE /api/users/{id}
                                  … 利用者の管理（管理者だけ）。追加のときに、アカウントを作る前のデータ（user_id = 0）を引き継がせられる
-                                   （/api は health と auth/* などを除きログインが要る。単語帳・付箋・後で読む・見た論文・履歴・ランキング・知識は
+                                   （/api は health と auth/* などを除きログインが要る。単語帳・付箋・後で読む・見た論文・履歴・ランキング・知識・設定は
                                    利用者ごと、論文と解説のキャッシュは共有。docs/api.md）
 
 # 設定（環境変数, .env 可）

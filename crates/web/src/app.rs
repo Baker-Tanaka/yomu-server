@@ -373,8 +373,80 @@ impl PaperReaderApp {
         ui.separator();
     }
 
+    /// 機能（英語・数式・学術）のオン・オフと優先順。アカウントごとに保存する。
+    fn features_settings(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let (mut features, error) = {
+            let s = self.shared.borrow();
+            (s.features.clone(), s.features_error.clone())
+        };
+        ui.label(
+            RichText::new("機能のオン・オフと優先順")
+                .strong()
+                .color(p.strong),
+        );
+        ui.label(
+            RichText::new(
+                "オフにした機能は、選択しても動きません（英語をオフにすると辞書も引きません）。\
+                 1 つの選択に複数の機能が使えるとき（英文なら英語と学術、数式なら数式と学術）は、\
+                 上にあるものを最初の解説にします。アカウントに保存するので、どの端末でも同じです",
+            )
+            .small()
+            .color(p.weak),
+        );
+        let hints = [
+            "単語の辞書・AI 訳と、語・英文の和訳・文構造・文法の解説",
+            "数式の記号の意味と式の読み解き",
+            "概念・背景・論文の中での位置づけの解説",
+        ];
+        let order = features.priority.clone();
+        let mut changed = false;
+        for (i, f) in order.iter().copied().enumerate() {
+            ui.horizontal(|ui| {
+                let mut on = features.enabled(f);
+                let hint = match f {
+                    paper_reader_shared::Feature::English => hints[0],
+                    paper_reader_shared::Feature::Formula => hints[1],
+                    paper_reader_shared::Feature::Academic => hints[2],
+                };
+                ui.label(RichText::new(format!("{}.", i + 1)).color(p.weak));
+                if ui
+                    .checkbox(&mut on, f.label())
+                    .on_hover_text(hint)
+                    .changed()
+                {
+                    features.set_enabled(f, on);
+                    changed = true;
+                }
+                if ui
+                    .add_enabled(i > 0, egui::Button::new("↑").small())
+                    .on_hover_text("優先順を上げる")
+                    .clicked()
+                {
+                    features.priority.swap(i, i - 1);
+                    changed = true;
+                }
+                if ui
+                    .add_enabled(i + 1 < order.len(), egui::Button::new("↓").small())
+                    .on_hover_text("優先順を下げる")
+                    .clicked()
+                {
+                    features.priority.swap(i, i + 1);
+                    changed = true;
+                }
+            });
+        }
+        if let Some(e) = error {
+            ui.label(RichText::new(e).small().color(p.error));
+        }
+        if changed {
+            state::set_features(&self.shared, ui.ctx(), features);
+        }
+    }
+
     fn settings_body(&mut self, ui: &mut egui::Ui, p: &Palette) {
         crate::account_view::settings_section(&self.account, ui, p);
+        ui.separator();
+        self.features_settings(ui, p);
         ui.separator();
         let mut s = self.shared.borrow_mut();
         let mut auto = s.auto_explain;
@@ -728,6 +800,9 @@ impl PaperReaderApp {
                 None if *ai == DictAiPhase::Loading => ("AI で訳しています…".into(), true),
                 None => ("辞書に見つかりませんでした".into(), true),
             },
+            (DictStatus::Idle, _) if !self.shared.borrow().features.english => {
+                (ENGLISH_OFF_NOTE.to_string(), true)
+            }
             (DictStatus::Idle, _) => (String::new(), true),
         };
         let label = egui::Label::new(RichText::new(text).size(14.5).color(if weak {
@@ -1370,7 +1445,12 @@ impl PaperReaderApp {
                 });
                 let retry = {
                     let s = self.shared.borrow();
-                    dict_view(ui, &p, &s.dict, &s.dict_ai, s.show_kana)
+                    if s.features.english {
+                        dict_view(ui, &p, &s.dict, &s.dict_ai, s.show_kana)
+                    } else {
+                        ui.label(RichText::new(ENGLISH_OFF_NOTE).color(p.weak));
+                        false
+                    }
                 };
                 if retry {
                     state::fetch_dict_ai(&self.shared, ui.ctx());
@@ -1389,7 +1469,10 @@ impl PaperReaderApp {
             self.chat_card(ui, &p);
         }
 
-        if sel.mode != Mode::Formula && self.shared.borrow().local.enabled {
+        if sel.mode != Mode::Formula && {
+            let s = self.shared.borrow();
+            s.local.enabled && s.features.english
+        } {
             ui.add_space(10.0);
             self.local_llm_card(ui, &p, &sel);
         }
@@ -1590,20 +1673,35 @@ impl PaperReaderApp {
             && phase == ExplainPhase::Done
             && !markdown.contains(SLASH_READING_HEADING);
 
+        let no_feature = self
+            .shared
+            .borrow()
+            .features
+            .default_style(sel_mode)
+            .is_none();
         theme::card(ui, |ui| {
             ui.horizontal(|ui| {
                 theme::section_title(ui, "AI 解説");
-                // 解説の種類。選択に合わせた解説（英語・数式）が既定で、学術は選んだときだけ
+                // 解説の種類。オンの機能だけを、⚙ で決めた優先順に並べる（先頭が選択したときの既定）
+                let options: Vec<(ExplainStyle, &str)> = self
+                    .shared
+                    .borrow()
+                    .features
+                    .available(sel_mode)
+                    .into_iter()
+                    .map(|f| {
+                        let label = match f.style() {
+                            ExplainStyle::Standard => base_label,
+                            ExplainStyle::Academic => f.label(),
+                        };
+                        (f.style(), label)
+                    })
+                    .collect();
                 let mut picked = style;
-                if theme::segmented(
-                    ui,
-                    &mut picked,
-                    &[
-                        (ExplainStyle::Standard, base_label),
-                        (ExplainStyle::Academic, "学術"),
-                    ],
-                ) {
+                if options.len() > 1 && theme::segmented(ui, &mut picked, &options) {
                     state::set_explain_style(&self.shared, &ctx, picked);
+                } else if let [(_, label)] = options.as_slice() {
+                    theme::chip(ui, label, p.weak, p.card_stroke);
                 }
                 if from_cache && phase == ExplainPhase::Done {
                     theme::chip(ui, "キャッシュ", p.weak, p.card_stroke)
@@ -1644,6 +1742,13 @@ impl PaperReaderApp {
             }
 
             match &phase {
+                ExplainPhase::Idle if no_feature => {
+                    ui.label(
+                        RichText::new(state::FEATURES_OFF_MESSAGE)
+                            .size(13.5)
+                            .color(p.weak),
+                    );
+                }
                 ExplainPhase::Idle => {
                     ui.label(
                         RichText::new(match style {
@@ -2514,6 +2619,8 @@ impl eframe::App for PaperReaderApp {
             crate::search_input::hide_unplaced(&self.placed_inputs);
             return;
         }
+        // 機能のオン・オフと優先順はアカウントごとなので、ログインしてから読む
+        state::ensure_features(&self.shared, &ctx);
         // アプリから実装している Issue で Claude Code が確認を求めたら知らせる（管理者で、機能が有効なときだけ）
         let dev_runner = self.account.borrow().is_admin()
             && matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.dev_runner);
@@ -3664,6 +3771,9 @@ fn format_time(secs: i64) -> String {
         d.get_minutes()
     )
 }
+
+/// 英語の機能をオフにしているとき、辞書の欄に出す一言。
+const ENGLISH_OFF_NOTE: &str = "英語の機能はオフです（辞書は引きません。⚙ で変えられます）";
 
 /// 辞書の結果（見出し語と訳のリスト）。辞書に無い語は AI 訳を出す。
 /// AI の「再試行」が押されたら true。

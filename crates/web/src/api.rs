@@ -255,6 +255,16 @@ pub async fn delete_read_later(paper_id: &str) -> Result<(), String> {
     .await
 }
 
+pub async fn fetch_settings() -> Result<paper_reader_shared::UserSettings, String> {
+    get_json("/api/settings").await
+}
+
+/// 利用者の設定を保存する（アカウントごと）。
+pub async fn put_settings(s: &paper_reader_shared::UserSettings) -> Result<(), String> {
+    let body = serde_json::to_string(s).map_err(|e| e.to_string())?;
+    send_without_body("PUT", "/api/settings", Some(&body)).await
+}
+
 pub async fn fetch_grammar_tags() -> Result<GrammarTagsResponse, String> {
     get_json("/api/grammar-tags").await
 }

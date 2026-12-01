@@ -6,12 +6,13 @@ use std::rc::Rc;
 use eframe::egui;
 use paper_reader_shared::{
     ChatMessage, ChatRequest, ChatRole, DictResponse, ExplainRequest, ExplainStyle, ExplainTag,
-    FeedbackContext, FeedbackDraft, FeedbackItem, FeedbackListResponse, FeedbackPreview,
-    FeedbackSubmit, GrammarTagsResponse, HealthResponse, HistoryEntry, HistoryRecord, KnowledgeAdd,
-    KnowledgeListResponse, KnowledgeRef, MAX_CHAT_ANSWER_CHARS, MAX_CHAT_QUESTION_CHARS,
-    MAX_CONTEXT_CHARS, MAX_TEXT_CHARS, Mode, ReadLaterItem, SEARCH_PAGE_SIZE, SearchItem,
-    SearchSort, WebSource, WordListResponse, WordNote, WordSort, WordStoreStats, WordUpsert,
-    clip_context, paper_url_from_input, recent_chat_messages, sse_event,
+    FeatureSettings, FeedbackContext, FeedbackDraft, FeedbackItem, FeedbackListResponse,
+    FeedbackPreview, FeedbackSubmit, GrammarTagsResponse, HealthResponse, HistoryEntry,
+    HistoryRecord, KnowledgeAdd, KnowledgeListResponse, KnowledgeRef, MAX_CHAT_ANSWER_CHARS,
+    MAX_CHAT_QUESTION_CHARS, MAX_CONTEXT_CHARS, MAX_TEXT_CHARS, Mode, ReadLaterItem,
+    SEARCH_PAGE_SIZE, SearchItem, SearchSort, WebSource, WordListResponse, WordNote, WordSort,
+    WordStoreStats, WordUpsert, clip_context, paper_url_from_input, recent_chat_messages,
+    sse_event,
 };
 use web_sys::AbortController;
 
@@ -509,6 +510,13 @@ pub struct Shared {
     pub ranking: Ranking,
     /// アプリから Claude Code で Issue を実装する画面
     pub dev: crate::dev_view::DevPanel,
+    /// 機能（英語・数式・学術）のオン・オフと優先順（アカウントごとにサーバーへ保存する）。
+    /// 読み込むまでは既定（すべてオン）で動く
+    pub features: FeatureSettings,
+    /// 機能の設定をサーバーに問い合わせたか
+    features_requested: bool,
+    /// 機能の設定の読み込み・保存の失敗
+    pub features_error: Option<String>,
 }
 
 impl Shared {
@@ -590,14 +598,22 @@ impl Shared {
 }
 
 /// 本文での新しい選択を反映する。単語なら辞書を引いて履歴に残し、自動解説が有効なら解説も始める。
+/// 英語・数式・学術のうちオフの機能は、選択しても動かさない（英語がオフなら辞書も引かない）。
 pub fn on_select(this: &SharedRef, ctx: &egui::Context, info: SelectionInfo) {
-    if info.mode == Mode::Word {
+    let (english, any_feature) = {
+        let s = this.borrow();
+        (
+            s.features.english,
+            s.features.default_style(info.mode).is_some(),
+        )
+    };
+    if info.mode == Mode::Word && english {
         record_history(this, ctx, &info, Vec::new());
     }
     let auto = {
         let mut s = this.borrow_mut();
         s.tab = Tab::Explain;
-        s.auto_explain
+        s.auto_explain && any_feature
     };
     // スマホでは選んでいる間はシートを上げない（つまみで範囲を調整している本文が隠れるため）。
     // 開いていたら「少し」に下げ、上の小さな表示（単語は和訳、英文は「解説する」）にする
@@ -620,7 +636,19 @@ pub fn show_history_entry(this: &SharedRef, ctx: &egui::Context, entry: &History
         mode: entry.mode,
     };
     this.borrow_mut().tab = Tab::Explain;
-    apply_selection(this, ctx, info, entry.has_explanation);
+    apply_selection(this, ctx, info, false);
+    // 保存済みの解説は英語・数式の解説なので、その機能がオンのときだけ出す（LLM は呼ばれない）
+    let show_cached = {
+        let mut s = this.borrow_mut();
+        let ok = entry.has_explanation && s.features.allows(entry.mode, ExplainStyle::Standard);
+        if ok {
+            s.explain.style = ExplainStyle::Standard;
+        }
+        ok
+    };
+    if show_cached {
+        start_explain(this, ctx, false);
+    }
 }
 
 /// 直近の単語のメモから、その語をもう一度引く（本文の選択は外す）。
@@ -653,8 +681,13 @@ fn apply_selection(this: &SharedRef, ctx: &egui::Context, info: SelectionInfo, e
         s.selection_seq += 1;
         // 新しい選択が来たら進行中の解説と AI 訳は中止する
         s.explain.reset();
+        // 最初に出す解説の種類は、機能の優先順で決める（使える機能が無ければ解説しない）
+        s.explain.style = s
+            .features
+            .default_style(info.mode)
+            .unwrap_or(ExplainStyle::Standard);
         s.abort_dict_ai();
-        let word = (info.mode == Mode::Word).then(|| info.text.clone());
+        let word = (info.mode == Mode::Word && s.features.english).then(|| info.text.clone());
         s.dict = if word.is_some() {
             DictStatus::Loading
         } else {
@@ -708,7 +741,7 @@ pub fn fetch_dict_ai(this: &SharedRef, ctx: &egui::Context) {
         let Some(sel) = s.selection.clone() else {
             return;
         };
-        if sel.mode != Mode::Word {
+        if sel.mode != Mode::Word || !s.features.english {
             return;
         }
         s.abort_dict_ai();
@@ -986,6 +1019,16 @@ fn begin_explain(this: &SharedRef, ctx: &egui::Context, regenerate: bool) {
         s.explain.chat.reset();
         s.explain.target = Some((sel.mode, sel.text.clone()));
 
+        // オフの機能では解説しない（設定を変えたあとなら、使える種類に切り替える）
+        if !s.features.allows(sel.mode, s.explain.style) {
+            match s.features.default_style(sel.mode) {
+                Some(style) => s.explain.style = style,
+                None => {
+                    s.explain.phase = ExplainPhase::Error(FEATURES_OFF_MESSAGE.into());
+                    return;
+                }
+            }
+        }
         if sel.text.chars().count() > MAX_TEXT_CHARS {
             s.explain.phase = ExplainPhase::Error(format!(
                 "選択が長すぎます（上限 {MAX_TEXT_CHARS} 文字）。もう少し短く選択してください。"
@@ -1242,12 +1285,66 @@ pub fn delete_knowledge(this: &SharedRef, ctx: &egui::Context, id: i64) {
 pub fn set_explain_style(this: &SharedRef, ctx: &egui::Context, style: ExplainStyle) {
     {
         let mut s = this.borrow_mut();
-        if s.explain.style == style || s.selection.is_none() {
+        let Some(mode) = s.selection.as_ref().map(|sel| sel.mode) else {
+            return;
+        };
+        if s.explain.style == style || !s.features.allows(mode, style) {
             return;
         }
         s.explain.style = style;
     }
     start_explain(this, ctx, false);
+}
+
+/// 選択に使える機能がすべてオフのときの知らせ。
+pub const FEATURES_OFF_MESSAGE: &str =
+    "この選択に使える機能はオフです（⚙ の「機能のオン・オフと優先順」でオンにできます）";
+
+/// 機能の設定をサーバーから読む（ログイン後に 1 回）。読めなければ既定（すべてオン）のまま動く。
+pub fn ensure_features(this: &SharedRef, ctx: &egui::Context) {
+    {
+        let mut s = this.borrow_mut();
+        if s.features_requested {
+            return;
+        }
+        s.features_requested = true;
+    }
+    let this = this.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let r = crate::api::fetch_settings().await;
+        let mut s = this.borrow_mut();
+        match r {
+            Ok(settings) => {
+                s.features = settings.features.normalized();
+                s.features_error = None;
+            }
+            Err(e) => s.features_error = Some(format!("機能の設定を読めません: {e}")),
+        }
+        ctx.request_repaint();
+    });
+}
+
+/// 機能の設定を変えて保存する（アカウントごと）。画面にはすぐ反映し、保存は後から行う。
+pub fn set_features(this: &SharedRef, ctx: &egui::Context, features: FeatureSettings) {
+    let features = features.normalized();
+    {
+        let mut s = this.borrow_mut();
+        if s.features == features {
+            return;
+        }
+        s.features = features.clone();
+        s.features_error = None;
+    }
+    let this = this.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let body = paper_reader_shared::UserSettings { features };
+        if let Err(e) = crate::api::put_settings(&body).await {
+            this.borrow_mut().features_error = Some(format!("機能の設定を保存できません: {e}"));
+            ctx.request_repaint();
+        }
+    });
 }
 
 /// 進行中の解説を止める（受信済みの部分は残す）。

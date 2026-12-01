@@ -133,14 +133,16 @@
 - `GET /api/dev/state` → `{ run, limits }`（アプリから Claude Code で Issue を実装する。[dev-runner.md](dev-runner.md)。`/api/dev/*` は管理者のアカウントだけ（違えば 403）。
   そのうえで、tailnet の利用者（`Tailscale-User-Login`）と Mac 上からの直接の要求以外は `x-dev-token` ヘッダーが要る。
   `DEV_RUNNER_TOKEN` が未設定なら 404、違えば 401）
-  - `run`: `{ id, issues, status: running|waiting|done|failed|stopped, started_at, finished_at, log: [{ at, kind: text|tool|info|error, text }], before, after, usage, summary, session_id, resume_at, resumes }`
-    （waiting は利用枠の回復待ち。`resume_at` に同じセッションで続きから再開する。`usage` は再開した分も足す）
+  - `run`: `{ id, issues, status: running|waiting|done|failed|stopped|asking, started_at, finished_at, log: [{ at, kind: text|tool|info|error, text }], before, after, usage, summary, session_id, resume_at, resumes, messages: [{ at, from: claude|user, text }] }`
+    （waiting は利用枠の回復待ち。`resume_at` に同じセッションで続きから再開する。`usage` は再開した分も足す。
+    asking は Claude Code が利用者に確認を求めて止まった状態。`messages` は確認と回答のやり取り）
   - `before` / `after` / `limits`: `{ five_hour: { utilization, resets_at }, seven_day: {…}, status, checked_at }`。`usage`: `{ input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, turns, duration_ms }`
 - `GET /api/dev/issues` → `{ items: [{ number, title, labels, status, excluded }] }`（作業用の clone で `scripts/gh.py list`。excluded は選べない理由）
 - `POST /api/dev/limits` → 利用状況（haiku に 1 回問い合わせる）
 - `POST /api/dev/run` body: `{ issues: [番号] }` → `run`（1〜5 件。実行中・回復待ちなら 409。clone に変更があれば 409。始める前に main を最新にする）
-- `POST /api/dev/stop` → `{ run, limits }`（回復待ちなら待つのをやめる）
-- `POST /api/dev/resume` → `run`（失敗・停止・回復待ちの実行を、同じ Claude Code のセッションで続きから再開する。実行中なら 409）
+- `POST /api/dev/stop` → `{ run, limits }`（回復待ちなら待つのをやめる。確認待ちなら回答せずに終える）
+- `POST /api/dev/resume` → `run`（失敗・停止・回復待ちの実行を、同じ Claude Code のセッションで続きから再開する。実行中なら 409、確認待ちなら 400）
+- `POST /api/dev/reply` body: `{ message }` → `run`（確認待ちの実行に答え、同じセッションで続ける。1〜4,000 文字。確認待ちでなければ 409）
 - `GET /api/history?paper=<論文 ID>` → `{ entries: [{ id, paper_id, paper_title, mode, text, context, updated_at, has_explanation }] }`
   - 新しい順に最大 200 件。`paper` を省くと全論文。`has_explanation` は今のモデルの解説がキャッシュにあるか
 - `POST /api/history` body: `{ paper_id, paper_title, mode, text, context }` → 204（同じ論文・mode・text なら時刻と文脈を更新）

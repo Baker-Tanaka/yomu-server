@@ -1198,6 +1198,33 @@ pub enum DevStatus {
     Done,
     Failed,
     Stopped,
+    /// Claude Code が利用者に確認を求めて止まった。回答（`POST /api/dev/reply`）が届くと同じセッションで続ける
+    Asking,
+}
+
+/// 確認のやり取りで、誰の発言か。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DevSpeaker {
+    Claude,
+    User,
+}
+
+/// 確認のやり取りの 1 件（Claude の質問か、利用者の回答）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DevMessage {
+    pub at: i64,
+    pub from: DevSpeaker,
+    pub text: String,
+}
+
+/// 確認への回答の文字数の上限
+pub const MAX_DEV_REPLY_CHARS: usize = 4_000;
+
+/// `POST /api/dev/reply` の body。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DevReplyRequest {
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -1250,6 +1277,9 @@ pub struct DevRun {
     /// 続きから再開した回数
     #[serde(default)]
     pub resumes: u32,
+    /// Claude の確認と利用者の回答（古い順）
+    #[serde(default)]
+    pub messages: Vec<DevMessage>,
 }
 
 /// `GET /api/dev/state` の応答。

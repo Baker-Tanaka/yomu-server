@@ -8,8 +8,9 @@ use std::collections::BTreeSet;
 
 use eframe::egui::{self, RichText};
 use paper_reader_shared::{
-    ClaudeLimits, ClaudeUsage, DevIssue, DevIssuesResponse, DevLogKind, DevRun, DevRunRequest,
-    DevStateResponse, DevStatus, LimitWindow, MAX_DEV_ISSUES,
+    ClaudeLimits, ClaudeUsage, DevIssue, DevIssuesResponse, DevLogKind, DevReplyRequest, DevRun,
+    DevRunRequest, DevSpeaker, DevStateResponse, DevStatus, LimitWindow, MAX_DEV_ISSUES,
+    MAX_DEV_REPLY_CHARS,
 };
 
 use crate::app::notice;
@@ -22,6 +23,10 @@ const TOKEN_KEY: &str = "paper-reader-dev-token";
 const POLL_SECS: f64 = 3.0;
 /// 画面に出すログの行数
 const LOG_LINES: usize = 60;
+/// この画面を閉じているあいだ、実行中の状態を読みに行く間隔（秒）。確認を求められたらポップアップで知らせる
+const BACKGROUND_POLL_SECS: f64 = 15.0;
+/// 確認のポップアップに出す文字数
+const POPUP_CHARS: usize = 600;
 
 #[derive(Default)]
 pub struct DevPanel {
@@ -39,6 +44,16 @@ pub struct DevPanel {
     /// 最後に状態を読みに行った時刻（秒）
     polled_at: f64,
     polling: bool,
+    /// Claude Code の確認への回答（書きかけ）
+    reply: String,
+    /// 起動してから一度、状態を読みに行ったか（確認待ちの実行を知らせるため）
+    watched: bool,
+    /// 画面を閉じているあいだの読み込みが失敗した（トークンが要るなど）。黙ってやめる
+    watch_off: bool,
+    /// 知らせた（または画面で見た）確認（実行の ID, やり取りの件数）
+    seen_question: Option<(u64, usize)>,
+    /// 確認を知らせるポップアップを出している
+    pub popup: bool,
 }
 
 impl DevPanel {
@@ -53,9 +68,23 @@ impl DevPanel {
         self.state
             .as_ref()
             .and_then(|s| s.run.as_ref())
-            .map(|r| (r.id, r.status as u8, r.after.is_some(), r.summary.len()))
+            .map(|r| {
+                (
+                    r.id,
+                    r.status as u8,
+                    r.after.is_some(),
+                    r.summary.len(),
+                    r.messages.len(),
+                )
+            })
             .hash(&mut h);
         h.finish()
+    }
+
+    /// 回答を待っている確認（実行の ID, やり取りの件数）。
+    fn pending_question(&self) -> Option<(u64, usize)> {
+        let run = self.state.as_ref()?.run.as_ref()?;
+        (run.status == DevStatus::Asking).then_some((run.id, run.messages.len()))
     }
 }
 
@@ -70,12 +99,15 @@ pub fn open(shared: &SharedRef, ctx: &egui::Context) {
         let d = &mut s.dev;
         d.open = true;
         d.error = None;
+        d.popup = false;
+        // トークンを入れ直したら、閉じているあいだの見張りもやり直す
+        d.watch_off = false;
         if d.token.is_empty() {
             d.token = dom::load_string(TOKEN_KEY);
         }
     }
     if !shared.borrow().dev.need_token {
-        refresh_state(shared, ctx);
+        refresh_state(shared, ctx, false);
         load_issues(shared, ctx);
     }
 }
@@ -96,7 +128,8 @@ fn fail(shared: &SharedRef, e: String) {
     d.error = Some(e);
 }
 
-fn refresh_state(shared: &SharedRef, ctx: &egui::Context) {
+/// 状態を読みに行く。`quiet`（画面を閉じているあいだ）なら、失敗しても知らせずに読みに行くのをやめる。
+fn refresh_state(shared: &SharedRef, ctx: &egui::Context, quiet: bool) {
     {
         let mut s = shared.borrow_mut();
         if s.dev.polling {
@@ -113,6 +146,178 @@ fn refresh_state(shared: &SharedRef, ctx: &egui::Context) {
         shared.borrow_mut().dev.polling = false;
         match r {
             Ok(st) => shared.borrow_mut().dev.state = Some(st),
+            Err(_) if quiet => shared.borrow_mut().dev.watch_off = true,
+            Err(e) => fail(&shared, e),
+        }
+        ctx.request_repaint();
+    });
+}
+
+/// 毎フレーム呼ぶ。この画面を閉じていても、実行中なら時々状態を読みに行き、
+/// Claude Code が確認を求めたらポップアップで知らせる。`enabled` は管理者で、この機能が有効なとき。
+pub fn watch(shared: &SharedRef, ctx: &egui::Context, enabled: bool) {
+    let (open, watched, off, running, polled_at) = {
+        let s = shared.borrow();
+        let d = &s.dev;
+        let running = d
+            .state
+            .as_ref()
+            .and_then(|st| st.run.as_ref())
+            .is_some_and(|r| is_active(r.status));
+        (d.open, d.watched, d.watch_off, running, d.polled_at)
+    };
+    if !enabled || off {
+        return;
+    }
+    if !open {
+        if !watched {
+            {
+                let mut s = shared.borrow_mut();
+                s.dev.watched = true;
+                if s.dev.token.is_empty() {
+                    s.dev.token = dom::load_string(TOKEN_KEY);
+                }
+            }
+            refresh_state(shared, ctx, true);
+        } else if running {
+            if now_secs() - polled_at >= BACKGROUND_POLL_SECS {
+                refresh_state(shared, ctx, true);
+            }
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(BACKGROUND_POLL_SECS));
+        }
+    }
+    // 新しい確認を知らせる（画面を開いていれば、そこで見えるので知らせない）
+    let mut s = shared.borrow_mut();
+    let d = &mut s.dev;
+    match d.pending_question() {
+        Some(q) if d.seen_question != Some(q) => {
+            if d.open {
+                d.seen_question = Some(q);
+            } else if !d.popup {
+                d.popup = true;
+                ctx.request_repaint();
+            }
+        }
+        Some(_) => {}
+        None => d.popup = false,
+    }
+}
+
+/// Claude Code の確認を知らせるポップアップ。
+pub fn question_popup(shared: &SharedRef, ctx: &egui::Context) {
+    let (run, question) = {
+        let s = shared.borrow();
+        if !s.dev.popup {
+            return;
+        }
+        let Some(run) = s.dev.state.as_ref().and_then(|st| st.run.clone()) else {
+            return;
+        };
+        let q = run
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.from == DevSpeaker::Claude)
+            .map(|m| clip(&m.text, POPUP_CHARS))
+            .unwrap_or_default();
+        (run, q)
+    };
+    let p = theme::palette(ctx);
+    let mut answer = false;
+    let mut later = false;
+    let resp = egui::Modal::new(egui::Id::unique("dev_question_popup")).show(ctx, |ui| {
+        ui.set_max_width(400.0);
+        ui.label(
+            RichText::new("🛠 Claude Code から確認があります")
+                .size(16.0)
+                .strong()
+                .color(p.strong),
+        );
+        ui.label(
+            RichText::new(format!(
+                "{} の実装で、決めてほしいことがあります。答えると同じセッションで続きを進めます。",
+                list_issues(&run.issues)
+            ))
+            .size(12.5)
+            .color(p.weak),
+        );
+        ui.add_space(6.0);
+        egui::Frame::new()
+            .fill(p.accent_soft)
+            .corner_radius(egui::CornerRadius::same(10))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                egui::ScrollArea::vertical()
+                    .max_height(220.0)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(&question).size(13.0).color(p.text))
+                                .wrap(),
+                        );
+                    });
+            });
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            answer = theme::primary_button(ui, "💬 開いて答える", true).clicked();
+            later = theme::subtle_button(ui, "あとで").clicked();
+        });
+    });
+    if answer || later || resp.should_close() {
+        {
+            let mut s = shared.borrow_mut();
+            let d = &mut s.dev;
+            d.popup = false;
+            d.seen_question = d.pending_question();
+        }
+        if answer {
+            open(shared, ctx);
+        }
+        ctx.request_repaint();
+    }
+}
+
+fn list_issues(issues: &[u32]) -> String {
+    issues
+        .iter()
+        .map(|n| format!("#{n}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn clip(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+/// 確認に答える。同じセッションで続きが始まる。
+fn send_reply(shared: &SharedRef, ctx: &egui::Context) {
+    let message = shared.borrow().dev.reply.trim().to_string();
+    if message.is_empty() {
+        return;
+    }
+    let Ok(body) = serde_json::to_string(&DevReplyRequest { message }) else {
+        return;
+    };
+    shared.borrow_mut().dev.busy = Some("回答を送って、続きを頼んでいます…");
+    let shared = shared.clone();
+    let ctx = ctx.clone();
+    let token = token(&shared);
+    wasm_bindgen_futures::spawn_local(async move {
+        let r = crate::api::dev_request::<DevRun>("/api/dev/reply", &token, Some(body)).await;
+        shared.borrow_mut().dev.busy = None;
+        match r {
+            Ok(run) => {
+                let mut s = shared.borrow_mut();
+                let d = &mut s.dev;
+                d.reply.clear();
+                d.error = None;
+                d.state.get_or_insert_with(DevStateResponse::default).run = Some(run);
+            }
             Err(e) => fail(&shared, e),
         }
         ctx.request_repaint();
@@ -325,7 +530,7 @@ pub fn body(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) -> bool {
         // 実行中は状態を読みに行く
         if running {
             if now_secs() - shared.borrow().dev.polled_at >= POLL_SECS {
-                refresh_state(shared, &ctx);
+                refresh_state(shared, &ctx, false);
             }
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(POLL_SECS));
         }
@@ -440,6 +645,7 @@ fn run_view(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, ctx: &egui::Cont
                 DevStatus::Done => ("完了", p.ok),
                 DevStatus::Failed => ("失敗", p.error),
                 DevStatus::Stopped => ("停止", p.weak),
+                DevStatus::Asking => ("確認待ち", p.accent),
             };
             if run.status == DevStatus::Running {
                 ui.spinner();
@@ -474,6 +680,10 @@ fn run_view(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, ctx: &egui::Cont
                     resume(shared, ctx);
                 }
             });
+        }
+        if !run.messages.is_empty() {
+            ui.add_space(4.0);
+            conversation_view(shared, ui, p, ctx, run);
         }
         let resumable = matches!(run.status, DevStatus::Failed | DevStatus::Stopped)
             && !run.session_id.is_empty();
@@ -584,6 +794,88 @@ fn run_view(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, ctx: &egui::Cont
                 });
         });
     });
+}
+
+/// Claude Code の確認と利用者の回答を、チャットのように並べる。確認待ちなら回答欄を出す。
+fn conversation_view(
+    shared: &SharedRef,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    ctx: &egui::Context,
+    run: &DevRun,
+) {
+    ui.label(
+        RichText::new("Claude Code との確認")
+            .size(12.5)
+            .strong()
+            .color(p.strong),
+    );
+    let width = ui.available_width();
+    for m in &run.messages {
+        let mine = m.from == DevSpeaker::User;
+        let layout = if mine {
+            egui::Layout::top_down(egui::Align::Max)
+        } else {
+            egui::Layout::top_down(egui::Align::Min)
+        };
+        ui.with_layout(layout, |ui| {
+            let who = if mine { "あなた" } else { "Claude" };
+            ui.label(
+                RichText::new(format!("{who} · {}", format_time(m.at)))
+                    .size(11.0)
+                    .color(p.weak),
+            );
+            egui::Frame::new()
+                .fill(if mine { p.accent } else { p.accent_soft })
+                .corner_radius(egui::CornerRadius::same(10))
+                .inner_margin(egui::Margin::symmetric(10, 7))
+                .show(ui, |ui| {
+                    ui.set_max_width(width * 0.85);
+                    ui.add(
+                        egui::Label::new(RichText::new(&m.text).size(12.5).color(if mine {
+                            p.on_accent
+                        } else {
+                            p.text
+                        }))
+                        .wrap(),
+                    );
+                });
+        });
+        ui.add_space(4.0);
+    }
+    if run.status != DevStatus::Asking {
+        return;
+    }
+    let busy = shared.borrow().dev.busy.is_some();
+    let mut submit = false;
+    {
+        let mut s = shared.borrow_mut();
+        let r = ui.add(
+            egui::TextEdit::multiline(&mut s.dev.reply)
+                .hint_text("回答を書いてください（⌘/Ctrl + Enter で送信）")
+                .char_limit(MAX_DEV_REPLY_CHARS)
+                .desired_rows(3)
+                .desired_width(f32::INFINITY)
+                .margin(egui::Margin::symmetric(8, 6)),
+        );
+        submit |=
+            r.has_focus() && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
+    }
+    let empty = shared.borrow().dev.reply.trim().is_empty();
+    ui.horizontal_wrapped(|ui| {
+        submit |= theme::primary_button(ui, "送信して続ける", !empty && !busy)
+            .on_hover_text("回答を渡して、同じ Claude Code のセッションで続きを進めます")
+            .clicked();
+        if theme::subtle_button(ui, "回答せずに終える")
+            .on_hover_text("この実行を終えます（Issue は claude:blocked のまま残ります）")
+            .clicked()
+        {
+            stop(shared, ctx);
+        }
+    });
+    if submit && !empty && !busy {
+        send_reply(shared, ctx);
+    }
 }
 
 fn usage_view(ui: &mut egui::Ui, p: &Palette, u: &ClaudeUsage) {

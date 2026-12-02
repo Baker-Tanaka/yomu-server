@@ -57,21 +57,24 @@ struct Backoff {
     until: Option<Instant>,
     /// 次に制限されたときに止める時間（成功したら初期値に戻す）
     next: Option<Duration>,
+    /// 最後に止めた理由
+    reason: BlockReason,
 }
 
 impl Backoff {
-    /// 制限中なら残り時間。
-    fn remaining(&self, now: Instant) -> Option<Duration> {
+    /// 制限中なら残り時間と理由。
+    fn remaining(&self, now: Instant) -> Option<(Duration, BlockReason)> {
         self.until
             .filter(|until| *until > now)
-            .map(|until| until - now)
+            .map(|until| (until - now, self.reason))
     }
 
     /// 制限された。止める時間を返す（60 秒から倍々、最大 15 分）。
-    fn limited(&mut self, now: Instant) -> Duration {
+    fn limited(&mut self, now: Instant, reason: BlockReason) -> Duration {
         let wait = self.next.unwrap_or(BACKOFF_INITIAL);
         self.until = Some(now + wait);
         self.next = Some((wait * 2).min(BACKOFF_MAX));
+        self.reason = reason;
         wait
     }
 
@@ -90,11 +93,46 @@ fn rate_limited_message(wait: Duration) -> String {
     )
 }
 
+/// arXiv の検索 API に拒否された（HTTP 403）ときのメッセージ。
+fn denied_message(wait: Duration) -> String {
+    format!(
+        "arXiv の検索 API にアクセスを拒否されました（HTTP 403）。arXiv がこの回線からの自動アクセスを一時的に止めている可能性があります。\
+         約 {} 秒は問い合わせを控えます。論文を開くのは検索とは別の経路なので、論文の URL や arXiv ID（例: 1706.03762）を\
+         入力欄にそのまま入れれば開けます。",
+        wait.as_secs().max(1)
+    )
+}
+
+/// 止めている理由（メッセージを選ぶため）
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum BlockReason {
+    #[default]
+    RateLimited,
+    Denied,
+}
+
+impl BlockReason {
+    fn of(status: u16) -> Option<Self> {
+        match status {
+            429 | 503 => Some(Self::RateLimited),
+            403 => Some(Self::Denied),
+            _ => None,
+        }
+    }
+
+    fn message(self, wait: Duration) -> String {
+        match self {
+            Self::RateLimited => rate_limited_message(wait),
+            Self::Denied => denied_message(wait),
+        }
+    }
+}
+
 impl Searcher {
     /// 間隔を守って API に問い合わせる。
     async fn call(&self, client: &reqwest::Client, url: Url) -> AppResult<String> {
-        if let Some(wait) = self.backoff.lock().await.remaining(Instant::now()) {
-            return Err(AppError::ServiceUnavailable(rate_limited_message(wait)));
+        if let Some((wait, reason)) = self.backoff.lock().await.remaining(Instant::now()) {
+            return Err(AppError::ServiceUnavailable(reason.message(wait)));
         }
         let mut last = self.last_call.lock().await;
         if let Some(prev) = *last {
@@ -110,14 +148,14 @@ impl Searcher {
                 self.backoff.lock().await.succeeded();
                 Ok(body)
             }
-            Err(FetchError::RateLimited(status)) => {
-                let wait = self.backoff.lock().await.limited(Instant::now());
+            Err(FetchError::Blocked(status, reason)) => {
+                let wait = self.backoff.lock().await.limited(Instant::now(), reason);
                 tracing::warn!(
                     status,
                     wait_secs = wait.as_secs(),
-                    "arXiv API rate limited; backing off"
+                    "arXiv API rate limited or denied; backing off"
                 );
-                Err(AppError::ServiceUnavailable(rate_limited_message(wait)))
+                Err(AppError::ServiceUnavailable(reason.message(wait)))
             }
             Err(FetchError::Other(e)) => Err(e),
         }
@@ -253,8 +291,8 @@ pub async fn get_search(
 }
 
 enum FetchError {
-    /// HTTP 429 / 503（アクセス制限・混雑）
-    RateLimited(u16),
+    /// HTTP 429 / 503（アクセス制限・混雑）と 403（拒否）
+    Blocked(u16, BlockReason),
     Other(AppError),
 }
 
@@ -270,8 +308,8 @@ async fn fetch(client: &reqwest::Client, url: Url) -> Result<String, FetchError>
         })
     })?;
     let status = resp.status().as_u16();
-    if is_rate_limited(status) {
-        return Err(FetchError::RateLimited(status));
+    if let Some(reason) = BlockReason::of(status) {
+        return Err(FetchError::Blocked(status, reason));
     }
     if !resp.status().is_success() {
         return Err(FetchError::Other(AppError::Upstream(format!(
@@ -283,10 +321,6 @@ async fn fetch(client: &reqwest::Client, url: Url) -> Result<String, FetchError>
             "arXiv の応答を受信できません: {e}"
         )))
     })
-}
-
-fn is_rate_limited(status: u16) -> bool {
-    matches!(status, 429 | 503)
 }
 
 fn api_url(search_query: &str, start: u32, sort: SearchSort) -> Result<Url, url::ParseError> {
@@ -619,25 +653,44 @@ mod tests {
     #[test]
     fn backoff_doubles_and_resets() {
         let now = Instant::now();
+        let rl = BlockReason::RateLimited;
         let mut b = Backoff::default();
         assert_eq!(b.remaining(now), None);
-        assert_eq!(b.limited(now), Duration::from_secs(60));
+        assert_eq!(b.limited(now, rl), Duration::from_secs(60));
         assert_eq!(
             b.remaining(now + Duration::from_secs(10)),
-            Some(Duration::from_secs(50))
+            Some((Duration::from_secs(50), rl))
         );
         assert_eq!(b.remaining(now + Duration::from_secs(61)), None);
-        assert_eq!(b.limited(now), Duration::from_secs(120));
-        assert_eq!(b.limited(now), Duration::from_secs(240));
+        assert_eq!(b.limited(now, rl), Duration::from_secs(120));
+        assert_eq!(b.limited(now, rl), Duration::from_secs(240));
         for _ in 0..10 {
-            b.limited(now);
+            b.limited(now, rl);
         }
-        assert_eq!(b.limited(now), BACKOFF_MAX);
+        assert_eq!(b.limited(now, rl), BACKOFF_MAX);
         b.succeeded();
         assert_eq!(b.remaining(now), None);
-        assert_eq!(b.limited(now), Duration::from_secs(60));
-        assert!(is_rate_limited(429) && is_rate_limited(503) && !is_rate_limited(500));
+        assert_eq!(b.limited(now, rl), Duration::from_secs(60));
         assert!(rate_limited_message(Duration::from_millis(10)).contains("約 1 秒後"));
+    }
+
+    #[test]
+    fn forbidden_backs_off_with_its_own_message() {
+        assert_eq!(BlockReason::of(429), Some(BlockReason::RateLimited));
+        assert_eq!(BlockReason::of(503), Some(BlockReason::RateLimited));
+        assert_eq!(BlockReason::of(403), Some(BlockReason::Denied));
+        assert_eq!(BlockReason::of(500), None);
+        assert_eq!(BlockReason::of(200), None);
+
+        let now = Instant::now();
+        let mut b = Backoff::default();
+        b.limited(now, BlockReason::Denied);
+        let (wait, reason) = b.remaining(now).expect("blocked");
+        assert_eq!(reason, BlockReason::Denied);
+        let msg = reason.message(wait);
+        assert!(msg.contains("HTTP 403"));
+        assert!(msg.contains("arXiv ID"));
+        assert!(!BlockReason::RateLimited.message(wait).contains("403"));
     }
 
     #[test]

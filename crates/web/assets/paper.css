@@ -928,6 +928,18 @@ body.app-select #paper {
 
 /* 付箋（どこまで読んだか）。読んだ行を、下線と行の左のアイコンで示す（位置と大きさは dom.rs が指定する）。
    ライト・ダークのどちらでも読める琥珀色 */
+/* 共有リンクで開いた段落。しばらく光らせて、どこを指しているか分かるようにする */
+#paper .pr-shared-target {
+  border-radius: 4px;
+  animation: pr-shared-flash 3s ease-out 1;
+}
+@keyframes pr-shared-flash {
+  0%, 40% { background-color: rgba(250, 204, 21, 0.35); box-shadow: 0 0 0 6px rgba(250, 204, 21, 0.35); }
+  100% { background-color: transparent; box-shadow: 0 0 0 6px transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #paper .pr-shared-target { animation: none; outline: 2px solid rgba(250, 204, 21, 0.6); outline-offset: 4px; }
+}
 #paper .pr-bookmark { position: relative; }
 #paper .pr-bookmark-line {
   position: absolute;

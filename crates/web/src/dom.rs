@@ -1330,8 +1330,77 @@ fn block_snippet(el: &Element) -> String {
         .collect()
 }
 
-fn snippet_key(s: &str) -> String {
+/// 段落の書き出しの照合に使う部分（付箋と共有リンクで共通）。
+pub fn snippet_key(s: &str) -> String {
     s.chars().take(SNIPPET_MATCH_CHARS).collect()
+}
+
+/// 共有リンクで開いた段落に付ける、しばらく光らせる印（paper.css）
+const SHARED_TARGET_CLASS: &str = "pr-shared-target";
+
+/// 共有リンクの位置（段落）まで移り、しばらく光らせる。段落の番号の書き出しが合わなければ、書き出しが合う段落を探す。
+/// 見つからなければ false。
+pub fn show_shared_position(pos: &paper_reader_shared::share::SharePosition) -> bool {
+    use paper_reader_shared::share::snippet_hash;
+    let Some(paper) = paper_element() else {
+        return false;
+    };
+    let list = blocks(&paper);
+    let matches = |el: &Element| {
+        pos.hash.is_empty() || snippet_hash(&snippet_key(&block_snippet(el))) == pos.hash
+    };
+    let target = list
+        .get(pos.block as usize)
+        .filter(|el| matches(el))
+        .or_else(|| list.iter().find(|el| matches(el)));
+    let Some(el) = target else {
+        return false;
+    };
+    if let Ok(prev) = paper.query_selector_all(&format!(".{SHARED_TARGET_CLASS}")) {
+        for i in 0..prev.length() {
+            if let Some(p) = prev.item(i).and_then(|n| n.dyn_into::<Element>().ok()) {
+                let _ = p.class_list().remove_1(SHARED_TARGET_CLASS);
+            }
+        }
+    }
+    let _ = el.class_list().add_1(SHARED_TARGET_CLASS);
+    let opts = web_sys::ScrollIntoViewOptions::new();
+    opts.set_block(web_sys::ScrollLogicalPosition::Start);
+    opts.set_behavior(web_sys::ScrollBehavior::Instant);
+    el.scroll_into_view_with_scroll_into_view_options(&opts);
+    true
+}
+
+/// このページの origin（`https://host`）。
+pub fn origin() -> Option<String> {
+    web_sys::window()?.location().origin().ok()
+}
+
+/// 文字列をクリップボードに入れる Promise。安全な接続（HTTPS・localhost）でなければ None。
+/// ボタンを押した処理の中で呼ぶ。
+pub fn write_clipboard(text: &str) -> Option<js_sys::Promise> {
+    let window = web_sys::window()?;
+    if !window.is_secure_context() {
+        return None;
+    }
+    Some(window.navigator().clipboard().write_text(text))
+}
+
+/// 開いた URL が共有リンク（`/?paper=...`）なら、その中身。
+/// アドレス欄からは、論文を開くときに [`clear_share_link`] で消す（ログインでページを読み直しても残るように）。
+pub fn share_link() -> Option<paper_reader_shared::share::ShareTarget> {
+    let search = web_sys::window()?.location().search().ok()?;
+    paper_reader_shared::share::parse_share_query(&search)
+}
+
+/// アドレス欄から共有リンクのクエリを消す（再読み込みや別の論文を開いたあとに、同じリンクを開き直さないため）。
+pub fn clear_share_link() {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    if let (Ok(history), Ok(path)) = (window.history(), window.location().pathname()) {
+        let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&path));
+    }
 }
 
 /// 付箋を貼る行。

@@ -546,6 +546,8 @@ pub(crate) enum Action {
     ToggleCollapse(String),
     /// 引用グラフの中心にする（ID, 題名）
     ShowGraph(String, String),
+    /// ツリーを Markdown でクリップボードに入れる（共有）
+    CopyTree,
 }
 
 /// 全画面のページ。`overlay` は検索欄（HTML の入力欄）を `rect` に重ね、重ねたら true を返す。
@@ -677,6 +679,7 @@ pub fn page(
             Action::AddToTree(req) => put_node(this, &ctx, req),
             Action::Remove(id) => remove_node(this, &ctx, id),
             Action::AutoSearch(id) => auto_search(this, &ctx, id),
+            Action::CopyTree => state::copy_library_tree(this, &ctx),
             Action::InvestigateTop(scope) => investigate_top(this, &ctx, &scope),
             Action::ShowGraph(id, title) => {
                 this.borrow_mut().library.view = LibraryView::Graph;
@@ -1090,6 +1093,25 @@ fn tree_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
         }
         return;
     }
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .button("🔗 ツリーをコピー（Markdown）")
+            .on_hover_text(
+                "ツリーを、題名に arXiv のリンクを付けた入れ子のリストにしてコピーします。メモやチャットに貼って共有できます",
+            )
+            .clicked()
+        {
+            actions.push(Action::CopyTree);
+        }
+        if let Some((ok, m)) = &s.share_message {
+            ui.label(
+                RichText::new(m)
+                    .size(12.5)
+                    .color(if *ok { p.ok } else { p.error }),
+            );
+        }
+    });
+    ui.add_space(4.0);
     let later: HashSet<&str> = s.read_later.items.iter().map(|i| i.id.as_str()).collect();
     let order = tree_order(&l.nodes);
     // 畳んだ論文の下は出さない

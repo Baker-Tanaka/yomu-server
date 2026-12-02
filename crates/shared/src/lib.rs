@@ -10,6 +10,7 @@ mod palette;
 pub mod pdf;
 mod pos;
 pub mod reading;
+pub mod share;
 mod slash;
 mod word;
 

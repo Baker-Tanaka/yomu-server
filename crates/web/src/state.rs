@@ -506,6 +506,14 @@ pub struct Shared {
     pub bookmark: Option<paper_reader_shared::Bookmark>,
     /// 付箋の操作の失敗・注意
     pub bookmark_error: Option<String>,
+    /// 共有リンク（`/?paper=...`）で開いた。ログインしたら開く
+    pub pending_share: Option<paper_reader_shared::share::ShareTarget>,
+    /// 共有リンクで開いた論文で、読み込んだら移る位置
+    pub share_jump: Option<paper_reader_shared::share::SharePosition>,
+    /// 共有リンクの位置が見つからなかった（解説タブの案内の上に出す）
+    pub share_jump_error: Option<String>,
+    /// 共有（リンクのコピー）の結果（成功か, 文言）
+    pub share_message: Option<(bool, String)>,
     /// 見た論文の一覧を読み直す
     pub papers_stale: bool,
     pub grammar: GrammarStatus,
@@ -1819,9 +1827,113 @@ pub fn open_pdf(this: &SharedRef, ctx: &egui::Context, item: paper_reader_shared
     });
 }
 
+/// 共有リンクで開いた論文があれば開く（ログインしてから 1 度だけ）。
+pub fn open_pending_share(this: &SharedRef, ctx: &egui::Context) {
+    let Some(target) = this.borrow_mut().pending_share.take() else {
+        return;
+    };
+    dom::clear_share_link();
+    this.borrow_mut().share_jump = target.position;
+    open_paper(this, ctx, target.paper_url);
+}
+
+/// 共有するもの
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareKind {
+    /// 読んでいる位置（選択中の段落、無ければ画面のいちばん上の段落）をこのアプリで開くリンク
+    Position,
+    /// 論文をこのアプリで開くリンク
+    Paper,
+    /// 元の論文の URL（arXiv など。アプリの外でも開ける）
+    Source,
+}
+
+/// 表示中の論文のリンクをクリップボードに入れる（ボタンを押した処理の中で呼ぶ）。
+pub fn copy_share_link(this: &SharedRef, ctx: &egui::Context, kind: ShareKind) {
+    use paper_reader_shared::share::{SharePosition, ShareTarget, share_query, snippet_hash};
+    let source_url = match &this.borrow().paper {
+        PaperStatus::Loaded { source_url, .. } => source_url.clone(),
+        _ => return,
+    };
+    let text = match kind {
+        ShareKind::Source => Some(source_url),
+        ShareKind::Paper | ShareKind::Position => {
+            let position = if kind == ShareKind::Position {
+                let use_selection = this.borrow().selection.is_some();
+                match dom::reading_line(use_selection) {
+                    Some(line) => Some(SharePosition {
+                        block: line.block,
+                        hash: snippet_hash(&dom::snippet_key(&line.snippet)),
+                    }),
+                    None => {
+                        this.borrow_mut().share_message =
+                            Some((false, "リンクにする行が見つかりません".into()));
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+            dom::origin().map(|origin| {
+                format!(
+                    "{origin}/{}",
+                    share_query(&ShareTarget {
+                        paper_url: source_url,
+                        position,
+                    })
+                )
+            })
+        }
+    };
+    let Some(text) = text else {
+        this.borrow_mut().share_message = Some((false, "リンクを作れません".into()));
+        return;
+    };
+    copy_to_clipboard(this, ctx, text);
+}
+
+/// 論文ライブラリのツリーを Markdown でクリップボードに入れる。
+pub fn copy_library_tree(this: &SharedRef, ctx: &egui::Context) {
+    let text = paper_reader_shared::share::tree_markdown(&this.borrow().library.nodes);
+    if text.is_empty() {
+        this.borrow_mut().share_message = Some((false, "ツリーに論文がありません".into()));
+        return;
+    }
+    copy_to_clipboard(this, ctx, text);
+}
+
+fn copy_to_clipboard(this: &SharedRef, ctx: &egui::Context, text: String) {
+    this.borrow_mut().share_message = None;
+    let Some(promise) = dom::write_clipboard(&text) else {
+        this.borrow_mut().share_message = Some((
+            false,
+            "この接続ではクリップボードを使えません（HTTPS で開いてください）".into(),
+        ));
+        return;
+    };
+    let this = this.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let ok = wasm_bindgen_futures::JsFuture::from(promise).await.is_ok();
+        this.borrow_mut().share_message = Some(if ok {
+            (true, "✓ コピーしました".into())
+        } else {
+            (false, "コピーできません".into())
+        });
+        ctx.request_repaint();
+    });
+}
+
 /// 論文を読み込んで左ペインに表示する。
 pub fn open_paper(this: &SharedRef, ctx: &egui::Context, url: String) {
-    this.borrow_mut().paper = PaperStatus::Loading;
+    // 共有リンクの位置は、そのリンクで開くこの 1 回だけに使う
+    let jump = {
+        let mut s = this.borrow_mut();
+        s.paper = PaperStatus::Loading;
+        s.share_message = None;
+        s.share_jump_error = None;
+        s.share_jump.take()
+    };
     let this = this.clone();
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
@@ -1840,18 +1952,26 @@ pub fn open_paper(this: &SharedRef, ctx: &egui::Context, url: String) {
                 // PDF を表示していたら閉じる
                 crate::pdf_view::close();
                 dom::set_paper_html(&paper.html, &paper.title);
-                // 付箋があれば、続きから読めるようその位置まで移る
+                // 付箋があれば、続きから読めるようその位置まで移る（共有リンクの位置があればそちらへ移り、付箋は印だけ）
                 s.bookmark_error = None;
+                let bookmark_scroll = if jump.is_some() {
+                    dom::BookmarkScroll::None
+                } else {
+                    dom::BookmarkScroll::Instant
+                };
                 if let Some(b) = &paper.bookmark
-                    && !dom::show_bookmark(
-                        b.block,
-                        b.offset,
-                        &b.snippet,
-                        dom::BookmarkScroll::Instant,
-                    )
+                    && !dom::show_bookmark(b.block, b.offset, &b.snippet, bookmark_scroll)
                 {
                     s.bookmark_error = Some(
                         "付箋の行が見つかりません（論文の版が変わった可能性があります）".into(),
+                    );
+                }
+                if let Some(pos) = &jump
+                    && !dom::show_shared_position(pos)
+                {
+                    s.share_jump_error = Some(
+                        "共有リンクの位置が見つかりません（論文の版が変わった可能性があります）"
+                            .into(),
                     );
                 }
                 s.bookmark = paper.bookmark.clone();

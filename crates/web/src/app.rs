@@ -125,6 +125,8 @@ impl PaperReaderApp {
         theme::install(&cc.egui_ctx);
 
         let shared: SharedRef = Rc::new(RefCell::new(Shared::new()));
+        // 共有リンク（/?paper=...）で開いたら、ログインしてから開く
+        shared.borrow_mut().pending_share = dom::share_link();
 
         let ctx = cc.egui_ctx.clone();
         let shared_for_dom = shared.clone();
@@ -290,6 +292,7 @@ impl PaperReaderApp {
                 // 見出しには読んでいる論文に関わるもの（付箋）と LLM の状態だけを残す
                 if !mobile {
                     self.bookmark_menu(ui, &p);
+                    self.share_menu(ui, &p);
                     self.llm_status(ui, &p);
                     return;
                 }
@@ -300,6 +303,7 @@ impl PaperReaderApp {
                 }
                 // スマホの ⚙ は、見出しを隠すときにも押せるように下のタブの右端に置く
                 self.bookmark_menu(ui, &p);
+                self.share_menu(ui, &p);
                 if theme::subtle_button(ui, "📚")
                     .on_hover_text(LIBRARY_HINT)
                     .clicked()
@@ -773,6 +777,60 @@ impl PaperReaderApp {
         } else {
             "付箋を貼る"
         });
+    }
+
+    /// 共有（🔗）。論文（PDF 以外）を開いているときだけ出す。リンクはクリップボードに入れる。
+    fn share_menu(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let (has_paper, message) = {
+            let s = self.shared.borrow();
+            (
+                // アップロードした PDF は本人しか見られず、段落の番号も持たないので共有しない
+                s.paper_ref()
+                    .is_some_and(|(id, _)| paper_reader_shared::pdf::pdf_id_of(&id).is_none()),
+                s.share_message.clone(),
+            )
+        };
+        if !has_paper {
+            return;
+        }
+        let icon = RichText::new("🔗").size(15.0).color(p.weak);
+        ui.menu_button(icon, |ui| {
+            ui.set_min_width(260.0);
+            ui.label(RichText::new("共有（リンクをコピー）").strong());
+            ui.separator();
+            let items = [
+                (
+                    state::ShareKind::Position,
+                    "📍 読んでいる位置のリンク",
+                    "本文で選択している段落、無ければ画面のいちばん上の段落を開くリンク。このサーバーにログインできる人が開けます",
+                ),
+                (
+                    state::ShareKind::Paper,
+                    "📄 この論文のリンク",
+                    "この論文をこのアプリで開くリンク。このサーバーにログインできる人が開けます",
+                ),
+                (
+                    state::ShareKind::Source,
+                    "🌐 元の論文の URL",
+                    "arXiv などの論文のページの URL。アプリを使わない人にも送れます",
+                ),
+            ];
+            for (kind, label, hint) in items {
+                if ui.button(label).on_hover_text(hint).clicked() {
+                    state::copy_share_link(&self.shared, ui.ctx(), kind);
+                }
+            }
+            if let Some((ok, m)) = &message {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(m)
+                        .size(12.5)
+                        .color(if *ok { p.ok } else { p.error }),
+                );
+            }
+        })
+        .response
+        .on_hover_text("共有（リンクをコピー）");
     }
 
     /// 画面（wasm）とサーバーのバージョン・Git ハッシュ。食い違っていたら再読み込みを促す。
@@ -1520,7 +1578,14 @@ impl PaperReaderApp {
             (s.selection.clone(), s.paper_ref().is_some())
         };
         let Some(sel) = sel else {
-            let features = self.shared.borrow().features.clone();
+            let (features, jump_error) = {
+                let s = self.shared.borrow();
+                (s.features.clone(), s.share_jump_error.clone())
+            };
+            if let Some(e) = jump_error {
+                ui.label(RichText::new(e).color(p.error));
+                ui.add_space(6.0);
+            }
             empty_explain(ui, &p, has_paper, self.is_mobile(), &features);
             if !has_paper {
                 // 論文を開く前は、後で読む論文と最近見た論文からすぐ開けるようにする
@@ -2770,6 +2835,7 @@ impl eframe::App for PaperReaderApp {
         }
         // 機能のオン・オフと優先順はアカウントごとなので、ログインしてから読む
         state::ensure_features(&self.shared, &ctx);
+        state::open_pending_share(&self.shared, &ctx);
         {
             // 英語の機能をオフにしたら、英語のタブ（文法項目・単語帳）は出さない
             let mut s = self.shared.borrow_mut();

@@ -153,7 +153,7 @@ fn visuals(theme: Theme, p: &Palette) -> egui::Visuals {
     v.menu_corner_radius = CornerRadius::same(10);
     v.extreme_bg_color = p.card;
     v.faint_bg_color = p.card;
-    v.code_bg_color = p.accent_soft;
+    v.code.bg_color = p.accent_soft;
     v.hyperlink_color = p.accent;
     v.error_fg_color = p.error;
     v.override_text_color = None;

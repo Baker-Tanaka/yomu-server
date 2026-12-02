@@ -49,13 +49,30 @@
   転送ヘッダーの無い Mac 上からの直接の要求は、トークンなしで通します。tailnet を他人と共有しているときは、その人も使えることに注意してください
 - それ以外の要求には `x-dev-token` ヘッダーのトークンが要ります（違えば 401）。トークンはサーバーの環境変数と、入れた端末にだけ置きます
 - Claude Code は非対話（`-p`）・`acceptEdits` で動き、使える道具を絞っています
-  - 許可: ファイルの読み書き、`git status / diff / log / switch / add / commit / pull --ff-only / fetch`、
+  - 許可: ファイルの読み書き、スキルとサブエージェント（下の「作業の分担」）、`git status / diff / log / switch / add / commit / pull --ff-only / fetch`、
     `git push -u origin issue-…`、`scripts/gh.py`、`cargo fmt / clippy / test / build / check`、`trunk build`、読むだけのコマンド
   - 禁止: main への push（`issue-1:main` のような別名や `+`・`HEAD` を含む push も）、`--force`、`git merge`、`git reset --hard`、`curl` / `wget`、`deploy/`、WebFetch / WebSearch
   - 許可に無い道具は、確認を出せないので使えずに失敗します
 - 同時に 1 件だけ。1 回に 5 件まで、3 時間・400 ターン・`DEV_MAX_BUDGET_USD` で打ち切ります。画面の「停止」で止められます
 - Issue の本文は要望のデータとして扱い、自分以外が書いた Issue は選べません（/issue-dev と同じ）
 - 実行の様子は、サーバーのメモリと `data/dev-run.json`（作業用の clone の隣）に持ちます。Mac で `claude --resume <セッション>` を実行すると続きを見られます
+
+## 作業の分担（トークンの節約）
+
+長い出力や広い読み込みで、実装する Claude Code のコンテキスト（＝トークン）が膨らまないよう、
+リポジトリ直下の [claude-plugin/](../claude-plugin/) にあるスキルで仕事を分けます。サーバーは clone にこの plugin があれば
+`--plugin-dir` で読ませ、依頼の中でこれらを使うよう頼みます。各スキルは別のコンテキスト（`context: fork`）で動き、要点だけを返します。
+
+| スキル | モデル | すること |
+|---|---|---|
+| `paper-reader-dev:find-code` | haiku | 読むだけで下調べし、変える場所（file:line）・まねる実装・直す docs とテスト・関係するルールを返す |
+| `paper-reader-dev:run-checks` | haiku | fmt・clippy 2 種・test（UI なら trunk build）を流し、失敗だけを要点に絞って返す |
+| `paper-reader-dev:review-diff` | sonnet | コミット前の差分を CLAUDE.md の「守るべきルール」と要望に照らして読み、直すべき点だけを返す |
+
+- スキルの道具は読むだけ・検査だけに絞っています（書き込み・commit・push は持たせない）。実装・コミット・push・PR は今までどおり本体が行います
+- 本体は `Agent`（サブエージェント）も使えます。サブエージェントにも同じ許可・禁止の一覧が効きます
+- `.claude/` の中は Claude Code が自分では書き換えられないため、このスキルは `.claude/skills/` ではなく `claude-plugin/` に置いています。
+  Mac で対話的に使うときは `claude --plugin-dir claude-plugin` で読み込めます
 
 ## Claude Code から確認があったとき（ポップアップで答える）
 

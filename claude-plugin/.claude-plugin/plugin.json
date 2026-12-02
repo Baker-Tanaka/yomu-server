@@ -1,0 +1,5 @@
+{
+  "name": "paper-reader-dev",
+  "version": "0.1.0",
+  "description": "paper-reader の Issue 実装を、下調べ・検査・差分の確認に分けて別のエージェントに任せ、実装する側のトークンを節約するスキル"
+}

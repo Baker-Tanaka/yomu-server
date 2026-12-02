@@ -156,6 +156,8 @@
   - 語はすべて含む（AND）。is / of などのストップワードは除きます（arXiv では AND に入れると 0 件になるため）。
     3 語以上でストップワードを含む入力は題名とみなし、まず語句として探して、0 件ならキーワードで探し直します。題名が完全に一致する論文は先頭に出します
   - arXiv API の利用規約に従って問い合わせは 3 秒に 1 回までにし、同じ検索は 10 分間メモリにキャッシュします
+  - arXiv に制限（HTTP 429 / 503）や拒否（HTTP 403）をされたら、60 秒から倍々（最大 15 分）の間は問い合わせずに 503 を返します。
+    メッセージには、論文の URL や arXiv ID なら検索を使わずに開けることを添えます（自動サーチでも、続くキーワードを送り続けません）
 - `GET /api/feedback` → `{ configured, repo, labels: [{ name, color, description, kind }], items: [{ id, created_at, title, labels, status, issue_url, issue_number, error }] }`
 - `POST /api/feedback/preview` body: `{ title, body, include_context, context: { paper_id, paper_title, selection, tab, user_agent }, rewrite? }`
   → `{ title, labels, issue_body, llm_labeled, body, rewritten, original_issue_body }`（LLM のラベル付けは同時実行 1 件の枠を使い、20 秒待っても空かなければラベル無し）

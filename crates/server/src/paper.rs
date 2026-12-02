@@ -179,10 +179,7 @@ async fn fetch_html(client: &reqwest::Client, url: Url) -> AppResult<(Url, Strin
         ));
     }
     if !status.is_success() {
-        return Err(AppError::Upstream(format!(
-            "arXiv から取得できませんでした（HTTP {}）",
-            status.as_u16()
-        )));
+        return Err(AppError::Upstream(fetch_failed_message(status.as_u16())));
     }
     if resp
         .content_length()
@@ -201,6 +198,17 @@ async fn fetch_html(client: &reqwest::Client, url: Url) -> AppResult<(Url, Strin
     Ok((final_url, String::from_utf8_lossy(&buf).into_owned()))
 }
 
+/// arXiv から本文を取れなかったときのメッセージ。拒否・制限（403 / 429 / 503）なら次にできることを添える。
+fn fetch_failed_message(status: u16) -> String {
+    match status {
+        403 | 429 | 503 => format!(
+            "arXiv に拒否されました（HTTP {status}）。短時間の連続アクセスや回線の制限で、arXiv が自動アクセスを一時的に止めている可能性があります。\
+             しばらく待ってからもう一度開くか、arXiv の論文ページから PDF を保存して「PDF」からアップロードすると読めます。"
+        ),
+        _ => format!("arXiv から取得できませんでした（HTTP {status}）"),
+    }
+}
+
 fn map_reqwest(e: reqwest::Error) -> AppError {
     if e.is_timeout() {
         AppError::UpstreamTimeout("arXiv への接続がタイムアウトしました".into())
@@ -208,5 +216,23 @@ fn map_reqwest(e: reqwest::Error) -> AppError {
         AppError::BadRequest(format!("リダイレクトを拒否しました: {e}"))
     } else {
         AppError::Upstream(format!("arXiv への接続に失敗しました: {e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fetch_failed_message;
+
+    #[test]
+    fn blocked_fetch_suggests_pdf_upload() {
+        for status in [403, 429, 503] {
+            let msg = fetch_failed_message(status);
+            assert!(msg.contains(&format!("HTTP {status}")), "{msg}");
+            assert!(msg.contains("PDF"), "{msg}");
+        }
+        assert_eq!(
+            fetch_failed_message(500),
+            "arXiv から取得できませんでした（HTTP 500）"
+        );
     }
 }

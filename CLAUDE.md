@@ -33,6 +33,7 @@ paper-reader/（このリポジトリのルート）
 │     └─ assets/         # 日本語フォント（Noto Sans JP サブセット）, paper.css
 ├─ data/                 # 辞書の元データ, SQLite ファイル（git 管理外）
 ├─ scripts/              # 辞書インポートなど
+├─ claude-plugin/        # /api/dev/* の Claude Code に読ませるスキル（下調べ・検査・差分の確認を別のコンテキストに分けてトークンを節約。docs/dev-runner.md）
 └─ deploy/               # launchd plist, 起動スクリプト。docker/ は Linux サーバー向けの任意の Docker（docs/docker.md）
 
 # 主要ライブラリ

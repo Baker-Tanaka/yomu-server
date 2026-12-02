@@ -34,6 +34,8 @@ const NARROW_TABS_WIDTH: f32 = 340.0;
 /// ⚙ のボタンの幅
 const GEAR_WIDTH: f32 = 36.0;
 const SUBTITLE_MIN_WIDTH: f32 = 56.0;
+const LIBRARY_HINT: &str =
+    "論文ライブラリ（AI 検索・論文のツリー・自動サーチ・引用グラフ・見た論文）を全画面で開きます";
 /// スマホ用の下端のタブの高さと、文字を小さくするタブの幅
 const BOTTOM_TAB_HEIGHT: f32 = 38.0;
 const NARROW_BOTTOM_TAB_WIDTH: f32 = 66.0;
@@ -284,57 +286,146 @@ impl PaperReaderApp {
             .truncate()
             .spacing(4.0)
             .show(ui, title, |ui| {
-                if mobile {
-                    ui.spacing_mut().item_spacing.x = 4.0;
+                // PC では、ライブラリ・テーマ・⚙ などアプリ全体の操作は左端のリボンに置き、
+                // 見出しには読んでいる論文に関わるもの（付箋）と LLM の状態だけを残す
+                if !mobile {
+                    self.bookmark_menu(ui, &p);
+                    self.llm_status(ui, &p);
+                    return;
                 }
-                let (label, next, tip) = match self.theme {
-                    dom::ThemeChoice::System => (
-                        "◐ 自動",
-                        dom::ThemeChoice::Light,
-                        "OS の設定に合わせています。クリックでライトに",
-                    ),
-                    dom::ThemeChoice::Light => {
-                        ("☀ ライト", dom::ThemeChoice::Dark, "クリックでダークに")
-                    }
-                    dom::ThemeChoice::Dark => (
-                        "☾ ダーク",
-                        dom::ThemeChoice::System,
-                        "クリックで自動（OS の設定）に",
-                    ),
-                };
-                // スマホでは記号だけにして幅を節約する
-                let label = if mobile {
-                    label.split(' ').next().unwrap_or(label)
-                } else {
-                    label
-                };
-                if theme::subtle_button(ui, label).on_hover_text(tip).clicked() {
-                    self.theme = next;
-                    dom::apply_theme(next);
-                    set_theme(ui.ctx(), next);
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let (icon, tip) = self.theme_toggle_label();
+                if theme::subtle_button(ui, icon).on_hover_text(tip).clicked() {
+                    self.cycle_theme(ui.ctx());
                 }
                 // スマホの ⚙ は、見出しを隠すときにも押せるように下のタブの右端に置く
-                if !mobile && gear_button(ui, &p) {
-                    self.open_settings();
-                }
                 self.bookmark_menu(ui, &p);
-                if theme::subtle_button(
-                    ui,
-                    if mobile {
-                        "📚"
-                    } else {
-                        "📚 ライブラリ"
-                    },
-                )
-                .on_hover_text(
-                    "論文ライブラリ（AI 検索・論文のツリー・自動サーチ・引用グラフ）を全画面で開きます",
-                )
-                .clicked()
+                if theme::subtle_button(ui, "📚")
+                    .on_hover_text(LIBRARY_HINT)
+                    .clicked()
                 {
                     crate::library_view::open(&self.shared, ui.ctx());
                 }
                 self.llm_status(ui, &p);
             });
+    }
+
+    /// テーマの切り替えボタンの記号と説明（押すと 自動 → ライト → ダーク → 自動）。
+    fn theme_toggle_label(&self) -> (&'static str, &'static str) {
+        match self.theme {
+            dom::ThemeChoice::System => ("◐", "テーマ: 自動（OS の設定）。クリックでライトに"),
+            dom::ThemeChoice::Light => ("☀", "テーマ: ライト。クリックでダークに"),
+            dom::ThemeChoice::Dark => ("☾", "テーマ: ダーク。クリックで自動（OS の設定）に"),
+        }
+    }
+
+    fn cycle_theme(&mut self, ctx: &egui::Context) {
+        let next = match self.theme {
+            dom::ThemeChoice::System => dom::ThemeChoice::Light,
+            dom::ThemeChoice::Light => dom::ThemeChoice::Dark,
+            dom::ThemeChoice::Dark => dom::ThemeChoice::System,
+        };
+        self.theme = next;
+        dom::apply_theme(next);
+        set_theme(ctx, next);
+    }
+
+    /// PC の右ペインの左端の細い列（Obsidian のリボンのように、アプリ全体の操作をアイコンで並べる）。
+    /// 上: 論文を探す・ライブラリ・コマンドパレット・不具合と要望、下: テーマ・設定。
+    fn ribbon(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let (tab, library_open) = {
+            let s = self.shared.borrow();
+            (s.tab, s.library.open)
+        };
+        let admin = self.account.borrow().is_admin();
+        let dev_runner =
+            admin && matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.dev_runner);
+        ui.spacing_mut().item_spacing.y = 6.0;
+        ui.vertical_centered(|ui| {
+            ui.add_space(2.0);
+            if theme::ribbon_button(
+                ui,
+                "🔎",
+                "論文を探す・開く（URL・arXiv ID・キーワード、後で読む、PDF）",
+                !library_open && tab == Tab::Search,
+            )
+            .clicked()
+            {
+                if library_open {
+                    crate::library_view::close(&self.shared, &ctx);
+                }
+                state::show_tab(&self.shared, Tab::Search);
+                self.shared.borrow_mut().search_view = state::SearchView::Results;
+                self.focus_input = true;
+            }
+            if theme::ribbon_button(ui, "📚", LIBRARY_HINT, library_open).clicked() {
+                if library_open {
+                    crate::library_view::close(&self.shared, &ctx);
+                } else {
+                    crate::library_view::open(&self.shared, &ctx);
+                }
+            }
+            if self.open_palette.is_some()
+                && theme::ribbon_button(
+                    ui,
+                    "⌨",
+                    "コマンドパレット（⌘K / Ctrl+K）: 操作・節・論文を文字で絞り込んで実行",
+                    false,
+                )
+                .clicked()
+                && let Some(open) = &self.open_palette
+            {
+                open();
+            }
+            if admin
+                && theme::ribbon_button(
+                    ui,
+                    "💬",
+                    "不具合・要望を送る（GitHub の Issue になります。送る前に内容を確認できます）",
+                    false,
+                )
+                .clicked()
+            {
+                state::open_feedback(&self.shared, &ctx);
+            }
+            if dev_runner
+                && theme::ribbon_button(
+                    ui,
+                    "🛠",
+                    "Issue を実装する（Mac の Claude Code が実装して PR にします）",
+                    false,
+                )
+                .clicked()
+            {
+                crate::dev_view::open(&self.shared, &ctx);
+            }
+        });
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+            ui.add_space(2.0);
+            if theme::ribbon_button(ui, "⚙", "設定", self.settings_open).clicked() {
+                self.open_settings();
+            }
+            let (icon, tip) = self.theme_toggle_label();
+            if theme::ribbon_button(ui, icon, tip, false).clicked() {
+                self.cycle_theme(&ctx);
+            }
+        });
+    }
+
+    /// リボンを右ペインの左端に置く（PC だけ。読む画面でもライブラリでも同じ場所に出す）。
+    fn ribbon_panel(&mut self, ui: &mut egui::Ui) {
+        let fill = theme::ribbon_fill(ui.ctx());
+        egui::Panel::left("ribbon")
+            .resizable(false)
+            .exact_size(theme::RIBBON_WIDTH)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(fill).inner_margin(Margin {
+                top: 12,
+                bottom: 12,
+                ..Margin::ZERO
+            }))
+            .show(ui, |ui| self.ribbon(ui));
     }
 
     /// 論文ライブラリ（全画面のページ）。
@@ -2691,6 +2782,11 @@ impl eframe::App for PaperReaderApp {
             && matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.dev_runner);
         crate::dev_view::watch(&self.shared, &ctx, dev_runner);
         let library_open = self.shared.borrow().library.open;
+
+        // PC は左端にリボン（アプリ全体の操作）を置き、残りに読む画面かライブラリを出す
+        if !mobile {
+            self.ribbon_panel(ui);
+        }
         if library_open {
             if !feedback_open
                 && !dev_open

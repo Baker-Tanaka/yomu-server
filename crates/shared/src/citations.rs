@@ -271,6 +271,252 @@ pub fn radial_layout(children: &[Vec<usize>]) -> Vec<(f32, f32)> {
     pos
 }
 
+/// 引用を広げたあとの初めの配置。`kept` にある点（キー → 位置）はその位置のまま、
+/// 新しい点は木の親の外側に、少しずつ角度をずらして置く（力学モデルで落ち着かせる前の位置）。
+/// `keys` は点ごとのキー（`children` と同じ番号）。
+pub fn seed_layout(
+    children: &[Vec<usize>],
+    keys: &[&str],
+    kept: &HashMap<&str, (f32, f32)>,
+) -> Vec<(f32, f32)> {
+    let n = children.len();
+    let fallback = radial_layout(children);
+    let mut pos: Vec<Option<(f32, f32)>> = (0..n)
+        .map(|i| keys.get(i).and_then(|k| kept.get(k)).copied())
+        .collect();
+    if n > 0 {
+        pos[0] = Some((0.0, 0.0));
+    }
+    // 木の順（親が先）に、置いていない子を親の外側へ
+    let golden = std::f32::consts::PI * (3.0 - 5.0_f32.sqrt());
+    let mut order = vec![0];
+    let mut seen = vec![false; n];
+    if n > 0 {
+        seen[0] = true;
+    }
+    let mut i = 0;
+    while i < order.len() {
+        let v = order[i];
+        i += 1;
+        let (px, py) = pos[v].unwrap_or(fallback[v]);
+        let base = if px == 0.0 && py == 0.0 {
+            0.0
+        } else {
+            py.atan2(px)
+        };
+        let mut k = 0;
+        for &c in &children[v] {
+            if c >= n || seen[c] {
+                continue;
+            }
+            seen[c] = true;
+            order.push(c);
+            if pos[c].is_none() {
+                let a = base + (k as f32 - 0.5) * golden * 0.35;
+                let r = 50.0 + 6.0 * (k as f32).sqrt();
+                pos[c] = Some((px + r * a.cos(), py + r * a.sin()));
+                k += 1;
+            }
+        }
+    }
+    pos.into_iter()
+        .zip(fallback)
+        .map(|(p, f)| p.unwrap_or(f))
+        .collect()
+}
+
+/// 力学モデルの配置で、点どうしが押し合う距離の上限（これより離れた点は互いに押さない）
+const FORCE_CUTOFF: f32 = 220.0;
+/// 点どうしの押し合う強さ
+const FORCE_CHARGE: f32 = 900.0;
+/// 線でつながった点の、落ち着く距離
+const FORCE_LINK: f32 = 70.0;
+/// 中心へ引き寄せる強さ（ばらばらの塊が遠くへ流れないように）
+const FORCE_GRAVITY: f32 = 0.012;
+/// 1 回ごとの速度の減り方
+const FORCE_VELOCITY_KEEP: f32 = 0.6;
+/// 1 回ごとの「温度」の下がり方（約 300 回で止まる）
+const FORCE_ALPHA_DECAY: f32 = 0.0228;
+/// この温度を下回ったら止まる
+const FORCE_ALPHA_MIN: f32 = 0.001;
+
+/// 力学モデルの配置（Obsidian のグラフビューのように、線でつながった点は寄り、点どうしは離れる）。
+///
+/// 毎フレーム [`ForceLayout::step`] を数回呼び、動きながら落ち着いていく様子を見せる。
+/// 「温度」（`alpha`）が下がると止まり、点を動かしたときは [`ForceLayout::reheat`] でまた動かす。
+/// 中心の点（0 番）は原点に固定する。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ForceLayout {
+    pub pos: Vec<(f32, f32)>,
+    vel: Vec<(f32, f32)>,
+    edges: Vec<(usize, usize)>,
+    /// 点ごとの線の数（線の強さを、線の多い点ほど弱くする）
+    degree: Vec<usize>,
+    pinned: Vec<bool>,
+    alpha: f32,
+}
+
+impl ForceLayout {
+    /// `pos` を初めの位置にする。`edges` の範囲外の番号は無視する。
+    pub fn new(pos: Vec<(f32, f32)>, edges: &[(usize, usize)]) -> Self {
+        let n = pos.len();
+        let edges: Vec<(usize, usize)> = edges
+            .iter()
+            .copied()
+            .filter(|&(a, b)| a < n && b < n && a != b)
+            .collect();
+        let mut degree = vec![0; n];
+        for &(a, b) in &edges {
+            degree[a] += 1;
+            degree[b] += 1;
+        }
+        let mut pinned = vec![false; n];
+        let mut pos = pos;
+        if n > 0 {
+            pinned[0] = true;
+            pos[0] = (0.0, 0.0);
+        }
+        Self {
+            vel: vec![(0.0, 0.0); n],
+            pos,
+            edges,
+            degree,
+            pinned,
+            alpha: 1.0,
+        }
+    }
+
+    /// 点ごとの線の数。
+    pub fn degree(&self, i: usize) -> usize {
+        self.degree.get(i).copied().unwrap_or(0)
+    }
+
+    /// 落ち着いて止まったか。
+    pub fn settled(&self) -> bool {
+        self.alpha < FORCE_ALPHA_MIN
+    }
+
+    /// また動かす（`alpha` は 0〜1。大きいほど大きく動く）。
+    pub fn reheat(&mut self, alpha: f32) {
+        self.alpha = self.alpha.max(alpha.clamp(0.0, 1.0));
+    }
+
+    /// 点を固定する・外す（指で持っている点）。中心は外さない。
+    pub fn set_pinned(&mut self, i: usize, pinned: bool) {
+        if i > 0 && i < self.pinned.len() {
+            self.pinned[i] = pinned;
+            self.vel[i] = (0.0, 0.0);
+        }
+    }
+
+    /// 点を動かす（指で持っている点）。中心は動かさない。
+    pub fn set_pos(&mut self, i: usize, p: (f32, f32)) {
+        if i > 0 && i < self.pos.len() && p.0.is_finite() && p.1.is_finite() {
+            self.pos[i] = p;
+        }
+    }
+
+    /// 原点からいちばん遠い点までの距離。
+    pub fn extent(&self) -> f32 {
+        self.pos
+            .iter()
+            .map(|&(x, y)| (x * x + y * y).sqrt())
+            .fold(0.0_f32, f32::max)
+    }
+
+    /// 1 回動かす。止まっていれば何もしない。
+    pub fn step(&mut self) {
+        if self.settled() {
+            return;
+        }
+        let n = self.pos.len();
+        let alpha = self.alpha;
+        // 押し合い: 近くの点だけを、格子で探す
+        let cell = |p: (f32, f32)| {
+            (
+                (p.0 / FORCE_CUTOFF).floor() as i32,
+                (p.1 / FORCE_CUTOFF).floor() as i32,
+            )
+        };
+        let mut grid: std::collections::HashMap<(i32, i32), Vec<usize>> =
+            std::collections::HashMap::new();
+        for (i, &p) in self.pos.iter().enumerate() {
+            grid.entry(cell(p)).or_default().push(i);
+        }
+        let cutoff2 = FORCE_CUTOFF * FORCE_CUTOFF;
+        for i in 0..n {
+            let p = self.pos[i];
+            let (cx, cy) = cell(p);
+            let (mut fx, mut fy) = (0.0_f32, 0.0_f32);
+            for gx in cx - 1..=cx + 1 {
+                for gy in cy - 1..=cy + 1 {
+                    let Some(list) = grid.get(&(gx, gy)) else {
+                        continue;
+                    };
+                    for &j in list {
+                        if j == i {
+                            continue;
+                        }
+                        let q = self.pos[j];
+                        let (mut dx, mut dy) = (p.0 - q.0, p.1 - q.1);
+                        let mut d2 = dx * dx + dy * dy;
+                        if d2 >= cutoff2 {
+                            continue;
+                        }
+                        if d2 < 1e-6 {
+                            // 同じ位置の点は、番号で決まる向きに少しずらす
+                            let a = (i * 7 + j * 13) as f32;
+                            (dx, dy) = (a.cos(), a.sin());
+                            d2 = 1.0;
+                        }
+                        let d2 = d2.max(1.0);
+                        fx += dx * FORCE_CHARGE / d2;
+                        fy += dy * FORCE_CHARGE / d2;
+                    }
+                }
+            }
+            self.vel[i].0 += fx * alpha;
+            self.vel[i].1 += fy * alpha;
+        }
+        // 線: 決まった長さに近づける
+        for &(a, b) in &self.edges {
+            let (pa, pb) = (self.pos[a], self.pos[b]);
+            let (dx, dy) = (
+                pb.0 + self.vel[b].0 - pa.0 - self.vel[a].0,
+                pb.1 + self.vel[b].1 - pa.1 - self.vel[a].1,
+            );
+            let d = (dx * dx + dy * dy).sqrt().max(1e-3);
+            let strength = 1.0 / self.degree[a].min(self.degree[b]).max(1) as f32;
+            let l = (d - FORCE_LINK) / d * alpha * strength;
+            let (mx, my) = (dx * l, dy * l);
+            // 線の少ない側を大きく動かす
+            let (da, db) = (self.degree[a] as f32, self.degree[b] as f32);
+            let bias = da / (da + db).max(1.0);
+            self.vel[b].0 -= mx * bias;
+            self.vel[b].1 -= my * bias;
+            self.vel[a].0 += mx * (1.0 - bias);
+            self.vel[a].1 += my * (1.0 - bias);
+        }
+        for i in 0..n {
+            if self.pinned[i] {
+                self.vel[i] = (0.0, 0.0);
+                continue;
+            }
+            let (x, y) = self.pos[i];
+            let v = &mut self.vel[i];
+            v.0 = (v.0 - x * FORCE_GRAVITY * alpha) * FORCE_VELOCITY_KEEP;
+            v.1 = (v.1 - y * FORCE_GRAVITY * alpha) * FORCE_VELOCITY_KEEP;
+            let (nx, ny) = (x + v.0, y + v.1);
+            if nx.is_finite() && ny.is_finite() {
+                self.pos[i] = (nx, ny);
+            } else {
+                *v = (0.0, 0.0);
+            }
+        }
+        self.alpha -= self.alpha * FORCE_ALPHA_DECAY;
+    }
+}
+
 /// 2 つの題名が同じ論文を指すか（大文字小文字・記号・空白の違いは無視する）。
 /// 参考文献の題名で arXiv を検索したとき、結果が同じ論文かを確かめるのに使う。
 pub fn same_title(a: &str, b: &str) -> bool {
@@ -413,6 +659,106 @@ mod tests {
         let d = ((pos[1].0 - pos[2].0).powi(2) + (pos[1].1 - pos[2].1).powi(2)).sqrt();
         assert!(d >= NODE_SPACING * 0.9, "{d}");
         assert_eq!(radial_layout(&[vec![]]), vec![(0.0, 0.0)]);
+    }
+
+    fn dist(a: (f32, f32), b: (f32, f32)) -> f32 {
+        ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+    }
+
+    fn settle(f: &mut ForceLayout) -> usize {
+        let mut ticks = 0;
+        while !f.settled() {
+            f.step();
+            ticks += 1;
+            assert!(ticks < 2_000, "止まらない");
+        }
+        ticks
+    }
+
+    #[test]
+    fn force_layout_settles_and_keeps_nodes_apart() {
+        // 0 → 1..=60、1 → 61..=90、2 と 61 を結ぶ線
+        let mut children = vec![(1..=60).collect::<Vec<_>>(), (61..=90).collect()];
+        children.extend((2..=90).map(|_| Vec::new()));
+        let mut edges: Vec<(usize, usize)> = children
+            .iter()
+            .enumerate()
+            .flat_map(|(a, k)| k.iter().map(move |&b| (a, b)))
+            .collect();
+        edges.push((2, 61));
+        let mut f = ForceLayout::new(radial_layout(&children), &edges);
+        assert_eq!(f.degree(0), 60);
+        assert_eq!(f.degree(61), 2);
+        let ticks = settle(&mut f);
+        assert!(ticks < 400, "{ticks}");
+        assert_eq!(f.pos[0], (0.0, 0.0), "中心は動かない");
+        assert!(f.pos.iter().all(|(x, y)| x.is_finite() && y.is_finite()));
+        // 重ならない
+        for i in 0..f.pos.len() {
+            for j in i + 1..f.pos.len() {
+                assert!(dist(f.pos[i], f.pos[j]) > 8.0, "{i} {j}");
+            }
+        }
+        // 1 の子は、中心より 1 の近くにまとまる
+        let near: usize = (61..=90)
+            .filter(|&c| dist(f.pos[c], f.pos[1]) < dist(f.pos[c], f.pos[0]))
+            .count();
+        assert!(near >= 25, "{near}");
+        // 止まったあとは動かない
+        let before = f.pos.clone();
+        f.step();
+        assert_eq!(f.pos, before);
+    }
+
+    #[test]
+    fn force_layout_handles_pins_and_odd_input() {
+        // 同じ位置の点、範囲外の線
+        let mut f = ForceLayout::new(vec![(5.0, 5.0), (1.0, 1.0), (1.0, 1.0)], &[(0, 1), (0, 9)]);
+        assert_eq!(f.pos[0], (0.0, 0.0));
+        f.set_pinned(1, true);
+        f.set_pos(1, (40.0, 0.0));
+        f.set_pos(0, (40.0, 0.0));
+        f.set_pos(2, (f32::NAN, 0.0));
+        settle(&mut f);
+        assert_eq!(f.pos[0], (0.0, 0.0));
+        assert_eq!(f.pos[1], (40.0, 0.0), "固定した点は動かない");
+        assert!(dist(f.pos[2], f.pos[1]) > 1.0);
+        f.reheat(0.5);
+        assert!(!f.settled());
+        let empty = ForceLayout::new(Vec::new(), &[]);
+        assert_eq!(empty.extent(), 0.0);
+    }
+
+    #[test]
+    fn seed_keeps_old_positions_and_places_new_near_parent() {
+        // 0 → 1, 2、1 → 3, 4（1 と 2 は前からある点）
+        let children = vec![vec![1, 2], vec![3, 4], vec![], vec![], vec![]];
+        let keys = ["r", "a", "b", "c", "d"];
+        let kept = HashMap::from([
+            ("a", (300.0, 0.0)),
+            ("b", (-100.0, 50.0)),
+            ("r", (9.0, 9.0)),
+        ]);
+        let pos = seed_layout(&children, &keys, &kept);
+        assert_eq!(pos[0], (0.0, 0.0), "中心は原点");
+        assert_eq!(pos[1], (300.0, 0.0));
+        assert_eq!(pos[2], (-100.0, 50.0));
+        for c in [3, 4] {
+            assert!(dist(pos[c], pos[1]) < 100.0, "親の近く");
+            assert!(pos[c].0 > 300.0, "親の外側");
+        }
+        assert_ne!(pos[3], pos[4]);
+        // 何も残っていなくても、すべての点が別々の位置に置かれる
+        let fresh = seed_layout(&children, &keys, &HashMap::new());
+        assert_eq!(fresh.len(), 5);
+        for i in 0..5 {
+            assert!(fresh[i].0.is_finite() && fresh[i].1.is_finite());
+            for j in i + 1..5 {
+                assert!(dist(fresh[i], fresh[j]) > 1.0, "{i} {j}");
+            }
+        }
+        // キーが足りない・木から外れた点も位置を持つ
+        assert_eq!(seed_layout(&[vec![], vec![]], &["r"], &kept).len(), 2);
     }
 
     #[test]

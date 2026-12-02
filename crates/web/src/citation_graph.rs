@@ -1,5 +1,8 @@
 //! 論文ライブラリの「引用グラフ」: 中心の論文の周りに、引用している論文を点で並べる（グラフビュー）。
 //!
+//! - 配置は力学モデル（つながった点は寄り、点どうしは離れる）で、動きながら落ち着く。
+//!   点の大きさはつながりの数で決め、触れた点とつながる点を浮かび上がらせ、ほかを薄くする
+//! - 点はつかんで動かせ、題名は拡大につれて浮かび上がる
 //! - 点をタップして選び、「🕸 引用を生成」でその論文を読み込み、参考文献をさらに外側へ広げる（`/api/library/citations`）
 //! - 同じ arXiv の論文は 1 つの点にまとめ、ほかの論文からも引用されていれば線を足す
 //! - arXiv ID の分からない参考文献は「arXiv で探す」で題名から探し、同じ題名の論文が見つかればつなぐ
@@ -10,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, RichText, Sense, Stroke, Vec2};
 use paper_reader_shared::citations::{
-    CitationGraph, CitationsResponse, build_graph, radial_layout, same_title,
+    CitationGraph, CitationsResponse, ForceLayout, build_graph, radial_layout, same_title,
 };
 use paper_reader_shared::library::{LibraryPut, arxiv_base_id};
 use paper_reader_shared::{ReadLaterPut, SearchSort, title_search_query};
@@ -23,8 +26,12 @@ use crate::theme::{self, Palette};
 const HIT_RADIUS: f32 = 14.0;
 const MIN_ZOOM: f32 = 0.08;
 const MAX_ZOOM: f32 = 4.0;
-/// これより拡大したら、すべての点に題名を出す
+/// 拡大するにつれて、この範囲ですべての点の題名を浮かび上がらせる
+const LABEL_FADE_FROM: f32 = 0.7;
 const LABEL_ZOOM: f32 = 1.1;
+/// 1 フレームで進める配置の計算の回数（点が多いときは 1 回）
+const TICKS_PER_FRAME: usize = 3;
+const TICKS_MANY_NODES: usize = 400;
 /// 点の横に出す題名の長さ（文字数）
 const LABEL_CHARS: usize = 26;
 
@@ -46,8 +53,10 @@ pub struct GraphState {
     rev: u64,
     pan: Vec2,
     zoom: f32,
-    /// 次の描画で全体が収まるように合わせる
+    /// 全体が収まるように表示を合わせ続ける（配置が動いているあいだも追う。利用者が動かしたらやめる）
     fit: bool,
+    /// 指で動かしている点
+    dragging: Option<usize>,
     /// 中心を一度決めたか（読んでいる論文を既定にするのは最初だけ）
     initialized: bool,
 }
@@ -55,9 +64,10 @@ pub struct GraphState {
 struct Built {
     rev: u64,
     graph: CitationGraph,
-    pos: Vec<Pos2>,
-    /// 配置の中心からいちばん遠い点までの距離
-    extent: f32,
+    /// 力学モデルの配置（描くたびに少しずつ落ち着かせる）
+    layout: ForceLayout,
+    /// 点ごとのつながっている点（ホバー・選択で周りを浮かび上がらせる）
+    neighbors: Vec<Vec<usize>>,
 }
 
 impl GraphState {
@@ -70,20 +80,29 @@ impl GraphState {
             return;
         }
         let graph = build_graph(id, title, &self.expanded);
-        let pos: Vec<Pos2> = radial_layout(&graph.children)
-            .into_iter()
-            .map(|(x, y)| Pos2::new(x, y))
-            .collect();
-        let extent = pos
-            .iter()
-            .map(|p| p.to_vec2().length())
-            .fold(0.0_f32, f32::max);
+        let pos = seed_positions(&graph, self.built.as_ref());
+        let layout = ForceLayout::new(pos, &graph.edges);
+        let mut neighbors = vec![Vec::new(); graph.nodes.len()];
+        for &(a, b) in &graph.edges {
+            if a < neighbors.len() && b < neighbors.len() {
+                neighbors[a].push(b);
+                neighbors[b].push(a);
+            }
+        }
+        self.dragging = None;
         self.built = Some(Built {
             rev: self.rev,
             graph,
-            pos,
-            extent,
+            layout,
+            neighbors,
         });
+    }
+
+    /// 見ている範囲（全体を合わせる・指で動かす）を初めに戻す。
+    fn reset_view(&mut self) {
+        self.pan = Vec2::ZERO;
+        self.fit = true;
+        self.dragging = None;
     }
 
     fn changed(&mut self) {
@@ -102,8 +121,10 @@ pub fn set_center(this: &SharedRef, ctx: &egui::Context, id: &str, title: &str) 
         g.initialized = true;
         g.center = Some((id.clone(), title.to_string()));
         g.selected = None;
-        g.pan = Vec2::ZERO;
-        g.fit = true;
+        // 前の中心のグラフの配置は引き継がない
+        g.built = None;
+        g.zoom = 0.0;
+        g.reset_view();
         g.changed();
     }
     expand(this, ctx, &id);
@@ -242,6 +263,22 @@ fn resolve(this: &SharedRef, ctx: &egui::Context, key: String, title: String) {
     });
 }
 
+/// 配置の初めの位置。前のグラフにあった点はその位置のまま、新しい点はその親の近くから動き出す。
+fn seed_positions(graph: &CitationGraph, old: Option<&Built>) -> Vec<(f32, f32)> {
+    let Some(old) = old else {
+        return radial_layout(&graph.children);
+    };
+    let kept: HashMap<&str, (f32, f32)> = old
+        .graph
+        .nodes
+        .iter()
+        .zip(&old.layout.pos)
+        .map(|(n, &p)| (n.key.as_str(), p))
+        .collect();
+    let keys: Vec<&str> = graph.nodes.iter().map(|n| n.key.as_str()).collect();
+    paper_reader_shared::citations::seed_layout(&graph.children, &keys, &kept)
+}
+
 // ───────────── 画面 ─────────────
 
 /// グラフの上の行: 中心の論文と、中心を変えるメニュー。
@@ -312,7 +349,8 @@ pub fn header(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         ui.label(
             RichText::new(
                 "点を選び「🕸 引用を生成」で、その論文の参考文献を外側に広げます。\
-                 ドラッグで移動、ピンチ・ホイールで拡大縮小。",
+                 点に触れるとつながる論文が浮かび上がります。点はつかんで動かせ、\
+                 何もないところのドラッグで移動、ピンチ・ホイールで拡大縮小。",
             )
             .size(12.0)
             .color(p.weak),
@@ -326,17 +364,29 @@ pub fn header(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     }
 }
 
-/// 点の色と大きさ。
-fn node_style(p: &Palette, is_root: bool, expanded: bool, has_id: bool) -> (f32, Color32) {
+/// 点の大きさと色。線の多い点ほど大きくする（Obsidian のグラフビューのように）。
+fn node_style(
+    p: &Palette,
+    is_root: bool,
+    expanded: bool,
+    has_id: bool,
+    degree: usize,
+) -> (f32, Color32) {
+    let r = (3.5 + 1.3 * (degree as f32).sqrt()).min(13.0);
     if is_root {
-        (11.0, p.accent)
+        (r.max(10.0) + 2.0, p.accent)
     } else if expanded {
-        (8.5, p.accent)
+        (r.max(7.0), p.accent)
     } else if has_id {
-        (6.0, p.accent.gamma_multiply(0.55))
+        (r, p.text.gamma_multiply(0.75))
     } else {
-        (4.5, p.weak.gamma_multiply(0.7))
+        (r.min(5.0), p.weak.gamma_multiply(0.6))
     }
+}
+
+/// 色を薄くする（周りを浮かび上がらせるとき、関係のない点と線に使う）。
+fn faded(c: Color32, t: f32) -> Color32 {
+    c.gamma_multiply(1.0 - 0.82 * t)
 }
 
 /// グラフを描き、移動・拡大縮小・選択を受け付ける。
@@ -356,7 +406,7 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
     let tree_ids: HashSet<String> = s.library.nodes.iter().map(|n| n.paper_id.clone()).collect();
     let g = &mut s.library.graph;
     g.ensure_built();
-    let Some(built) = &g.built else {
+    let Some(built) = g.built.as_mut() else {
         painter.text(
             rect.center(),
             Align2::CENTER_CENTER,
@@ -366,47 +416,112 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
         );
         return;
     };
-    if g.zoom <= 0.0 || g.fit {
-        let fit = (rect.width().min(rect.height()) / 2.0 - 30.0) / built.extent.max(1.0);
-        g.zoom = fit.clamp(MIN_ZOOM, 1.0);
-        g.pan = Vec2::ZERO;
-        g.fit = false;
+    // 配置を少し進める（落ち着くまで描き直す）
+    let ticks = if built.graph.nodes.len() > TICKS_MANY_NODES {
+        1
+    } else {
+        TICKS_PER_FRAME
+    };
+    for _ in 0..ticks {
+        built.layout.step();
     }
+    let moving = !built.layout.settled();
 
-    // 移動と拡大縮小（指の位置を中心に）
-    if response.dragged() {
-        g.pan += response.drag_delta();
+    // 全体が収まるように合わせる（配置が動いているあいだは滑らかに追う）
+    let fit_zoom = ((rect.width().min(rect.height()) / 2.0 - 36.0)
+        / built.layout.extent().max(1.0))
+    .clamp(MIN_ZOOM, 1.4);
+    if g.zoom <= 0.0 {
+        g.zoom = fit_zoom;
     }
-    if let Some(pointer) = response.hover_pos() {
-        let (pinch, scroll) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta.y));
-        let factor = pinch * (scroll / 400.0).exp();
-        if (factor - 1.0).abs() > 1e-4 {
-            let new_zoom = (g.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
-            let origin = rect.center() + g.pan;
-            let world = (pointer - origin) / g.zoom;
-            g.pan = pointer - rect.center() - world * new_zoom;
-            g.zoom = new_zoom;
+    let mut easing = false;
+    if g.fit {
+        let dz = fit_zoom - g.zoom;
+        let dp = -g.pan;
+        if dz.abs() > 1e-3 || dp.length() > 0.5 {
+            g.zoom += dz * 0.25;
+            g.pan += dp * 0.25;
+            easing = true;
+        } else {
+            g.zoom = fit_zoom;
+            g.pan = Vec2::ZERO;
         }
     }
+
+    // 画面とグラフの座標（当たり判定は、前のフレームで見えていた位置で）
+    let to_screen = |pan: Vec2, zoom: f32, pos: &[(f32, f32)]| -> Vec<Pos2> {
+        let origin = rect.center() + pan;
+        pos.iter()
+            .map(|&(x, y)| origin + Vec2::new(x, y) * zoom)
+            .collect()
+    };
     let origin = rect.center() + g.pan;
     let zoom = g.zoom;
-    let to_screen = |w: Pos2| origin + w.to_vec2() * zoom;
-
-    let graph = &built.graph;
-    let screen: Vec<Pos2> = built.pos.iter().map(|&w| to_screen(w)).collect();
-    let visible = rect.expand(40.0);
-
-    // いちばん近い点（選択・ホバー）
+    let hit = to_screen(g.pan, zoom, &built.layout.pos);
     let nearest = |at: Pos2| -> Option<usize> {
-        screen
-            .iter()
+        hit.iter()
             .enumerate()
             .map(|(i, s)| (i, s.distance(at)))
             .filter(|(_, d)| *d <= HIT_RADIUS)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)
     };
-    let hovered = response.hover_pos().and_then(nearest);
+
+    // 点をつかんで動かす。点の無いところをドラッグしたら全体を動かす
+    if response.drag_started() {
+        g.dragging = response
+            .interact_pointer_pos()
+            .and_then(nearest)
+            .filter(|&i| i > 0);
+        if let Some(i) = g.dragging {
+            built.layout.set_pinned(i, true);
+            g.selected = Some(built.graph.nodes[i].key.clone());
+            // 動かしている点に合わせて表示が縮まないように
+            g.fit = false;
+        }
+    }
+    if response.dragged() {
+        match (g.dragging, response.interact_pointer_pos()) {
+            (Some(i), Some(at)) => {
+                let w = (at - origin) / zoom;
+                built.layout.set_pos(i, (w.x, w.y));
+                built.layout.reheat(0.3);
+            }
+            _ => {
+                g.pan += response.drag_delta();
+                g.fit = false;
+            }
+        }
+    }
+    if response.drag_stopped()
+        && let Some(i) = g.dragging.take()
+    {
+        built.layout.set_pinned(i, false);
+        built.layout.reheat(0.1);
+    }
+    // 拡大縮小（指の位置を中心に）
+    if let Some(pointer) = response.hover_pos() {
+        let (pinch, scroll) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta.y));
+        let factor = pinch * (scroll / 400.0).exp();
+        if (factor - 1.0).abs() > 1e-4 {
+            let new_zoom = (g.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+            let world = (pointer - rect.center() - g.pan) / g.zoom;
+            g.pan = pointer - rect.center() - world * new_zoom;
+            g.zoom = new_zoom;
+            g.fit = false;
+        }
+    }
+    // 描くのは、このフレームの操作を反映した位置で
+    let zoom = g.zoom;
+    let screen = to_screen(g.pan, zoom, &built.layout.pos);
+
+    let graph = &built.graph;
+    let visible = rect.expand(40.0);
+    let hovered = if g.dragging.is_some() {
+        g.dragging
+    } else {
+        response.hover_pos().and_then(nearest)
+    };
     if response.clicked() {
         g.selected = response
             .interact_pointer_pos()
@@ -418,33 +533,46 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
         .as_ref()
         .and_then(|k| graph.nodes.iter().position(|n| &n.key == k));
 
-    // 線: 選んだ点につながる線は濃く
-    let tree_edge = Stroke::new(1.0, p.card_stroke);
-    let cross_edge = Stroke::new(1.0, p.accent.gamma_multiply(0.35));
-    let hot_edge = Stroke::new(1.8, p.accent);
-    let in_tree_edge: HashSet<(usize, usize)> = graph
-        .children
-        .iter()
-        .enumerate()
-        .flat_map(|(from, kids)| kids.iter().map(move |&to| (from, to)))
-        .collect();
+    // ホバー（無ければ選んだ点）とつながる点を浮かび上がらせる。
+    // ほかを薄くするのは触れている（ホバー・ドラッグ）あいだだけ
+    let focus = hovered.or(selected);
+    let mut lit = vec![false; graph.nodes.len()];
+    if let Some(f) = focus {
+        lit[f] = true;
+        for &n in &built.neighbors[f] {
+            lit[n] = true;
+        }
+    }
+    let dim = ui.ctx().animate_value_with_time(
+        response.id.with("dim"),
+        if hovered.is_some() { 1.0 } else { 0.0 },
+        0.18,
+    );
+    let label_fade = ((zoom - LABEL_FADE_FROM) / (LABEL_ZOOM - LABEL_FADE_FROM)).clamp(0.0, 1.0);
+
+    // 線: 細く控えめに。浮かび上がらせた点の線はアクセント色で
+    let edge = p.weak.gamma_multiply(0.45);
+    let mut hot = Vec::new();
     for &(a, b) in &graph.edges {
         let (pa, pb) = (screen[a], screen[b]);
         if !visible.contains(pa) && !visible.contains(pb) {
             continue;
         }
-        let stroke = if selected.is_some_and(|s| s == a || s == b) {
-            hot_edge
-        } else if in_tree_edge.contains(&(a, b)) {
-            tree_edge
+        if focus.is_some_and(|f| f == a || f == b) {
+            hot.push((pa, pb));
         } else {
-            cross_edge
-        };
-        painter.line_segment([pa, pb], stroke);
+            painter.line_segment([pa, pb], Stroke::new(0.9, faded(edge, dim)));
+        }
+    }
+    for (pa, pb) in hot {
+        painter.line_segment([pa, pb], Stroke::new(1.6, p.accent.gamma_multiply(0.9)));
     }
 
-    // 点と題名
-    for (i, node) in graph.nodes.iter().enumerate() {
+    // 点と題名（浮かび上がらせる点は最後に描いて上に出す）
+    let mut order: Vec<usize> = (0..graph.nodes.len()).collect();
+    order.sort_by_key(|&i| (lit[i], Some(i) == focus));
+    for i in order {
+        let node = &graph.nodes[i];
         let at = screen[i];
         if !visible.contains(at) {
             continue;
@@ -452,20 +580,41 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
         let id = node.arxiv_id.as_deref();
         let expanded = id.is_some_and(|id| g.expanded.contains_key(id));
         let loading = id.is_some_and(|id| g.loading.contains(id));
-        let (r, color) = node_style(p, i == 0, expanded, id.is_some());
-        painter.circle_filled(at, r, color);
+        let (r, mut color) = node_style(p, i == 0, expanded, id.is_some(), built.layout.degree(i));
+        let fade = if lit[i] { 0.0 } else { dim };
+        if lit[i] && focus.is_some() {
+            if Some(i) == focus {
+                color = p.accent;
+                // 光の輪
+                painter.circle_filled(at, r + 6.0, p.accent.gamma_multiply(0.18));
+            } else if !expanded && i != 0 {
+                color = p.accent.gamma_multiply(0.8);
+            }
+        }
+        painter.circle_filled(at, r, faded(color, fade));
         if id.is_some_and(|id| tree_ids.contains(id)) {
-            painter.circle_stroke(at, r + 2.0, Stroke::new(1.5, p.ok));
+            painter.circle_stroke(at, r + 2.0, Stroke::new(1.5, faded(p.ok, fade)));
         }
         if loading {
-            painter.circle_stroke(at, r + 4.0, Stroke::new(1.5, p.accent.gamma_multiply(0.6)));
+            let t = ui.input(|inp| inp.time) as f32;
+            let pulse = 3.0 + 2.0 * (t * 4.0).sin().abs();
+            painter.circle_stroke(
+                at,
+                r + pulse,
+                Stroke::new(1.5, p.accent.gamma_multiply(0.6)),
+            );
         }
         if selected == Some(i) {
-            painter.circle_stroke(at, r + 3.5, Stroke::new(2.5, p.strong));
+            painter.circle_stroke(at, r + 3.5, Stroke::new(2.0, p.strong));
         }
-        let show_label =
-            i == 0 || expanded || selected == Some(i) || hovered == Some(i) || zoom >= LABEL_ZOOM;
-        if show_label {
+        // 題名: 中心・広げた点・浮かび上がらせた点はいつも、ほかは拡大につれて浮かび上がる
+        let always = i == 0 || expanded || lit[i] || selected == Some(i);
+        let alpha = if always {
+            1.0 - fade
+        } else {
+            label_fade * (1.0 - dim)
+        };
+        if alpha > 0.02 {
             let mut label: String = node.title.chars().take(LABEL_CHARS).collect();
             if node.title.chars().count() > LABEL_CHARS {
                 label.push('…');
@@ -473,18 +622,18 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
             if loading {
                 label.push_str("（読み込み中）");
             }
+            let strong = i == 0 || Some(i) == focus || selected == Some(i);
             painter.text(
-                at + Vec2::new(0.0, r + 3.0),
+                at + Vec2::new(0.0, r + 4.0),
                 Align2::CENTER_TOP,
                 label,
                 FontId::proportional(if i == 0 { 13.0 } else { 11.0 }),
-                if i == 0 || selected == Some(i) {
-                    p.strong
-                } else {
-                    p.text
-                },
+                (if strong { p.strong } else { p.text }).gamma_multiply(alpha),
             );
         }
+    }
+    if moving || easing || !g.loading.is_empty() {
+        ui.ctx().request_repaint();
     }
     if graph.truncated {
         painter.text(

@@ -319,6 +319,99 @@ pub fn segmented<T: PartialEq + Copy>(
     changed
 }
 
+/// リボン（右ペインの左端の細い列。Obsidian のリボンのように）の幅。
+pub const RIBBON_WIDTH: f32 = 44.0;
+/// リボンの下地の色（ペインの背景より一段沈める）。
+pub fn ribbon_fill(ctx: &egui::Context) -> Color32 {
+    match ctx.theme() {
+        Theme::Dark => hex(0x151619),
+        Theme::Light => hex(0xebe8e2),
+    }
+}
+
+/// リボンの四角いアイコンのボタン。`active` なら選んでいる色にする。説明はホバーで出す。
+pub fn ribbon_button(ui: &mut egui::Ui, icon: &str, tip: &str, active: bool) -> egui::Response {
+    let p = palette(ui.ctx());
+    let size = Vec2::splat(34.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let hovered = response.hovered();
+    if active || hovered {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(8),
+            if active { p.accent_soft } else { p.card },
+        );
+    }
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        icon,
+        FontId::proportional(17.0),
+        if active {
+            p.accent
+        } else if hovered {
+            p.strong
+        } else {
+            p.weak
+        },
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tip)
+}
+
+/// サイドバーの見出し（小さく弱い色の大文字の見出し。Teedy・Obsidian のサイドバーのように）。
+pub fn nav_heading(ui: &mut egui::Ui, text: &str) {
+    let p = palette(ui.ctx());
+    ui.add_space(10.0);
+    ui.label(RichText::new(text).size(11.5).strong().color(p.weak));
+    ui.add_space(2.0);
+}
+
+/// サイドバーの 1 行（アイコン・名前・右端の件数）。選んでいる行は塗りとアクセント色にする。
+pub fn nav_item(
+    ui: &mut egui::Ui,
+    icon: &str,
+    label: &str,
+    count: Option<usize>,
+    selected: bool,
+) -> egui::Response {
+    let p = palette(ui.ctx());
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), egui::Sense::click());
+    let painter = ui.painter();
+    if selected {
+        painter.rect_filled(rect, CornerRadius::same(7), p.accent_soft);
+    } else if response.hovered() {
+        painter.rect_filled(rect, CornerRadius::same(7), p.card);
+    }
+    let color = if selected { p.accent } else { p.text };
+    painter.text(
+        rect.left_center() + Vec2::new(12.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        icon,
+        FontId::proportional(15.0),
+        if selected { p.accent } else { p.weak },
+    );
+    painter.text(
+        rect.left_center() + Vec2::new(36.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(14.0),
+        color,
+    );
+    if let Some(n) = count.filter(|&n| n > 0) {
+        painter.text(
+            rect.right_center() - Vec2::new(10.0, 0.0),
+            egui::Align2::RIGHT_CENTER,
+            n.to_string(),
+            FontId::proportional(12.0),
+            p.weak,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// 本文用のフォント。
 pub fn body_font(size: f32) -> FontId {
     FontId::proportional(size)

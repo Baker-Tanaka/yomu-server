@@ -38,6 +38,97 @@ pub enum LibraryView {
     Visited,
 }
 
+impl LibraryView {
+    fn title(self) -> &'static str {
+        match self {
+            LibraryView::Search => "AI 検索",
+            LibraryView::Tree => "論文のツリー",
+            LibraryView::Graph => "引用グラフ",
+            LibraryView::Visited => "見た論文",
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            LibraryView::Search => {
+                "探したい研究を文章で書くと、AI が arXiv の検索キーワードを作って探します"
+            }
+            LibraryView::Tree => {
+                "論文どうしを親子でつないで整理します。自動サーチで関連論文を探し、自動調査で概要を読みます"
+            }
+            LibraryView::Graph => "論文が引用している論文を点と線で見て、たどって広げます",
+            LibraryView::Visited => "これまでに開いた論文（最後に開いた順）",
+        }
+    }
+}
+
+/// PC のサイドバーの幅
+const NAV_WIDTH: f32 = 196.0;
+
+/// PC の左のサイドバー（Teedy のように、論文の置き場所を種類ごとに並べる）。
+fn sidebar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, view: LibraryView, tree_count: usize) {
+    let ctx = ui.ctx().clone();
+    let (visited, later) = {
+        let s = this.borrow();
+        let visited = match &s.papers {
+            PapersStatus::Loaded(r) => Some(r.papers.len()),
+            _ => None,
+        };
+        (visited, s.read_later.items.len())
+    };
+    ui.spacing_mut().item_spacing.y = 2.0;
+    if theme::subtle_button(ui, "← 論文に戻る")
+        .on_hover_text("読む画面に戻ります（Esc）")
+        .clicked()
+    {
+        close(this, &ctx);
+    }
+    ui.add_space(10.0);
+    ui.label(
+        RichText::new("📚 論文ライブラリ")
+            .size(16.0)
+            .strong()
+            .color(p.strong),
+    );
+    let mut chosen = None;
+    let mut item =
+        |ui: &mut egui::Ui, v: LibraryView, icon: &str, label: &str, n: Option<usize>| {
+            if theme::nav_item(ui, icon, label, n, view == v).clicked() {
+                chosen = Some(v);
+            }
+        };
+    theme::nav_heading(ui, "探す");
+    item(ui, LibraryView::Search, "🔎", "AI 検索", None);
+    theme::nav_heading(ui, "整理する");
+    item(ui, LibraryView::Tree, "🌳", "ツリー", Some(tree_count));
+    item(ui, LibraryView::Graph, "🕸", "引用グラフ", None);
+    theme::nav_heading(ui, "履歴");
+    item(ui, LibraryView::Visited, "🕘", "見た論文", visited);
+    if let Some(v) = chosen {
+        this.borrow_mut().library.view = v;
+    }
+    // 後で読む・PDF は読む画面の「検索」にあるので、そこへ移る
+    theme::nav_heading(ui, "読む画面");
+    let mut goto = None;
+    if theme::nav_item(ui, "📥", "後で読む", Some(later), false)
+        .on_hover_text("読む画面の「検索」タブの「後で読む」を開きます")
+        .clicked()
+    {
+        goto = Some(state::SearchView::Later);
+    }
+    if theme::nav_item(ui, "📄", "PDF", None, false)
+        .on_hover_text("読む画面の「検索」タブの「PDF」（アップロードした PDF）を開きます")
+        .clicked()
+    {
+        goto = Some(state::SearchView::Pdf);
+    }
+    if let Some(v) = goto {
+        close(this, &ctx);
+        state::show_tab(this, state::Tab::Search);
+        this.borrow_mut().search_view = v;
+    }
+}
+
 /// AI 検索のキーワードごとの状態。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QueryState {
@@ -467,46 +558,66 @@ pub fn page(
     let ctx = ui.ctx().clone();
     let mobile = dom::is_mobile();
 
-    // 見出し: 戻る・題名
-    ui.horizontal(|ui| {
-        if theme::subtle_button(ui, "← 論文に戻る")
-            .on_hover_text("読む画面に戻ります（Esc）")
-            .clicked()
-        {
-            close(this, &ctx);
-        }
-        ui.add_space(6.0);
-        ui.label(
-            RichText::new("📚 論文ライブラリ")
-                .size(if mobile { 16.0 } else { 18.0 })
-                .strong()
-                .color(p.strong),
-        );
-    });
-    ui.add_space(8.0);
-
-    let (mut view, tree_count, loading) = {
+    let (view, tree_count, loading) = {
         let s = this.borrow();
         (s.library.view, s.library.nodes.len(), s.library.loading)
     };
-    let tree_label = if tree_count > 0 {
-        format!("ツリー {tree_count}")
+    if mobile {
+        // スマホは幅が足りないので、見出しと横並びの切り替えにする
+        ui.horizontal(|ui| {
+            if theme::subtle_button(ui, "← 論文に戻る").clicked() {
+                close(this, &ctx);
+            }
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("📚 論文ライブラリ")
+                    .size(16.0)
+                    .strong()
+                    .color(p.strong),
+            );
+        });
+        ui.add_space(8.0);
+        let mut view = view;
+        let tree_label = if tree_count > 0 {
+            format!("ツリー {tree_count}")
+        } else {
+            "ツリー".to_string()
+        };
+        if theme::segmented(
+            ui,
+            &mut view,
+            &[
+                (LibraryView::Search, "AI 検索"),
+                (LibraryView::Tree, tree_label.as_str()),
+                (LibraryView::Graph, "引用グラフ"),
+                (LibraryView::Visited, "見た論文"),
+            ],
+        ) {
+            this.borrow_mut().library.view = view;
+        }
+        ui.add_space(8.0);
     } else {
-        "ツリー".to_string()
-    };
-    if theme::segmented(
-        ui,
-        &mut view,
-        &[
-            (LibraryView::Search, "AI 検索"),
-            (LibraryView::Tree, tree_label.as_str()),
-            (LibraryView::Graph, "引用グラフ"),
-            (LibraryView::Visited, "見た論文"),
-        ],
-    ) {
-        this.borrow_mut().library.view = view;
+        // PC は Teedy のように、左のサイドバーで見るものを選び、右に一覧・詳しい情報を出す
+        egui::Panel::left("library-nav")
+            .resizable(false)
+            .exact_size(NAV_WIDTH)
+            .show_separator_line(true)
+            .frame(egui::Frame::new().inner_margin(egui::Margin {
+                right: 14,
+                ..egui::Margin::ZERO
+            }))
+            .show(ui, |ui| sidebar(this, ui, &p, view, tree_count));
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(view.title())
+                .size(19.0)
+                .strong()
+                .color(p.strong),
+        );
+        ui.label(RichText::new(view.description()).size(12.5).color(p.weak));
+        ui.add_space(10.0);
     }
-    ui.add_space(8.0);
+    let view = this.borrow().library.view;
     let (error, notice) = {
         let s = this.borrow();
         (s.library.error.clone(), s.library.notice.clone())

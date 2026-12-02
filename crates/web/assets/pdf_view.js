@@ -281,40 +281,59 @@ function toolbar(root) {
   return api;
 }
 
-/** PDF ファイルを選んでアップロードする。選ばなければ null、成功なら PdfItem（JSON）。 */
-export function pickAndUpload() {
-  return new Promise((resolve, reject) => {
+/** 1 つの PDF をアップロードする。成功なら PdfItem（JSON）、失敗なら Error を投げる。 */
+async function uploadOne(file) {
+  let resp;
+  try {
+    resp = await fetch(`/api/pdfs?name=${encodeURIComponent(file.name)}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/pdf" },
+      body: file,
+    });
+  } catch (e) {
+    throw new Error(`アップロードできません（${e.message || e}）`);
+  }
+  const body = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(
+      body.error ||
+        (resp.status === 413 ? "PDF が大きすぎます" : `アップロードできません（HTTP ${resp.status}）`),
+    );
+  }
+  return body;
+}
+
+/**
+ * PDF ファイルを選んで（複数可）1 つずつ順にアップロードする。
+ * 選ばなければ null、そうでなければ { items: PdfItem[], errors: [{ name, error }] }。
+ * onProgress(done, total, name) を、各ファイルを送り始める前に呼ぶ。
+ */
+export function pickAndUpload(onProgress) {
+  return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
     input.accept = "application/pdf,.pdf";
+    input.multiple = true;
     input.style.display = "none";
     document.body.appendChild(input);
     input.addEventListener("change", async () => {
-      const file = input.files && input.files[0];
+      const files = Array.from(input.files || []);
       input.remove();
-      if (!file) return resolve(null);
-      try {
-        const resp = await fetch(`/api/pdfs?name=${encodeURIComponent(file.name)}`, {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/pdf" },
-          body: file,
-        });
-        const body = await resp.json().catch(() => ({}));
-        if (!resp.ok) {
-          return reject(
-            new Error(
-              body.error ||
-                (resp.status === 413
-                  ? "PDF が大きすぎます"
-                  : `アップロードできません（HTTP ${resp.status}）`),
-            ),
-          );
+      if (files.length === 0) return resolve(null);
+      const items = [];
+      const errors = [];
+      // サーバーと保存領域に負担をかけないよう、1 つずつ送る
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        if (typeof onProgress === "function") onProgress(i, files.length, file.name);
+        try {
+          items.push(await uploadOne(file));
+        } catch (e) {
+          errors.push({ name: file.name, error: e.message || String(e) });
         }
-        resolve(body);
-      } catch (e) {
-        reject(new Error(`アップロードできません（${e.message || e}）`));
       }
+      resolve({ items, errors });
     });
     input.addEventListener("cancel", () => {
       input.remove();

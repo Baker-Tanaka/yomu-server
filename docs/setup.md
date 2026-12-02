@@ -2,7 +2,7 @@
 
 ## 必要なもの
 
-- Rust（`rust-toolchain.toml` で 1.100.0 を指定しています。初回の `cargo` 実行時に rustup が自動でインストールします。eframe 0.37 は rustc 1.95 以上が必要です）
+- Rust（`rust-toolchain.toml` で 1.100.0 を指定しています。初回の `cargo` 実行時に rustup が自動でインストールします。eframe 0.38 は rustc 1.95 以上が必要です）
 - wasm ターゲット（`rust-toolchain.toml` に記載済みのため通常は自動で入ります）
 
   ```sh

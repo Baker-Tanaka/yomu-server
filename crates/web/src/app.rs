@@ -425,7 +425,8 @@ impl PaperReaderApp {
         );
         ui.label(
             RichText::new(
-                "オフにした機能は、選択しても動きません（英語をオフにすると辞書も引きません）。\
+                "オフにした機能は、選択しても動きません（英語をオフにすると辞書も引かず、\
+                 文法項目・単語帳のタブと英語の表示の設定も隠します）。\
                  1 つの選択に複数の機能が使えるとき（英文なら英語と学術、数式なら数式と学術）は、\
                  上にあるものを最初の解説にします。アカウントに保存するので、どの端末でも同じです",
             )
@@ -492,19 +493,23 @@ impl PaperReaderApp {
         if ui.checkbox(&mut auto, "選択したら自動で解説").changed() {
             s.auto_explain = auto;
         }
+        // 英語の機能がオフなら、英語の表示の設定（スラッシュリーディング・読み・単語のメモ）は出さない
+        let english = s.features.english;
         let mut slash = s.show_slash;
-        if ui
-            .checkbox(&mut slash, "スラッシュリーディングを表示する")
-            .on_hover_text(
-                "英文の解説に、意味のまとまりごとの区切り（/）と語順どおりの直訳を付けます",
-            )
-            .changed()
+        if english
+            && ui
+                .checkbox(&mut slash, "スラッシュリーディングを表示する")
+                .on_hover_text(
+                    "英文の解説に、意味のまとまりごとの区切り（/）と語順どおりの直訳を付けます",
+                )
+                .changed()
         {
             s.set_show_slash(slash);
         }
         let mut kana = s.show_kana;
-        if ui
-            .checkbox(&mut kana, "単語の読みをカタカナで表示する")
+        if english
+            && ui
+                .checkbox(&mut kana, "単語の読みをカタカナで表示する")
             .on_hover_text(
                 "ローカル LLM が発音をカタカナで推定します（一度推定した語は単語帳に保存され、次からはすぐ出ます）",
             )
@@ -513,16 +518,18 @@ impl PaperReaderApp {
             s.set_show_kana(kana);
         }
         let mut recent = s.show_recent;
-        if ui
-            .checkbox(&mut recent, "直近の単語のメモを表示する")
-            .on_hover_text(
-                "本文の上の 1 行に、最近引いた 10 語と訳を出します（このブラウザにだけ保存）",
-            )
-            .changed()
+        if english
+            && ui
+                .checkbox(&mut recent, "直近の単語のメモを表示する")
+                .on_hover_text(
+                    "本文の上の 1 行に、最近引いた 10 語と訳を出します（このブラウザにだけ保存）",
+                )
+                .changed()
         {
             s.set_show_recent(recent);
         }
-        if !s.recent.is_empty() && ui.button("直近の単語のメモを消す").clicked() {
+        if english && !s.recent.is_empty() && ui.button("直近の単語のメモを消す").clicked()
+        {
             s.recent.clear();
         }
         let local_on = s.local.enabled;
@@ -839,9 +846,6 @@ impl PaperReaderApp {
                 None if *ai == DictAiPhase::Loading => ("AI で訳しています…".into(), true),
                 None => ("辞書に見つかりませんでした".into(), true),
             },
-            (DictStatus::Idle, _) if !self.shared.borrow().features.english => {
-                (ENGLISH_OFF_NOTE.to_string(), true)
-            }
             (DictStatus::Idle, _) => (String::new(), true),
         };
         let label = egui::Label::new(RichText::new(text).size(14.5).color(if weak {
@@ -867,6 +871,7 @@ impl PaperReaderApp {
         };
         let status = match &phase {
             ExplainPhase::Idle if mode == Mode::Formula => "数式を選択中",
+            ExplainPhase::Idle if mode == Mode::Word => "単語を選択中",
             ExplainPhase::Idle => "英文を選択中",
             ExplainPhase::Done => "解説ができました",
             ExplainPhase::Error(_) => "解説できませんでした",
@@ -930,6 +935,12 @@ impl PaperReaderApp {
         clicked
     }
 
+    /// 単語帳の上限の知らせを出すか（単語帳は英語の機能なので、英語がオフなら出さない）。
+    fn store_warning_shown(&self) -> bool {
+        let s = self.shared.borrow();
+        s.store_warning.is_some() && s.features.english
+    }
+
     /// 直近に引いた単語のメモを、本文の上の 1 行に反映する。
     fn sync_recent_bar(&self) {
         let s = self.shared.borrow();
@@ -938,7 +949,12 @@ impl PaperReaderApp {
             .as_ref()
             .filter(|sel| sel.mode == Mode::Word)
             .map(|sel| sel.text.as_str());
-        let limit = if s.show_recent { usize::MAX } else { 0 };
+        // 英語の機能がオフなら単語のメモも出さない
+        let limit = if s.show_recent && s.features.english {
+            usize::MAX
+        } else {
+            0
+        };
         crate::recent_bar::render(s.recent.items().take(limit), active);
     }
 
@@ -1314,23 +1330,24 @@ impl PaperReaderApp {
                 format!("検索 {}", s.search.items.len())
             }
         };
+        let english = self.shared.borrow().features.english;
+        let tabs: Vec<(Tab, &str)> = [
+            (Tab::Explain, "解説"),
+            (Tab::Search, search_label.as_str()),
+            (Tab::History, "履歴"),
+            (Tab::Grammar, "文法項目"),
+            (Tab::Words, "単語帳"),
+        ]
+        .into_iter()
+        .filter(|(t, _)| english || !t.needs_english())
+        .collect();
         let changed = ui
             .scope(|ui| {
                 // 狭い画面（iPhone の拡大表示など）では、タブが右にはみ出さないよう余白を詰める
                 if ui.available_width() < NARROW_TABS_WIDTH {
                     ui.spacing_mut().button_padding.x = 4.0;
                 }
-                theme::segmented(
-                    ui,
-                    &mut tab,
-                    &[
-                        (Tab::Explain, "解説"),
-                        (Tab::Search, search_label.as_str()),
-                        (Tab::History, "履歴"),
-                        (Tab::Grammar, "文法項目"),
-                        (Tab::Words, "単語帳"),
-                    ],
-                )
+                theme::segmented(ui, &mut tab, &tabs)
             })
             .inner;
         if changed {
@@ -1338,7 +1355,7 @@ impl PaperReaderApp {
         }
     }
 
-    /// スマホ用のタブ。親指が届くようシートの下端に固定し、幅を 5 等分する。
+    /// スマホ用のタブ。親指が届くようシートの下端に固定し、幅をタブの数で等分する。
     fn bottom_tabs(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui.ctx());
         let current = self.shared.borrow().tab;
@@ -1348,13 +1365,17 @@ impl PaperReaderApp {
         } else {
             "検索".to_string()
         };
-        let tabs = [
+        let english = self.shared.borrow().features.english;
+        let tabs: Vec<(Tab, &str)> = [
             (Tab::Explain, "解説"),
             (Tab::Search, search_label.as_str()),
             (Tab::History, "履歴"),
             (Tab::Grammar, "文法項目"),
             (Tab::Words, "単語帳"),
-        ];
+        ]
+        .into_iter()
+        .filter(|(t, _)| english || !t.needs_english())
+        .collect();
         let width = (ui.available_width() - GEAR_WIDTH) / tabs.len() as f32;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -1408,7 +1429,8 @@ impl PaperReaderApp {
             (s.selection.clone(), s.paper_ref().is_some())
         };
         let Some(sel) = sel else {
-            empty_explain(ui, &p, has_paper, self.is_mobile());
+            let features = self.shared.borrow().features.clone();
+            empty_explain(ui, &p, has_paper, self.is_mobile(), &features);
             if !has_paper {
                 // 論文を開く前は、後で読む論文と最近見た論文からすぐ開けるようにする
                 self.refresh_read_later_if_stale(ui.ctx());
@@ -1428,8 +1450,10 @@ impl PaperReaderApp {
             let s = self.shared.borrow();
             s.explain.phase == ExplainPhase::Idle
         };
+        // 辞書は英語の機能。オフならカードごと出さない
+        let show_dict = sel.mode == Mode::Word && self.shared.borrow().features.english;
         // スマホで単語を選んだときは、見出し語が辞書にあるので「選択中」のカードを省き、訳を先頭に出す
-        let dict_first = mobile && sel.mode == Mode::Word;
+        let dict_first = mobile && show_dict;
         if !dict_first {
             theme::card(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -1471,7 +1495,7 @@ impl PaperReaderApp {
         }
 
         // 辞書
-        if sel.mode == Mode::Word {
+        if show_dict {
             if !dict_first {
                 ui.add_space(10.0);
             }
@@ -1484,12 +1508,7 @@ impl PaperReaderApp {
                 });
                 let retry = {
                     let s = self.shared.borrow();
-                    if s.features.english {
-                        dict_view(ui, &p, &s.dict, &s.dict_ai, s.show_kana)
-                    } else {
-                        ui.label(RichText::new(ENGLISH_OFF_NOTE).color(p.weak));
-                        false
-                    }
+                    dict_view(ui, &p, &s.dict, &s.dict_ai, s.show_kana)
                 };
                 if retry {
                     state::fetch_dict_ai(&self.shared, ui.ctx());
@@ -2660,6 +2679,13 @@ impl eframe::App for PaperReaderApp {
         }
         // 機能のオン・オフと優先順はアカウントごとなので、ログインしてから読む
         state::ensure_features(&self.shared, &ctx);
+        {
+            // 英語の機能をオフにしたら、英語のタブ（文法項目・単語帳）は出さない
+            let mut s = self.shared.borrow_mut();
+            if !s.features.english && s.tab.needs_english() {
+                s.tab = Tab::Explain;
+            }
+        }
         // アプリから実装している Issue で Claude Code が確認を求めたら知らせる（管理者で、機能が有効なときだけ）
         let dev_runner = self.account.borrow().is_admin()
             && matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.dev_runner);
@@ -2712,9 +2738,11 @@ impl eframe::App for PaperReaderApp {
                         && dom::sheet() == dom::Sheet::Peek
                         && let Some(mode) = selected
                     {
-                        match mode {
-                            Mode::Word => self.word_strip(ui, &p),
-                            Mode::Sentence | Mode::Formula => self.sentence_strip(ui, &p),
+                        // 英語の機能がオフなら辞書は引かないので、単語も「解説する」の表示にする
+                        if mode == Mode::Word && self.shared.borrow().features.english {
+                            self.word_strip(ui, &p);
+                        } else {
+                            self.sentence_strip(ui, &p);
                         }
                         return;
                     }
@@ -2793,7 +2821,7 @@ impl eframe::App for PaperReaderApp {
             self.dev_modal(&ctx);
         } else if self.settings_open {
             self.settings_modal(&ctx);
-        } else if self.shared.borrow().store_warning.is_some() {
+        } else if self.store_warning_shown() {
             crate::words_view::store_warning_modal(&self.shared, &ctx);
         } else {
             crate::dev_view::question_popup(&self.shared, &ctx);
@@ -3421,7 +3449,13 @@ fn mode_chip(ui: &mut egui::Ui, p: &Palette, mode: Mode) {
 }
 
 /// 選択前の案内。
-fn empty_explain(ui: &mut egui::Ui, p: &Palette, has_paper: bool, mobile: bool) {
+fn empty_explain(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    has_paper: bool,
+    mobile: bool,
+    features: &paper_reader_shared::FeatureSettings,
+) {
     theme::card(ui, |ui| {
         ui.add_space(4.0);
         if has_paper {
@@ -3446,27 +3480,50 @@ fn empty_explain(ui: &mut egui::Ui, p: &Palette, has_paper: bool, mobile: bool) 
             );
         }
         ui.add_space(8.0);
-        let steps: &[(&str, &str)] = if mobile {
-            &[
-                ("長押し", "単語 → 辞書の訳と AI の解説"),
-                ("つまみで範囲を広げる", "英文 → 和訳・文構造・文法"),
-                ("数式をタップ", "記号の意味と式の読み解き"),
-                ("解説する", "このパネルのボタンで解説"),
-                ("つまみ", "上下に動かすかタップで、パネルの大きさを変える"),
+        // オフの機能の説明は出さない（英語がオフなら辞書・和訳の代わりに学術的な解説を案内する）
+        let academic = features.academic;
+        let word = if features.english {
+            Some("単語 → 辞書の訳と AI の解説")
+        } else {
+            academic.then_some("単語 → 学術的な解説")
+        };
+        let sentence = if features.english {
+            Some("英文 → 和訳・文構造・文法")
+        } else {
+            academic.then_some("英文 → 学術的な解説")
+        };
+        let formula = if features.formula {
+            Some("記号の意味と式の読み解き")
+        } else {
+            academic.then_some("数式の学術的な解説")
+        };
+        let steps: Vec<(&str, &str)> = if mobile {
+            vec![
+                ("長押し", word),
+                ("つまみで範囲を広げる", sentence),
+                ("数式をタップ", formula),
+                ("解説する", Some("このパネルのボタンで解説")),
+                (
+                    "つまみ",
+                    Some("上下に動かすかタップで、パネルの大きさを変える"),
+                ),
             ]
         } else {
-            &[
-                ("ダブルクリック", "単語 → 辞書の訳と AI の解説"),
-                ("ドラッグ", "英文 → 和訳・文構造・文法"),
-                ("数式をクリック", "記号の意味と式の読み解き"),
-                ("E", "選択中のテキストを解説"),
-                ("Esc", "選択を解除"),
+            vec![
+                ("ダブルクリック", word),
+                ("ドラッグ", sentence),
+                ("数式をクリック", formula),
+                ("E", Some("選択中のテキストを解説")),
+                ("Esc", Some("選択を解除")),
             ]
-        };
+        }
+        .into_iter()
+        .filter_map(|(key, text)| Some((key, text?)))
+        .collect();
         for (key, text) in steps {
             ui.horizontal_wrapped(|ui| {
                 theme::chip(ui, key, p.accent, p.accent_soft);
-                ui.label(RichText::new(*text).size(13.5).color(p.text));
+                ui.label(RichText::new(text).size(13.5).color(p.text));
             });
         }
         ui.add_space(4.0);
@@ -3831,9 +3888,6 @@ pub(crate) fn format_time(secs: i64) -> String {
         d.get_minutes()
     )
 }
-
-/// 英語の機能をオフにしているとき、辞書の欄に出す一言。
-const ENGLISH_OFF_NOTE: &str = "英語の機能はオフです（辞書は引きません。⚙ で変えられます）";
 
 /// 辞書の結果（見出し語と訳のリスト）。辞書に無い語は AI 訳を出す。
 /// AI の「再試行」が押されたら true。

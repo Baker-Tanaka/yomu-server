@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use eframe::egui::{self, RichText};
 use js_sys::{Array, Function, Promise, Reflect};
 use paper_reader_shared::pdf::{PdfItem, PdfListResponse};
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
@@ -21,6 +22,8 @@ struct ListState {
     loading: bool,
     stale: bool,
     busy: bool,
+    /// まとめてアップロード中の進み具合（送り終えた数, 全体の数, 送っているファイル名）
+    progress: Option<(u32, u32, String)>,
     message: Option<(bool, String)>,
     /// 題名を変えている PDF と、入力中の題名
     renaming: Option<(i64, String)>,
@@ -100,38 +103,82 @@ pub fn close() {
     }
 }
 
-/// ファイルを選ぶ画面を出してアップロードする。ファイルを選ぶ画面は押した操作の中で開く必要があるので、
-/// pdf_view.js は一覧を出したときに先に読んでおく。
+/// pdf_view.js の pickAndUpload の結果
+#[derive(serde::Deserialize)]
+struct UploadResult {
+    items: Vec<PdfItem>,
+    errors: Vec<UploadError>,
+}
+
+#[derive(serde::Deserialize)]
+struct UploadError {
+    name: String,
+    error: String,
+}
+
+/// 結果の知らせ（成功か, 文言）。失敗が 1 つでもあれば失敗の色にし、どのファイルが何で失敗したかを並べる。
+fn upload_message(r: &UploadResult) -> Option<(bool, String)> {
+    if r.errors.is_empty() {
+        // 1 つだけならそのまま開くので知らせない
+        return (r.items.len() > 1)
+            .then(|| (true, format!("{} 件アップロードしました", r.items.len())));
+    }
+    let mut m = if r.items.is_empty() {
+        "アップロードできませんでした".to_string()
+    } else {
+        format!(
+            "{} 件アップロードし、{} 件はできませんでした",
+            r.items.len(),
+            r.errors.len()
+        )
+    };
+    for e in &r.errors {
+        m.push_str(&format!("\n・{}: {}", e.name, e.error));
+    }
+    Some((false, m))
+}
+
+/// ファイルを選ぶ画面を出してアップロードする（複数選べる。1 つずつ順に送る）。ファイルを選ぶ画面は押した操作の中で
+/// 開く必要があるので、pdf_view.js は一覧を出したときに先に読んでおく。
 fn upload(shared: &SharedRef, ctx: &egui::Context) {
     let Some(module) = GLUE.with(|g| g.borrow().clone()) else {
         with_list(|l| l.message = Some((false, "準備中です。もう一度押してください".into())));
         return;
     };
-    let promise = match call_sync(&module, "pickAndUpload", &[]) {
+    // 進み具合（何件目か）を一覧に出す
+    let progress_ctx = ctx.clone();
+    let on_progress =
+        Closure::<dyn FnMut(u32, u32, String)>::new(move |done: u32, total: u32, name: String| {
+            with_list(|l| {
+                l.busy = true;
+                l.progress = (total > 1).then_some((done, total, name));
+            });
+            progress_ctx.request_repaint();
+        });
+    let promise = match call_sync(&module, "pickAndUpload", &[on_progress.as_ref().clone()]) {
         Ok(p) => p,
         Err(e) => {
             with_list(|l| l.message = Some((false, e)));
             return;
         }
     };
-    with_list(|l| {
-        l.busy = true;
-        l.message = None;
-    });
+    with_list(|l| l.message = None);
     let shared = shared.clone();
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
         let result = await_value(promise).await;
-        let opened = match result {
+        // 終わるまで進み具合の関数を生かしておく
+        drop(on_progress);
+        let uploaded = match result {
             Ok(v) if v.is_null() || v.is_undefined() => None,
             Ok(v) => {
-                let parsed: Result<PdfItem, String> = js_sys::JSON::stringify(&v)
+                let parsed: Result<UploadResult, String> = js_sys::JSON::stringify(&v)
                     .map_err(|e| js_error(&e))
                     .and_then(|s| {
                         serde_json::from_str(&String::from(s)).map_err(|e| e.to_string())
                     });
                 match parsed {
-                    Ok(item) => Some(item),
+                    Ok(r) => Some(r),
                     Err(e) => {
                         with_list(|l| l.message = Some((false, e)));
                         None
@@ -143,12 +190,21 @@ fn upload(shared: &SharedRef, ctx: &egui::Context) {
                 None
             }
         };
+        let message = uploaded.as_ref().and_then(upload_message);
         with_list(|l| {
             l.busy = false;
+            l.progress = None;
             l.stale = true;
+            if message.is_some() {
+                l.message = message;
+            }
         });
-        // アップロードしたらそのまま開く
-        if let Some(item) = opened {
+        // 1 つだけアップロードしたらそのまま開く（まとめてなら一覧に残す）
+        if let Some(mut r) = uploaded
+            && r.items.len() == 1
+            && r.errors.is_empty()
+            && let Some(item) = r.items.pop()
+        {
             crate::state::open_pdf(&shared, &ctx, item);
         }
         ctx.request_repaint();
@@ -205,14 +261,23 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         refresh(&ctx);
     }
     let mut action = None;
-    let busy = with_list(|l| l.busy);
+    let (busy, progress) = with_list(|l| (l.busy, l.progress.clone()));
     ui.horizontal_wrapped(|ui| {
-        if theme::primary_button(ui, "＋ PDF をアップロード", !busy).clicked() {
+        if theme::primary_button(ui, "＋ PDF をアップロード", !busy)
+            .on_hover_text("複数の PDF をまとめて選べます")
+            .clicked()
+        {
             upload(shared, &ctx);
         }
         if busy {
             ui.spinner();
-            ui.label(RichText::new("アップロード中…").color(p.weak));
+            let text = match &progress {
+                Some((done, total, name)) => {
+                    format!("アップロード中… {} / {}（{name}）", done + 1, total)
+                }
+                None => "アップロード中…".to_string(),
+            };
+            ui.label(RichText::new(text).color(p.weak));
         }
     });
     with_list(|l| {

@@ -365,6 +365,13 @@ pub enum Tab {
     Words,
 }
 
+impl Tab {
+    /// 英語の機能のタブ（文法項目・単語帳）。英語をオフにしたら出さない。
+    pub fn needs_english(self) -> bool {
+        matches!(self, Tab::Grammar | Tab::Words)
+    }
+}
+
 /// 論文検索の状態。
 #[derive(Debug, Clone, Default)]
 pub struct Search {
@@ -1574,6 +1581,12 @@ pub fn submit_input(this: &SharedRef, ctx: &egui::Context, input: &str) {
 /// タブを切り替える。切り替えた先の内容は読み直す。
 pub fn show_tab(this: &SharedRef, tab: Tab) {
     let mut s = this.borrow_mut();
+    // 英語の機能がオフなら、英語のタブには移らない
+    let tab = if tab.needs_english() && !s.features.english {
+        Tab::Explain
+    } else {
+        tab
+    };
     s.tab = tab;
     match tab {
         Tab::Words => {

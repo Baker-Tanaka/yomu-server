@@ -69,6 +69,10 @@ pub fn items(shared: &SharedRef, query: &str) -> Vec<Item<Command>> {
         (Tab::Grammar, "文法項目を表示"),
         (Tab::Words, "単語帳を表示"),
     ] {
+        // 英語の機能がオフなら、英語のタブ（文法項目・単語帳）は出さない
+        if tab.needs_english() && !s.features.english {
+            continue;
+        }
         all.push(item("移動", label, Command::ShowTab(tab)));
     }
     all.push(item("移動", "後で読むを表示", Command::ShowReadLater));

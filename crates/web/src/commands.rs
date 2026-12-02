@@ -24,6 +24,8 @@ pub enum Command {
     Theme(ThemeChoice),
     Feedback,
     OpenLibrary,
+    /// 読んでいる論文を中心に引用グラフを開く（ID, 題名）
+    OpenGraph(String, String),
     OpenUrl(String),
     Search(String),
 }
@@ -50,6 +52,15 @@ pub fn items(shared: &SharedRef, query: &str) -> Vec<Item<Command>> {
         if s.bookmark.is_some() {
             all.push(item("付箋", "付箋へ移動", Command::JumpBookmark));
         }
+    }
+    if let Some((id, title)) = s.paper_ref()
+        && paper_reader_shared::library::arxiv_base_id(&id).is_some()
+    {
+        all.push(item(
+            "本文",
+            "この論文の引用グラフを開く",
+            Command::OpenGraph(id, title),
+        ));
     }
     for (tab, label) in [
         (Tab::Explain, "解説を表示"),
@@ -135,6 +146,7 @@ pub fn run(shared: &SharedRef, ctx: &egui::Context, command: Command) {
         Command::Theme(choice) => shared.borrow_mut().requested_theme = Some(choice),
         Command::Feedback => state::open_feedback(shared, ctx),
         Command::OpenLibrary => crate::library_view::open(shared, ctx),
+        Command::OpenGraph(id, title) => crate::library_view::open_graph(shared, ctx, &id, &title),
         Command::OpenUrl(url) => state::open_paper(shared, ctx, url),
         Command::Search(query) => state::search(shared, ctx, query, SearchSort::Relevance),
     }

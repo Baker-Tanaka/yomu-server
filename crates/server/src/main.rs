@@ -3,6 +3,7 @@ mod auth;
 mod bookmark;
 mod cache;
 mod chat;
+mod citations;
 mod config;
 mod db;
 mod dev;
@@ -224,6 +225,7 @@ fn router(state: AppState, config: &Config) -> Router {
                 .put(library::put_node)
                 .delete(library::delete_node),
         )
+        .route("/library/citations", get(citations::get_citations))
         .route("/library/queries", post(library::post_queries))
         .route("/library/auto-search", post(library::post_auto_search))
         .route("/library/investigate", post(library::post_investigate))

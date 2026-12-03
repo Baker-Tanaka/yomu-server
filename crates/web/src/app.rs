@@ -61,6 +61,8 @@ const FORMULA_CHAT_SUGGESTIONS: [&str; 3] = [
 const READ_LATER_PREVIEW: usize = 3;
 
 pub struct PaperReaderApp {
+    /// ログインして最初の画面（論文ライブラリ）を出したか
+    started: bool,
     shared: SharedRef,
     input: String,
     markdown_cache: CommonMarkCache,
@@ -257,6 +259,7 @@ impl PaperReaderApp {
             focus_input: false,
             placed_inputs: Vec::new(),
             open_palette,
+            started: false,
         }
     }
 
@@ -640,6 +643,16 @@ impl PaperReaderApp {
             {
                 crate::touch_select::set_setting(app_select);
             }
+        }
+        let mut start_library = crate::library_view::start_with_library();
+        if ui
+            .checkbox(&mut start_library, "起動時に論文ライブラリを開く")
+            .on_hover_text(
+                "アプリを開いたときに、リーダーではなく論文ライブラリ（📚）の画面から始めます（このブラウザにだけ保存）。共有リンクで開いたときは論文を開きます",
+            )
+            .changed()
+        {
+            crate::library_view::set_start_with_library(start_library);
         }
         ui.separator();
         let mut on = local_on;
@@ -2836,6 +2849,11 @@ impl eframe::App for PaperReaderApp {
         // 機能のオン・オフと優先順はアカウントごとなので、ログインしてから読む
         state::ensure_features(&self.shared, &ctx);
         state::open_pending_share(&self.shared, &ctx);
+        if !self.started {
+            // 共有リンクで論文を開き始めていたら、論文ライブラリは出さない
+            self.started = true;
+            crate::library_view::open_on_start(&self.shared, &ctx);
+        }
         {
             // 英語の機能をオフにしたら、英語のタブ（文法項目・単語帳）は出さない
             let mut s = self.shared.borrow_mut();

@@ -135,7 +135,7 @@ CLAUDE_BIN=claude                                       # claude コマンド
 DEV_MAX_BUDGET_USD=20                                   # 1 回の実行の上限（API 料金換算）
 PDFJS_DIR=data/pdfjs                                    # PDF.js（scripts/fetch_pdfjs.py が置く。/pdfjs/ で配信）
 PDF_MAX_MB=50                                           # アップロードできる PDF 1 つの上限
-PDF_STORE_MAX_MB=2048                                   # 保存する PDF 全体（全員の合計）の上限
+PDF_STORE_MAX_MB=2048                                   # 保存する PDF 全体（全員の合計。中身は全員で 1 つにまとめ、同じファイルは 1 回だけ数える）の上限
 
 # 開発方針: 速さを最優先し、品質は落とさない
 UI の反応と結果の表示をできるだけ速くする。ただし速さのために正確さ・安全性・解説の質を削らない。

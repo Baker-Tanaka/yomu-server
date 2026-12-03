@@ -8,7 +8,8 @@
 ログインすると `pr_session` の Cookie（HttpOnly・Secure・SameSite=Strict、30 日）が付き、以降の要求はその利用者として扱います。
 
 - 利用者ごとに分けるデータ: 単語帳（検索回数・読み・訳）、付箋、後で読む、見た論文、履歴、学習ランキング、知識（RAG）、設定（機能のオン・オフと優先順）
-- 全員で共有するデータ: 論文・図のキャッシュ、解説のキャッシュ、辞書、文法タグ
+- 全員で共有するデータ: 論文・図のキャッシュ、解説のキャッシュ、辞書、文法タグ、PDF の中身（`pdf_blobs`。同じファイルは 1 回だけ保存する。
+  一覧・題名など利用者ごとの部分は `pdf_docs` で、見られるのは持っている人だけ）。サーバーが論文のサイトから取ってきた PDF は、ほかの利用者が同じ論文を開いたときにも使う
 - 管理者だけ: 利用者の管理（`/api/users`）、フィードバック（`/api/feedback*`）、アプリから実装（`/api/dev/*`）。文法タグの読み直しは今までどおり Mac 上から直接の要求だけ
 
 ログインせずに使える: `GET /api/health`、`GET /api/auth/me`、`POST /api/auth/login`、`POST /api/auth/logout`、`POST /api/auth/setup`、`POST /api/admin/reload-grammar`
@@ -31,17 +32,19 @@
 
 ## PDF
 
-ログインしていれば誰でもアップロードできます。見られるのはアップロードした本人と、本人が共有リンクを渡した相手だけです（`pdf_docs` に中身ごと保存）。
+ログインしていれば誰でもアップロードできます。見られるのはアップロードした本人と、本人が共有リンクを渡した相手だけです。
+中身は `pdf_blobs` に SHA-256 ごとに 1 つだけ置き（全員で共通）、利用者ごとの一覧・題名・開いた時刻は `pdf_docs` に置いて中身を指します。
+誰も持たなくなった中身は、`pdf_docs` の削除のトリガーで消えます。
 
-- `GET /api/pdfs` → `{ items: [{ id, title, filename, size, created_at, last_opened_at, share_key }], used_bytes, store_max_bytes, file_max_bytes }`（最近開いた順、500 件まで。`used_bytes` は全員の合計。`share_key` は中身の SHA-256 の 16 進 64 桁）
+- `GET /api/pdfs` → `{ items: [{ id, title, filename, size, created_at, last_opened_at, share_key }], used_bytes, store_max_bytes, file_max_bytes }`（最近開いた順、500 件まで。`used_bytes` は全員の中身の合計で、同じファイルは 1 回だけ数える。`share_key` は中身の SHA-256 の 16 進 64 桁）
 - `POST /api/pdfs?name=<ファイル名>` 本文に PDF の中身をそのまま（`Content-Type: application/pdf`）→ 保存した 1 件
   - 先頭 1KB に `%PDF-` が無ければ 400。1 つ `PDF_MAX_MB`（既定 50）まで、全員の合計 `PDF_STORE_MAX_MB`（既定 2048）まで（超えたら 400）
-  - 同じ人が同じファイル（sha256 が同じ）を上げたら、前のものを返す。題名はファイル名から拡張子を除いたもの
+  - 同じ人が同じファイル（sha256 が同じ）を上げたら、前のものを返す。ほかの人が同じファイルを持っていれば中身は増やさない（上限にも数えない）。題名はファイル名から拡張子を除いたもの
 - `GET /api/pdfs/<id>/file` → PDF の中身（`Content-Security-Policy: sandbox`、`nosniff`。開いた時刻を記録する）
 - `POST /api/pdfs/<id>` body: `{ title }` → 題名を変えた 1 件（200 文字まで）
 - `DELETE /api/pdfs/<id>` → `{ deleted }`
 - `POST /api/pdfs/shared/<共有キー>` → 共有リンク（`/?pdf=<共有キー>&p=<ページ>`）の PDF を、開いた人の PDF に加えた 1 件
-  （すでに持っていればそれ。共有した人の題名・ファイル名で写す）。キーの形が違えば 400、誰も持っていなければ 404、全体の上限を超えるなら 400。
+  （すでに持っていればそれ。共有した人の題名・ファイル名で加え、中身は写さない）。キーの形が違えば 400、誰も持っていなければ 404。
   共有キーは中身の SHA-256 なので、PDF を持っている人かリンクを受け取った人にしか分からない
 
 画面は PDF.js（`scripts/fetch_pdfjs.py` が `PDFJS_DIR` に置き、サーバーが `/pdfjs/` で配信）で左ペインに描き、文字のレイヤーで語・文を選べます。
@@ -55,7 +58,8 @@
     版が無ければ `api.biorxiv.org` で最新の版を引き、全文の HTML（`.full`）を取って arXiv と同じく無害化して返します。
     論文 ID は `biorxiv-<DOI の 10.1101/ の後>v<版>`（medRxiv は `medrxiv-`）
     - 全文の HTML が無い・取れないときは PDF（`.full.pdf`）を取り、利用者の PDF（`pdf_docs`、ファイル名 `<論文 ID>.pdf`）に保存して
-      `pdf: PdfItem` を返します（`html` は空。画面は PDF 表示で開く）。次からは保存済みの PDF を返し、サイトにはアクセスしません
+      `pdf: PdfItem` を返します（`html` は空。画面は PDF 表示で開く）。次からは保存済みの PDF を返し、サイトにはアクセスしません。
+      ほかの利用者が取ってきた同じ論文の PDF があれば、それを開いた人の PDF に加えて返します（`pdf_docs.fetched = 1` のものだけ。アップロードした PDF は使わない）
   - ChemRxiv（`https://chemrxiv.org/engage/chemrxiv/article-details/<記事 ID>`）: 本文は PDF だけなので、公開 API
     （`/engage/chemrxiv/public-api/v1/items/<記事 ID>`）で PDF の URL と題名を引き、PDF を取って同じく `pdf` で返します（ファイル名 `chemrxiv-<記事 ID>.pdf`）
   - 取得先・リダイレクト先・API が返した PDF の URL は、すべて ALLOWED_HOSTS の https に限ります。PDF は `PDF_MAX_MB`・`PDF_STORE_MAX_MB` の範囲で保存します

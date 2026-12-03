@@ -2,7 +2,10 @@
 //!
 //! - ログインしていれば誰でもアップロードできる。見られるのはアップロードした本人だけ。
 //!   本人が共有リンク（共有キー = 中身の SHA-256）を渡した相手は、リンクを開くと自分の PDF に加えて見られる
-//! - 中身は SQLite（pdf_docs）に保存する。1 つの上限は PDF_MAX_MB、全員の合計の上限は PDF_STORE_MAX_MB
+//! - 中身は SQLite の pdf_blobs に、全員で 1 つにまとめて保存する（同じファイルを何人が持っていても 1 回だけ）。
+//!   pdf_docs は利用者ごとの題名などだけを持ち、sha256 で中身を指す。誰も持たなくなった中身はトリガーで消す。
+//!   1 つの上限は PDF_MAX_MB、全員の合計の上限は PDF_STORE_MAX_MB
+//! - サーバーが論文のサイトから取ってきた PDF（fetched）は、ほかの利用者が同じ論文を開いたときにもそのまま使う
 //! - 中身が PDF（`%PDF-` で始まる）かを確かめる。同じファイルを二度上げたら、前のものを返す
 //! - 配信するときは `Content-Security-Policy: sandbox` と `nosniff` を付ける（画面は PDF.js で描く）
 
@@ -79,8 +82,9 @@ pub fn title_from_filename(name: &str) -> String {
     }
 }
 
+/// 保存している PDF の中身の合計（全員で 1 つにまとめた分。同じ中身を何人が持っていても 1 回だけ数える）
 async fn used_bytes(pool: &SqlitePool) -> sqlx::Result<i64> {
-    sqlx::query_scalar("SELECT COALESCE(SUM(size), 0) FROM pdf_docs")
+    sqlx::query_scalar("SELECT COALESCE(SUM(size), 0) FROM pdf_blobs")
         .fetch_one(pool)
         .await
 }
@@ -146,13 +150,15 @@ pub async fn post_upload(
     }
     let filename = clean_title(q.name.rsplit(['/', '\\']).next().unwrap_or(""));
     let title = title_from_filename(&q.name);
-    let item = store(&state, user.id, title, filename, body).await?;
+    let item = store(&state, user.id, title, filename, body, false).await?;
     tracing::info!(id = item.id, size = item.size, user = %user.name, "pdf uploaded");
     Ok(Json(item))
 }
 
-/// 自分の PDF のうち、ファイル名が `filename` のもの（サーバーが取ってきた論文の PDF を二度取らないために使う）。
-pub async fn find_by_filename(
+/// サーバーが論文のサイトから取ってきた PDF のうち、ファイル名が `filename` のもの（論文の PDF を二度取らないために使う）。
+/// 自分が持っていなくても、ほかの利用者のために取ってきたものがあれば、自分の PDF に加えて返す
+/// （論文の PDF は公開されているもの。アップロードした PDF はファイル名が同じでも使わない）。
+pub async fn find_fetched(
     pool: &SqlitePool,
     uid: i64,
     filename: &str,
@@ -164,107 +170,163 @@ pub async fn find_by_filename(
     .bind(filename)
     .fetch_optional(pool)
     .await?;
+    if let Some(id) = id {
+        return get_item(pool, uid, id).await;
+    }
+    let id: Option<i64> = sqlx::query_scalar(
+        "INSERT OR IGNORE INTO pdf_docs (user_id, title, filename, size, sha256, created_at, fetched)
+         SELECT ?1, title, filename, size, sha256, ?2, 1 FROM pdf_docs
+         WHERE fetched = 1 AND filename = ?3
+         ORDER BY id DESC LIMIT 1
+         RETURNING id",
+    )
+    .bind(uid)
+    .bind(now_secs())
+    .bind(filename)
+    .fetch_optional(pool)
+    .await?;
     match id {
         Some(id) => get_item(pool, uid, id).await,
         None => Ok(None),
     }
 }
 
-/// PDF（中身は確かめ済み）を利用者の PDF として保存する。同じ中身があればそれを返す。全体の上限を超えるなら 400。
+/// 中身の SHA-256（16 進 64 桁）。
+async fn sha256_hex(body: Bytes) -> AppResult<String> {
+    tokio::task::spawn_blocking(move || {
+        Sha256::digest(&body)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.into()))
+}
+
+fn store_full(store_max: i64) -> AppError {
+    AppError::BadRequest(format!(
+        "PDF の保存領域がいっぱいです（全体で {} MB まで）。要らない PDF を消してください",
+        store_max >> 20
+    ))
+}
+
+/// PDF（中身は確かめ済み）を利用者の PDF として保存する。`fetched` はサーバーが論文のサイトから取ってきたもの。
+/// 自分が同じ中身を持っていればそれを返す。中身は全員で 1 つにまとめ、ほかの人が同じ中身を持っていれば容量を増やさない。
+/// 全体の上限を超えるなら 400。
 pub async fn store(
     state: &AppState,
     uid: i64,
     title: String,
     filename: String,
     body: Bytes,
+    fetched: bool,
 ) -> AppResult<PdfItem> {
-    let data = body.clone();
-    let sha = tokio::task::spawn_blocking(move || {
-        Sha256::digest(&data)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    })
+    let sha = sha256_hex(body.clone()).await?;
+    store_with_sha(
+        &state.db,
+        uid,
+        title,
+        filename,
+        body,
+        &sha,
+        fetched,
+        state.config.pdf_store_max_bytes as i64,
+    )
     .await
-    .map_err(|e| AppError::Internal(e.into()))?;
+}
 
+#[allow(clippy::too_many_arguments)]
+async fn store_with_sha(
+    pool: &SqlitePool,
+    uid: i64,
+    title: String,
+    filename: String,
+    body: Bytes,
+    sha: &str,
+    fetched: bool,
+    store_max: i64,
+) -> AppResult<PdfItem> {
     // 同じファイルがあればそれを返す
-    let existing: Option<i64> =
-        sqlx::query_scalar("SELECT id FROM pdf_docs WHERE user_id = ? AND sha256 = ?")
-            .bind(uid)
-            .bind(&sha)
-            .fetch_optional(&state.db)
-            .await?;
-    if let Some(id) = existing
-        && let Some(item) = get_item(&state.db, uid, id).await?
-    {
+    if let Some(item) = own_by_key(pool, uid, sha).await? {
         return Ok(item);
     }
-
     let size = body.len() as i64;
-    let store_max = state.config.pdf_store_max_bytes as i64;
     let created_at = now_secs();
-    // 容量の確認と追加を 1 つの文で行い、同時のアップロードでも上限を超えないようにする
+    // 中身の追加（容量の確認つき）と利用者の行の追加を 1 つのトランザクションで行う。
+    // 途中で誰かが同じ中身の最後の 1 件を消しても、中身が消えないようにするため
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "INSERT INTO pdf_blobs (sha256, size, data, created_at)
+         SELECT ?1, ?2, ?3, ?4
+         WHERE NOT EXISTS (SELECT 1 FROM pdf_blobs WHERE sha256 = ?1)
+           AND (SELECT COALESCE(SUM(size), 0) FROM pdf_blobs) + ?2 <= ?5",
+    )
+    .bind(sha)
+    .bind(size)
+    .bind(body.as_ref())
+    .bind(created_at)
+    .bind(store_max)
+    .execute(&mut *tx)
+    .await?;
+    let has_blob: Option<i64> = sqlx::query_scalar("SELECT 1 FROM pdf_blobs WHERE sha256 = ?")
+        .bind(sha)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if has_blob.is_none() {
+        return Err(store_full(store_max));
+    }
     let id: Option<i64> = sqlx::query_scalar(
-        "INSERT INTO pdf_docs (user_id, title, filename, size, sha256, data, created_at)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
-         WHERE (SELECT COALESCE(SUM(size), 0) FROM pdf_docs) + ?4 <= ?8
+        "INSERT OR IGNORE INTO pdf_docs (user_id, title, filename, size, sha256, created_at, fetched)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          RETURNING id",
     )
     .bind(uid)
     .bind(&title)
     .bind(&filename)
     .bind(size)
-    .bind(&sha)
-    .bind(body.as_ref())
+    .bind(sha)
     .bind(created_at)
-    .bind(store_max)
-    .fetch_optional(&state.db)
+    .bind(fetched)
+    .fetch_optional(&mut *tx)
     .await?;
-    let Some(id) = id else {
-        return Err(AppError::BadRequest(format!(
-            "PDF の保存領域がいっぱいです（全体で {} MB まで）。要らない PDF を消してください",
-            store_max >> 20
-        )));
-    };
-    Ok(PdfItem {
-        id,
-        title,
-        filename,
-        size,
-        created_at,
-        last_opened_at: None,
-        share_key: sha,
-    })
+    tx.commit().await?;
+    match id {
+        Some(id) => Ok(PdfItem {
+            id,
+            title,
+            filename,
+            size,
+            created_at,
+            last_opened_at: None,
+            share_key: sha.to_string(),
+        }),
+        // 同時に同じファイルを上げて、もう一方が先に加えたとき
+        None => own_by_key(pool, uid, sha)
+            .await?
+            .ok_or_else(|| AppError::Internal(anyhow::anyhow!("pdf row vanished"))),
+    }
 }
 
-/// 共有キー（中身の SHA-256）の PDF を `uid` の PDF に加える。すでに持っていればそれを返す。
-/// 誰も持っていなければ NotFound、全体の上限を超えるなら BadRequest。
-pub async fn import_shared(
-    pool: &SqlitePool,
-    uid: i64,
-    key: &str,
-    store_max: i64,
-) -> AppResult<PdfItem> {
+/// 共有キー（中身の SHA-256）の PDF を `uid` の PDF に加える（中身は写さず、全員で 1 つのものを指す）。
+/// すでに持っていればそれを返す。誰も持っていなければ NotFound。
+pub async fn import_shared(pool: &SqlitePool, uid: i64, key: &str) -> AppResult<PdfItem> {
     if !is_share_key(key) {
         return Err(AppError::BadRequest("共有リンクの形が違います".into()));
     }
     if let Some(item) = own_by_key(pool, uid, key).await? {
         return Ok(item);
     }
-    // 共有した人の題名・ファイル名で写す。容量の確認と追加は 1 つの文で行う（UNIQUE (user_id, sha256) で二重にならない）
+    // 共有した人の題名・ファイル名で加える（UNIQUE (user_id, sha256) で二重にならない）
     let id: Option<i64> = sqlx::query_scalar(
-        "INSERT OR IGNORE INTO pdf_docs (user_id, title, filename, size, sha256, data, created_at)
-         SELECT ?1, title, filename, size, sha256, data, ?2 FROM pdf_docs
+        "INSERT OR IGNORE INTO pdf_docs (user_id, title, filename, size, sha256, created_at, fetched)
+         SELECT ?1, title, filename, size, sha256, ?2, fetched FROM pdf_docs
          WHERE sha256 = ?3
-           AND (SELECT COALESCE(SUM(size), 0) FROM pdf_docs) + size <= ?4
          ORDER BY id LIMIT 1
          RETURNING id",
     )
     .bind(uid)
     .bind(now_secs())
     .bind(key)
-    .bind(store_max)
     .fetch_optional(pool)
     .await?;
     if let Some(id) = id
@@ -276,19 +338,9 @@ pub async fn import_shared(
     if let Some(item) = own_by_key(pool, uid, key).await? {
         return Ok(item);
     }
-    let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM pdf_docs WHERE sha256 = ? LIMIT 1")
-        .bind(key)
-        .fetch_optional(pool)
-        .await?;
-    if exists.is_none() {
-        return Err(AppError::NotFound(
-            "共有された PDF が見つかりません（共有した人が消したかもしれません）".into(),
-        ));
-    }
-    Err(AppError::BadRequest(format!(
-        "PDF の保存領域がいっぱいです（全体で {} MB まで）。要らない PDF を消してください",
-        store_max >> 20
-    )))
+    Err(AppError::NotFound(
+        "共有された PDF が見つかりません（共有した人が消したかもしれません）".into(),
+    ))
 }
 
 /// `POST /api/pdfs/shared/{key}` — 共有リンクの PDF を自分の PDF に加えて、その 1 件を返す。
@@ -298,8 +350,7 @@ pub async fn post_import_shared(
     Path(key): Path<String>,
 ) -> AppResult<Json<PdfItem>> {
     let key = key.to_ascii_lowercase();
-    let store_max = state.config.pdf_store_max_bytes as i64;
-    let item = import_shared(&state.db, user.id, &key, store_max).await?;
+    let item = import_shared(&state.db, user.id, &key).await?;
     tracing::info!(id = item.id, user = %user.name, "shared pdf opened");
     Ok(Json(item))
 }
@@ -324,12 +375,14 @@ pub async fn get_file(
     user: CurrentUser,
     Path(id): Path<i64>,
 ) -> AppResult<Response> {
-    let data: Option<Vec<u8>> =
-        sqlx::query_scalar("SELECT data FROM pdf_docs WHERE user_id = ? AND id = ?")
-            .bind(user.id)
-            .bind(id)
-            .fetch_optional(&state.db)
-            .await?;
+    let data: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT b.data FROM pdf_docs d JOIN pdf_blobs b ON b.sha256 = d.sha256
+         WHERE d.user_id = ? AND d.id = ?",
+    )
+    .bind(user.id)
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await?;
     let Some(data) = data else {
         return Err(AppError::NotFound("その PDF はありません".into()));
     };
@@ -439,70 +492,169 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn store_limit_and_owner() {
+    async fn test_pool() -> SqlitePool {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
             .await
             .unwrap();
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        sqlx::query(
-            "INSERT INTO pdf_docs (user_id, title, filename, size, sha256, data, created_at)
-             VALUES (1, 't', 't.pdf', 10, 'h', x'00', 0)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
+        pool
+    }
+
+    async fn blob_count(pool: &SqlitePool) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM pdf_blobs")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// 10 バイトの PDF を `uid` の PDF として保存する（上限は 25 バイト）
+    async fn put(pool: &SqlitePool, uid: i64, content: &[u8], fetched: bool) -> AppResult<PdfItem> {
+        let body = Bytes::copy_from_slice(content);
+        let sha = sha256_hex(body.clone()).await.unwrap();
+        let name = format!("{}.pdf", &sha[..8]);
+        store_with_sha(pool, uid, "t".into(), name, body, &sha, fetched, 25).await
+    }
+
+    #[tokio::test]
+    async fn store_dedups_across_users() {
+        let pool = test_pool().await;
+        let a = put(&pool, 1, b"%PDF-aaaaa", false).await.unwrap();
         assert_eq!(used_bytes(&pool).await.unwrap(), 10);
-        assert!(get_item(&pool, 1, 1).await.unwrap().is_some());
+        assert!(get_item(&pool, 1, a.id).await.unwrap().is_some());
         assert!(
-            get_item(&pool, 2, 1).await.unwrap().is_none(),
+            get_item(&pool, 2, a.id).await.unwrap().is_none(),
             "ほかの利用者の PDF は見えない"
         );
+        // 同じ人がもう一度上げたら前のもの
+        assert_eq!(put(&pool, 1, b"%PDF-aaaaa", false).await.unwrap().id, a.id);
+        // ほかの人が同じ中身を上げても、中身は 1 つで容量は増えない
+        let b = put(&pool, 2, b"%PDF-aaaaa", false).await.unwrap();
+        assert_ne!(b.id, a.id);
+        assert_eq!(used_bytes(&pool).await.unwrap(), 10);
+        assert_eq!(blob_count(&pool).await, 1);
+        // 違う中身は増える。上限（25）を超えるものは入れない
+        put(&pool, 2, b"%PDF-bbbbb", false).await.unwrap();
+        assert_eq!(used_bytes(&pool).await.unwrap(), 20);
+        assert!(matches!(
+            put(&pool, 1, b"%PDF-ccccc", false).await,
+            Err(AppError::BadRequest(_))
+        ));
+        // 上限いっぱいでも、ほかの人が持っている中身なら加えられる
+        assert!(put(&pool, 3, b"%PDF-bbbbb", false).await.is_ok());
+        // 1 人が消しても、ほかの人が持っていれば中身は残る。誰も持たなくなったら消える
+        sqlx::query("DELETE FROM pdf_docs WHERE id = ?")
+            .bind(a.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(blob_count(&pool).await, 2);
+        sqlx::query("DELETE FROM pdf_docs WHERE id = ?")
+            .bind(b.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(blob_count(&pool).await, 1);
+        assert_eq!(used_bytes(&pool).await.unwrap(), 10);
+    }
+
+    #[tokio::test]
+    async fn fetched_pdfs_are_reused_by_other_users() {
+        let pool = test_pool().await;
+        let up = put(&pool, 1, b"%PDF-up---", false).await.unwrap();
+        let got = put(&pool, 1, b"%PDF-got--", true).await.unwrap();
+        // 取ってきた論文の PDF は、ほかの人にも同じものを返す
+        let other = find_fetched(&pool, 2, &got.filename)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(other.id, got.id);
+        assert_eq!(other.share_key, got.share_key);
+        assert_eq!(
+            find_fetched(&pool, 2, &got.filename)
+                .await
+                .unwrap()
+                .unwrap()
+                .id,
+            other.id
+        );
+        // アップロードした PDF は、ファイル名が同じでもほかの人には使わない
+        assert!(
+            find_fetched(&pool, 2, &up.filename)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            find_fetched(&pool, 1, &up.filename)
+                .await
+                .unwrap()
+                .unwrap()
+                .id,
+            up.id
+        );
+        assert_eq!(blob_count(&pool).await, 2);
     }
 
     #[tokio::test]
     async fn import_shared_pdf() {
+        let pool = test_pool().await;
+        let shared = put(&pool, 1, b"%PDF-share", false).await.unwrap();
+        let key = shared.share_key.clone();
+        // 形の違うキー・誰も持っていないキー
+        assert!(matches!(
+            import_shared(&pool, 2, "abc").await,
+            Err(AppError::BadRequest(_))
+        ));
+        assert!(matches!(
+            import_shared(&pool, 2, &"cd".repeat(32)).await,
+            Err(AppError::NotFound(_))
+        ));
+        let item = import_shared(&pool, 2, &key).await.unwrap();
+        assert_eq!(item.title, shared.title);
+        assert_eq!(item.share_key, key);
+        assert_ne!(item.id, shared.id);
+        assert!(get_item(&pool, 2, item.id).await.unwrap().is_some());
+        // 中身は写さない
+        assert_eq!(blob_count(&pool).await, 1);
+        // 二度開いても同じもの。共有した本人なら自分の PDF
+        assert_eq!(import_shared(&pool, 2, &key).await.unwrap().id, item.id);
+        assert_eq!(import_shared(&pool, 1, &key).await.unwrap().id, shared.id);
+    }
+
+    #[tokio::test]
+    async fn migration_moves_existing_pdfs_into_blobs() {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
             .await
             .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        let key = "ab".repeat(32);
-        sqlx::query(
-            "INSERT INTO pdf_docs (user_id, title, filename, size, sha256, data, created_at)
-             VALUES (1, 'Shared', 's.pdf', 10, ?, x'00', 0)",
-        )
-        .bind(&key)
+        let migrator = sqlx::migrate!("./migrations");
+        // 0017 まで流して、前の形で PDF を入れてから残りを流す
+        for m in migrator.iter().filter(|m| m.version <= 17) {
+            sqlx::raw_sql(m.sql.clone()).execute(&pool).await.unwrap();
+        }
+        sqlx::raw_sql(sqlx::AssertSqlSafe(
+            "INSERT INTO pdf_docs (user_id, title, filename, size, sha256, data, created_at) VALUES
+               (1, 'a', 'a.pdf', 3, 'h1', x'010203', 0),
+               (2, 'a', 'a.pdf', 3, 'h1', x'010203', 1),
+               (2, 'b', 'b.pdf', 2, 'h2', x'0405', 2)"
+                .to_string(),
+        ))
         .execute(&pool)
         .await
         .unwrap();
-        // 形の違うキー・誰も持っていないキー
-        assert!(matches!(
-            import_shared(&pool, 2, "abc", 100).await,
-            Err(AppError::BadRequest(_))
-        ));
-        assert!(matches!(
-            import_shared(&pool, 2, &"cd".repeat(32), 100).await,
-            Err(AppError::NotFound(_))
-        ));
-        // 全体の上限を超えるなら加えない
-        assert!(matches!(
-            import_shared(&pool, 2, &key, 15).await,
-            Err(AppError::BadRequest(_))
-        ));
-        let item = import_shared(&pool, 2, &key, 100).await.unwrap();
-        assert_eq!(item.title, "Shared");
-        assert_eq!(item.share_key, key);
-        assert_ne!(item.id, 1);
-        assert!(get_item(&pool, 2, item.id).await.unwrap().is_some());
-        // 二度開いても同じもの。共有した本人なら自分の PDF
-        assert_eq!(
-            import_shared(&pool, 2, &key, 100).await.unwrap().id,
-            item.id
-        );
-        assert_eq!(import_shared(&pool, 1, &key, 100).await.unwrap().id, 1);
+        for m in migrator.iter().filter(|m| m.version > 17) {
+            sqlx::raw_sql(m.sql.clone()).execute(&pool).await.unwrap();
+        }
+        assert_eq!(blob_count(&pool).await, 2);
+        assert_eq!(used_bytes(&pool).await.unwrap(), 5);
+        let data: Vec<u8> = sqlx::query_scalar("SELECT data FROM pdf_blobs WHERE sha256 = 'h1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(data, vec![1, 2, 3]);
+        assert!(get_item(&pool, 2, 3).await.unwrap().is_some());
     }
 }

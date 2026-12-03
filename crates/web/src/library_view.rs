@@ -200,6 +200,26 @@ const SEARCH_SCOPE: &str = "";
 
 // ───────────── 操作 ─────────────
 
+/// 起動時に論文ライブラリを開くか（このブラウザに保存。既定はオン）
+const START_KEY: &str = "paper-reader.start-with-library";
+
+pub fn start_with_library() -> bool {
+    dom::load_bool(START_KEY, true)
+}
+
+pub fn set_start_with_library(on: bool) {
+    dom::save_bool(START_KEY, on);
+}
+
+/// ログインして最初の画面: 設定どおり論文ライブラリを開く（1 度だけ、共有リンクを開いたあとに呼ぶ）。
+/// 共有リンクで論文や PDF を開き始めていたら開かない。
+pub fn open_on_start(this: &SharedRef, ctx: &egui::Context) {
+    let from_link = !matches!(this.borrow().paper, crate::state::PaperStatus::Empty);
+    if !from_link && start_with_library() {
+        open(this, ctx);
+    }
+}
+
 pub fn open(this: &SharedRef, ctx: &egui::Context) {
     let load = {
         let mut s = this.borrow_mut();

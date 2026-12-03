@@ -126,7 +126,11 @@ impl PaperReaderApp {
 
         let shared: SharedRef = Rc::new(RefCell::new(Shared::new()));
         // 共有リンク（/?paper=...）で開いたら、ログインしてから開く
-        shared.borrow_mut().pending_share = dom::share_link();
+        {
+            let mut s = shared.borrow_mut();
+            s.pending_share = dom::share_link();
+            s.pending_pdf_share = dom::pdf_share_link();
+        }
 
         let ctx = cc.egui_ctx.clone();
         let shared_for_dom = shared.clone();
@@ -779,14 +783,19 @@ impl PaperReaderApp {
         });
     }
 
-    /// 共有（🔗）。論文（PDF 以外）を開いているときだけ出す。リンクはクリップボードに入れる。
+    /// 共有（🔗）。論文か PDF を開いているときだけ出す。リンクはクリップボードに入れる。
     fn share_menu(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        let (has_paper, message) = {
+        // PDF なら（論文の URL から開いたか）
+        let (has_paper, pdf, message) = {
             let s = self.shared.borrow();
+            let is_pdf = s
+                .paper_ref()
+                .is_some_and(|(id, _)| paper_reader_shared::pdf::pdf_id_of(&id).is_some());
+            let pdf = s.current_pdf_share().map(|(_, _, url)| url.is_some());
             (
-                // アップロードした PDF は本人しか見られず、段落の番号も持たないので共有しない
-                s.paper_ref()
-                    .is_some_and(|(id, _)| paper_reader_shared::pdf::pdf_id_of(&id).is_none()),
+                // PDF は共有キーが分かるときだけ
+                s.paper_ref().is_some() && (!is_pdf || pdf.is_some()),
+                pdf,
                 s.share_message.clone(),
             )
         };
@@ -798,24 +807,64 @@ impl PaperReaderApp {
             ui.set_min_width(260.0);
             ui.label(RichText::new("共有（リンクをコピー）").strong());
             ui.separator();
-            let items = [
-                (
-                    state::ShareKind::Position,
-                    "📍 読んでいる位置のリンク",
-                    "本文で選択している段落、無ければ画面のいちばん上の段落を開くリンク。このサーバーにログインできる人が開けます",
-                ),
-                (
-                    state::ShareKind::Paper,
-                    "📄 この論文のリンク",
-                    "この論文をこのアプリで開くリンク。このサーバーにログインできる人が開けます",
-                ),
-                (
-                    state::ShareKind::Source,
-                    "🌐 元の論文の URL",
-                    "arXiv などの論文のページの URL。アプリを使わない人にも送れます",
-                ),
-            ];
-            for (kind, label, hint) in items {
+            let items: &[(state::ShareKind, &str, &str)] = match pdf {
+                None => &[
+                    (
+                        state::ShareKind::Position,
+                        "📍 読んでいる位置のリンク",
+                        "本文で選択している段落、無ければ画面のいちばん上の段落を開くリンク。このサーバーにログインできる人が開けます",
+                    ),
+                    (
+                        state::ShareKind::Paper,
+                        "📄 この論文のリンク",
+                        "この論文をこのアプリで開くリンク。このサーバーにログインできる人が開けます",
+                    ),
+                    (
+                        state::ShareKind::Source,
+                        "🌐 元の論文の URL",
+                        "arXiv などの論文のページの URL。アプリを使わない人にも送れます",
+                    ),
+                ],
+                // 論文のサイトから取ってきた PDF（ChemRxiv など）
+                Some(true) => &[
+                    (
+                        state::ShareKind::Position,
+                        "📍 読んでいるページのリンク",
+                        "画面のいちばん上のページを開くリンク。このサーバーにログインできる人が開け、開いた人の「📄 PDF」にも加わります",
+                    ),
+                    (
+                        state::ShareKind::Paper,
+                        "📄 この論文のリンク",
+                        "この論文をこのアプリで開くリンク。このサーバーにログインできる人が開けます",
+                    ),
+                    (
+                        state::ShareKind::Source,
+                        "🌐 元の論文の URL",
+                        "論文のページの URL。アプリを使わない人にも送れます",
+                    ),
+                ],
+                // アップロードした PDF
+                Some(false) => &[
+                    (
+                        state::ShareKind::Position,
+                        "📍 読んでいるページのリンク",
+                        "画面のいちばん上のページを開くリンク。リンクを開いた人（このサーバーにログインできる人）の「📄 PDF」にこの PDF が加わります",
+                    ),
+                    (
+                        state::ShareKind::Paper,
+                        "📄 この PDF のリンク",
+                        "この PDF をこのアプリで開くリンク。リンクを開いた人（このサーバーにログインできる人）の「📄 PDF」にこの PDF が加わります",
+                    ),
+                ],
+            };
+            if pdf == Some(false) {
+                ui.label(
+                    RichText::new("リンクを渡した人は、この PDF を見られるようになります")
+                        .size(12.0)
+                        .color(p.weak),
+                );
+            }
+            for &(kind, label, hint) in items {
                 if ui.button(label).on_hover_text(hint).clicked() {
                     state::copy_share_link(&self.shared, ui.ctx(), kind);
                 }

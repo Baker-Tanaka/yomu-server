@@ -325,7 +325,7 @@ pub async fn fetch_rxiv(
 ) -> AppResult<Fetched> {
     let id = r.id();
     let filename = format!("{id}.pdf");
-    if let Some(item) = crate::pdfs::find_by_filename(&state.db, uid, &filename).await? {
+    if let Some(item) = crate::pdfs::find_fetched(&state.db, uid, &filename).await? {
         return Ok(Fetched::Pdf(item));
     }
     let base = format!(
@@ -365,7 +365,8 @@ pub async fn fetch_rxiv(
                 .map(crate::pdfs::clean_title)
                 .filter(|t| !t.is_empty())
                 .unwrap_or_else(|| format!("{site} {}", r.suffix));
-            let item = crate::pdfs::store(state, uid, title, filename, Bytes::from(data)).await?;
+            let item =
+                crate::pdfs::store(state, uid, title, filename, Bytes::from(data), true).await?;
             tracing::info!(%id, pdf = item.id, "rxiv pdf stored");
             Ok(Fetched::Pdf(item))
         }
@@ -380,7 +381,7 @@ pub async fn fetch_rxiv(
 /// ChemRxiv の PDF を取って保存する（公開 API で PDF の URL と題名を引く）。
 pub async fn fetch_chemrxiv(state: &AppState, uid: i64, item_id: &str) -> AppResult<PdfItem> {
     let filename = format!("chemrxiv-{item_id}.pdf");
-    if let Some(item) = crate::pdfs::find_by_filename(&state.db, uid, &filename).await? {
+    if let Some(item) = crate::pdfs::find_fetched(&state.db, uid, &filename).await? {
         return Ok(item);
     }
     let page = format!("https://chemrxiv.org/engage/chemrxiv/article-details/{item_id}");
@@ -415,7 +416,8 @@ pub async fn fetch_chemrxiv(state: &AppState, uid: i64, item_id: &str) -> AppRes
             let title = Some(crate::pdfs::clean_title(&title))
                 .filter(|t| !t.is_empty())
                 .unwrap_or_else(|| format!("ChemRxiv {item_id}"));
-            let item = crate::pdfs::store(state, uid, title, filename, Bytes::from(data)).await?;
+            let item =
+                crate::pdfs::store(state, uid, title, filename, Bytes::from(data), true).await?;
             tracing::info!(item_id, pdf = item.id, "chemrxiv pdf stored");
             Ok(item)
         }

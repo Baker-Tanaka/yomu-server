@@ -31,15 +31,18 @@
 
 ## PDF
 
-ログインしていれば誰でもアップロードできます。見られるのはアップロードした本人だけです（`pdf_docs` に中身ごと保存）。
+ログインしていれば誰でもアップロードできます。見られるのはアップロードした本人と、本人が共有リンクを渡した相手だけです（`pdf_docs` に中身ごと保存）。
 
-- `GET /api/pdfs` → `{ items: [{ id, title, filename, size, created_at, last_opened_at }], used_bytes, store_max_bytes, file_max_bytes }`（最近開いた順、500 件まで。`used_bytes` は全員の合計）
+- `GET /api/pdfs` → `{ items: [{ id, title, filename, size, created_at, last_opened_at, share_key }], used_bytes, store_max_bytes, file_max_bytes }`（最近開いた順、500 件まで。`used_bytes` は全員の合計。`share_key` は中身の SHA-256 の 16 進 64 桁）
 - `POST /api/pdfs?name=<ファイル名>` 本文に PDF の中身をそのまま（`Content-Type: application/pdf`）→ 保存した 1 件
   - 先頭 1KB に `%PDF-` が無ければ 400。1 つ `PDF_MAX_MB`（既定 50）まで、全員の合計 `PDF_STORE_MAX_MB`（既定 2048）まで（超えたら 400）
   - 同じ人が同じファイル（sha256 が同じ）を上げたら、前のものを返す。題名はファイル名から拡張子を除いたもの
 - `GET /api/pdfs/<id>/file` → PDF の中身（`Content-Security-Policy: sandbox`、`nosniff`。開いた時刻を記録する）
 - `POST /api/pdfs/<id>` body: `{ title }` → 題名を変えた 1 件（200 文字まで）
 - `DELETE /api/pdfs/<id>` → `{ deleted }`
+- `POST /api/pdfs/shared/<共有キー>` → 共有リンク（`/?pdf=<共有キー>&p=<ページ>`）の PDF を、開いた人の PDF に加えた 1 件
+  （すでに持っていればそれ。共有した人の題名・ファイル名で写す）。キーの形が違えば 400、誰も持っていなければ 404、全体の上限を超えるなら 400。
+  共有キーは中身の SHA-256 なので、PDF を持っている人かリンクを受け取った人にしか分からない
 
 画面は PDF.js（`scripts/fetch_pdfjs.py` が `PDFJS_DIR` に置き、サーバーが `/pdfjs/` で配信）で左ペインに描き、文字のレイヤーで語・文を選べます。
 表示中の論文の ID は `pdf-<id>` で、履歴にもこの ID で残ります。付箋と目次は PDF では使えません。

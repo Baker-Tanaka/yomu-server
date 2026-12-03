@@ -1,6 +1,7 @@
 //! アップロードした PDF の管理（`/api/pdfs`）。
 //!
-//! - ログインしていれば誰でもアップロードできる。見られるのはアップロードした本人だけ
+//! - ログインしていれば誰でもアップロードできる。見られるのはアップロードした本人だけ。
+//!   本人が共有リンク（共有キー = 中身の SHA-256）を渡した相手は、リンクを開くと自分の PDF に加えて見られる
 //! - 中身は SQLite（pdf_docs）に保存する。1 つの上限は PDF_MAX_MB、全員の合計の上限は PDF_STORE_MAX_MB
 //! - 中身が PDF（`%PDF-` で始まる）かを確かめる。同じファイルを二度上げたら、前のものを返す
 //! - 配信するときは `Content-Security-Policy: sandbox` と `nosniff` を付ける（画面は PDF.js で描く）
@@ -11,7 +12,9 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
-use paper_reader_shared::pdf::{MAX_PDF_TITLE_CHARS, PdfItem, PdfListResponse, PdfRename};
+use paper_reader_shared::pdf::{
+    MAX_PDF_TITLE_CHARS, PdfItem, PdfListResponse, PdfRename, is_share_key,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -24,9 +27,9 @@ use crate::error::{AppError, AppResult};
 /// 一覧に出す最大件数
 const LIST_LIMIT: i64 = 500;
 
-type ItemRow = (i64, String, String, i64, i64, Option<i64>);
+type ItemRow = (i64, String, String, i64, i64, Option<i64>, String);
 
-fn to_item((id, title, filename, size, created_at, last_opened_at): ItemRow) -> PdfItem {
+fn to_item((id, title, filename, size, created_at, last_opened_at, sha256): ItemRow) -> PdfItem {
     PdfItem {
         id,
         title,
@@ -34,6 +37,7 @@ fn to_item((id, title, filename, size, created_at, last_opened_at): ItemRow) -> 
         size,
         created_at,
         last_opened_at,
+        share_key: sha256,
     }
 }
 
@@ -83,7 +87,7 @@ async fn used_bytes(pool: &SqlitePool) -> sqlx::Result<i64> {
 
 async fn get_item(pool: &SqlitePool, uid: i64, id: i64) -> sqlx::Result<Option<PdfItem>> {
     let row: Option<ItemRow> = sqlx::query_as(
-        "SELECT id, title, filename, size, created_at, last_opened_at FROM pdf_docs
+        "SELECT id, title, filename, size, created_at, last_opened_at, sha256 FROM pdf_docs
          WHERE user_id = ? AND id = ?",
     )
     .bind(uid)
@@ -99,7 +103,7 @@ pub async fn get_list(
     user: CurrentUser,
 ) -> AppResult<Json<PdfListResponse>> {
     let rows: Vec<ItemRow> = sqlx::query_as(
-        "SELECT id, title, filename, size, created_at, last_opened_at FROM pdf_docs
+        "SELECT id, title, filename, size, created_at, last_opened_at, sha256 FROM pdf_docs
          WHERE user_id = ? ORDER BY COALESCE(last_opened_at, created_at) DESC, id DESC LIMIT ?",
     )
     .bind(user.id)
@@ -230,7 +234,88 @@ pub async fn store(
         size,
         created_at,
         last_opened_at: None,
+        share_key: sha,
     })
+}
+
+/// 共有キー（中身の SHA-256）の PDF を `uid` の PDF に加える。すでに持っていればそれを返す。
+/// 誰も持っていなければ NotFound、全体の上限を超えるなら BadRequest。
+pub async fn import_shared(
+    pool: &SqlitePool,
+    uid: i64,
+    key: &str,
+    store_max: i64,
+) -> AppResult<PdfItem> {
+    if !is_share_key(key) {
+        return Err(AppError::BadRequest("共有リンクの形が違います".into()));
+    }
+    if let Some(item) = own_by_key(pool, uid, key).await? {
+        return Ok(item);
+    }
+    // 共有した人の題名・ファイル名で写す。容量の確認と追加は 1 つの文で行う（UNIQUE (user_id, sha256) で二重にならない）
+    let id: Option<i64> = sqlx::query_scalar(
+        "INSERT OR IGNORE INTO pdf_docs (user_id, title, filename, size, sha256, data, created_at)
+         SELECT ?1, title, filename, size, sha256, data, ?2 FROM pdf_docs
+         WHERE sha256 = ?3
+           AND (SELECT COALESCE(SUM(size), 0) FROM pdf_docs) + size <= ?4
+         ORDER BY id LIMIT 1
+         RETURNING id",
+    )
+    .bind(uid)
+    .bind(now_secs())
+    .bind(key)
+    .bind(store_max)
+    .fetch_optional(pool)
+    .await?;
+    if let Some(id) = id
+        && let Some(item) = get_item(pool, uid, id).await?
+    {
+        return Ok(item);
+    }
+    // 同時に開いて、もう一方が先に加えたとき
+    if let Some(item) = own_by_key(pool, uid, key).await? {
+        return Ok(item);
+    }
+    let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM pdf_docs WHERE sha256 = ? LIMIT 1")
+        .bind(key)
+        .fetch_optional(pool)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound(
+            "共有された PDF が見つかりません（共有した人が消したかもしれません）".into(),
+        ));
+    }
+    Err(AppError::BadRequest(format!(
+        "PDF の保存領域がいっぱいです（全体で {} MB まで）。要らない PDF を消してください",
+        store_max >> 20
+    )))
+}
+
+/// `POST /api/pdfs/shared/{key}` — 共有リンクの PDF を自分の PDF に加えて、その 1 件を返す。
+pub async fn post_import_shared(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(key): Path<String>,
+) -> AppResult<Json<PdfItem>> {
+    let key = key.to_ascii_lowercase();
+    let store_max = state.config.pdf_store_max_bytes as i64;
+    let item = import_shared(&state.db, user.id, &key, store_max).await?;
+    tracing::info!(id = item.id, user = %user.name, "shared pdf opened");
+    Ok(Json(item))
+}
+
+/// 自分の PDF のうち、共有キー（中身の SHA-256）が `key` のもの。
+async fn own_by_key(pool: &SqlitePool, uid: i64, key: &str) -> sqlx::Result<Option<PdfItem>> {
+    let id: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM pdf_docs WHERE user_id = ? AND sha256 = ?")
+            .bind(uid)
+            .bind(key)
+            .fetch_optional(pool)
+            .await?;
+    match id {
+        Some(id) => get_item(pool, uid, id).await,
+        None => Ok(None),
+    }
 }
 
 /// `GET /api/pdfs/{id}/file` — 中身。開いた時刻を記録する。
@@ -375,5 +460,49 @@ mod tests {
             get_item(&pool, 2, 1).await.unwrap().is_none(),
             "ほかの利用者の PDF は見えない"
         );
+    }
+
+    #[tokio::test]
+    async fn import_shared_pdf() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let key = "ab".repeat(32);
+        sqlx::query(
+            "INSERT INTO pdf_docs (user_id, title, filename, size, sha256, data, created_at)
+             VALUES (1, 'Shared', 's.pdf', 10, ?, x'00', 0)",
+        )
+        .bind(&key)
+        .execute(&pool)
+        .await
+        .unwrap();
+        // 形の違うキー・誰も持っていないキー
+        assert!(matches!(
+            import_shared(&pool, 2, "abc", 100).await,
+            Err(AppError::BadRequest(_))
+        ));
+        assert!(matches!(
+            import_shared(&pool, 2, &"cd".repeat(32), 100).await,
+            Err(AppError::NotFound(_))
+        ));
+        // 全体の上限を超えるなら加えない
+        assert!(matches!(
+            import_shared(&pool, 2, &key, 15).await,
+            Err(AppError::BadRequest(_))
+        ));
+        let item = import_shared(&pool, 2, &key, 100).await.unwrap();
+        assert_eq!(item.title, "Shared");
+        assert_eq!(item.share_key, key);
+        assert_ne!(item.id, 1);
+        assert!(get_item(&pool, 2, item.id).await.unwrap().is_some());
+        // 二度開いても同じもの。共有した本人なら自分の PDF
+        assert_eq!(
+            import_shared(&pool, 2, &key, 100).await.unwrap().id,
+            item.id
+        );
+        assert_eq!(import_shared(&pool, 1, &key, 100).await.unwrap().id, 1);
     }
 }

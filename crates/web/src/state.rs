@@ -508,6 +508,10 @@ pub struct Shared {
     pub bookmark_error: Option<String>,
     /// 共有リンク（`/?paper=...`）で開いた。ログインしたら開く
     pub pending_share: Option<paper_reader_shared::share::ShareTarget>,
+    /// PDF の共有リンク（`/?pdf=...`）で開いた。ログインしたら開く
+    pub pending_pdf_share: Option<paper_reader_shared::share::PdfShareTarget>,
+    /// 表示中の PDF の共有（PDF の番号, 共有キー, 論文の URL から開いたならその URL）
+    pub pdf_share: Option<(i64, String, Option<String>)>,
     /// 共有リンクで開いた論文で、読み込んだら移る位置
     pub share_jump: Option<paper_reader_shared::share::SharePosition>,
     /// 共有リンクの位置が見つからなかった（解説タブの案内の上に出す）
@@ -611,6 +615,15 @@ impl Shared {
             PaperStatus::Loaded { id, title, .. } => Some((id.clone(), title.clone())),
             _ => None,
         }
+    }
+
+    /// 表示中の論文が PDF なら、その共有（PDF の番号, 共有キー, 論文の URL）。
+    pub fn current_pdf_share(&self) -> Option<(i64, String, Option<String>)> {
+        let PaperStatus::Loaded { id, .. } = &self.paper else {
+            return None;
+        };
+        let pdf_id = paper_reader_shared::pdf::pdf_id_of(id)?;
+        self.pdf_share.clone().filter(|(i, _, _)| *i == pdf_id)
     }
 }
 
@@ -1793,7 +1806,23 @@ fn restore_bookmark(this: &SharedRef, prev: Option<paper_reader_shared::Bookmark
 
 /// アップロードした PDF を左ペインに表示する（PDF.js で描く）。
 pub fn open_pdf(this: &SharedRef, ctx: &egui::Context, item: paper_reader_shared::pdf::PdfItem) {
-    this.borrow_mut().paper = PaperStatus::Loading;
+    open_pdf_at(this, ctx, item, None, None);
+}
+
+/// PDF を開き、`page` があればそのページまで移る。`paper_url` は論文の URL から開いたときのその URL（共有に使う）。
+fn open_pdf_at(
+    this: &SharedRef,
+    ctx: &egui::Context,
+    item: paper_reader_shared::pdf::PdfItem,
+    page: Option<u32>,
+    paper_url: Option<String>,
+) {
+    {
+        let mut s = this.borrow_mut();
+        s.paper = PaperStatus::Loading;
+        s.share_message = None;
+        s.pdf_share = None;
+    }
     let this = this.clone();
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
@@ -1803,6 +1832,10 @@ pub fn open_pdf(this: &SharedRef, ctx: &egui::Context, item: paper_reader_shared
         let mut s = this.borrow_mut();
         match result {
             Ok(_) => {
+                if let Some(page) = page {
+                    crate::pdf_view::scroll_to_page(page);
+                }
+                s.pdf_share = Some((item.id, item.share_key.clone(), paper_url));
                 s.bookmark = None;
                 s.bookmark_error = None;
                 s.selection = None;
@@ -1829,12 +1862,41 @@ pub fn open_pdf(this: &SharedRef, ctx: &egui::Context, item: paper_reader_shared
 
 /// 共有リンクで開いた論文があれば開く（ログインしてから 1 度だけ）。
 pub fn open_pending_share(this: &SharedRef, ctx: &egui::Context) {
+    let pdf = this.borrow_mut().pending_pdf_share.take();
+    if let Some(target) = pdf {
+        dom::clear_share_link();
+        open_shared_pdf(this, ctx, target);
+        return;
+    }
     let Some(target) = this.borrow_mut().pending_share.take() else {
         return;
     };
     dom::clear_share_link();
     this.borrow_mut().share_jump = target.position;
     open_paper(this, ctx, target.paper_url);
+}
+
+/// PDF の共有リンクを開く（サーバーが自分の PDF に加えてから描く）。
+fn open_shared_pdf(
+    this: &SharedRef,
+    ctx: &egui::Context,
+    target: paper_reader_shared::share::PdfShareTarget,
+) {
+    this.borrow_mut().paper = PaperStatus::Loading;
+    let this = this.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        match crate::api::import_shared_pdf(&target.key).await {
+            Ok(item) => {
+                crate::pdf_view::mark_list_stale();
+                open_pdf_at(&this, &ctx, item, target.page, None);
+            }
+            Err(e) => {
+                this.borrow_mut().paper = PaperStatus::Error(e);
+                ctx.request_repaint();
+            }
+        }
+    });
 }
 
 /// 共有するもの
@@ -1851,6 +1913,11 @@ pub enum ShareKind {
 /// 表示中の論文のリンクをクリップボードに入れる（ボタンを押した処理の中で呼ぶ）。
 pub fn copy_share_link(this: &SharedRef, ctx: &egui::Context, kind: ShareKind) {
     use paper_reader_shared::share::{SharePosition, ShareTarget, share_query, snippet_hash};
+    let pdf_share = this.borrow().current_pdf_share();
+    if let Some(share) = pdf_share {
+        copy_pdf_share_link(this, ctx, kind, share);
+        return;
+    }
     let source_url = match &this.borrow().paper {
         PaperStatus::Loaded { source_url, .. } => source_url.clone(),
         _ => return,
@@ -1884,6 +1951,54 @@ pub fn copy_share_link(this: &SharedRef, ctx: &egui::Context, kind: ShareKind) {
                 )
             })
         }
+    };
+    let Some(text) = text else {
+        this.borrow_mut().share_message = Some((false, "リンクを作れません".into()));
+        return;
+    };
+    copy_to_clipboard(this, ctx, text);
+}
+
+/// 表示中の PDF のリンクをクリップボードに入れる。論文の URL から開いた PDF（ChemRxiv など）は、論文のリンクにする。
+fn copy_pdf_share_link(
+    this: &SharedRef,
+    ctx: &egui::Context,
+    kind: ShareKind,
+    (_, key, paper_url): (i64, String, Option<String>),
+) {
+    use paper_reader_shared::share::{PdfShareTarget, ShareTarget, pdf_share_query, share_query};
+    let page = if kind == ShareKind::Position {
+        match crate::pdf_view::current_page() {
+            Some(p) => Some(p),
+            None => {
+                this.borrow_mut().share_message =
+                    Some((false, "リンクにするページが見つかりません".into()));
+                return;
+            }
+        }
+    } else {
+        None
+    };
+    let text = match (kind, paper_url) {
+        (ShareKind::Source, Some(url)) => Some(url),
+        (ShareKind::Source, None) => None,
+        // 論文の PDF は、ページの位置が要らなければ論文のリンクにする（受け取った人は論文として開ける）
+        (ShareKind::Paper, Some(url)) => dom::origin().map(|origin| {
+            format!(
+                "{origin}/{}",
+                share_query(&ShareTarget {
+                    paper_url: url,
+                    position: None,
+                })
+            )
+        }),
+        _ if paper_reader_shared::pdf::is_share_key(&key) => dom::origin().map(|origin| {
+            format!(
+                "{origin}/{}",
+                pdf_share_query(&PdfShareTarget { key, page })
+            )
+        }),
+        _ => None,
     };
     let Some(text) = text else {
         this.borrow_mut().share_message = Some((false, "リンクを作れません".into()));
@@ -1943,7 +2058,7 @@ pub fn open_paper(this: &SharedRef, ctx: &egui::Context, url: String) {
             && let Some(pdf) = paper.pdf.clone()
         {
             crate::pdf_view::mark_list_stale();
-            open_pdf(&this, &ctx, pdf);
+            open_pdf_at(&this, &ctx, pdf, None, Some(url));
             return;
         }
         let mut s = this.borrow_mut();

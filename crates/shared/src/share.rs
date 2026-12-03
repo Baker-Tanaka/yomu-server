@@ -3,6 +3,8 @@
 //! リンクは `/?paper=<論文の URL>&b=<段落の番号>&h=<段落の書き出しのハッシュ>` の形。
 //! 開くのは同じサーバーにログインしている人だけ（論文と図のキャッシュは共有なので、別の利用者でも同じ本文になる）。
 //! 段落の番号は論文の版が変わるとずれるので、書き出しのハッシュでも照合する（[`snippet_hash`]）。
+//!
+//! アップロードした PDF は `/?pdf=<共有キー>&p=<ページ>`。共有キーは中身の SHA-256 で、リンクを開いた人の PDF に加わる。
 
 use crate::library::{LibraryNode, tree_order};
 
@@ -75,6 +77,41 @@ pub fn parse_share_query(search: &str) -> Option<ShareTarget> {
         paper_url,
         position: block.map(|block| SharePosition { block, hash }),
     })
+}
+
+/// PDF の共有リンクの中身（`/?pdf=<共有キー>&p=<ページ>`）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PdfShareTarget {
+    /// PDF の共有キー（[`crate::pdf::is_share_key`]）
+    pub key: String,
+    /// 開くページ（1 から）
+    pub page: Option<u32>,
+}
+
+/// PDF の共有リンクのクエリ（`?pdf=...`）。
+pub fn pdf_share_query(target: &PdfShareTarget) -> String {
+    let mut q = format!("?pdf={}", target.key);
+    if let Some(page) = target.page {
+        q.push_str(&format!("&p={page}"));
+    }
+    q
+}
+
+/// `location.search` から PDF の共有リンクを読む。`pdf` が無い・キーの形が違うなら None。
+/// ページは 1 以上の数のときだけ。
+pub fn parse_pdf_share_query(search: &str) -> Option<PdfShareTarget> {
+    let mut key = None;
+    let mut page = None;
+    for pair in search.trim_start_matches('?').split('&') {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        match k {
+            "pdf" => key = Some(v.to_ascii_lowercase()),
+            "p" => page = v.parse::<u32>().ok().filter(|p| *p > 0),
+            _ => {}
+        }
+    }
+    let key = key.filter(|k| crate::pdf::is_share_key(k))?;
+    Some(PdfShareTarget { key, page })
 }
 
 /// 英数字と `-_.~` 以外を %XX にする（URL のクエリの値に入れるため）。
@@ -195,6 +232,47 @@ mod tests {
             position: None,
         };
         assert_eq!(parse_share_query(&share_query(&plain)), Some(plain));
+    }
+
+    #[test]
+    fn pdf_query_round_trips() {
+        let key = "ab".repeat(32);
+        let t = PdfShareTarget {
+            key: key.clone(),
+            page: Some(7),
+        };
+        let q = pdf_share_query(&t);
+        assert_eq!(q, format!("?pdf={key}&p=7"));
+        assert_eq!(parse_pdf_share_query(&q), Some(t));
+        let plain = PdfShareTarget { key, page: None };
+        assert_eq!(
+            parse_pdf_share_query(&pdf_share_query(&plain)),
+            Some(plain.clone())
+        );
+        // 論文のリンクとは混ざらない
+        assert_eq!(parse_share_query(&pdf_share_query(&plain)), None);
+        assert_eq!(parse_pdf_share_query("?paper=x"), None);
+    }
+
+    #[test]
+    fn pdf_query_rejects_broken_links() {
+        assert_eq!(parse_pdf_share_query(""), None);
+        assert_eq!(parse_pdf_share_query("?pdf=abc"), None);
+        assert_eq!(parse_pdf_share_query("?p=3"), None);
+        let key = "0f".repeat(32);
+        // 大文字は小文字にそろえる。ページが 0 や数でなければ先頭から開く
+        let upper = parse_pdf_share_query(&format!("?pdf={}&p=0", key.to_uppercase()));
+        assert_eq!(
+            upper,
+            Some(PdfShareTarget {
+                key: key.clone(),
+                page: None
+            })
+        );
+        assert_eq!(
+            parse_pdf_share_query(&format!("?pdf={key}&p=x")).and_then(|t| t.page),
+            None
+        );
     }
 
     #[test]

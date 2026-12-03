@@ -94,6 +94,23 @@ pub async fn open(url: &str) -> Result<u32, String> {
     Ok(v.as_f64().unwrap_or(0.0) as u32)
 }
 
+/// 画面のいちばん上に見えているページ（1 から）。PDF を表示していなければ None。
+pub fn current_page() -> Option<u32> {
+    let module = GLUE.with(|g| g.borrow().clone())?;
+    let v = call_sync(&module, "currentPage", &[]).ok()?;
+    let n = v.as_f64().unwrap_or(0.0) as u32;
+    (n > 0).then_some(n)
+}
+
+/// `page` ページ目（1 から）の頭まで移る。
+pub fn scroll_to_page(page: u32) {
+    if let Some(module) = GLUE.with(|g| g.borrow().clone())
+        && let Err(e) = call_sync(&module, "scrollToPage", &[JsValue::from(page)])
+    {
+        log::warn!("PDF のページへ移れません: {e}");
+    }
+}
+
 /// 表示中の PDF を閉じる（pdf_view.js を読み込んでいなければ何もしない）。
 pub fn close() {
     if let Some(module) = GLUE.with(|g| g.borrow().clone())

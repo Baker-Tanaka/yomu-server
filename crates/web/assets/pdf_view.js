@@ -233,10 +233,31 @@ export async function open(url) {
   bar.update(zoom);
 
   pages.forEach((p) => observer.observe(p));
-  current = { doc, observer };
+  current = { doc, observer, pages };
   paper.scrollTop = 0;
   paper.scrollLeft = 0;
   return doc.numPages;
+}
+
+/** 画面のいちばん上に見えているページの番号（1 から）。PDF を開いていなければ 0。 */
+export function currentPage() {
+  const paper = document.getElementById("paper");
+  if (!current || !paper) return 0;
+  const top = paper.getBoundingClientRect().top;
+  for (const div of current.pages) {
+    // ページの下の端が画面の上の端より下にある、最初のページ
+    if (div.getBoundingClientRect().bottom > top + 1) return Number(div.dataset.page);
+  }
+  return current.pages.length;
+}
+
+/** `n` ページ目（1 から）の頭まで移る。範囲の外なら最後か最初のページ。 */
+export function scrollToPage(n) {
+  const paper = document.getElementById("paper");
+  if (!current || !paper || current.pages.length === 0) return;
+  const i = Math.min(current.pages.length, Math.max(1, n)) - 1;
+  const div = current.pages[i];
+  paper.scrollTop += div.getBoundingClientRect().top - paper.getBoundingClientRect().top;
 }
 
 /** 拡大・縮小とページの色を変える道具の行を `root` の先頭に置く。 */

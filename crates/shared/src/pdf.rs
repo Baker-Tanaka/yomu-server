@@ -19,6 +19,9 @@ pub struct PdfItem {
     pub created_at: i64,
     #[serde(default)]
     pub last_opened_at: Option<i64>,
+    /// 共有リンクのキー（中身の SHA-256 の 16 進 64 桁）。リンクを知っていて、このサーバーにログインできる人が開ける
+    #[serde(default)]
+    pub share_key: String,
 }
 
 impl PdfItem {
@@ -52,6 +55,14 @@ pub struct PdfRename {
     pub title: String,
 }
 
+/// 共有リンクのキー（SHA-256 の 16 進 64 桁、小文字）として正しいか。
+pub fn is_share_key(key: &str) -> bool {
+    key.len() == 64
+        && key
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
 /// 表示中の論文の ID が PDF なら、その番号。
 pub fn pdf_id_of(paper_id: &str) -> Option<i64> {
     paper_id
@@ -77,9 +88,19 @@ mod tests {
             size: 1,
             created_at: 0,
             last_opened_at: None,
+            share_key: String::new(),
         };
         assert_eq!(item.paper_id(), "pdf-3");
         assert_eq!(pdf_id_of(&item.paper_id()), Some(3));
         assert_eq!(item.file_url(), "/api/pdfs/3/file");
+    }
+
+    #[test]
+    fn share_keys() {
+        assert!(is_share_key(&"0a".repeat(32)));
+        assert!(!is_share_key(&"0A".repeat(32)));
+        assert!(!is_share_key(&"0a".repeat(31)));
+        assert!(!is_share_key(&format!("{}g", "0".repeat(63))));
+        assert!(!is_share_key(""));
     }
 }

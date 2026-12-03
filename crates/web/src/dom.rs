@@ -1393,6 +1393,12 @@ pub fn share_link() -> Option<paper_reader_shared::share::ShareTarget> {
     paper_reader_shared::share::parse_share_query(&search)
 }
 
+/// 開いた URL が PDF の共有リンク（`/?pdf=...`）なら、その中身。
+pub fn pdf_share_link() -> Option<paper_reader_shared::share::PdfShareTarget> {
+    let search = web_sys::window()?.location().search().ok()?;
+    paper_reader_shared::share::parse_pdf_share_query(&search)
+}
+
 /// アドレス欄から共有リンクのクエリを消す（再読み込みや別の論文を開いたあとに、同じリンクを開き直さないため）。
 pub fn clear_share_link() {
     let Some(window) = web_sys::window() else {

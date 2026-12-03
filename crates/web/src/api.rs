@@ -569,6 +569,11 @@ pub async fn rename_pdf(id: i64, title: &str) -> Result<paper_reader_shared::pdf
     post_json(&format!("/api/pdfs/{id}"), Some(&req)).await
 }
 
+/// 共有リンクの PDF を自分の PDF に加えて、その 1 件を返す（キーは確かめ済みのもの）。
+pub async fn import_shared_pdf(key: &str) -> Result<paper_reader_shared::pdf::PdfItem, String> {
+    post_json::<_, ()>(&format!("/api/pdfs/shared/{key}"), None).await
+}
+
 pub async fn delete_pdf(id: i64) -> Result<(), String> {
     send_without_body("DELETE", &format!("/api/pdfs/{id}"), None).await
 }

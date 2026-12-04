@@ -25,5 +25,7 @@ web-sys = { version = "0.3.107", features = [
   "Text", "CharacterData", "NodeList", "ScrollIntoViewOptions", "ScrollBehavior", "ScrollLogicalPosition",
   "DocumentFragment", "Navigator", "Clipboard", "SpeechSynthesis", "SpeechSynthesisUtterance",
   "Touch", "TouchEvent", "TouchList", "AddEventListenerOptions", "VisualViewport",
+  "File", "FileList", "Blob", "IntersectionObserver", "IntersectionObserverEntry", "IntersectionObserverInit",
+  "HtmlButtonElement",
   "ClipboardEvent", "DataTransfer", "History", "Location",
 ] }

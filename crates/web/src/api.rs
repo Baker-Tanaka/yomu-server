@@ -578,6 +578,79 @@ pub async fn delete_pdf(id: i64) -> Result<(), String> {
     send_without_body("DELETE", &format!("/api/pdfs/{id}"), None).await
 }
 
+/// PDF の中身を取得する（PDF.js に渡す）。
+pub async fn fetch_pdf_bytes(url: &str) -> Result<js_sys::Uint8Array, String> {
+    let window = web_sys::window().ok_or("window が取得できません")?;
+    let resp: Response = JsFuture::from(window.fetch_with_str(url))
+        .await
+        .map_err(|e| format!("PDF を取得できません（{}）", js_error(&e)))?
+        .dyn_into()
+        .map_err(|_| "不正な応答です".to_string())?;
+    note_status(&resp);
+    if !resp.ok() {
+        return Err(error_of(
+            &resp,
+            &format!("PDF を取得できません（HTTP {}）", resp.status()),
+        )
+        .await);
+    }
+    let buf = JsFuture::from(resp.array_buffer().map_err(|e| js_error(&e))?)
+        .await
+        .map_err(|e| format!("PDF を読めません（{}）", js_error(&e)))?;
+    Ok(js_sys::Uint8Array::new(&buf))
+}
+
+/// 選んだ PDF ファイルをアップロードする（本文に PDF をそのまま送る）。
+pub async fn upload_pdf(file: &web_sys::File) -> Result<paper_reader_shared::pdf::PdfItem, String> {
+    let window = web_sys::window().ok_or("window が取得できません")?;
+    let name = String::from(js_sys::encode_uri_component(&file.name()));
+    let init = RequestInit::new();
+    init.set_method("POST");
+    let headers = Headers::new().map_err(|e| js_error(&e))?;
+    headers
+        .set("Content-Type", "application/pdf")
+        .map_err(|e| js_error(&e))?;
+    init.set_headers(&headers);
+    init.set_body(file);
+    let request = Request::new_with_str_and_init(&format!("/api/pdfs?name={name}"), &init)
+        .map_err(|e| js_error(&e))?;
+    let resp: Response = JsFuture::from(window.fetch_with_request(&request))
+        .await
+        .map_err(|e| format!("アップロードできません（{}）", js_error(&e)))?
+        .dyn_into()
+        .map_err(|_| "不正な応答です".to_string())?;
+    note_status(&resp);
+    if !resp.ok() {
+        let fallback = if resp.status() == 413 {
+            "PDF が大きすぎます".to_string()
+        } else {
+            format!("アップロードできません（HTTP {}）", resp.status())
+        };
+        return Err(error_of(&resp, &fallback).await);
+    }
+    let text = JsFuture::from(resp.text().map_err(|e| js_error(&e))?)
+        .await
+        .map_err(|e| js_error(&e))?
+        .as_string()
+        .unwrap_or_default();
+    serde_json::from_str(&text).map_err(|e| format!("応答を解釈できません: {e}"))
+}
+
+/// 失敗した応答の `{ error }` を取り出す（無ければ `fallback`）。
+async fn error_of(resp: &Response, fallback: &str) -> String {
+    let text = match resp.text() {
+        Ok(p) => JsFuture::from(p)
+            .await
+            .ok()
+            .and_then(|v| v.as_string())
+            .unwrap_or_default(),
+        Err(_) => String::new(),
+    };
+    serde_json::from_str::<ErrorResponse>(&text)
+        .map(|e| e.error)
+        .unwrap_or_else(|_| fallback.to_string())
+}
+
 fn js_error(e: &JsValue) -> String {
     e.as_string()
         .or_else(|| {

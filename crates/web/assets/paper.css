@@ -963,7 +963,7 @@ body.app-select #paper {
   text-indent: 0;
 }
 
-/* アップロードした PDF（pdf_view.js）。ページは白い紙として描き、文字のレイヤー（PDF.js の .textLayer）を重ねる */
+/* アップロードした PDF（pdf_view.rs）。ページは白い紙として描き、文字のレイヤー（PDF.js の .textLayer）を重ねる */
 .pdf-doc {
   padding: 0 0 16px;
   /* 拡大して本文より広くなったら横にスクロールする */

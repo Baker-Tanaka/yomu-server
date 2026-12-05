@@ -279,9 +279,13 @@ impl PaperReaderApp {
         // 右の操作を先に置き、題名は残りの幅に収める（狭い画面で重ならないように）
         let title = |ui: &mut egui::Ui| {
             logo(ui, &p);
+            // スマホは右の操作で幅が足りず題名が途中で切れるので、ロゴだけにする
+            if mobile {
+                return;
+            }
             ui.label(
                 RichText::new("論文リーダー")
-                    .size(if mobile { 16.0 } else { 17.0 })
+                    .size(17.0)
                     .strong()
                     .color(p.strong),
             );
@@ -3022,6 +3026,12 @@ impl eframe::App for PaperReaderApp {
                         return;
                     }
                     // キーボードが出ているあいだは、下のタブを隠して入力欄と会話を広く見せる
+                    // シートが「少し」のときは見出しの 1 段だけにする（本文を広く見せる。
+                    // タブの中身は見えないので、タブはシートを上げたときに出す）
+                    if mobile && dom::sheet() == dom::Sheet::Peek && !dom::keyboard_open() {
+                        self.header(ui);
+                        return;
+                    }
                     if mobile && !dom::keyboard_open() {
                         egui::Panel::bottom("bottom-tabs")
                             .show_separator_line(false)
@@ -3030,11 +3040,6 @@ impl eframe::App for PaperReaderApp {
                                 ..Margin::ZERO
                             }))
                             .show(ui, |ui| self.bottom_tabs(ui));
-                        // シートが「少し」のときは見出しとタブだけにする
-                        if dom::sheet() == dom::Sheet::Peek {
-                            self.header(ui);
-                            return;
-                        }
                     }
                     // 半分の高さで論文を読んでいる間は見出しを畳み、訳や解説を先に見せる
                     let compact = mobile && has_paper && dom::sheet() == dom::Sheet::Half;
@@ -4325,7 +4330,7 @@ fn dict_view(
                         resp.on_hover_text(
                             "読みはローカル LLM の推定です（正確な発音とは異なることがあります）",
                         );
-                        ui.label(RichText::new("読みは AI 推定").size(11.5).color(p.weak));
+                        theme::chip(ui, "読みは AI 推定", p.text, p.accent_soft);
                     }
                 }
                 if r.headword.as_deref().is_some_and(|h| h != r.query) {
@@ -4448,7 +4453,7 @@ fn compact_meanings(r: &DictResponse) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("；"))
 }
 
-/// EJDict の注記（《...》と『』）を外す。
+/// EJDict の注記（《...》と『』）を外し、訳語の区切り（`,` `;`）を「、」にそろえる（日本語として読みやすく）。
 pub(crate) fn strip_dict_notes(m: &str) -> String {
     let mut out = String::new();
     let mut depth: u32 = 0;
@@ -4457,11 +4462,17 @@ pub(crate) fn strip_dict_notes(m: &str) -> String {
             '《' => depth += 1,
             '》' => depth = depth.saturating_sub(1),
             '『' | '』' => {}
+            ',' | ';' | '，' if depth == 0 => {
+                if !out.ends_with('、') {
+                    out.push('、');
+                }
+            }
+            ' ' if depth == 0 && out.ends_with('、') => {}
             _ if depth == 0 => out.push(c),
             _ => {}
         }
     }
-    out.trim().to_string()
+    out.trim().trim_matches('、').to_string()
 }
 
 fn related_view(ui: &mut egui::Ui, p: &Palette, entry: &DictEntry) {
@@ -4505,7 +4516,9 @@ fn meaning_row(ui: &mut egui::Ui, p: &Palette, font: &egui::FontId, i: usize, me
         if emphasized {
             format.background = p.accent_soft;
         }
-        job.append(text, 0.0, format);
+        // 訳語の区切り（`,` `;`）は「、」にそろえる
+        let text = text.replace([',', ';', '，'], "、");
+        job.append(&text, 0.0, format);
     }
     ui.label(job);
 }

@@ -15,7 +15,7 @@ MacBook Air
   ├─ LLM ランタイム（Ollama または llama.cpp の llama-server, 127.0.0.1 のみ）
   ├─ 埋め込みモデル（EMBED_MODEL。知識（RAG）の検索用。LLM ランタイムの /embeddings を使う）
   └─ SQLite（辞書・解説キャッシュ・論文キャッシュ・知識）
-外部: arxiv.org・biorxiv.org・medrxiv.org・chemrxiv.org（サーバーからのみアクセス）。チャットで利用者が Web 検索をオンにしたときだけ ollama.com の Web 検索 API（サーバーから）
+外部: arxiv.org・biorxiv.org・medrxiv.org・chemrxiv.org（サーバーからのみアクセス）。論文ライブラリの全分野の検索では api.openalex.org（OPENALEX_SEARCH=false で使わない）。チャットで利用者が Web 検索をオンにしたときだけ ollama.com の Web 検索 API（サーバーから）
 実験モード（既定オフ）: 端末の WebGPU で小さな LLM を動かす。WebLLM とモデルは scripts/fetch_webllm.py で Mac に置き、
   サーバーが /webllm/ で配信する（端末から外部へは直接アクセスしない）。オフのあいだは関係するファイルを読み込まない
 
@@ -47,10 +47,14 @@ web:    eframe（egui）, egui_commonmark, wasm-bindgen, wasm-bindgen-futures, w
 # API（型は crates/shared に定義）
 GET  /                          … trunk build の成果物（dist/）を配信
 GET  /api/paper?url=<論文 URL>  … 論文を取得し、無害化した本文 HTML とメタ情報を JSON で返す（arXiv・bioRxiv・medRxiv・ChemRxiv。
-                                   HTML の全文が無い・取れないもの（ChemRxiv など）は PDF を取って利用者の PDF に保存し、pdf として返す。
+                                   HTML の全文が無い・取れないもの（arXiv の HTML 版が無い論文・ChemRxiv など）は PDF を取って利用者の PDF に保存し、pdf として返す。
                                    サイトに拒否されたら PDF を保存してアップロードするよう案内する。docs/api.md）
 GET  /api/papers                … 見た論文の一覧（最後に開いた順、版違いはまとめる）とキャッシュの使用量
 DELETE /api/papers?id=&purge=   … 見た論文から外す（purge なら保存した本文と図も消す）
+GET  /api/shares / PUT /api/shares / DELETE /api/shares?id=
+                                 … 共有公開。利用者が公開した論文・PDF をログインしている全員が「共有された論文」から開ける（公開者・日付つき）。
+                                   取り消しは本人と管理者（記録は残し、取り込んだ人の手元のものは消さない）。PDF のリンクのコピーはリンクだけの共有として記録し、
+                                   共有していない・取り消した PDF は取り込めない
 GET  /api/read-later            … 後で読む論文の一覧（後から積んだ順）
 PUT  /api/read-later            … 後で読むの一番上に積む。body: { paper_id, title, authors }。版なしの ID で 1 論文 1 件
 DELETE /api/read-later?paper_id= … 後で読むから外す
@@ -65,7 +69,7 @@ POST /api/library/investigate   … 論文の概要（abstract）だけを LLM �
 PUT  /api/bookmark              … 論文に付箋（どこまで読んだか）を貼る。body: { paper_id, block, offset, snippet }。版なしの ID で 1 論文 1 枚
 DELETE /api/bookmark?paper_id=  … 付箋をはがす（付箋は /api/paper の応答にも含める）
 GET  /api/paper-asset?url=      … 論文の図をサーバー経由で配信し SQLite に保存する（ALLOWED_HOSTS の https で、arXiv は /html/、bioRxiv・medRxiv は /content/ 以下の画像のみ）
-GET  /api/settings / PUT /api/settings … 利用者ごとの設定（機能: 英語・数式・学術のオン・オフと優先順）。オフの機能は選択しても動かさず、
+GET  /api/settings / PUT /api/settings … 利用者ごとの設定（機能: 英語・数式・学術のオン・オフと優先順、補助輪モード）。オフの機能は選択しても動かさず、
                                    複数の機能が使える選択では優先順の先のものを最初の解説にする（画面で効かせる）
 GET  /api/dict?word=<word>      … ローカル辞書で引いた結果を返す（見出し語、訳のリスト、単語帳の情報）。引くたびに単語帳の検索回数を数える
 POST /api/dict/ai               … 辞書に無い語の訳とカタカナの読みを LLM に推定させ、単語帳に保存して返す（UI では「AI 訳」「AI 推定」と明記する）
@@ -136,6 +140,7 @@ CLAUDE_BIN=claude                                       # claude コマンド
 DEV_MAX_BUDGET_USD=20                                   # 1 回の実行の上限（API 料金換算）
 PDFJS_DIR=data/pdfjs                                    # PDF.js（scripts/fetch_pdfjs.py が置く。/pdfjs/ で配信）
 PDF_MAX_MB=50                                           # アップロードできる PDF 1 つの上限
+OPENALEX_SEARCH=true                                    # 論文ライブラリの全分野の検索（api.openalex.org）。false なら arXiv だけ
 PDF_STORE_MAX_MB=2048                                   # 保存する PDF 全体（全員の合計。中身は全員で 1 つにまとめ、同じファイルは 1 回だけ数える）の上限
 
 # 開発方針: 速さを最優先し、品質は落とさない

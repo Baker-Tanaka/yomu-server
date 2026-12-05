@@ -546,9 +546,10 @@ body.resizing #paper, body.resizing #explain-pane {
   }
   #recent-words button { padding: 6px 10px; }
   #paper {
+    /* 下は「目次」のボタン（右下）に最後の行が隠れないよう、ボタンの高さぶん空ける */
     padding: calc(env(safe-area-inset-top) + 14px)
       calc(env(safe-area-inset-right) + 18px)
-      60px
+      96px
       calc(env(safe-area-inset-left) + 18px);
     font-size: 17px;
     line-height: 1.72;
@@ -573,11 +574,20 @@ body.resizing #paper, body.resizing #explain-pane {
     position: absolute;
     left: 50%;
     top: 9px;
-    width: 40px;
-    height: 5px;
-    margin-left: -20px;
+    width: 48px;
+    height: 6px;
+    margin-left: -24px;
     border-radius: 3px;
     background: var(--scroll);
+  }
+  /* 指で掴みやすいよう、当たり判定を上に広げる（見た目の高さ 26px + 上 18px = 44px） */
+  #splitter::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: -18px;
+    bottom: 0;
   }
   #splitter:hover, #splitter:focus-visible, body.resizing #splitter {
     background: var(--pane-bg);

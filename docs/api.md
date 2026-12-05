@@ -32,7 +32,8 @@
 
 ## PDF
 
-ログインしていれば誰でもアップロードできます。見られるのはアップロードした本人と、本人が共有リンクを渡した相手だけです。
+ログインしていれば誰でもアップロードできます。見られるのはアップロードした本人と、本人が共有リンクを渡した相手、
+本人が「全員に公開」したときはログインしている全員です（共有公開を参照）。
 中身は `pdf_blobs` に SHA-256 ごとに 1 つだけ置き（全員で共通）、利用者ごとの一覧・題名・開いた時刻は `pdf_docs` に置いて中身を指します。
 誰も持たなくなった中身は、`pdf_docs` の削除のトリガーで消えます。
 
@@ -45,7 +46,22 @@
 - `DELETE /api/pdfs/<id>` → `{ deleted }`
 - `POST /api/pdfs/shared/<共有キー>` → 共有リンク（`/?pdf=<共有キー>&p=<ページ>`）の PDF を、開いた人の PDF に加えた 1 件
   （すでに持っていればそれ。共有した人の題名・ファイル名で加え、中身は写さない）。キーの形が違えば 400、誰も持っていなければ 404。
-  共有キーは中身の SHA-256 なので、PDF を持っている人かリンクを受け取った人にしか分からない
+  共有キーは中身の SHA-256 なので、PDF を持っている人かリンクを受け取った人にしか分からない。
+  取り込めるのは、取り消していない共有（`shares`。リンクのコピーでも記録する）がある PDF か、論文のサイトから取ってきた PDF（fetched）だけ
+
+## 共有公開
+
+利用者が公開した論文・PDF を、ログインしている全員が論文ライブラリの「共有された論文」から開けます。
+論文の本文と解説のキャッシュはもともと共有なので、論文は ID を知らせるだけです。単語帳・付箋・履歴・知識は共有しません。
+
+- `GET /api/shares` → `{ items: [{ id, kind: "paper"|"pdf", ref_id, title, authors, note, owner, mine, listed, created_at }] }`
+  （全員に公開されているもの（listed）と、自分のリンクだけの共有。新しい順に 500 件まで）
+- `PUT /api/shares` body: `{ kind, ref_id, title, authors?, note?, listed? }` → `{ id }`
+  - paper の `ref_id` は arXiv・bioRxiv・medRxiv・ChemRxiv の論文 ID（版なしで保存）。pdf は自分の PDF の共有キー
+  - 同じものをもう一度公開したら題名などを更新する。`listed: false`（PDF のリンクのコピー）で、公開済みのものを一覧から外さない。1 人 1000 件まで
+- `DELETE /api/shares?id=` → 204（取り消し。本人か管理者。行は消さず `revoked_at`・`revoked_by` を残す）
+  - 取り消した PDF は新しく取り込めない。すでに取り込んだ人の手元の PDF・見た論文は消さない
+  - 利用者を消すと、その人の公開は取り消す（記録は残す）
 
 画面は PDF.js（`scripts/fetch_pdfjs.py` が `PDFJS_DIR` に置き、サーバーが `/pdfjs/` で配信）で左ペインに描き、文字のレイヤーで語・文を選べます。
 表示中の論文の ID は `pdf-<id>` で、履歴にもこの ID で残ります。付箋と目次は PDF では使えません。
@@ -60,12 +76,13 @@
     - 全文の HTML が無い・取れないときは PDF（`.full.pdf`）を取り、利用者の PDF（`pdf_docs`、ファイル名 `<論文 ID>.pdf`）に保存して
       `pdf: PdfItem` を返します（`html` は空。画面は PDF 表示で開く）。次からは保存済みの PDF を返し、サイトにはアクセスしません。
       ほかの利用者が取ってきた同じ論文の PDF があれば、それを開いた人の PDF に加えて返します（`pdf_docs.fetched = 1` のものだけ。アップロードした PDF は使わない）
+  - arXiv で HTML 版が無い（404）論文は、`https://arxiv.org/pdf/<id>` を取って同じく `pdf` で返します（ファイル名 `arxiv-<id>.pdf`。
+    題名は abs ページの `citation_title`）。引用グラフ（参考文献）は HTML 版が無い論文では使えません
   - ChemRxiv（`https://chemrxiv.org/engage/chemrxiv/article-details/<記事 ID>`）: 本文は PDF だけなので、公開 API
     （`/engage/chemrxiv/public-api/v1/items/<記事 ID>`）で PDF の URL と題名を引き、PDF を取って同じく `pdf` で返します（ファイル名 `chemrxiv-<記事 ID>.pdf`）
   - 取得先・リダイレクト先・API が返した PDF の URL は、すべて ALLOWED_HOSTS の https に限ります。PDF は `PDF_MAX_MB`・`PDF_STORE_MAX_MB` の範囲で保存します
   - サイトが自動アクセスを防ぐ仕組みで拒否したとき（HTTP 403 / 429 / 503、確認のページ）は 502 で、ブラウザで PDF を保存して
-    「📄 PDF」からアップロードするよう案内します。SSRN は扱いません
-  - HTML 版が無い場合は 404 と `{ "error": "..." }`
+    論文ライブラリの「📄 PDF」からアップロードするよう案内します。SSRN は扱いません
   - HTML の結果は SQLite の `paper_cache` に論文 ID をキーとして保存します
 - `GET /api/dict?word=<単語>` → `{ query, headword, meanings: [string], related: [{ headword, meanings }] }`
   - 前後の記号と所有格の 's を除いて小文字化し、完全一致で検索します
@@ -123,7 +140,7 @@
   - 開いた論文の記録（paper_visits）。同じ論文の版違い（`2509.19480` と `2509.19480v1`）は 1 件にまとめる
 - `DELETE /api/papers?id=<論文 ID>&purge=<true|false>` → 204（版違いも含めて外す。付箋も消す。purge なら本文と図のキャッシュも消す。単語・英文の履歴は残す）
 - `GET /api/read-later` → `{ items: [{ id, title, authors, added_at }] }`（後で読む論文。後から積んだ順）
-- `PUT /api/read-later` body: `{ paper_id, title, authors }` → 204（一番上に積む。すでにあれば積み直す。版なしの arXiv ID で `read_later` に保存し、上限 200 件を超える追加は 400）
+- `PUT /api/read-later` body: `{ paper_id, title, authors }` → 204（一番上に積む。すでにあれば積み直す。版なしの論文 ID（arXiv・bioRxiv・medRxiv・ChemRxiv）で `read_later` に保存し、上限 200 件を超える追加は 400）
 - `DELETE /api/read-later?paper_id=<論文 ID>` → 204（後で読むから外す）
 - 論文ライブラリ（全画面の検索・管理ページ。`crates/server/src/library.rs`）
   - `GET /api/library` → `{ nodes: [{ paper_id, parent_id, title, authors, summary, added_at }], suggestions: [{ parent_id, item, query, investigation }] }`
@@ -158,7 +175,10 @@
 - `GET /api/paper-asset?url=<図の URL>` → 画像
   - `/api/paper` が返す HTML の `<img src>` はこの経路に書き換えてある。初回だけ arXiv から取得して SQLite（paper_assets）に保存する
   - 取得先は ALLOWED_HOSTS の https で、arXiv は `/html/` 以下、bioRxiv・medRxiv は `/content/` 以下、画像（image/*）だけ、1 枚 15MB まで。`Content-Security-Policy: sandbox` と `nosniff` を付ける
-- `GET /api/search?q=<検索語>&start=<0〜>&sort=relevance|newest` → `{ total, start, items: [{ id, title, authors, summary, published, primary_category }] }`
+- `GET /api/search?q=<検索語>&start=<0〜>&sort=relevance|newest&source=arxiv|openalex` → `{ total, start, items: [{ id, title, authors, summary, published, primary_category, venue, link }] }`
+  - `source=openalex`（全分野）: OpenAlex（`https://api.openalex.org/works`。宛先は固定、リダイレクトは追わない）で探します。
+    arXiv・bioRxiv・medRxiv・ChemRxiv の論文は `id` にこの画面の論文 ID を入れ、開けない論文（学術誌など）は `id` を空にして `link`（DOI など）だけを返します。
+    開くときは `/api/paper` が ALLOWED_HOSTS で確かめ直します。同じ検索は 10 分キャッシュ。`OPENALEX_SEARCH=false` なら 400（画面は選択肢を出さない）
   - arXiv API（`https://export.arxiv.org/api/query`）で 20 件ずつ検索します。宛先は固定で、クエリはサーバーで組み立てます
   - 語はすべて含む（AND）。is / of などのストップワードは除きます（arXiv では AND に入れると 0 件になるため）。
     3 語以上でストップワードを含む入力は題名とみなし、まず語句として探して、0 件ならキーワードで探し直します。題名が完全に一致する論文は先頭に出します

@@ -148,17 +148,28 @@ fn place() {
     let left = (center - width / 2.0)
         .min(area.right() - EDGE_PX - width)
         .max(area.left() + EDGE_PX);
-    // 標準の選択では、スマホは選択の上に OS のメニューが出るので、下に出す。PC も下に出し、入らなければ上
-    let gap = if dom::is_mobile() {
+    // スマホは選択の上に OS のメニューが出るので、下に出す（入らなければ上）。
+    // PC は続きの行を隠さないよう上に出し、上に入らなければ下に出す
+    let mobile = dom::is_mobile();
+    let gap = if mobile {
         GAP_BELOW_TOUCH_PX
     } else {
         GAP_BELOW_PX
     };
     let below = sel_bottom + gap;
-    let top = if below + height <= area.bottom() - EDGE_PX {
+    let above = sel_top - GAP_ABOVE_PX - height;
+    let top = if mobile {
+        if below + height <= area.bottom() - EDGE_PX {
+            below
+        } else {
+            above.max(area.top() + EDGE_PX)
+        }
+    } else if above >= area.top() + EDGE_PX {
+        above
+    } else if below + height <= area.bottom() - EDGE_PX {
         below
     } else {
-        (sel_top - GAP_ABOVE_PX - height).max(area.top() + EDGE_PX)
+        area.top() + EDGE_PX
     };
     let _ = style.set_property("left", &format!("{left:.0}px"));
     let _ = style.set_property("top", &format!("{top:.0}px"));

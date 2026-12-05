@@ -80,7 +80,7 @@ fn build(items: &[RecentWord], active: Option<&str>, words_changed: bool) -> Opt
     }
     let scroll = bar.scroll_left();
     bar.set_text_content(None);
-    let label = element(&doc, "span", "recent-label", "最近")?;
+    let label = element(&doc, "span", "recent-label", "最近の単語")?;
     let _ = label.set_attribute(
         "title",
         "最近引いた単語（このブラウザにだけ保存。⚙ で非表示・消去）",

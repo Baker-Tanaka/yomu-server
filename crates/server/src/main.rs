@@ -17,6 +17,7 @@ mod history;
 mod knowledge;
 mod library;
 mod llm;
+mod openalex;
 mod paper;
 mod papers;
 mod pdfs;
@@ -27,6 +28,7 @@ mod read_later;
 mod sanitize;
 mod search;
 mod settings;
+mod shares;
 mod static_files;
 mod tagger;
 mod web_search;
@@ -67,6 +69,9 @@ pub struct AppState {
     /// arXiv API（検索）用（宛先は export.arxiv.org に固定）
     pub search_http: reqwest::Client,
     pub searcher: search::SharedSearcher,
+    /// OpenAlex（全分野の検索）用（宛先は api.openalex.org に固定、リダイレクトは追わない）
+    pub openalex_http: reqwest::Client,
+    pub openalex: openalex::SharedOpenAlex,
     /// 文法タグ（/api/admin/reload-grammar で差し替える）
     grammar: Arc<RwLock<Arc<grammar::GrammarData>>>,
     /// LLM ランタイムが response_format: json_schema を使えるか
@@ -147,6 +152,8 @@ async fn main() -> Result<()> {
         warmed_at: Arc::new(std::sync::atomic::AtomicI64::new(0)),
         search_http,
         searcher: Arc::default(),
+        openalex_http: openalex::client()?,
+        openalex: Arc::default(),
         grammar: Arc::new(RwLock::new(Arc::new(grammar_data))),
         structured_output: Arc::new(AtomicBool::new(true)),
         github_http: feedback::build_client()?,
@@ -214,6 +221,12 @@ fn router(state: AppState, config: &Config) -> Router {
             get(read_later::get_list)
                 .put(read_later::put_item)
                 .delete(read_later::delete_item),
+        )
+        .route(
+            "/shares",
+            get(shares::get_shares)
+                .put(shares::put_share)
+                .delete(shares::delete_share),
         )
         .route(
             "/settings",
@@ -338,6 +351,7 @@ async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         git_date: paper_reader_shared::GIT_DATE.to_string(),
         web_search: state.config.ollama_api_key.is_some(),
         dev_runner: state.config.dev_runner_token.is_some(),
+        openalex: state.config.openalex_search,
     })
 }
 

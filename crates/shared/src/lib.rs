@@ -9,6 +9,7 @@ mod mathtex;
 mod palette;
 pub mod pdf;
 mod pos;
+pub mod publish;
 pub mod reading;
 pub mod share;
 mod slash;
@@ -84,6 +85,9 @@ pub const BIORXIV_ID_PREFIX: &str = "biorxiv-";
 /// medRxiv の論文 ID の頭
 pub const MEDRXIV_ID_PREFIX: &str = "medrxiv-";
 
+/// ChemRxiv の論文 ID の頭（`chemrxiv-<記事 ID>`。検索結果・後で読む・ツリーで使う。開くと PDF になる）
+pub const CHEMRXIV_ID_PREFIX: &str = "chemrxiv-";
+
 /// 論文 ID から、`/api/paper` に渡して開き直す URL を作る（見た論文・履歴から開くとき）。
 pub fn paper_open_url(id: &str) -> String {
     for (prefix, host) in [
@@ -94,7 +98,51 @@ pub fn paper_open_url(id: &str) -> String {
             return format!("https://{host}/content/10.1101/{rest}");
         }
     }
+    if let Some(rest) = id.strip_prefix(CHEMRXIV_ID_PREFIX) {
+        return format!("https://chemrxiv.org/engage/chemrxiv/article-details/{rest}");
+    }
     format!("https://arxiv.org/abs/{id}")
+}
+
+/// この画面で開ける論文の ID か（arXiv・bioRxiv・medRxiv・ChemRxiv）。後で読む・ツリー・共有に入れられるもの。
+pub fn is_openable_paper_id(id: &str) -> bool {
+    if id.is_empty() || id.len() > 64 {
+        return false;
+    }
+    if is_arxiv_id(id) {
+        return true;
+    }
+    for prefix in [BIORXIV_ID_PREFIX, MEDRXIV_ID_PREFIX] {
+        if let Some(rest) = id.strip_prefix(prefix) {
+            // DOI 10.1101/ の後（数字と点）と、あれば版
+            let body = match rest.rsplit_once('v') {
+                Some((b, v)) if !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit()) => b,
+                _ => rest,
+            };
+            return !body.is_empty()
+                && body.bytes().any(|c| c.is_ascii_digit())
+                && body.bytes().all(|c| c.is_ascii_digit() || c == b'.');
+        }
+    }
+    if let Some(rest) = id.strip_prefix(CHEMRXIV_ID_PREFIX) {
+        return !rest.is_empty() && rest.bytes().all(|c| c.is_ascii_alphanumeric());
+    }
+    false
+}
+
+/// 論文 ID の取得元の名前（表示用）。
+pub fn paper_source_name(id: &str) -> &'static str {
+    if id.starts_with(BIORXIV_ID_PREFIX) {
+        "bioRxiv"
+    } else if id.starts_with(MEDRXIV_ID_PREFIX) {
+        "medRxiv"
+    } else if id.starts_with(CHEMRXIV_ID_PREFIX) {
+        "ChemRxiv"
+    } else if id.starts_with(pdf::PDF_PAPER_PREFIX) {
+        "PDF"
+    } else {
+        "arXiv"
+    }
 }
 
 /// 付箋（どこまで読んだか）。本文のブロック要素（段落・見出し・リスト項目など）の通し番号と、
@@ -237,6 +285,9 @@ pub struct HealthResponse {
     /// アプリから Claude Code で Issue を実装できるか（DEV_RUNNER_TOKEN が設定されているか）
     #[serde(default)]
     pub dev_runner: bool,
+    /// 全分野の検索（OpenAlex）が使えるか（OPENALEX_SEARCH が無効でないか）
+    #[serde(default)]
+    pub openalex: bool,
 }
 
 /// `GET /api/dict?word=` のクエリ。
@@ -560,16 +611,20 @@ pub struct FeatureSettings {
     pub academic: bool,
     /// 先のものほど優先する。`normalized` で 3 つが 1 回ずつ並ぶ形にそろえる
     pub priority: Vec<Feature>,
+    /// 補助輪モード（英語が苦手な人・初めての人向け）。操作の案内を多めに出し、
+    /// オンにしたときに「選択したら自動で解説」とスラッシュリーディングをオンにする
+    pub guided: bool,
 }
 
 impl Default for FeatureSettings {
-    /// いままでと同じ動き（すべてオン。英語・数式の解説が先で、学術は選んだときだけ）
+    /// いままでと同じ動き（すべてオン。英語・数式の解説が先で、学術は選んだときだけ。補助輪はオフ）
     fn default() -> Self {
         Self {
             english: true,
             formula: true,
             academic: true,
             priority: Feature::ALL.to_vec(),
+            guided: false,
         }
     }
 }
@@ -773,6 +828,26 @@ pub enum SearchSort {
     Newest,
 }
 
+/// 検索先。
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchSource {
+    /// arXiv API（export.arxiv.org）
+    #[default]
+    Arxiv,
+    /// OpenAlex（api.openalex.org）。arXiv・bioRxiv・medRxiv・ChemRxiv・学術誌をまとめて探す
+    Openalex,
+}
+
+impl SearchSource {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Arxiv => "arXiv",
+            Self::Openalex => "全分野（OpenAlex）",
+        }
+    }
+}
+
 /// 検索結果 1 ページの件数
 pub const SEARCH_PAGE_SIZE: u32 = 20;
 
@@ -784,10 +859,12 @@ pub struct SearchQuery {
     pub start: u32,
     #[serde(default)]
     pub sort: SearchSort,
+    #[serde(default)]
+    pub source: SearchSource,
 }
 
 /// 検索結果の 1 件。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SearchItem {
     /// バージョンを除いた論文 ID（例: `1706.03762`）
     pub id: String,
@@ -797,8 +874,14 @@ pub struct SearchItem {
     pub summary: String,
     /// 初版の投稿日（YYYY-MM-DD）
     pub published: String,
-    /// 主分類（例: `cs.CL`）
+    /// 主分類（例: `cs.CL`）。OpenAlex では主なトピック
     pub primary_category: String,
+    /// 取得元の名前（例: `arXiv`・`bioRxiv`・掲載誌の名前）
+    #[serde(default)]
+    pub venue: String,
+    /// 外部の論文ページ（`id` が空 = この画面で開けない論文は、ここを新しいタブで開く）
+    #[serde(default)]
+    pub link: String,
 }
 
 /// `GET /api/search` の応答。

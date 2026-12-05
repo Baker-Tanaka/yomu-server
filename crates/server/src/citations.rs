@@ -17,7 +17,7 @@ use scraper::{ElementRef, Html, Selector};
 use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::error::{AppError, AppResult};
-use crate::read_later::valid_arxiv_base_id;
+use crate::read_later::valid_openable_base_id;
 
 pub async fn get_citations(
     State(state): State<AppState>,
@@ -26,7 +26,12 @@ pub async fn get_citations(
 ) -> AppResult<Json<CitationsResponse>> {
     let Query(q) =
         query.map_err(|_| AppError::BadRequest("paper_id パラメータを指定してください".into()))?;
-    let id = valid_arxiv_base_id(&q.paper_id)?.to_string();
+    let id = valid_openable_base_id(&q.paper_id)?.to_string();
+    if !paper_reader_shared::is_arxiv_id(&id) {
+        return Err(AppError::BadRequest(
+            "参考文献を取り出せるのは arXiv の論文だけです".into(),
+        ));
+    }
     let paper = match crate::paper::load_arxiv_paper(&state, &id).await {
         Ok(p) => p,
         Err(AppError::NotFound(_)) => {

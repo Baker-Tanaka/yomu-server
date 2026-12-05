@@ -78,7 +78,7 @@ pub fn items(shared: &SharedRef, query: &str) -> Vec<Item<Command>> {
     all.push(item("移動", "後で読むを表示", Command::ShowReadLater));
     all.push(item(
         "移動",
-        "論文ライブラリを開く（AI 検索・ツリー）",
+        "論文ライブラリを開く（探す・後で読む・PDF・共有・ツリー）",
         Command::OpenLibrary,
     ));
     for (choice, label) in [
@@ -95,7 +95,7 @@ pub fn items(shared: &SharedRef, query: &str) -> Vec<Item<Command>> {
         for (i, section) in toc::sections().into_iter().enumerate() {
             all.push(item("節へ移る", section.title, Command::Section(i)));
         }
-        let open = |id: &str| Command::OpenUrl(format!("https://arxiv.org/abs/{id}"));
+        let open = |id: &str| Command::OpenUrl(paper_reader_shared::paper_open_url(id));
         for paper in s.read_later.items.iter().take(MAX_PAPERS) {
             all.push(item("後で読む", paper.title.clone(), open(&paper.id)));
         }
@@ -139,9 +139,9 @@ pub fn run(shared: &SharedRef, ctx: &egui::Context, command: Command) {
             reveal();
         }
         Command::ShowReadLater => {
-            state::show_tab(shared, Tab::Search);
-            shared.borrow_mut().search_view = SearchView::Later;
-            reveal();
+            // 後で読むは論文ライブラリの「マイ論文」にある
+            crate::library_view::open(shared, ctx);
+            crate::library_view::set_view(shared, ctx, crate::library_view::LibraryView::Later);
         }
         Command::PlaceBookmark => state::place_bookmark(shared, ctx),
         Command::JumpBookmark => state::jump_to_bookmark(shared),

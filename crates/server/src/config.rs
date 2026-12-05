@@ -49,6 +49,8 @@ pub struct Config {
     pub pdf_max_bytes: u64,
     /// 保存する PDF の合計の上限（バイト。全員の合計）
     pub pdf_store_max_bytes: u64,
+    /// 全分野の論文検索（OpenAlex: api.openalex.org）を使うか。外への通信を増やしたくなければ false
+    pub openalex_search: bool,
 }
 
 /// ログなどに出してはいけない値。Debug では伏せ字になる。
@@ -99,6 +101,7 @@ impl Config {
                 &get("PDF_STORE_MAX_MB", "2048"),
                 10..=1_000_000,
             )?,
+            openalex_search: parse_bool(&get("OPENALEX_SEARCH", "true")),
         })
     }
 }

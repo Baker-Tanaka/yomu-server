@@ -1,6 +1,10 @@
 //! 論文ライブラリ: 論文を読む 2 ペインとは別の、全画面の検索・管理ページ。
 //!
-//! - AI 検索: 1 つの文章から LLM が検索キーワードを作り（`/api/library/queries`）、arXiv で順に探して結果をまとめる
+//! 作業の流れ（探す → 読む → 集める → 整理する → 共有する）に合わせて、ホーム・探す・マイ論文・整理の 4 つにまとめる。
+//!
+//! - ホーム: 検索欄と、続きから（見た論文）・後で読む・共有された論文の先頭を並べる
+//! - AI 検索: 1 つの文章から LLM が検索キーワードを作り（`/api/library/queries`）、arXiv か全分野（OpenAlex）で順に探して結果をまとめる
+//! - マイ論文: 後で読む・見た論文・PDF・共有された論文（ほかの人が公開した論文。`/api/shares`）
 //! - ツリー: 見た論文・検索結果を、論文どうしの親子で整理する（`/api/library`）
 //! - 自動サーチ: ツリーの末端の論文から関連論文を探し、「自動サーチ論文」として出す（`/api/library/auto-search`）
 //! - 自動調査: 関連度の高い論文の概要を LLM が読み、関連度・要点・関連の理由をまとめる（`/api/library/investigate`）
@@ -13,9 +17,10 @@ use std::collections::{HashMap, HashSet};
 use eframe::egui::{self, RichText};
 use paper_reader_shared::library::{
     AutoSearchRequest, AutoSuggestion, INVESTIGATE_BATCH, InvestigateRequest, Investigation,
-    LibraryNode, LibraryPut, QueriesRequest, arxiv_base_id, descendants, is_leaf, tree_order,
+    LibraryNode, LibraryPut, QueriesRequest, descendants, is_leaf, tree_order,
 };
-use paper_reader_shared::{ReadLaterPut, SearchItem, SearchSort};
+use paper_reader_shared::publish::{PublishKind, SharePut, SharedEntry};
+use paper_reader_shared::{ReadLaterPut, SearchItem, SearchSort, SearchSource};
 
 use crate::dom;
 use crate::state::{self, PapersStatus, SharedRef};
@@ -32,100 +37,199 @@ const INDENT: f32 = 18.0;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum LibraryView {
     #[default]
+    Home,
     Search,
+    Later,
+    Visited,
+    Pdf,
+    Shared,
     Tree,
     Graph,
-    Visited,
 }
 
 impl LibraryView {
-    fn title(self) -> &'static str {
+    const ALL: [LibraryView; 8] = [
+        LibraryView::Home,
+        LibraryView::Search,
+        LibraryView::Later,
+        LibraryView::Visited,
+        LibraryView::Pdf,
+        LibraryView::Shared,
+        LibraryView::Tree,
+        LibraryView::Graph,
+    ];
+
+    fn icon(self) -> &'static str {
         match self {
-            LibraryView::Search => "AI 検索",
-            LibraryView::Tree => "論文のツリー",
-            LibraryView::Graph => "引用グラフ",
-            LibraryView::Visited => "見た論文",
+            LibraryView::Home => "🏠",
+            LibraryView::Search => "🔎",
+            LibraryView::Later => "📥",
+            LibraryView::Visited => "🕘",
+            LibraryView::Pdf => "📄",
+            LibraryView::Shared => "👥",
+            LibraryView::Tree => "🌳",
+            LibraryView::Graph => "🕸",
         }
     }
 
-    fn description(self) -> &'static str {
+    fn label(self) -> &'static str {
         match self {
-            LibraryView::Search => {
-                "探したい研究を文章で書くと、AI が arXiv の検索キーワードを作って探します"
-            }
-            LibraryView::Tree => {
-                "論文どうしを親子でつないで整理します。自動サーチで関連論文を探し、自動調査で概要を読みます"
-            }
-            LibraryView::Graph => "論文が引用している論文を点と線で見て、たどって広げます",
-            LibraryView::Visited => "これまでに開いた論文（最後に開いた順）",
+            LibraryView::Home => "ホーム",
+            LibraryView::Search => "論文を探す",
+            LibraryView::Later => "後で読む",
+            LibraryView::Visited => "見た論文",
+            LibraryView::Pdf => "PDF",
+            LibraryView::Shared => "共有された論文",
+            LibraryView::Tree => "ツリー",
+            LibraryView::Graph => "引用グラフ",
         }
     }
+
+    /// 見出しの下の 1 行の説明（何のための場所か）
+    fn description(self) -> &'static str {
+        match self {
+            LibraryView::Home => "探す・続きを読む・共有された論文を見る、の入口です",
+            LibraryView::Search => {
+                "探したい研究を文章で書くと、AI が英語の検索キーワードを作って探します（日本語で書けます）"
+            }
+            LibraryView::Later => "あとで読むために積んだ論文（後から積んだものが上）",
+            LibraryView::Visited => "これまでに開いた論文（最後に開いた順）",
+            LibraryView::Pdf => {
+                "アップロードした PDF と、サイトから取ってきた論文の PDF。公開したもの以外は自分だけが見られます"
+            }
+            LibraryView::Shared => {
+                "このサーバーの利用者が「全員に公開」した論文。公開した人と日付つき"
+            }
+            LibraryView::Tree => {
+                "論文どうしを親子でつないで整理します。自動サーチで関連論文を探し、AI の調査で概要を読みます"
+            }
+            LibraryView::Graph => "論文が引用している論文を点と線で見て、たどって広げます",
+        }
+    }
+
+    /// サイドバー・スマホの切り替えの群（見出し）
+    fn group(self) -> &'static str {
+        match self {
+            LibraryView::Home => "",
+            LibraryView::Search => "探す",
+            LibraryView::Later | LibraryView::Visited | LibraryView::Pdf | LibraryView::Shared => {
+                "マイ論文"
+            }
+            LibraryView::Tree | LibraryView::Graph => "整理する",
+        }
+    }
+}
+
+/// ページの外（アプリ本体）に頼む描画。
+pub trait PageHost {
+    /// 検索欄（HTML の入力欄）を `rect` に重ね、重ねたら true
+    fn overlay(&mut self, ui: &mut egui::Ui, rect: egui::Rect, text: &str, hint: &str) -> bool;
+    /// 後で読むの一覧
+    fn read_later(&mut self, ui: &mut egui::Ui);
+    /// 管理者か（共有の取り消しを出す）
+    fn is_admin(&self) -> bool;
 }
 
 /// PC のサイドバーの幅
 const NAV_WIDTH: f32 = 196.0;
 
-/// PC の左のサイドバー（Teedy のように、論文の置き場所を種類ごとに並べる）。
-fn sidebar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, view: LibraryView, tree_count: usize) {
-    let ctx = ui.ctx().clone();
-    let (visited, later) = {
-        let s = this.borrow();
-        let visited = match &s.papers {
+/// 項目の件数（無ければ None）。
+fn view_count(this: &SharedRef, v: LibraryView) -> Option<usize> {
+    let s = this.borrow();
+    match v {
+        LibraryView::Later => Some(s.read_later.items.len()),
+        LibraryView::Visited => match &s.papers {
             PapersStatus::Loaded(r) => Some(r.papers.len()),
             _ => None,
-        };
-        (visited, s.read_later.items.len())
-    };
-    ui.spacing_mut().item_spacing.y = 2.0;
-    if theme::subtle_button(ui, "← 論文に戻る")
-        .on_hover_text("読む画面に戻ります（Esc）")
-        .clicked()
-    {
-        close(this, &ctx);
+        },
+        LibraryView::Shared => Some(s.library.shares.iter().filter(|e| e.listed).count()),
+        LibraryView::Tree => Some(s.library.nodes.len()),
+        _ => None,
     }
-    ui.add_space(10.0);
+}
+
+/// PC の左のサイドバー（論文の置き場所を、作業の流れの群ごとに並べる）。
+fn sidebar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, view: LibraryView) {
+    let ctx = ui.ctx().clone();
+    ui.spacing_mut().item_spacing.y = 2.0;
     ui.label(
         RichText::new("📚 論文ライブラリ")
             .size(16.0)
             .strong()
             .color(p.strong),
     );
+    ui.add_space(2.0);
+    if theme::subtle_button(ui, "← 読む画面に戻る")
+        .on_hover_text("論文を読む画面に戻ります（Esc）")
+        .clicked()
+    {
+        close(this, &ctx);
+    }
+    ui.add_space(6.0);
     let mut chosen = None;
-    let mut item =
-        |ui: &mut egui::Ui, v: LibraryView, icon: &str, label: &str, n: Option<usize>| {
-            if theme::nav_item(ui, icon, label, n, view == v).clicked() {
+    let mut group = "";
+    for v in LibraryView::ALL {
+        if v.group() != group {
+            group = v.group();
+            theme::nav_heading(ui, group);
+        }
+        if theme::nav_item(ui, v.icon(), v.label(), view_count(this, v), view == v)
+            .on_hover_text(v.description())
+            .clicked()
+        {
+            chosen = Some(v);
+        }
+    }
+    if let Some(v) = chosen {
+        set_view(this, &ctx, v);
+    }
+}
+
+/// 見るものを切り替える（一覧は必要なら読み直す）。
+pub fn set_view(this: &SharedRef, ctx: &egui::Context, v: LibraryView) {
+    {
+        let mut s = this.borrow_mut();
+        s.library.view = v;
+        match v {
+            LibraryView::Later => s.read_later.stale = true,
+            LibraryView::Visited | LibraryView::Home => s.papers_stale = true,
+            _ => {}
+        }
+    }
+    if matches!(v, LibraryView::Shared | LibraryView::Home) {
+        refresh_shares(this, ctx);
+    }
+    ctx.request_repaint();
+}
+
+/// スマホの切り替え（折り返して全部見せる。横にはみ出さない）。
+fn mobile_nav(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, view: LibraryView) {
+    let ctx = ui.ctx().clone();
+    let mut chosen = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        for v in LibraryView::ALL {
+            let selected = v == view;
+            let label = match view_count(this, v).filter(|&n| n > 0) {
+                Some(n) => format!("{} {} {n}", v.icon(), v.label()),
+                None => format!("{} {}", v.icon(), v.label()),
+            };
+            let text =
+                RichText::new(label)
+                    .size(13.5)
+                    .color(if selected { p.on_accent } else { p.text });
+            let button = egui::Button::new(text)
+                .fill(if selected { p.accent } else { p.card })
+                .stroke(egui::Stroke::new(1.0, p.card_stroke))
+                .corner_radius(egui::CornerRadius::same(16))
+                .min_size(egui::vec2(0.0, 32.0));
+            if ui.add(button).clicked() && !selected {
                 chosen = Some(v);
             }
-        };
-    theme::nav_heading(ui, "探す");
-    item(ui, LibraryView::Search, "🔎", "AI 検索", None);
-    theme::nav_heading(ui, "整理する");
-    item(ui, LibraryView::Tree, "🌳", "ツリー", Some(tree_count));
-    item(ui, LibraryView::Graph, "🕸", "引用グラフ", None);
-    theme::nav_heading(ui, "履歴");
-    item(ui, LibraryView::Visited, "🕘", "見た論文", visited);
+        }
+    });
     if let Some(v) = chosen {
-        this.borrow_mut().library.view = v;
-    }
-    // 後で読む・PDF は読む画面の「検索」にあるので、そこへ移る
-    theme::nav_heading(ui, "読む画面");
-    let mut goto = None;
-    if theme::nav_item(ui, "📥", "後で読む", Some(later), false)
-        .on_hover_text("読む画面の「検索」タブの「後で読む」を開きます")
-        .clicked()
-    {
-        goto = Some(state::SearchView::Later);
-    }
-    if theme::nav_item(ui, "📄", "PDF", None, false)
-        .on_hover_text("読む画面の「検索」タブの「PDF」（アップロードした PDF）を開きます")
-        .clicked()
-    {
-        goto = Some(state::SearchView::Pdf);
-    }
-    if let Some(v) = goto {
-        close(this, &ctx);
-        state::show_tab(this, state::Tab::Search);
-        this.borrow_mut().search_view = v;
+        set_view(this, &ctx, v);
     }
 }
 
@@ -188,6 +292,13 @@ pub struct LibraryState {
     pub focus_input: bool,
     /// 引用グラフ
     pub graph: crate::citation_graph::GraphState,
+    /// 検索先（arXiv か全分野）
+    pub source: SearchSource,
+    /// 共有された論文（全員に公開されているもの + 自分のリンクだけの共有）
+    pub shares: Vec<SharedEntry>,
+    shares_loading: bool,
+    pub shares_loaded: bool,
+    pub shares_error: Option<String>,
 }
 
 /// 調査の状態のキー（範囲 + 論文）。
@@ -273,10 +384,104 @@ pub fn open_graph(this: &SharedRef, ctx: &egui::Context, id: &str, title: &str) 
     crate::citation_graph::set_center(this, ctx, id, title);
 }
 
-/// 論文を開いて、読む画面に戻る。
+/// 論文を開いて、読む画面に戻る（arXiv・bioRxiv・medRxiv・ChemRxiv）。
 fn open_paper(this: &SharedRef, ctx: &egui::Context, id: &str) {
     close(this, ctx);
-    state::open_paper(this, ctx, format!("https://arxiv.org/abs/{id}"));
+    state::open_paper(this, ctx, paper_reader_shared::paper_open_url(id));
+}
+
+/// 共有された論文を読み直す。
+pub fn refresh_shares(this: &SharedRef, ctx: &egui::Context) {
+    {
+        let mut s = this.borrow_mut();
+        if s.library.shares_loading {
+            return;
+        }
+        s.library.shares_loading = true;
+    }
+    let this = this.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = crate::api::fetch_shares().await;
+        {
+            let mut s = this.borrow_mut();
+            let l = &mut s.library;
+            l.shares_loading = false;
+            l.shares_loaded = true;
+            match result {
+                Ok(r) => {
+                    l.shares = r.items;
+                    l.shares_error = None;
+                }
+                Err(e) => l.shares_error = Some(e),
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
+/// 論文・PDF を全員に公開する（同じものなら何もしないのと同じ）。
+pub fn publish(this: &SharedRef, ctx: &egui::Context, req: SharePut) {
+    let this = this.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        match crate::api::put_share(&req).await {
+            Ok(()) => state::toast(
+                &this,
+                format!(
+                    "「{}」を全員に公開しました（論文ライブラリの「共有された論文」に並びます）",
+                    req.title
+                ),
+                false,
+            ),
+            Err(e) => state::toast(&this, format!("公開できませんでした: {e}"), true),
+        }
+        this.borrow_mut().library.shares_loaded = false;
+        refresh_shares(&this, &ctx);
+    });
+}
+
+/// 公開を取り消す。
+fn unpublish(this: &SharedRef, ctx: &egui::Context, id: i64) {
+    this.borrow_mut().library.shares.retain(|e| e.id != id);
+    let this = this.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(e) = crate::api::delete_share(id).await {
+            state::toast(&this, format!("公開を取り消せませんでした: {e}"), true);
+        }
+        refresh_shares(&this, &ctx);
+    });
+}
+
+/// 共有された PDF を開く（自分の PDF に加えてから開く）。
+fn open_shared_pdf(this: &SharedRef, ctx: &egui::Context, key: String) {
+    close(this, ctx);
+    state::open_shared_pdf(
+        this,
+        ctx,
+        paper_reader_shared::share::PdfShareTarget { key, page: None },
+    );
+}
+
+/// 検索結果の 1 件を見分けるキー（この画面で開けない論文は ID が空なので、リンクか題名で）。
+fn item_key(item: &SearchItem) -> &str {
+    if !item.id.is_empty() {
+        &item.id
+    } else if !item.link.is_empty() {
+        &item.link
+    } else {
+        &item.title
+    }
+}
+
+/// 文字数で切り詰める（… を付ける）。
+fn clip(s: &str, max: usize) -> String {
+    let mut out: String = s.chars().take(max).collect();
+    if s.chars().count() > max {
+        out.push('…');
+    }
+    out
 }
 
 /// AI 検索: LLM に検索キーワードを作らせ、arXiv で 1 つずつ探して結果を足していく。
@@ -285,9 +490,10 @@ pub fn search(this: &SharedRef, ctx: &egui::Context, prompt: &str) {
     if prompt.is_empty() {
         return;
     }
-    let seq = {
+    let (seq, source) = {
         let mut s = this.borrow_mut();
         let l = &mut s.library;
+        l.view = LibraryView::Search;
         l.search_seq += 1;
         l.prompt = prompt.clone();
         l.making_queries = true;
@@ -297,7 +503,7 @@ pub fn search(this: &SharedRef, ctx: &egui::Context, prompt: &str) {
         l.investigations
             .retain(|k, _| !k.starts_with(&inv_key(SEARCH_SCOPE, "")));
         l.investigating.remove(SEARCH_SCOPE);
-        l.search_seq
+        (l.search_seq, l.source)
     };
     ctx.request_repaint();
     let this = this.clone();
@@ -334,7 +540,7 @@ pub fn search(this: &SharedRef, ctx: &egui::Context, prompt: &str) {
             }
             set_query_state(&this, i, QueryState::Running);
             ctx.request_repaint();
-            let result = crate::api::fetch_search(query, 0, SearchSort::Relevance).await;
+            let result = crate::api::fetch_search(query, 0, SearchSort::Relevance, source).await;
             if !current(&this) {
                 return;
             }
@@ -344,7 +550,7 @@ pub fn search(this: &SharedRef, ctx: &egui::Context, prompt: &str) {
                     let hits = &mut s.library.hits;
                     let before = hits.len();
                     for item in r.items {
-                        if !hits.iter().any(|h| h.item.id == item.id) {
+                        if !hits.iter().any(|h| item_key(&h.item) == item_key(&item)) {
                             hits.push(Hit {
                                 item,
                                 query: query.clone(),
@@ -389,6 +595,7 @@ fn investigate_top(this: &SharedRef, ctx: &egui::Context, scope: &str) {
         };
         items
             .into_iter()
+            .filter(|it| !it.id.is_empty())
             .filter(|it| {
                 !matches!(
                     l.investigations.get(&inv_key(scope, &it.id)),
@@ -568,14 +775,27 @@ pub(crate) enum Action {
     ShowGraph(String, String),
     /// ツリーを Markdown でクリップボードに入れる（共有）
     CopyTree,
+    /// 全員に公開する
+    Publish(SharePut),
+    /// 公開を取り消す
+    Unpublish(i64),
+    /// 共有された PDF を開く（共有キー）
+    OpenSharedPdf(String),
+    /// 見るものを切り替える
+    SetView(LibraryView),
+    /// 例の文章で探す
+    SearchExample(&'static str),
 }
 
-/// 全画面のページ。`overlay` は検索欄（HTML の入力欄）を `rect` に重ね、重ねたら true を返す。
-pub fn page(
-    this: &SharedRef,
-    ui: &mut egui::Ui,
-    overlay: &mut dyn FnMut(&mut egui::Ui, egui::Rect, &str, &str) -> bool,
-) {
+/// 検索の例（ホームで押すとそのまま探す）
+const EXAMPLES: [&str; 3] = [
+    "脚ロボットの強化学習による歩行制御",
+    "視覚と言語で動くロボットアームの操作",
+    "拡散モデルによるロボットの動作計画",
+];
+
+/// 全画面のページ。
+pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
     let p = theme::palette(ui.ctx());
     let ctx = ui.ctx().clone();
     let mobile = dom::is_mobile();
@@ -584,10 +804,16 @@ pub fn page(
         let s = this.borrow();
         (s.library.view, s.library.nodes.len(), s.library.loading)
     };
+    if !this.borrow().library.shares_loaded {
+        refresh_shares(this, &ctx);
+    }
     if mobile {
-        // スマホは幅が足りないので、見出しと横並びの切り替えにする
+        // スマホは幅が足りないので、見出しと折り返す切り替えにする（横にはみ出さない）
         ui.horizontal(|ui| {
-            if theme::subtle_button(ui, "← 論文に戻る").clicked() {
+            if theme::subtle_button(ui, "← 戻る")
+                .on_hover_text("論文を読む画面に戻ります")
+                .clicked()
+            {
                 close(this, &ctx);
             }
             ui.add_space(6.0);
@@ -598,28 +824,11 @@ pub fn page(
                     .color(p.strong),
             );
         });
-        ui.add_space(8.0);
-        let mut view = view;
-        let tree_label = if tree_count > 0 {
-            format!("ツリー {tree_count}")
-        } else {
-            "ツリー".to_string()
-        };
-        if theme::segmented(
-            ui,
-            &mut view,
-            &[
-                (LibraryView::Search, "AI 検索"),
-                (LibraryView::Tree, tree_label.as_str()),
-                (LibraryView::Graph, "引用グラフ"),
-                (LibraryView::Visited, "見た論文"),
-            ],
-        ) {
-            this.borrow_mut().library.view = view;
-        }
-        ui.add_space(8.0);
+        ui.add_space(6.0);
+        mobile_nav(this, ui, &p, view);
+        ui.add_space(6.0);
     } else {
-        // PC は Teedy のように、左のサイドバーで見るものを選び、右に一覧・詳しい情報を出す
+        // PC は左のサイドバーで見るものを選び、右に一覧・詳しい情報を出す
         egui::Panel::left("library-nav")
             .resizable(false)
             .exact_size(NAV_WIDTH)
@@ -628,18 +837,24 @@ pub fn page(
                 right: 14,
                 ..egui::Margin::ZERO
             }))
-            .show(ui, |ui| sidebar(this, ui, &p, view, tree_count));
-        ui.add_space(4.0);
+            .show(ui, |ui| sidebar(this, ui, &p, view));
+    }
+    let view = this.borrow().library.view;
+    // 見出し（現在地）と 1 行の説明
+    ui.add_space(2.0);
+    ui.horizontal_wrapped(|ui| {
+        if !mobile {
+            ui.label(RichText::new("論文ライブラリ ›").size(13.0).color(p.weak));
+        }
         ui.label(
-            RichText::new(view.title())
+            RichText::new(format!("{} {}", view.icon(), view.label()))
                 .size(19.0)
                 .strong()
                 .color(p.strong),
         );
-        ui.label(RichText::new(view.description()).size(12.5).color(p.weak));
-        ui.add_space(10.0);
-    }
-    let view = this.borrow().library.view;
+    });
+    ui.label(RichText::new(view.description()).size(13.0).color(p.text));
+    ui.add_space(8.0);
     let (error, notice) = {
         let s = this.borrow();
         (s.library.error.clone(), s.library.notice.clone())
@@ -648,13 +863,13 @@ pub fn page(
         crate::app::notice(ui, &p, &msg);
         ui.add_space(6.0);
     }
-    if loading && tree_count == 0 && matches!(view, LibraryView::Tree | LibraryView::Visited) {
+    if loading && tree_count == 0 && view == LibraryView::Tree {
         ui.spinner();
     }
 
     // 検索欄はスクロールの外に置く（入力中に動かないように）
-    if view == LibraryView::Search {
-        prompt_bar(this, ui, &p, overlay);
+    if matches!(view, LibraryView::Search | LibraryView::Home) {
+        prompt_bar(this, ui, &p, host);
         ui.add_space(8.0);
     }
 
@@ -682,7 +897,11 @@ pub fn page(
                 let width = ui.available_width().min(MAX_CONTENT_WIDTH);
                 ui.set_max_width(width);
                 match view {
+                    LibraryView::Home => home_view(this, ui, &p, &mut actions),
                     LibraryView::Search => search_view(this, ui, &p, &mut actions),
+                    LibraryView::Later => host.read_later(ui),
+                    LibraryView::Pdf => crate::pdf_view::list_ui(this, ui, &p),
+                    LibraryView::Shared => shared_view(this, ui, &p, host.is_admin(), &mut actions),
                     LibraryView::Tree => tree_view(this, ui, &p, &mut actions),
                     LibraryView::Visited => visited_view(this, ui, &p, &mut actions),
                     LibraryView::Graph => {}
@@ -712,47 +931,343 @@ pub fn page(
                     c.insert(id);
                 }
             }
+            Action::Publish(req) => publish(this, &ctx, req),
+            Action::Unpublish(id) => unpublish(this, &ctx, id),
+            Action::OpenSharedPdf(key) => open_shared_pdf(this, &ctx, key),
+            Action::SetView(v) => set_view(this, &ctx, v),
+            Action::SearchExample(text) => {
+                crate::search_input::set_value(crate::search_input::Field::Library, text);
+                search(this, &ctx, text);
+            }
         }
     }
 }
 
-fn prompt_bar(
-    this: &SharedRef,
-    ui: &mut egui::Ui,
-    p: &Palette,
-    overlay: &mut dyn FnMut(&mut egui::Ui, egui::Rect, &str, &str) -> bool,
-) {
+fn prompt_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, host: &mut dyn PageHost) {
     use crate::search_input::Field;
     let text = crate::search_input::value(Field::Library);
-    let busy = this.borrow().library.making_queries;
+    let (busy, mut source, openalex) = {
+        let s = this.borrow();
+        let openalex = matches!(&s.health, state::HealthStatus::Ok(h) if h.openalex);
+        (s.library.making_queries, s.library.source, openalex)
+    };
     let mut submit = crate::search_input::take_submitted(Field::Library) && !text.trim().is_empty();
     ui.horizontal(|ui| {
-        let button_width = 64.0;
+        let button_width = 72.0;
         let width = ui.available_width().min(MAX_CONTENT_WIDTH) - button_width - 8.0;
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 34.0), egui::Sense::hover());
-        let placed = overlay(ui, rect, &text, PROMPT_HINT);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 36.0), egui::Sense::hover());
+        let placed = host.overlay(ui, rect, &text, PROMPT_HINT);
         if placed && std::mem::take(&mut this.borrow_mut().library.focus_input) {
             crate::search_input::focus(Field::Library);
         }
         ui.scope(|ui| {
-            ui.set_min_size(egui::vec2(button_width, 34.0));
-            if theme::primary_button(ui, "探す", !text.trim().is_empty() && !busy)
-                .on_hover_text("LLM が文章から検索キーワードを作り、arXiv で探します")
+            ui.set_min_size(egui::vec2(button_width, 36.0));
+            let hint = if text.trim().is_empty() {
+                "文章を入れると押せます"
+            } else {
+                "LLM が文章から検索キーワードを作って探します"
+            };
+            if theme::primary_button(ui, "🔎 探す", !text.trim().is_empty() && !busy)
+                .on_hover_text(hint)
+                .on_disabled_hover_text(hint)
                 .clicked()
             {
                 submit = true;
             }
         });
     });
-    ui.label(
-        RichText::new(
-            "LLM が文章から英語の検索キーワードを作り、arXiv で順に探します（日本語でも書けます）",
-        )
-        .size(12.0)
-        .color(p.weak),
-    );
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("探す先:").size(13.0).color(p.text));
+        let mut options = vec![(SearchSource::Arxiv, "arXiv")];
+        if openalex {
+            options.push((SearchSource::Openalex, "全分野（bioRxiv・学術誌も）"));
+        }
+        if options.len() > 1 && theme::segmented(ui, &mut source, &options) {
+            this.borrow_mut().library.source = source;
+        } else if options.len() == 1 {
+            ui.label(RichText::new("arXiv").size(13.0).color(p.text));
+        }
+    });
     if submit && !busy {
         search(this, ui.ctx(), &text);
+    }
+}
+
+/// ホーム: 例・はじめての案内と、続きから・後で読む・共有された論文の先頭。
+fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<Action>) {
+    let ctx = ui.ctx().clone();
+    if this.borrow().papers_stale || matches!(this.borrow().papers, PapersStatus::NotLoaded) {
+        state::refresh_papers(this, &ctx);
+    }
+    if this.borrow().read_later.stale {
+        state::refresh_read_later(this, &ctx);
+    }
+    let s = this.borrow();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("例:").size(13.0).color(p.text));
+        for ex in EXAMPLES {
+            if theme::chip(ui, ex, p.accent, p.accent_soft)
+                .on_hover_text("この文章で探します")
+                .interact(egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                actions.push(Action::SearchExample(ex));
+            }
+        }
+    });
+    ui.add_space(10.0);
+    let visited: Vec<&paper_reader_shared::RecentPaper> = match &s.papers {
+        PapersStatus::Loaded(r) => r.papers.iter().take(3).collect(),
+        _ => Vec::new(),
+    };
+    if s.features.guided || visited.is_empty() {
+        theme::card(ui, |ui| {
+            ui.label(
+                RichText::new("はじめての方へ: 3 つの手順で読めます")
+                    .size(14.5)
+                    .strong()
+                    .color(p.strong),
+            );
+            for (n, text) in [
+                ("①", "探す: 上の欄に、読みたい研究を日本語で書いて「探す」"),
+                (
+                    "②",
+                    "読む: 論文を開き、分からない単語をダブルクリック → 辞書。英文を選ぶ → 和訳と文の構造",
+                ),
+                (
+                    "③",
+                    "集める: 「＋ 後で読む」で積み、ツリーで論文どうしを整理",
+                ),
+            ] {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(n).size(14.0).strong().color(p.accent));
+                    ui.label(RichText::new(text).size(13.5).color(p.text));
+                });
+            }
+        });
+        ui.add_space(10.0);
+    }
+    let section = |ui: &mut egui::Ui, title: &str, view: LibraryView, actions: &mut Vec<Action>| {
+        ui.horizontal(|ui| {
+            theme::section_title(ui, title);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add(egui::Button::new(RichText::new("すべて見る →").size(13.0)).frame(false))
+                    .clicked()
+                {
+                    actions.push(Action::SetView(view));
+                }
+            });
+        });
+    };
+    let row = |ui: &mut egui::Ui,
+               title: &str,
+               meta: String,
+               action: Option<Action>,
+               actions: &mut Vec<Action>| {
+        theme::card(ui, |ui| {
+            let r = ui
+                .add(
+                    egui::Label::new(RichText::new(title).size(14.0).strong().color(p.strong))
+                        .sense(egui::Sense::click()),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            ui.label(RichText::new(meta).size(12.5).color(p.text));
+            if r.clicked()
+                && let Some(a) = action
+            {
+                actions.push(a);
+            }
+        });
+        ui.add_space(4.0);
+    };
+
+    section(ui, "🕘 続きから", LibraryView::Visited, actions);
+    if visited.is_empty() {
+        ui.label(
+            RichText::new("まだ論文を開いていません")
+                .size(13.0)
+                .color(p.text),
+        );
+    }
+    for paper in &visited {
+        let mut meta = crate::app::format_time(paper.last_opened_at);
+        if paper.bookmarked {
+            meta.push_str("・📌 付箋の位置から");
+        }
+        let action = paper_reader_shared::pdf::pdf_id_of(&paper.id)
+            .is_none()
+            .then(|| Action::Open(paper.id.clone()));
+        row(ui, &paper.title, meta, action, actions);
+    }
+    ui.add_space(8.0);
+
+    section(
+        ui,
+        &format!("📥 後で読む（{}）", s.read_later.items.len()),
+        LibraryView::Later,
+        actions,
+    );
+    if s.read_later.items.is_empty() {
+        ui.label(
+            RichText::new("検索結果の「＋ 後で読む」で積めます")
+                .size(13.0)
+                .color(p.text),
+        );
+    }
+    for item in s.read_later.items.iter().take(3) {
+        row(
+            ui,
+            &item.title,
+            crate::app::authors_line(&item.authors),
+            Some(Action::Open(item.id.clone())),
+            actions,
+        );
+    }
+    ui.add_space(8.0);
+
+    let shared: Vec<&SharedEntry> = s
+        .library
+        .shares
+        .iter()
+        .filter(|e| e.listed)
+        .take(3)
+        .collect();
+    section(ui, "👥 新しく共有された論文", LibraryView::Shared, actions);
+    if shared.is_empty() {
+        ui.label(
+            RichText::new("論文を開いて 🔗 →「全員に公開」で、ほかの人に知らせられます")
+                .size(13.0)
+                .color(p.text),
+        );
+    }
+    for e in shared {
+        let meta = format!(
+            "{} さん・{}",
+            e.owner,
+            crate::app::format_time(e.created_at)
+        );
+        row(ui, &e.title, meta, Some(open_shared_action(e)), actions);
+    }
+}
+
+fn open_shared_action(e: &SharedEntry) -> Action {
+    match e.kind {
+        PublishKind::Paper => Action::Open(e.ref_id.clone()),
+        PublishKind::Pdf => Action::OpenSharedPdf(e.ref_id.clone()),
+    }
+}
+
+/// 共有された論文の一覧。
+fn shared_view(
+    this: &SharedRef,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    admin: bool,
+    actions: &mut Vec<Action>,
+) {
+    let s = this.borrow();
+    let l = &s.library;
+    if let Some(e) = &l.shares_error {
+        crate::app::notice(ui, p, e);
+        ui.add_space(6.0);
+    }
+    let listed: Vec<&SharedEntry> = l.shares.iter().filter(|e| e.listed).collect();
+    if listed.is_empty() {
+        if l.shares_loading {
+            ui.spinner();
+        } else {
+            ui.label(
+                RichText::new(
+                    "まだ共有された論文はありません。論文を開いて 🔗 →「全員に公開」を選ぶと、ここに並びます。",
+                )
+                .color(p.text),
+            );
+        }
+        return;
+    }
+    ui.label(
+        RichText::new(
+            "公開を取り消しても、すでに開いた人の手元の論文・PDF は消えません（取り消した後は新しく開けなくなります）",
+        )
+        .size(12.5)
+        .color(p.text),
+    );
+    ui.add_space(6.0);
+    for e in listed {
+        theme::card(ui, |ui| {
+            let title = ui
+                .add(
+                    egui::Label::new(RichText::new(&e.title).size(15.0).strong().color(p.strong))
+                        .sense(egui::Sense::click()),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if title.clicked() {
+                actions.push(open_shared_action(e));
+            }
+            if !e.authors.is_empty() {
+                ui.label(
+                    RichText::new(crate::app::authors_line(&e.authors))
+                        .size(12.5)
+                        .color(p.text),
+                );
+            }
+            ui.horizontal_wrapped(|ui| {
+                let kind = match e.kind {
+                    PublishKind::Paper => paper_reader_shared::paper_source_name(&e.ref_id),
+                    PublishKind::Pdf => "PDF",
+                };
+                theme::chip(ui, kind, p.accent, p.accent_soft);
+                ui.label(
+                    RichText::new(format!(
+                        "{} さんが公開・{}",
+                        e.owner,
+                        crate::app::format_time(e.created_at)
+                    ))
+                    .size(12.5)
+                    .color(p.text),
+                );
+            });
+            if !e.note.is_empty() {
+                ui.label(
+                    RichText::new(format!("💬 {}", e.note))
+                        .size(13.5)
+                        .color(p.text),
+                );
+            }
+            ui.horizontal_wrapped(|ui| {
+                if theme::primary_button(ui, "読む", true).clicked() {
+                    actions.push(open_shared_action(e));
+                }
+                if e.kind == PublishKind::Paper
+                    && !s.read_later.contains(&e.ref_id)
+                    && theme::subtle_button(ui, "＋ 後で読む").clicked()
+                {
+                    actions.push(Action::AddLater(ReadLaterPut {
+                        paper_id: e.ref_id.clone(),
+                        title: e.title.clone(),
+                        authors: e.authors.clone(),
+                    }));
+                }
+                if (e.mine || admin)
+                    && theme::confirm_delete_button(
+                        ui,
+                        ("unpublish", e.id),
+                        if e.mine {
+                            "公開を取り消す"
+                        } else {
+                            "公開を取り消す（管理者）"
+                        },
+                        "一覧から外し、新しく開けないようにします。",
+                        true,
+                    )
+                {
+                    actions.push(Action::Unpublish(e.id));
+                }
+            });
+        });
+        ui.add_space(6.0);
     }
 }
 
@@ -766,30 +1281,66 @@ fn search_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
     if l.prompt.is_empty() {
         ui.label(
             RichText::new(
-                "見つけた論文は「読む」で開き、「ツリーに追加」で論文どうしの親子に整理できます。\
-                 「関連度の高い論文を調査」を押すと、LLM が上位の論文の概要を読んで要点をまとめます。",
+                "見つけた論文は「読む」で開き、「＋ 後で読む」で積み、「ツリー」で論文どうしの親子に整理できます。\
+                 「AI が上位を読む」を押すと、LLM が上位の論文の概要を読んで関連度と要点をまとめます。",
             )
-            .color(p.weak),
+            .color(p.text),
         );
         return;
     }
     if l.making_queries {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(RichText::new("LLM が検索キーワードを考えています…").color(p.weak));
+            ui.label(RichText::new("① LLM が英語の検索キーワードを考えています…").color(p.text));
         });
     }
     if !l.queries.is_empty() {
+        let total = l.queries.len();
+        let done = l
+            .queries
+            .iter()
+            .filter(|(_, st)| matches!(st, QueryState::Done(_) | QueryState::Failed(_)))
+            .count();
+        let running = l
+            .queries
+            .iter()
+            .position(|(_, st)| matches!(st, QueryState::Running));
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("検索キーワード:").size(12.5).color(p.weak));
+            if let Some(i) = running {
+                ui.spinner();
+                ui.label(
+                    RichText::new(format!(
+                        "② キーワード {}/{total} で {} を検索中…",
+                        i + 1,
+                        l.source.label()
+                    ))
+                    .size(13.0)
+                    .color(p.text),
+                );
+            } else if done == total {
+                ui.label(
+                    RichText::new(format!(
+                        "{total} 個のキーワードで {} を検索しました",
+                        l.source.label()
+                    ))
+                    .size(13.0)
+                    .color(p.text),
+                );
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
             for (q, st) in &l.queries {
                 let label = match st {
-                    QueryState::Waiting => format!("{q} …"),
-                    QueryState::Running => format!("{q} 🔎"),
-                    QueryState::Done(n) => format!("{q} ✓ {n}"),
-                    QueryState::Failed(_) => format!("{q} ✕"),
+                    QueryState::Waiting => format!("{q}・待ち"),
+                    QueryState::Running => format!("{q}・検索中"),
+                    QueryState::Done(n) => format!("{q}・新しく {n} 件"),
+                    QueryState::Failed(_) => format!("{q}・失敗"),
                 };
-                let chip = theme::chip(ui, &label, p.accent, p.accent_soft);
+                let (fg, bg) = match st {
+                    QueryState::Failed(_) => (p.error, p.error_soft),
+                    _ => (p.accent, p.accent_soft),
+                };
+                let chip = theme::chip(ui, &label, fg, bg);
                 if let QueryState::Failed(e) = st {
                     chip.on_hover_text(e);
                 }
@@ -804,7 +1355,10 @@ fn search_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
                 .any(|(_, st)| matches!(st, QueryState::Waiting | QueryState::Running));
         if !searching && l.search_error.is_none() {
             ui.label(
-                RichText::new("見つかりませんでした。言い方を変えてみてください。").color(p.weak),
+                RichText::new(
+                    "見つかりませんでした。言い方を変えるか、探す先を「全分野」にしてみてください。",
+                )
+                .color(p.text),
             );
         }
         return;
@@ -812,16 +1366,27 @@ fn search_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
 
     let running = l.investigating.contains(SEARCH_SCOPE);
     let mut sort = l.sort_by_relevance;
+    let any_investigated = l
+        .investigations
+        .iter()
+        .any(|(k, v)| k.starts_with(&inv_key(SEARCH_SCOPE, "")) && matches!(v, InvState::Done(_)));
     ui.horizontal_wrapped(|ui| {
         ui.label(
             RichText::new(format!("{} 件", l.hits.len()))
-                .size(12.5)
-                .color(p.weak),
+                .size(14.0)
+                .strong()
+                .color(p.strong),
         );
         if investigate_button(ui, running) {
             actions.push(Action::InvestigateTop(SEARCH_SCOPE.to_string()));
         }
-        ui.checkbox(&mut sort, "調査した関連度の高い順");
+        if any_investigated {
+            let mut order = if sort { 1u8 } else { 0 };
+            if theme::segmented(ui, &mut order, &[(0, "見つけた順"), (1, "AI の関連度順")])
+            {
+                sort = order == 1;
+            }
+        }
     });
     ui.add_space(6.0);
 
@@ -856,7 +1421,7 @@ fn search_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
             },
             actions,
         );
-        ui.add_space(8.0);
+        ui.add_space(6.0);
     }
     drop(s);
     if sort != this.borrow().library.sort_by_relevance {
@@ -867,15 +1432,12 @@ fn search_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
 fn investigate_button(ui: &mut egui::Ui, running: bool) -> bool {
     if running {
         ui.spinner();
-        ui.label(RichText::new("調査中…").size(12.5));
+        ui.label(RichText::new("AI が読んでいます…").size(13.0));
         return false;
     }
-    theme::subtle_button(
-        ui,
-        &format!("🔬 関連度の高い論文を調査（上位 {INVESTIGATE_BATCH} 件）"),
-    )
-    .on_hover_text("LLM が論文の概要（abstract）を読み、関連度・要点・関連の理由をまとめます。押すたびに次の論文を調べます")
-    .clicked()
+    theme::subtle_button(ui, &format!("🔬 AI が上位 {INVESTIGATE_BATCH} 件を読む"))
+        .on_hover_text("LLM が論文の概要（abstract）を読み、関連度（★）・要点・関連の理由をまとめます。押すたびに次の論文を読みます")
+        .clicked()
 }
 
 /// 論文カードの表示に要る周りの情報。
@@ -898,8 +1460,9 @@ fn paper_card(
     c: CardCtx<'_>,
     actions: &mut Vec<Action>,
 ) {
+    let openable = !item.id.is_empty();
     theme::card(ui, |ui| {
-        let title = ui
+        let mut title = ui
             .add(
                 egui::Label::new(
                     RichText::new(&item.title)
@@ -910,32 +1473,39 @@ fn paper_card(
                 .sense(egui::Sense::click()),
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if title.clicked() {
-            actions.push(Action::Open(item.id.clone()));
+        if let Some(q) = query {
+            title = title.on_hover_text(format!("キーワード「{q}」で見つけました"));
         }
-        ui.label(
-            RichText::new(crate::app::authors_line(&item.authors))
-                .size(12.5)
-                .color(p.text),
-        );
-        ui.horizontal_wrapped(|ui| {
-            if !item.primary_category.is_empty() {
-                theme::chip(ui, &item.primary_category, p.accent, p.accent_soft);
+        if title.clicked() {
+            if openable {
+                actions.push(Action::Open(item.id.clone()));
+            } else if !item.link.is_empty() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(&item.link));
             }
-            ui.label(RichText::new(&item.published).size(12.0).color(p.weak));
-            ui.label(
-                RichText::new(format!("arXiv:{}", item.id))
-                    .size(12.0)
-                    .color(p.weak),
-            );
-            if let Some(q) = query {
-                ui.label(
-                    RichText::new(format!("「{q}」で発見"))
-                        .size(12.0)
-                        .color(p.weak),
-                );
-            }
-        });
+        }
+        // 著者・年・掲載先を 1 行に
+        let year: String = item.published.chars().take(4).collect();
+        let mut meta = vec![crate::app::authors_line(&item.authors)];
+        if !year.is_empty() {
+            meta.push(year);
+        }
+        let venue = if item.venue.is_empty() {
+            "arXiv"
+        } else {
+            item.venue.as_str()
+        };
+        meta.push(venue.to_string());
+        ui.label(RichText::new(meta.join("・")).size(12.5).color(p.text));
+        if !item.primary_category.is_empty() || !openable {
+            ui.horizontal_wrapped(|ui| {
+                if !item.primary_category.is_empty() {
+                    theme::chip(ui, &item.primary_category, p.accent, p.accent_soft);
+                }
+                if !openable {
+                    theme::chip(ui, "この画面では開けません（外部のページ）", p.weak, p.card);
+                }
+            });
+        }
         let job = || InvJob {
             scope: c.scope.to_string(),
             item: item.clone(),
@@ -946,16 +1516,16 @@ fn paper_card(
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(
-                        RichText::new("調査の順番待ち・調査中…")
+                        RichText::new("AI が読む順番を待っています・読んでいます…")
                             .size(12.5)
-                            .color(p.weak),
+                            .color(p.text),
                     );
                 });
             }
             Some(InvState::Failed(e)) => {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
-                        RichText::new(format!("調査できませんでした: {e}"))
+                        RichText::new(format!("AI が読めませんでした: {e}"))
                             .size(12.5)
                             .color(p.error),
                     );
@@ -966,52 +1536,109 @@ fn paper_card(
             }
             None => {}
         }
-        egui::CollapsingHeader::new(RichText::new("概要").size(12.5).color(p.weak))
-            .id_salt(("lib_abstract", c.scope, &item.id))
-            .default_open(false)
-            .show(ui, |ui| {
-                ui.label(RichText::new(&item.summary).size(13.5).color(p.text));
-            });
-        ui.horizontal_wrapped(|ui| {
-            if theme::primary_button(ui, "読む", true).clicked() {
-                actions.push(Action::Open(item.id.clone()));
-            }
-            if inv.is_none()
-                && theme::subtle_button(ui, "🔬 調査")
-                    .on_hover_text("LLM が概要を読んで要点をまとめます")
+        // 概要は先頭を見せ、続きは開いて読む（研究者が判断に使うため）
+        if !item.summary.is_empty() {
+            if item.summary.chars().count() > 240 {
+                let id = ui.make_persistent_id(("lib_abstract", c.scope, item_key(item)));
+                let mut open = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+                let text = if open {
+                    item.summary.clone()
+                } else {
+                    clip(&item.summary, 240)
+                };
+                ui.label(RichText::new(text).size(13.5).color(p.text));
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(if open {
+                                "概要を閉じる"
+                            } else {
+                                "概要をすべて読む"
+                            })
+                            .size(12.5)
+                            .color(p.accent),
+                        )
+                        .frame(false),
+                    )
                     .clicked()
-            {
-                actions.push(Action::Investigate(job()));
-            }
-            if c.in_tree {
-                theme::chip(ui, "ツリーにあり", p.ok, p.ok.gamma_multiply(0.15));
+                {
+                    open = !open;
+                    ui.ctx().data_mut(|d| d.insert_temp(id, open));
+                }
             } else {
-                if let Some(parent) = c.default_parent
-                    && theme::subtle_button(ui, "＋ この論文の下に追加")
-                        .on_hover_text(format!("「{}」の子にします", parent.title))
-                        .clicked()
-                {
-                    actions.push(Action::AddToTree(put_from_item(
-                        item,
-                        Some(&parent.paper_id),
-                    )));
-                }
-                if let Some(parent) = add_menu(ui, "＋ ツリーに追加 ▾", c.nodes, &HashSet::new())
-                {
-                    actions.push(Action::AddToTree(put_from_item(item, parent.as_deref())));
-                }
+                ui.label(RichText::new(&item.summary).size(13.5).color(p.text));
             }
-            if !c.later && theme::subtle_button(ui, "＋ 後で読む").clicked() {
+        }
+        ui.horizontal_wrapped(|ui| {
+            if openable {
+                if theme::primary_button(ui, "読む", true).clicked() {
+                    actions.push(Action::Open(item.id.clone()));
+                }
+            } else if !item.link.is_empty() {
+                ui.hyperlink_to(RichText::new("外部のページで開く ↗").size(13.0), &item.link);
+            }
+            if openable && !c.later && theme::subtle_button(ui, "＋ 後で読む").clicked() {
                 actions.push(Action::AddLater(ReadLaterPut {
                     paper_id: item.id.clone(),
                     title: item.title.clone(),
                     authors: item.authors.clone(),
                 }));
+            } else if c.later {
+                theme::chip(ui, "後で読むにあり", p.ok, p.ok.gamma_multiply(0.15));
             }
-            ui.hyperlink_to(
-                RichText::new("arXiv ↗").size(12.5),
-                format!("https://arxiv.org/abs/{}", item.id),
-            );
+            if openable {
+                if c.in_tree {
+                    theme::chip(ui, "ツリーにあり", p.ok, p.ok.gamma_multiply(0.15));
+                } else {
+                    if let Some(parent) = c.default_parent
+                        && theme::subtle_button(ui, "＋ この論文の下に追加")
+                            .on_hover_text(format!("「{}」の子にします", parent.title))
+                            .clicked()
+                    {
+                        actions.push(Action::AddToTree(put_from_item(
+                            item,
+                            Some(&parent.paper_id),
+                        )));
+                    }
+                    if let Some(parent) = add_menu(ui, "🌳 ツリーへ ▾", c.nodes, &HashSet::new())
+                    {
+                        actions.push(Action::AddToTree(put_from_item(item, parent.as_deref())));
+                    }
+                }
+            }
+            // あまり使わない操作は「…」にまとめる
+            ui.menu_button(RichText::new("…").size(15.0), |ui| {
+                ui.set_min_width(220.0);
+                if openable
+                    && inv.is_none()
+                    && ui
+                        .button("🔬 AI がこの論文を読む")
+                        .on_hover_text("LLM が概要を読んで関連度と要点をまとめます")
+                        .clicked()
+                {
+                    actions.push(Action::Investigate(job()));
+                    ui.close();
+                }
+                if openable
+                    && ui
+                        .button("👥 全員に公開")
+                        .on_hover_text("このサーバーの利用者の「共有された論文」に並べます")
+                        .clicked()
+                {
+                    actions.push(Action::Publish(SharePut {
+                        kind: PublishKind::Paper,
+                        ref_id: item.id.clone(),
+                        title: item.title.clone(),
+                        authors: item.authors.clone(),
+                        note: String::new(),
+                        listed: true,
+                    }));
+                    ui.close();
+                }
+                if !item.link.is_empty() {
+                    ui.hyperlink_to(format!("{venue} のページ ↗"), &item.link);
+                }
+            });
         });
     });
 }
@@ -1366,8 +1993,8 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
     let tree_ids: HashSet<&str> = l.nodes.iter().map(|n| n.paper_id.as_str()).collect();
     let mut shown = 0;
     for paper in papers {
-        // PDF などの arXiv 以外はツリーに入れられないので出さない
-        let Some(base) = arxiv_base_id(&paper.id) else {
+        // PDF はツリーに入れられないので「📄 PDF」で扱う
+        let Some(base) = openable_base_id(&paper.id) else {
             continue;
         };
         shown += 1;
@@ -1388,15 +2015,30 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
             }
             ui.label(
                 RichText::new(format!(
-                    "arXiv:{base}　{}",
+                    "{}:{base}・{}",
+                    paper_reader_shared::paper_source_name(base),
                     crate::app::format_time(paper.last_opened_at)
                 ))
-                .size(12.0)
-                .color(p.weak),
+                .size(12.5)
+                .color(p.text),
             );
             ui.horizontal_wrapped(|ui| {
-                if theme::subtle_button(ui, "読む").clicked() {
+                if theme::primary_button(ui, "読む", true).clicked() {
                     actions.push(Action::Open(base.to_string()));
+                }
+                if ui
+                    .button("👥 全員に公開")
+                    .on_hover_text("このサーバーの利用者の「共有された論文」に並べます")
+                    .clicked()
+                {
+                    actions.push(Action::Publish(SharePut {
+                        kind: PublishKind::Paper,
+                        ref_id: base.to_string(),
+                        title: paper.title.clone(),
+                        authors: Vec::new(),
+                        note: String::new(),
+                        listed: true,
+                    }));
                 }
                 if tree_ids.contains(base) {
                     theme::chip(ui, "ツリーにあり", p.ok, p.ok.gamma_multiply(0.15));
@@ -1416,6 +2058,18 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
         ui.add_space(6.0);
     }
     if shown == 0 {
-        ui.label(RichText::new("まだ arXiv の論文を開いていません。").color(p.weak));
+        ui.label(
+            RichText::new("まだ論文を開いていません（PDF は「📄 PDF」にあります）。").color(p.text),
+        );
     }
+}
+
+/// この画面で開ける論文（PDF 以外）の版なしの ID。
+fn openable_base_id(id: &str) -> Option<&str> {
+    let id = id.trim();
+    let base = match id.rsplit_once('v') {
+        Some((b, v)) if !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit()) => b,
+        _ => id,
+    };
+    paper_reader_shared::is_openable_paper_id(base).then_some(base)
 }

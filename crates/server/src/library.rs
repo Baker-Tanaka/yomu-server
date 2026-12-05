@@ -33,7 +33,7 @@ use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::error::{AppError, AppResult};
 use crate::llm::{JsonChat, JsonRequest, extract_json_object};
-use crate::read_later::{clean_authors, clean_text, valid_arxiv_base_id};
+use crate::read_later::{clean_authors, clean_text, valid_openable_base_id};
 
 const MAX_TITLE_CHARS: usize = 500;
 /// 1 つの検索キーワードの最大の長さ（文字数）
@@ -90,10 +90,10 @@ pub async fn put_node(
 ) -> AppResult<StatusCode> {
     let Json(req) =
         body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
-    let id = valid_arxiv_base_id(&req.paper_id)?.to_string();
+    let id = valid_openable_base_id(&req.paper_id)?.to_string();
     let parent = match req.parent_id.as_deref().map(str::trim) {
         None | Some("") => None,
-        Some(p) => Some(valid_arxiv_base_id(p)?.to_string()),
+        Some(p) => Some(valid_openable_base_id(p)?.to_string()),
     };
     let title = clean_text(&req.title, MAX_TITLE_CHARS);
     if title.is_empty() {
@@ -164,7 +164,7 @@ pub async fn delete_node(
     query: Result<Query<LibraryDeleteQuery>, QueryRejection>,
 ) -> AppResult<StatusCode> {
     let Query(q) = query.map_err(|_| AppError::BadRequest("paper_id を指定してください".into()))?;
-    let id = valid_arxiv_base_id(&q.paper_id)?.to_string();
+    let id = valid_openable_base_id(&q.paper_id)?.to_string();
     let mut tx = state.db.begin().await?;
     let parent: Option<Option<String>> = sqlx::query_scalar(
         "SELECT parent_id FROM library_nodes WHERE user_id = ? AND paper_id = ?",
@@ -387,7 +387,7 @@ pub async fn post_auto_search(
 ) -> AppResult<Json<AutoSearchResponse>> {
     let Json(req) =
         body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
-    let id = valid_arxiv_base_id(&req.paper_id)?.to_string();
+    let id = valid_openable_base_id(&req.paper_id)?.to_string();
     let nodes = list_nodes(&state.db, user.id).await?;
     let Some(node) = nodes.iter().find(|n| n.paper_id == id).cloned() else {
         return Err(AppError::NotFound(
@@ -397,7 +397,7 @@ pub async fn post_auto_search(
 
     // 概要が分からなければ arXiv から取る（取れなくても題名だけで続ける）
     let mut summary = node.summary.clone();
-    if summary.is_empty() {
+    if summary.is_empty() && paper_reader_shared::is_arxiv_id(&id) {
         match state.searcher.lookup(&state.search_http, &id).await {
             Ok(Some(item)) => {
                 summary = clean_text(&item.summary, MAX_INVESTIGATE_SUMMARY_CHARS);
@@ -529,7 +529,7 @@ pub async fn post_investigate(
 ) -> AppResult<Json<Investigation>> {
     let Json(req) =
         body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
-    let id = valid_arxiv_base_id(&req.item.id)?.to_string();
+    let id = valid_openable_base_id(&req.item.id)?.to_string();
     let title = clean_text(&req.item.title, MAX_TITLE_CHARS);
     let summary = clean_text(&req.item.summary, MAX_INVESTIGATE_SUMMARY_CHARS);
     if title.is_empty() || summary.is_empty() {
@@ -537,7 +537,7 @@ pub async fn post_investigate(
     }
     let parent = match req.parent_id.as_deref().map(str::trim) {
         None | Some("") => None,
-        Some(p) => Some(valid_arxiv_base_id(p)?.to_string()),
+        Some(p) => Some(valid_openable_base_id(p)?.to_string()),
     };
     let topic = match &parent {
         Some(p) => {
@@ -685,10 +685,7 @@ mod tests {
         SearchItem {
             id: id.into(),
             title: format!("t{id}"),
-            authors: vec![],
-            summary: String::new(),
-            published: String::new(),
-            primary_category: String::new(),
+            ..Default::default()
         }
     }
 

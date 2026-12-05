@@ -316,6 +316,13 @@ pub async fn import_shared(pool: &SqlitePool, uid: i64, key: &str) -> AppResult<
     if let Some(item) = own_by_key(pool, uid, key).await? {
         return Ok(item);
     }
+    // 共有を取り消した PDF・共有していない PDF は取り込めない
+    if !crate::shares::pdf_importable(pool, key).await? {
+        return Err(AppError::NotFound(
+            "共有された PDF が見つかりません（共有した人が消したか、共有を取り消したかもしれません）"
+                .into(),
+        ));
+    }
     // 共有した人の題名・ファイル名で加える（UNIQUE (user_id, sha256) で二重にならない）
     let id: Option<i64> = sqlx::query_scalar(
         "INSERT OR IGNORE INTO pdf_docs (user_id, title, filename, size, sha256, created_at, fetched)
@@ -611,6 +618,25 @@ mod tests {
             import_shared(&pool, 2, &"cd".repeat(32)).await,
             Err(AppError::NotFound(_))
         ));
+        // 共有（リンクのコピー）するまでは取り込めない
+        assert!(matches!(
+            import_shared(&pool, 2, &key).await,
+            Err(AppError::NotFound(_))
+        ));
+        crate::shares::publish(
+            &pool,
+            1,
+            &paper_reader_shared::publish::SharePut {
+                kind: paper_reader_shared::publish::PublishKind::Pdf,
+                ref_id: key.clone(),
+                title: String::new(),
+                authors: vec![],
+                note: String::new(),
+                listed: false,
+            },
+        )
+        .await
+        .unwrap();
         let item = import_shared(&pool, 2, &key).await.unwrap();
         assert_eq!(item.title, shared.title);
         assert_eq!(item.share_key, key);

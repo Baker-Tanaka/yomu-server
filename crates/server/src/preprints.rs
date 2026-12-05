@@ -246,7 +246,7 @@ async fn download(state: &AppState, url: &Url, max: usize) -> Result<(Url, Vec<u
 fn upload_hint(site: &str, page: &str, why: &str) -> AppError {
     AppError::Upstream(format!(
         "{site} から本文を取得できませんでした（{why}）。ブラウザで {page} を開いて PDF を保存し、\
-         「検索」タブの「📄 PDF」からアップロードすると、この画面で読めます"
+         論文ライブラリの「📄 PDF」からアップロードすると、この画面で読めます"
     ))
 }
 

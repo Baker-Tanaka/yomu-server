@@ -58,14 +58,23 @@ pub async fn prune_words(count: i64) -> Result<WordDeleteResult, String> {
     post_json("/api/words/prune", Some(&WordPrune { count })).await
 }
 
-pub async fn fetch_search(q: &str, start: u32, sort: SearchSort) -> Result<SearchResponse, String> {
+pub async fn fetch_search(
+    q: &str,
+    start: u32,
+    sort: SearchSort,
+    source: paper_reader_shared::SearchSource,
+) -> Result<SearchResponse, String> {
     let encoded = String::from(js_sys::encode_uri_component(q));
     let sort = match sort {
         SearchSort::Relevance => "relevance",
         SearchSort::Newest => "newest",
     };
+    let source = match source {
+        paper_reader_shared::SearchSource::Arxiv => "arxiv",
+        paper_reader_shared::SearchSource::Openalex => "openalex",
+    };
     get_json(&format!(
-        "/api/search?q={encoded}&start={start}&sort={sort}"
+        "/api/search?q={encoded}&start={start}&sort={sort}&source={source}"
     ))
     .await
 }
@@ -253,6 +262,22 @@ pub async fn delete_read_later(paper_id: &str) -> Result<(), String> {
         None,
     )
     .await
+}
+
+/// 共有された論文（全員に公開されているもの + 自分のリンクだけの共有）。
+pub async fn fetch_shares() -> Result<paper_reader_shared::publish::SharesResponse, String> {
+    get_json("/api/shares").await
+}
+
+/// 公開する（PDF のリンクのコピーでは listed = false）。
+pub async fn put_share(req: &paper_reader_shared::publish::SharePut) -> Result<(), String> {
+    let body = serde_json::to_string(req).map_err(|e| e.to_string())?;
+    send_without_body("PUT", "/api/shares", Some(&body)).await
+}
+
+/// 公開を取り消す。
+pub async fn delete_share(id: i64) -> Result<(), String> {
+    send_without_body("DELETE", &format!("/api/shares?id={id}"), None).await
 }
 
 pub async fn fetch_library() -> Result<paper_reader_shared::library::LibraryResponse, String> {

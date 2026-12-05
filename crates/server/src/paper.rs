@@ -210,7 +210,7 @@ fn fetch_failed_message(status: u16) -> String {
     match status {
         403 | 429 | 503 => format!(
             "arXiv に拒否されました（HTTP {status}）。短時間の連続アクセスや回線の制限で、arXiv が自動アクセスを一時的に止めている可能性があります。\
-             しばらく待ってからもう一度開くか、arXiv の論文ページから PDF を保存して「PDF」からアップロードすると読めます。"
+             しばらく待ってからもう一度開くか、arXiv の論文ページから PDF を保存して論文ライブラリの「📄 PDF」からアップロードすると読めます。"
         ),
         _ => format!("arXiv から取得できませんでした（HTTP {status}）"),
     }

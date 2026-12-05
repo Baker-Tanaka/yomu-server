@@ -22,6 +22,13 @@ pub fn words_tab(shared: &SharedRef, ui: &mut egui::Ui) {
     if shared.borrow().words.stale {
         state::refresh_words(shared, &ctx);
     }
+    if shared.borrow().features.guided {
+        crate::app::guide_line(
+            ui,
+            &p,
+            "引いた単語は自動でここにたまります。何度も引いた語ほど上に出るので、そこから覚えると効率的です",
+        );
+    }
     ranking_card(shared, ui, &p);
 
     // 絞り込みと並び順

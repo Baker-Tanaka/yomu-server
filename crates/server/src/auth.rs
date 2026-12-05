@@ -370,6 +370,11 @@ pub async fn insert_user(
             .execute(&mut *tx)
             .await?;
         }
+        sqlx::query("UPDATE shares SET owner_id = ? WHERE owner_id = ?")
+            .bind(id)
+            .bind(LEGACY_USER_ID)
+            .execute(&mut *tx)
+            .await?;
     }
     tx.commit().await?;
     Ok(id)
@@ -395,6 +400,12 @@ async fn remove_user(pool: &SqlitePool, id: i64) -> sqlx::Result<bool> {
         .execute(&mut *tx)
         .await?;
     }
+    // 公開していたものは取り消す（記録は残す。取り込んだ人の手元のものは消さない）
+    sqlx::query("UPDATE shares SET revoked_at = ? WHERE owner_id = ? AND revoked_at IS NULL")
+        .bind(now_secs())
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(n > 0)
 }

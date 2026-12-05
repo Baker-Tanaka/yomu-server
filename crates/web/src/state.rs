@@ -1402,6 +1402,12 @@ pub fn set_features(this: &SharedRef, ctx: &egui::Context, features: FeatureSett
         if s.features == features {
             return;
         }
+        // 補助輪モードをオンにしたら、選んだらすぐ解説し、英文はスラッシュリーディングも付ける
+        // （あとから個別にオフにできる）
+        if features.guided && !s.features.guided {
+            s.auto_explain = true;
+            s.set_show_slash(true);
+        }
         s.features = features.clone();
         s.features_error = None;
     }
@@ -1685,7 +1691,13 @@ fn fetch_search_page(
     let this = this.clone();
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        let result = crate::api::fetch_search(&query, start, sort).await;
+        let result = crate::api::fetch_search(
+            &query,
+            start,
+            sort,
+            paper_reader_shared::SearchSource::Arxiv,
+        )
+        .await;
         let mut s = this.borrow_mut();
         let st = &mut s.search;
         if st.seq != seq {
@@ -1808,7 +1820,17 @@ fn restore_bookmark(this: &SharedRef, prev: Option<paper_reader_shared::Bookmark
 
 /// アップロードした PDF を左ペインに表示する（PDF.js で描く）。
 pub fn open_pdf(this: &SharedRef, ctx: &egui::Context, item: paper_reader_shared::pdf::PdfItem) {
+    leave_library(this);
     open_pdf_at(this, ctx, item, None, None);
+}
+
+/// 論文・PDF を開くときは、論文ライブラリを閉じて読む画面に戻る。
+fn leave_library(this: &SharedRef) {
+    let mut s = this.borrow_mut();
+    if s.library.open {
+        s.library.open = false;
+        dom::set_library_open(false);
+    }
 }
 
 /// PDF を開き、`page` があればそのページまで移る。`paper_url` は論文の URL から開いたときのその URL（共有に使う）。
@@ -1879,11 +1901,12 @@ pub fn open_pending_share(this: &SharedRef, ctx: &egui::Context) {
 }
 
 /// PDF の共有リンクを開く（サーバーが自分の PDF に加えてから描く）。
-fn open_shared_pdf(
+pub fn open_shared_pdf(
     this: &SharedRef,
     ctx: &egui::Context,
     target: paper_reader_shared::share::PdfShareTarget,
 ) {
+    leave_library(this);
     this.borrow_mut().paper = PaperStatus::Loading;
     let this = this.clone();
     let ctx = ctx.clone();
@@ -1994,12 +2017,32 @@ fn copy_pdf_share_link(
                 })
             )
         }),
-        _ if paper_reader_shared::pdf::is_share_key(&key) => dom::origin().map(|origin| {
-            format!(
-                "{origin}/{}",
-                pdf_share_query(&PdfShareTarget { key, page })
-            )
-        }),
+        _ if paper_reader_shared::pdf::is_share_key(&key) => {
+            // リンクを受け取った人が開けるよう、リンクだけの共有として記録する（一覧には出さない）
+            let req = paper_reader_shared::publish::SharePut {
+                kind: paper_reader_shared::publish::PublishKind::Pdf,
+                ref_id: key.clone(),
+                title: String::new(),
+                authors: vec![],
+                note: String::new(),
+                listed: false,
+            };
+            let this2 = this.clone();
+            let ctx2 = ctx.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                if let Err(e) = crate::api::put_share(&req).await {
+                    this2.borrow_mut().share_message =
+                        Some((false, format!("リンクを共有できません: {e}")));
+                    ctx2.request_repaint();
+                }
+            });
+            dom::origin().map(|origin| {
+                format!(
+                    "{origin}/{}",
+                    pdf_share_query(&PdfShareTarget { key, page })
+                )
+            })
+        }
         _ => None,
     };
     let Some(text) = text else {
@@ -2043,6 +2086,7 @@ fn copy_to_clipboard(this: &SharedRef, ctx: &egui::Context, text: String) {
 
 /// 論文を読み込んで左ペインに表示する。
 pub fn open_paper(this: &SharedRef, ctx: &egui::Context, url: String) {
+    leave_library(this);
     // 共有リンクの位置は、そのリンクで開くこの 1 回だけに使う
     let jump = {
         let mut s = this.borrow_mut();
@@ -2566,6 +2610,80 @@ fn finish_read_later_change(this: &SharedRef, result: Result<(), String>) {
     r.stale = true;
     if let Err(e) = result {
         r.error = Some(e);
+    }
+}
+
+/// 表示中の論文・PDF を全員に公開する要求（開けない形なら None）。
+pub fn publish_request(s: &Shared) -> Option<paper_reader_shared::publish::SharePut> {
+    use paper_reader_shared::publish::{PublishKind, SharePut};
+    let (id, title) = s.paper_ref()?;
+    if let Some((_, key, paper_url)) = s.current_pdf_share() {
+        // 論文のサイトから取ってきた PDF は、論文として公開する（受け取った人もサイトの論文として開ける）
+        let paper_id = paper_url
+            .as_deref()
+            .and_then(paper_id_from_url)
+            .filter(|i| paper_reader_shared::is_openable_paper_id(i));
+        return Some(match paper_id {
+            Some(pid) => SharePut {
+                kind: PublishKind::Paper,
+                ref_id: pid,
+                title,
+                authors: vec![],
+                note: String::new(),
+                listed: true,
+            },
+            None => SharePut {
+                kind: PublishKind::Pdf,
+                ref_id: key,
+                title,
+                authors: vec![],
+                note: String::new(),
+                listed: true,
+            },
+        });
+    }
+    if paper_reader_shared::pdf::pdf_id_of(&id).is_some() {
+        return None;
+    }
+    Some(SharePut {
+        kind: PublishKind::Paper,
+        ref_id: id,
+        title,
+        authors: vec![],
+        note: String::new(),
+        listed: true,
+    })
+}
+
+/// 論文のページの URL から、この画面の論文 ID（arXiv・bioRxiv・medRxiv・ChemRxiv）。
+fn paper_id_from_url(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://")?;
+    let (host, path) = rest.split_once('/')?;
+    let host = host.trim_start_matches("www.");
+    match host {
+        "arxiv.org" => path
+            .strip_prefix("abs/")
+            .or_else(|| path.strip_prefix("pdf/"))
+            .map(|id| id.trim_end_matches(".pdf").to_string()),
+        "biorxiv.org" | "medrxiv.org" => {
+            // content/10.1101/2024.01.15.575123v2.full.pdf → 2024.01.15.575123
+            let rest = path.strip_prefix("content/10.1101/")?;
+            let suffix: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                .collect();
+            let suffix = suffix.trim_end_matches('.');
+            let prefix = if host == "biorxiv.org" {
+                paper_reader_shared::BIORXIV_ID_PREFIX
+            } else {
+                paper_reader_shared::MEDRXIV_ID_PREFIX
+            };
+            (!suffix.is_empty()).then(|| format!("{prefix}{suffix}"))
+        }
+        "chemrxiv.org" => path
+            .strip_prefix("engage/chemrxiv/article-details/")
+            .map(|id| format!("{}{id}", paper_reader_shared::CHEMRXIV_ID_PREFIX)),
+        _ => None,
     }
 }
 

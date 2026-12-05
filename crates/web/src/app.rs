@@ -443,10 +443,8 @@ impl PaperReaderApp {
     fn library_page(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui.ctx());
         let shared = self.shared.clone();
-        let mut overlay = |ui: &mut egui::Ui, rect: egui::Rect, text: &str, hint: &str| {
-            self.overlay_input(ui, &p, Field::Library, rect, text, hint)
-        };
-        crate::library_view::page(&shared, ui, &mut overlay);
+        let mut host = LibraryHost { app: self, p };
+        crate::library_view::page(&shared, ui, &mut host);
     }
 
     fn open_settings(&mut self) {
@@ -535,6 +533,28 @@ impl PaperReaderApp {
             .small()
             .color(p.weak),
         );
+        let mut guided = features.guided;
+        if ui
+            .checkbox(&mut guided, "🔰 補助輪モード（英語が苦手な方・初めての方向け）")
+            .on_hover_text(
+                "操作の案内を多めに出します。オンにすると「選択したら自動で解説」とスラッシュリーディングもオンにします",
+            )
+            .changed()
+        {
+            features.guided = guided;
+            state::set_features(&self.shared, ui.ctx(), features.clone());
+            return;
+        }
+        ui.label(
+            RichText::new(if guided {
+                "案内を多めに出しています。慣れたらオフにすると画面がすっきりします"
+            } else {
+                "オンにすると、各画面に操作の案内を出し、選んだ英文をすぐ和訳します"
+            })
+            .small()
+            .color(p.text),
+        );
+        ui.add_space(6.0);
         let hints = [
             "単語の辞書・AI 訳と、語・英文の和訳・文構造・文法の解説",
             "数式の記号の意味と式の読み解き",
@@ -881,6 +901,19 @@ impl PaperReaderApp {
                 if ui.button(label).on_hover_text(hint).clicked() {
                     state::copy_share_link(&self.shared, ui.ctx(), kind);
                 }
+            }
+            ui.separator();
+            if ui
+                .button("👥 全員に公開")
+                .on_hover_text(
+                    "論文ライブラリの「共有された論文」に、あなたの名前で並べます。このサーバーにログインできる人が開けます。あとで取り消せます",
+                )
+                .clicked()
+            {
+                if let Some(req) = state::publish_request(&self.shared.borrow()) {
+                    crate::library_view::publish(&self.shared, ui.ctx(), req);
+                }
+                ui.close();
             }
             if let Some((ok, m)) = &message {
                 ui.add_space(4.0);
@@ -2383,6 +2416,13 @@ impl PaperReaderApp {
     fn grammar_tab(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui.ctx());
         let ctx = ui.ctx().clone();
+        if self.shared.borrow().features.guided {
+            guide_line(
+                ui,
+                &p,
+                "解説した英文に出てきた文法（関係代名詞・分詞構文など）が、多い順に並びます。よく出るものから押さえましょう",
+            );
+        }
         let (stale, order) = {
             let s = self.shared.borrow();
             (s.grammar_stale, s.grammar_order)
@@ -3065,6 +3105,48 @@ impl eframe::App for PaperReaderApp {
     }
 }
 
+/// 補助輪モードの 1 行の案内（その画面で何ができるか）。
+pub fn guide_line(ui: &mut egui::Ui, p: &Palette, text: &str) {
+    egui::Frame::new()
+        .fill(p.accent_soft)
+        .corner_radius(egui::CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(format!("🔰 {text}")).size(13.0).color(p.text));
+        });
+    ui.add_space(6.0);
+}
+
+/// 論文ライブラリの中で、アプリ本体が描くもの（検索欄の重ね置き・後で読む）。
+struct LibraryHost<'a> {
+    app: &'a mut PaperReaderApp,
+    p: Palette,
+}
+
+impl crate::library_view::PageHost for LibraryHost<'_> {
+    fn overlay(&mut self, ui: &mut egui::Ui, rect: egui::Rect, text: &str, hint: &str) -> bool {
+        let p = self.p;
+        self.app
+            .overlay_input(ui, &p, Field::Library, rect, text, hint)
+    }
+
+    fn read_later(&mut self, ui: &mut egui::Ui) {
+        let p = self.p;
+        let ctx = ui.ctx().clone();
+        self.app.refresh_read_later_if_stale(&ctx);
+        if let Some(e) = self.app.shared.borrow().read_later.error.clone() {
+            notice(ui, &p, &e);
+            ui.add_space(6.0);
+        }
+        self.app.read_later_list(ui, &p, None);
+    }
+
+    fn is_admin(&self) -> bool {
+        self.app.account.borrow().is_admin()
+    }
+}
+
 /// 画面の下に、操作の失敗などを数秒だけ出す（`state::toast` で出す）。
 fn toast(shared: &SharedRef, ctx: &egui::Context, p: &theme::Palette) {
     let now = ctx.input(|i| i.time);
@@ -3739,6 +3821,42 @@ fn empty_explain(
 ) {
     theme::card(ui, |ui| {
         ui.add_space(4.0);
+        if has_paper && features.guided && features.english {
+            // 補助輪モード: まず 1 つだけ、いちばん簡単な操作を大きく案内する
+            egui::Frame::new()
+                .fill(p.accent_soft)
+                .corner_radius(egui::CornerRadius::same(8))
+                .inner_margin(Margin::symmetric(12, 10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new("🔰 まずはここから")
+                            .size(13.0)
+                            .strong()
+                            .color(p.accent),
+                    );
+                    ui.label(
+                        RichText::new(if mobile {
+                            "分からない英単語を長押ししてみましょう。意味がすぐ出ます"
+                        } else {
+                            "分からない英単語をダブルクリックしてみましょう。意味がすぐ出ます"
+                        })
+                        .size(15.0)
+                        .strong()
+                        .color(p.strong),
+                    );
+                    ui.label(
+                        RichText::new(if mobile {
+                            "慣れたら、つまみで英文 1 文に広げると、和訳と文の構造（主語・動詞など）を解説します"
+                        } else {
+                            "慣れたら、英文 1 文をドラッグで選ぶと、和訳と文の構造（主語・動詞など）を解説します"
+                        })
+                        .size(13.5)
+                        .color(p.text),
+                    );
+                });
+            ui.add_space(8.0);
+        }
         if has_paper {
             ui.label(
                 RichText::new("テキストを選んで読み解く")

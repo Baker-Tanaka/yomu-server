@@ -236,6 +236,25 @@ pub async fn get_search(
 ) -> AppResult<Json<SearchResponse>> {
     let Query(q) = query.map_err(|_| AppError::BadRequest("検索語を指定してください".into()))?;
     let plan = plan_search(&q.q).map_err(AppError::BadRequest)?;
+    if q.source == paper_reader_shared::SearchSource::Openalex {
+        if !state.config.openalex_search {
+            return Err(AppError::BadRequest(
+                "全分野の検索（OpenAlex）は管理者が無効にしています".into(),
+            ));
+        }
+        let input: String =
+            q.q.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(MAX_QUERY_CHARS)
+                .collect();
+        let resp = state
+            .openalex
+            .search(&state.openalex_http, &input, q.start, q.sort)
+            .await?;
+        return Ok(Json(resp));
+    }
     let input = q.q.split_whitespace().collect::<Vec<_>>().join(" ");
     let start = q.start.min(MAX_START);
     let key = (input.clone(), start, q.sort);
@@ -524,12 +543,14 @@ pub fn parse_feed(xml: &str) -> Result<Feed, roxmltree::Error> {
             .take(10)
             .collect();
         items.push(SearchItem {
+            link: format!("https://arxiv.org/abs/{id}"),
             id,
             title: child_text(entry, ATOM, "title"),
             authors,
             summary: child_text(entry, ATOM, "summary"),
             published,
             primary_category,
+            venue: "arXiv".into(),
         });
     }
     Ok(Feed::Results(SearchResponse {
@@ -631,10 +652,7 @@ mod tests {
         let item = |id: &str, title: &str| SearchItem {
             id: id.into(),
             title: title.into(),
-            authors: vec![],
-            summary: String::new(),
-            published: String::new(),
-            primary_category: String::new(),
+            ..Default::default()
         };
         let mut r = SearchResponse {
             total: 3,

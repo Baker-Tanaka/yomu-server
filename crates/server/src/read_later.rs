@@ -8,7 +8,7 @@ use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use paper_reader_shared::{
-    MAX_READ_LATER, ReadLaterPut, ReadLaterQuery, ReadLaterResponse, is_arxiv_id,
+    MAX_READ_LATER, ReadLaterPut, ReadLaterQuery, ReadLaterResponse, is_openable_paper_id,
     normalize_whitespace,
 };
 
@@ -37,7 +37,7 @@ pub async fn put_item(
 ) -> AppResult<StatusCode> {
     let Json(req) =
         body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
-    let base = valid_arxiv_base_id(&req.paper_id)?;
+    let base = valid_openable_base_id(&req.paper_id)?;
     let title = clean_text(&req.title, MAX_TITLE_CHARS);
     if title.is_empty() {
         return Err(AppError::BadRequest("論文の題名がありません".into()));
@@ -63,13 +63,14 @@ pub async fn delete_item(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// arXiv ID の形か確かめ、版なしの ID を返す（一覧から開くときに URL に入れるため、形を厳しく見る）。
-pub(crate) fn valid_arxiv_base_id(id: &str) -> AppResult<&str> {
+/// この画面で開ける論文（arXiv・bioRxiv・medRxiv・ChemRxiv）の ID か確かめ、版なしの ID を返す
+/// （一覧から開くときに URL に入れるため、形を厳しく見る）。
+pub(crate) fn valid_openable_base_id(id: &str) -> AppResult<&str> {
     let base = valid_base_id(id)?;
-    if is_arxiv_id(base) {
+    if is_openable_paper_id(base) {
         Ok(base)
     } else {
-        Err(AppError::BadRequest("arXiv の論文 ID が不正です".into()))
+        Err(AppError::BadRequest("論文 ID が不正です".into()))
     }
 }
 
@@ -93,9 +94,17 @@ mod tests {
 
     #[test]
     fn ids() {
-        assert_eq!(valid_arxiv_base_id("2509.19480v2").ok(), Some("2509.19480"));
-        assert!(valid_arxiv_base_id("not-a-paper").is_err());
-        assert!(valid_arxiv_base_id("../x").is_err());
+        assert_eq!(
+            valid_openable_base_id("2509.19480v2").ok(),
+            Some("2509.19480")
+        );
+        assert!(valid_openable_base_id("not-a-paper").is_err());
+        assert_eq!(
+            valid_openable_base_id("biorxiv-2024.01.15.575123v2").ok(),
+            Some("biorxiv-2024.01.15.575123")
+        );
+        assert!(valid_openable_base_id("pdf-3").is_err());
+        assert!(valid_openable_base_id("../x").is_err());
     }
 
     #[test]

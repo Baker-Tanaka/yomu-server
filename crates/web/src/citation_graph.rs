@@ -228,8 +228,13 @@ fn resolve(this: &SharedRef, ctx: &egui::Context, key: String, title: String) {
     let this = this.clone();
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        let result =
-            crate::api::fetch_search(&title_search_query(&title), 0, SearchSort::Relevance).await;
+        let result = crate::api::fetch_search(
+            &title_search_query(&title),
+            0,
+            SearchSort::Relevance,
+            paper_reader_shared::SearchSource::Arxiv,
+        )
+        .await;
         {
             let mut s = this.borrow_mut();
             let g = &mut s.library.graph;

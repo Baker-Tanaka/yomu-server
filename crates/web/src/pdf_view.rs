@@ -868,6 +868,10 @@ enum Action {
     Open(PdfItem),
     Rename(i64, String),
     Delete(i64),
+    /// 全員に公開する
+    Publish(PdfItem),
+    /// 公開を取り消す（共有の番号）
+    Unpublish(i64),
 }
 
 fn mb(bytes: i64) -> String {
@@ -881,6 +885,18 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         refresh(&ctx);
     }
     let mut action = None;
+    // 自分が全員に公開している PDF（共有キー → 共有の番号）
+    if !shared.borrow().library.shares_loaded {
+        crate::library_view::refresh_shares(shared, &ctx);
+    }
+    let published: std::collections::HashMap<String, i64> = shared
+        .borrow()
+        .library
+        .shares
+        .iter()
+        .filter(|e| e.mine && e.listed && e.kind == paper_reader_shared::publish::PublishKind::Pdf)
+        .map(|e| (e.ref_id.clone(), e.id))
+        .collect();
     let (busy, progress) = with_list(|l| (l.busy, l.progress.clone()));
     ui.horizontal_wrapped(|ui| {
         if theme::primary_button(ui, "＋ PDF をアップロード", !busy)
@@ -904,7 +920,7 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         if let Some(list) = &l.list {
             ui.label(
                 RichText::new(format!(
-                    "1 つ {} まで・保存領域 {} / {}（全員の合計）。アップロードした PDF は自分だけが見られます（公開したものを除く）",
+                    "1 つ {} まで・保存領域 {} / {}（全員の合計）。アップロードした PDF は自分だけが見られます（「👥 全員に公開」したものを除く）",
                     mb(list.file_max_bytes),
                     mb(list.used_bytes),
                     mb(list.store_max_bytes)
@@ -978,6 +994,32 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                     if ui.small_button("題名を変える").clicked() {
                         l.renaming = Some((item.id, item.title.clone()));
                     }
+                    match published.get(item.share_key.as_str()) {
+                        Some(&share_id) => {
+                            theme::chip(ui, "👥 全員に公開中", p.ok, p.ok.gamma_multiply(0.15))
+                                .on_hover_text("論文ライブラリの「共有された論文」に並んでいます");
+                            if ui
+                                .small_button("公開を取り消す")
+                                .on_hover_text(
+                                    "一覧から外し、新しく開けないようにします（すでに開いた人の手元の PDF は消えません）",
+                                )
+                                .clicked()
+                            {
+                                action = Some(Action::Unpublish(share_id));
+                            }
+                        }
+                        None => {
+                            if ui
+                                .small_button("👥 全員に公開")
+                                .on_hover_text(
+                                    "このサーバーの利用者の「共有された論文」に、あなたの名前で並べます。あとで取り消せます",
+                                )
+                                .clicked()
+                            {
+                                action = Some(Action::Publish(item.clone()));
+                            }
+                        }
+                    }
                     if l.confirm_delete == Some(item.id) {
                         if ui
                             .small_button(RichText::new("本当に消す").color(p.error))
@@ -1008,7 +1050,22 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         }
         Some(Action::Delete(id)) => {
             spawn_update(&ctx, async move { crate::api::delete_pdf(id).await });
+            // 消した PDF の公開はサーバーが取り消すので、共有の一覧も読み直す
+            shared.borrow_mut().library.shares_loaded = false;
         }
+        Some(Action::Publish(item)) => crate::library_view::publish(
+            shared,
+            &ctx,
+            paper_reader_shared::publish::SharePut {
+                kind: paper_reader_shared::publish::PublishKind::Pdf,
+                ref_id: item.share_key,
+                title: item.title,
+                authors: vec![],
+                note: String::new(),
+                listed: true,
+            },
+        ),
+        Some(Action::Unpublish(id)) => crate::library_view::unpublish(shared, &ctx, id),
     }
 }
 

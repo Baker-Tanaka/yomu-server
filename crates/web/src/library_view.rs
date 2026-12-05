@@ -445,7 +445,7 @@ pub fn publish(this: &SharedRef, ctx: &egui::Context, req: SharePut) {
 }
 
 /// 公開を取り消す。
-fn unpublish(this: &SharedRef, ctx: &egui::Context, id: i64) {
+pub fn unpublish(this: &SharedRef, ctx: &egui::Context, id: i64) {
     this.borrow_mut().library.shares.retain(|e| e.id != id);
     let this = this.clone();
     let ctx = ctx.clone();

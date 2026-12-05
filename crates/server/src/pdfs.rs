@@ -442,6 +442,16 @@ pub async fn post_rename(
         .bind(id)
         .execute(&state.db)
         .await?;
+    // 公開している PDF なら、共有された論文の題名もそろえる
+    sqlx::query(
+        "UPDATE shares SET title = ?1 WHERE owner_id = ?2 AND kind = 'pdf' AND revoked_at IS NULL
+           AND ref_id = (SELECT sha256 FROM pdf_docs WHERE user_id = ?2 AND id = ?3)",
+    )
+    .bind(&title)
+    .bind(user.id)
+    .bind(id)
+    .execute(&state.db)
+    .await?;
     get_item(&state.db, user.id, id)
         .await?
         .map(Json)
@@ -454,16 +464,36 @@ pub async fn delete_pdf(
     user: CurrentUser,
     Path(id): Path<i64>,
 ) -> AppResult<Json<Value>> {
-    let n = sqlx::query("DELETE FROM pdf_docs WHERE user_id = ? AND id = ?")
-        .bind(user.id)
-        .bind(id)
-        .execute(&state.db)
-        .await?
-        .rows_affected();
-    if n == 0 {
+    if !remove(&state.db, user.id, id).await? {
         return Err(AppError::NotFound("その PDF はありません".into()));
     }
     Ok(Json(json!({ "deleted": id })))
+}
+
+/// 自分の PDF を消し、その PDF の公開・リンクの共有も取り消す（記録は残す。取り込んだ人の手元の PDF は消さない）。
+async fn remove(pool: &SqlitePool, uid: i64, id: i64) -> sqlx::Result<bool> {
+    let mut tx = pool.begin().await?;
+    let sha: Option<String> =
+        sqlx::query_scalar("DELETE FROM pdf_docs WHERE user_id = ? AND id = ? RETURNING sha256")
+            .bind(uid)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(sha) = sha else {
+        return Ok(false);
+    };
+    sqlx::query(
+        "UPDATE shares SET revoked_at = ?, revoked_by = ?
+         WHERE owner_id = ? AND kind = 'pdf' AND ref_id = ? AND revoked_at IS NULL",
+    )
+    .bind(now_secs())
+    .bind(uid)
+    .bind(uid)
+    .bind(&sha)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -602,6 +632,35 @@ mod tests {
             up.id
         );
         assert_eq!(blob_count(&pool).await, 2);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_published_pdf_revokes_it() {
+        let pool = test_pool().await;
+        let mine = put(&pool, 1, b"%PDF-pub", false).await.unwrap();
+        let key = mine.share_key.clone();
+        crate::shares::publish(
+            &pool,
+            1,
+            &paper_reader_shared::publish::SharePut {
+                kind: paper_reader_shared::publish::PublishKind::Pdf,
+                ref_id: key.clone(),
+                title: String::new(),
+                authors: vec![],
+                note: String::new(),
+                listed: true,
+            },
+        )
+        .await
+        .unwrap();
+        // ほかの人が取り込んだあとで消しても、その人の手元には残る
+        let theirs = import_shared(&pool, 2, &key).await.unwrap();
+        assert!(remove(&pool, 1, mine.id).await.unwrap());
+        assert!(!remove(&pool, 1, mine.id).await.unwrap());
+        assert!(crate::shares::list(&pool, 2).await.unwrap().is_empty());
+        assert!(!crate::shares::pdf_importable(&pool, &key).await.unwrap());
+        assert!(get_item(&pool, 2, theirs.id).await.unwrap().is_some());
+        assert_eq!(blob_count(&pool).await, 1);
     }
 
     #[tokio::test]

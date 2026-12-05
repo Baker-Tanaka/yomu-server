@@ -209,12 +209,33 @@ pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 
 /// 小さな角丸のラベル（「単語」「cs.CL」など）。
 pub fn chip(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) -> egui::Response {
+    // 折り返す並びで残りの幅に入らなければ、チップの中で折り返さず次の行に送る
+    // （残りが狭いと 1 文字ずつ縦に折り返して潰れるため）
+    let width = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), FontId::proportional(11.5), fg)
+        .size()
+        .x
+        + 14.0;
+    let full = ui.max_rect().width();
+    if ui.layout().main_wrap && width > ui.available_width() && ui.available_width() < full - 1.0 {
+        ui.end_row();
+    }
     egui::Frame::new()
         .fill(bg)
         .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::symmetric(7, 2))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).size(11.5).color(fg));
+            // 1 行より長いものだけ折り返す
+            ui.add(
+                egui::Label::new(RichText::new(text).size(11.5).color(fg)).wrap_mode(
+                    if width > full {
+                        egui::TextWrapMode::Wrap
+                    } else {
+                        egui::TextWrapMode::Extend
+                    },
+                ),
+            );
         })
         .response
 }
@@ -257,7 +278,20 @@ pub fn confirm_delete_button(
 ) -> bool {
     let p = palette(ui.ctx());
     let id = ui.scope_id().with(("confirm_delete", id_salt));
-    let armed = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    // 押してから 5 秒たったら元に戻す（メニューを閉じても「本当に消す」が残らないように）
+    let now = ui.ctx().input(|i| i.time);
+    let armed = match ui.ctx().data(|d| d.get_temp::<f64>(id)) {
+        Some(at) if now - at < 5.0 => {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(5.0 - (now - at)));
+            true
+        }
+        Some(_) => {
+            ui.ctx().data_mut(|d| d.remove::<f64>(id));
+            false
+        }
+        None => false,
+    };
     let mut confirmed = false;
     if armed {
         ui.horizontal_wrapped(|ui| {
@@ -273,10 +307,10 @@ pub fn confirm_delete_button(
                 .clicked()
             {
                 confirmed = true;
-                ui.ctx().data_mut(|d| d.remove::<bool>(id));
+                ui.ctx().data_mut(|d| d.remove::<f64>(id));
             }
             if subtle_button(ui, "やめる").clicked() {
-                ui.ctx().data_mut(|d| d.remove::<bool>(id));
+                ui.ctx().data_mut(|d| d.remove::<f64>(id));
             }
         });
     } else if ui
@@ -289,7 +323,7 @@ pub fn confirm_delete_button(
         )
         .clicked()
     {
-        ui.ctx().data_mut(|d| d.insert_temp(id, true));
+        ui.ctx().data_mut(|d| d.insert_temp(id, now));
     }
     confirmed
 }

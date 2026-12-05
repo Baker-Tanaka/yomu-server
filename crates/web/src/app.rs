@@ -207,7 +207,12 @@ impl PaperReaderApp {
             (Field::Chat, CHAT_HINT, Some(MAX_CHAT_QUESTION_CHARS)),
             (
                 Field::Library,
-                crate::library_view::PROMPT_HINT,
+                // スマホは幅が狭く例が途中で切れるので、短い案内にする
+                if dom::is_mobile() {
+                    crate::library_view::PROMPT_HINT_SHORT
+                } else {
+                    crate::library_view::PROMPT_HINT
+                },
                 Some(paper_reader_shared::library::MAX_LIBRARY_PROMPT_CHARS),
             ),
         ] {

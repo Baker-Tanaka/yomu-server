@@ -28,6 +28,8 @@ use crate::theme::{self, Palette};
 
 /// 検索欄の案内
 pub const PROMPT_HINT: &str = "探したい研究を文章で（例: 拡散モデルで分子を生成する研究）";
+/// スマホの検索欄の案内（幅が狭いので短く）
+pub const PROMPT_HINT_SHORT: &str = "探したい研究を文章で";
 /// 内容の幅の上限（広い画面で行が長くなりすぎないように）
 const MAX_CONTENT_WIDTH: f32 = 880.0;
 /// ツリーの 1 段の字下げ
@@ -428,13 +430,14 @@ pub fn publish(this: &SharedRef, ctx: &egui::Context, req: SharePut) {
         match crate::api::put_share(&req).await {
             Ok(()) => state::toast(
                 &this,
+                &ctx,
                 format!(
                     "「{}」を全員に公開しました（論文ライブラリの「共有された論文」に並びます）",
                     req.title
                 ),
                 false,
             ),
-            Err(e) => state::toast(&this, format!("公開できませんでした: {e}"), true),
+            Err(e) => state::toast(&this, &ctx, format!("公開できませんでした: {e}"), true),
         }
         this.borrow_mut().library.shares_loaded = false;
         refresh_shares(&this, &ctx);
@@ -448,7 +451,12 @@ fn unpublish(this: &SharedRef, ctx: &egui::Context, id: i64) {
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
         if let Err(e) = crate::api::delete_share(id).await {
-            state::toast(&this, format!("公開を取り消せませんでした: {e}"), true);
+            state::toast(
+                &this,
+                &ctx,
+                format!("公開を取り消せませんでした: {e}"),
+                true,
+            );
         }
         refresh_shares(&this, &ctx);
     });
@@ -789,9 +797,9 @@ pub(crate) enum Action {
 
 /// 検索の例（ホームで押すとそのまま探す）
 const EXAMPLES: [&str; 3] = [
-    "脚ロボットの強化学習による歩行制御",
-    "視覚と言語で動くロボットアームの操作",
-    "拡散モデルによるロボットの動作計画",
+    "脚ロボットの強化学習",
+    "言語指示でロボットアームを動かす",
+    "拡散モデルで動作計画",
 ];
 
 /// 全画面のページ。
@@ -853,8 +861,8 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
                 .color(p.strong),
         );
     });
-    ui.label(RichText::new(view.description()).size(13.0).color(p.text));
-    ui.add_space(8.0);
+    ui.label(RichText::new(view.description()).size(12.5).color(p.weak));
+    ui.add_space(10.0);
     let (error, notice) = {
         let s = this.borrow();
         (s.library.error.clone(), s.library.notice.clone())
@@ -956,7 +964,12 @@ fn prompt_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, host: &mut dyn P
         let button_width = 72.0;
         let width = ui.available_width().min(MAX_CONTENT_WIDTH) - button_width - 8.0;
         let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 36.0), egui::Sense::hover());
-        let placed = host.overlay(ui, rect, &text, PROMPT_HINT);
+        let hint = if dom::is_mobile() {
+            PROMPT_HINT_SHORT
+        } else {
+            PROMPT_HINT
+        };
+        let placed = host.overlay(ui, rect, &text, hint);
         if placed && std::mem::take(&mut this.borrow_mut().library.focus_input) {
             crate::search_input::focus(Field::Library);
         }
@@ -987,6 +1000,13 @@ fn prompt_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, host: &mut dyn P
         } else if options.len() == 1 {
             ui.label(RichText::new("arXiv").size(13.0).color(p.text));
         }
+        if text.trim().is_empty() {
+            ui.label(
+                RichText::new("文章を入れると「探す」を押せます")
+                    .size(12.5)
+                    .color(p.weak),
+            );
+        }
     });
     if submit && !busy {
         search(this, ui.ctx(), &text);
@@ -1004,14 +1024,13 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
     }
     let s = this.borrow();
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("例:").size(13.0).color(p.text));
+        ui.label(RichText::new("例で探す:").size(13.0).color(p.weak));
         for ex in EXAMPLES {
-            if theme::chip(ui, ex, p.accent, p.accent_soft)
-                .on_hover_text("この文章で探します")
-                .interact(egui::Sense::click())
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-            {
+            let button = egui::Button::new(RichText::new(ex).size(13.0).color(p.accent))
+                .fill(p.accent_soft)
+                .corner_radius(egui::CornerRadius::same(14))
+                .min_size(egui::vec2(0.0, 28.0));
+            if ui.add(button).on_hover_text("この文章で探します").clicked() {
                 actions.push(Action::SearchExample(ex));
             }
         }
@@ -1049,6 +1068,7 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
         ui.add_space(10.0);
     }
     let section = |ui: &mut egui::Ui, title: &str, view: LibraryView, actions: &mut Vec<Action>| {
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
             theme::section_title(ui, title);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1060,6 +1080,7 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
                 }
             });
         });
+        ui.add_space(4.0);
     };
     let row = |ui: &mut egui::Ui,
                title: &str,
@@ -1088,7 +1109,7 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
         ui.label(
             RichText::new("まだ論文を開いていません")
                 .size(13.0)
-                .color(p.text),
+                .color(p.weak),
         );
     }
     for paper in &visited {
@@ -1113,7 +1134,7 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
         ui.label(
             RichText::new("検索結果の「＋ 後で読む」で積めます")
                 .size(13.0)
-                .color(p.text),
+                .color(p.weak),
         );
     }
     for item in s.read_later.items.iter().take(3) {
@@ -1139,7 +1160,7 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
         ui.label(
             RichText::new("論文を開いて 🔗 →「全員に公開」で、ほかの人に知らせられます")
                 .size(13.0)
-                .color(p.text),
+                .color(p.weak),
         );
     }
     for e in shared {
@@ -1330,19 +1351,26 @@ fn search_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
         });
         ui.horizontal_wrapped(|ui| {
             for (q, st) in &l.queries {
+                let short = clip(q, 32);
                 let label = match st {
-                    QueryState::Waiting => format!("{q}・待ち"),
-                    QueryState::Running => format!("{q}・検索中"),
-                    QueryState::Done(n) => format!("{q}・新しく {n} 件"),
-                    QueryState::Failed(_) => format!("{q}・失敗"),
+                    QueryState::Waiting => format!("{short}・待ち"),
+                    QueryState::Running => format!("{short}・検索中"),
+                    QueryState::Done(n) => format!("{short}・新しく {n} 件"),
+                    QueryState::Failed(_) => format!("{short}・失敗"),
                 };
                 let (fg, bg) = match st {
                     QueryState::Failed(_) => (p.error, p.error_soft),
                     _ => (p.accent, p.accent_soft),
                 };
                 let chip = theme::chip(ui, &label, fg, bg);
-                if let QueryState::Failed(e) = st {
-                    chip.on_hover_text(e);
+                match st {
+                    QueryState::Failed(e) => {
+                        chip.on_hover_text(e);
+                    }
+                    _ if short != *q => {
+                        chip.on_hover_text(q);
+                    }
+                    _ => {}
                 }
             }
         });
@@ -1538,7 +1566,8 @@ fn paper_card(
         }
         // 概要は先頭を見せ、続きは開いて読む（研究者が判断に使うため）
         if !item.summary.is_empty() {
-            if item.summary.chars().count() > 240 {
+            // 240 文字目の位置だけ探す（毎フレーム全体を数えない）
+            if item.summary.len() > 240 && item.summary.char_indices().nth(240).is_some() {
                 let id = ui.make_persistent_id(("lib_abstract", c.scope, item_key(item)));
                 let mut open = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
                 let text = if open {

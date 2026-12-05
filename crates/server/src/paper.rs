@@ -60,8 +60,15 @@ pub async fn get_paper(
     };
 
     let Some((r, title)) = rxiv else {
-        let paper = load_arxiv_paper(&state, &id).await?;
-        return Ok(Json(respond(&state, user.id, paper).await));
+        return match load_arxiv_paper(&state, &id).await {
+            Ok(paper) => Ok(Json(respond(&state, user.id, paper).await)),
+            // HTML 版が無い論文（古い論文・HTML 版の生成に失敗したもの）は PDF で開く
+            Err(AppError::NotFound(_)) => {
+                let pdf = preprints::fetch_arxiv_pdf(&state, user.id, &id).await?;
+                Ok(Json(pdf_response(pdf, &q.url)))
+            }
+            Err(e) => Err(e),
+        };
     };
     if let Some(cached) = crate::db::get_paper(&state.db, &id).await? {
         tracing::debug!(%id, "paper cache hit");

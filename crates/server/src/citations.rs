@@ -27,7 +27,16 @@ pub async fn get_citations(
     let Query(q) =
         query.map_err(|_| AppError::BadRequest("paper_id パラメータを指定してください".into()))?;
     let id = valid_arxiv_base_id(&q.paper_id)?.to_string();
-    let paper = crate::paper::load_arxiv_paper(&state, &id).await?;
+    let paper = match crate::paper::load_arxiv_paper(&state, &id).await {
+        Ok(p) => p,
+        Err(AppError::NotFound(_)) => {
+            return Err(AppError::NotFound(
+                "この論文には HTML 版が無いため、参考文献を取り出せません（本文は PDF で読めます）"
+                    .into(),
+            ));
+        }
+        Err(e) => return Err(e),
+    };
     let title = paper.title.clone();
     let self_id = id.clone();
     let citations = tokio::task::spawn_blocking(move || extract_citations(&paper.html, &self_id))

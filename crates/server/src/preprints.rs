@@ -378,6 +378,69 @@ pub async fn fetch_rxiv(
     }
 }
 
+/// arXiv の論文で、保存済みの PDF（HTML 版が無くて以前 PDF を取ったもの）。
+pub async fn find_arxiv_pdf(state: &AppState, uid: i64, id: &str) -> AppResult<Option<PdfItem>> {
+    Ok(crate::pdfs::find_fetched(&state.db, uid, &arxiv_pdf_filename(id)).await?)
+}
+
+/// arXiv の PDF のファイル名（旧形式の ID の `/` は `_` に）。
+pub fn arxiv_pdf_filename(id: &str) -> String {
+    format!("arxiv-{}.pdf", id.replace('/', "_"))
+}
+
+/// arXiv の abs ページの `citation_title` の meta から題名を取る。
+pub fn arxiv_abs_title(html: &str) -> Option<String> {
+    let doc = scraper::Html::parse_document(html);
+    let sel = scraper::Selector::parse(r#"meta[name="citation_title"]"#).ok()?;
+    let title = doc.select(&sel).next()?.value().attr("content")?;
+    let title = crate::pdfs::clean_title(&paper_reader_shared::normalize_whitespace(title));
+    (!title.is_empty()).then_some(title)
+}
+
+/// arXiv の HTML 版が無い論文の PDF を取って利用者の PDF に保存する（題名は abs ページから引く）。
+pub async fn fetch_arxiv_pdf(state: &AppState, uid: i64, id: &str) -> AppResult<PdfItem> {
+    if let Some(item) = find_arxiv_pdf(state, uid, id).await? {
+        return Ok(item);
+    }
+    let page = format!("https://arxiv.org/abs/{id}");
+    let page_url = Url::parse(&page).map_err(|e| AppError::Internal(e.into()))?;
+    let title = match download(state, &page_url, MAX_API_BYTES).await {
+        Ok((_, body)) => arxiv_abs_title(&String::from_utf8_lossy(&body)),
+        Err(DlError::NotFound) => {
+            return Err(AppError::NotFound(format!(
+                "arXiv にこの論文が見つかりません（{page}）"
+            )));
+        }
+        Err(e) => {
+            tracing::info!(%id, reason = ?e, "arxiv abs page unavailable");
+            None
+        }
+    };
+    let pdf_url = Url::parse(&format!("https://arxiv.org/pdf/{id}"))
+        .map_err(|e| AppError::Internal(e.into()))?;
+    match download(state, &pdf_url, state.config.pdf_max_bytes as usize).await {
+        Ok((_, data)) if crate::pdfs::is_pdf(&data) => {
+            let title = title.unwrap_or_else(|| format!("arXiv {id}"));
+            let item = crate::pdfs::store(
+                state,
+                uid,
+                title,
+                arxiv_pdf_filename(id),
+                Bytes::from(data),
+                true,
+            )
+            .await?;
+            tracing::info!(%id, pdf = item.id, "arxiv pdf stored");
+            Ok(item)
+        }
+        Ok(_) => Err(upload_hint("arXiv", &page, &why(&DlError::Blocked))),
+        Err(DlError::NotFound) => Err(AppError::NotFound(format!(
+            "arXiv にこの論文の PDF が見つかりません（{page}）"
+        ))),
+        Err(e) => Err(upload_hint("arXiv", &page, &why(&e))),
+    }
+}
+
 /// ChemRxiv の PDF を取って保存する（公開 API で PDF の URL と題名を引く）。
 pub async fn fetch_chemrxiv(state: &AppState, uid: i64, item_id: &str) -> AppResult<PdfItem> {
     let filename = format!("chemrxiv-{item_id}.pdf");
@@ -549,6 +612,19 @@ mod tests {
             paper_reader_shared::paper_open_url(&r.id()),
             "https://www.medrxiv.org/content/10.1101/2024.01.15.24301234v2"
         );
+    }
+
+    #[test]
+    fn arxiv_pdf_names_and_titles() {
+        assert_eq!(arxiv_pdf_filename("1706.03762v5"), "arxiv-1706.03762v5.pdf");
+        assert_eq!(
+            arxiv_pdf_filename("hep-th/9901001"),
+            "arxiv-hep-th_9901001.pdf"
+        );
+        let html = r#"<html><head><meta name="citation_title" content="Attention  Is All
+            You Need"></head></html>"#;
+        assert_eq!(arxiv_abs_title(html), Some("Attention Is All You Need".into()));
+        assert_eq!(arxiv_abs_title("<html></html>"), None);
     }
 
     #[test]

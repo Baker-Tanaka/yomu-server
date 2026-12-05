@@ -520,6 +520,8 @@ pub struct Shared {
     pub share_message: Option<(bool, String)>,
     /// 見た論文の一覧を読み直す
     pub papers_stale: bool,
+    /// 画面の下に数秒だけ出す知らせ（操作の失敗など）
+    pub toast: Option<Toast>,
     pub grammar: GrammarStatus,
     pub grammar_order: GrammarOrder,
     /// 出現回数などが変わったので、次に文法項目タブを表示するときに読み直す
@@ -550,7 +552,7 @@ impl Shared {
             local: crate::local_llm::LocalLlm::load_settings(),
             words: Words {
                 stale: true,
-                prune_count: 1_000,
+                prune_count: 100,
                 ..Words::default()
             },
             grammar_stale: true,
@@ -2199,6 +2201,7 @@ pub fn delete_history_entry(this: &SharedRef, ctx: &egui::Context, id: i64) {
         if let Err(e) = crate::api::delete_history(id).await {
             log::warn!("履歴を削除できません: {e}");
             this.borrow_mut().history_stale = true;
+            toast(&this, format!("履歴を削除できませんでした: {e}"), true);
         }
         ctx.request_repaint();
     });
@@ -2566,6 +2569,24 @@ fn finish_read_later_change(this: &SharedRef, result: Result<(), String>) {
     }
 }
 
+/// 画面の下に出す知らせ。
+#[derive(Clone, Debug)]
+pub struct Toast {
+    pub text: String,
+    pub error: bool,
+    /// 消す時刻（最初に描いたときに決める）
+    pub until: Option<f64>,
+}
+
+/// 操作の失敗などを画面の下に数秒だけ出す。
+pub fn toast(this: &SharedRef, text: impl Into<String>, error: bool) {
+    this.borrow_mut().toast = Some(Toast {
+        text: text.into(),
+        error,
+        until: None,
+    });
+}
+
 /// 見た論文から外す（`purge` なら保存した本文と図も消す）。
 pub fn delete_recent_paper(this: &SharedRef, ctx: &egui::Context, id: String, purge: bool) {
     if let PapersStatus::Loaded(r) = &mut this.borrow_mut().papers {
@@ -2576,6 +2597,7 @@ pub fn delete_recent_paper(this: &SharedRef, ctx: &egui::Context, id: String, pu
     wasm_bindgen_futures::spawn_local(async move {
         if let Err(e) = crate::api::delete_paper(&id, purge).await {
             log::warn!("論文を一覧から外せません: {e}");
+            toast(&this, format!("論文を一覧から外せませんでした: {e}"), true);
         }
         // キャッシュの使用量も変わるので読み直す
         this.borrow_mut().papers_stale = true;

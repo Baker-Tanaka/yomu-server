@@ -2260,7 +2260,13 @@ impl PaperReaderApp {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if theme::subtle_button(ui, "削除").clicked() {
+                                        if theme::confirm_delete_button(
+                                            ui,
+                                            ("knowledge", item.id),
+                                            "削除",
+                                            "",
+                                            true,
+                                        ) {
                                             delete = Some(item.id);
                                         }
                                     },
@@ -2692,7 +2698,7 @@ impl PaperReaderApp {
             let c = &resp.cache;
             ui.label(
                 RichText::new(format!(
-                    "{} 本 · Mac に保存: 本文 {} 本（{}）・図 {} 枚（{}）",
+                    "{} 本 · Mac に保存: 本文 {} 本（{}）・図 {} 枚（{}）。保存した本文と図は自動では消しません",
                     resp.papers.len(),
                     c.papers,
                     format_bytes(c.html_bytes),
@@ -3055,7 +3061,53 @@ impl eframe::App for PaperReaderApp {
         } else {
             crate::dev_view::question_popup(&self.shared, &ctx);
         }
+        toast(&self.shared, &ctx, &p);
     }
+}
+
+/// 画面の下に、操作の失敗などを数秒だけ出す（`state::toast` で出す）。
+fn toast(shared: &SharedRef, ctx: &egui::Context, p: &theme::Palette) {
+    let now = ctx.input(|i| i.time);
+    let msg = {
+        let mut s = shared.borrow_mut();
+        let Some(t) = s.toast.as_mut() else {
+            return;
+        };
+        let until = *t.until.get_or_insert(now + 6.0);
+        if now > until {
+            s.toast = None;
+            return;
+        }
+        t.clone()
+    };
+    egui::Area::new(egui::Id::unique("toast"))
+        .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -24.0))
+        .order(egui::Order::Foreground)
+        .interactable(true)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(if msg.error { p.error_soft } else { p.card })
+                .stroke(egui::Stroke::new(
+                    1.0,
+                    if msg.error { p.error } else { p.card_stroke },
+                ))
+                .corner_radius(egui::CornerRadius::same(10))
+                .inner_margin(Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    ui.set_max_width(520.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(&msg.text).size(14.0).color(if msg.error {
+                            p.error
+                        } else {
+                            p.text
+                        }));
+                        if ui.small_button("✕").on_hover_text("閉じる").clicked() {
+                            shared.borrow_mut().toast = None;
+                        }
+                    });
+                });
+        });
+    ctx.request_repaint_after(std::time::Duration::from_millis(500));
 }
 
 impl PaperReaderApp {
@@ -4626,10 +4678,13 @@ fn paper_row(
                             });
                             ui.close();
                         }
-                        if ui
-                            .button("一覧から外して、保存した本文と図も削除")
-                            .clicked()
-                        {
+                        if theme::confirm_delete_button(
+                            ui,
+                            ("purge", &paper.id),
+                            "一覧から外して、保存した本文と図も削除",
+                            "保存した本文と図を消します（ほかの人の分も消え、次に開くとき取り直します）。",
+                            true,
+                        ) {
                             action = Some(PaperAction::Remove {
                                 id: paper.id.clone(),
                                 purge: true,

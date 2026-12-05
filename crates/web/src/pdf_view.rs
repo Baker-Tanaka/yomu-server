@@ -904,7 +904,7 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         if let Some(list) = &l.list {
             ui.label(
                 RichText::new(format!(
-                    "1 つ {} まで・保存領域 {} / {}（全員の合計）。アップロードした PDF は自分だけが見られます",
+                    "1 つ {} まで・保存領域 {} / {}（全員の合計）。アップロードした PDF は自分だけが見られます（公開したものを除く）",
                     mb(list.file_max_bytes),
                     mb(list.used_bytes),
                     mb(list.store_max_bytes)
@@ -912,6 +912,16 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                 .small()
                 .color(p.weak),
             );
+            // 上限に近いときは、何が起きるかを文言で知らせる（自動では消さない）
+            if list.store_max_bytes > 0 && list.used_bytes * 10 >= list.store_max_bytes * 8 {
+                ui.label(
+                    RichText::new(
+                        "⚠ 保存領域が 8 割を超えました。いっぱいになると新しい PDF を保存できません（保存済みの PDF は自動では消しません）。管理者に PDF_STORE_MAX_MB を増やしてもらうか、要らない PDF を消してください",
+                    )
+                    .small()
+                    .color(p.error),
+                );
+            }
         }
         if let Some((ok, m)) = &l.message {
             ui.label(RichText::new(m).color(if *ok { p.ok } else { p.error }));

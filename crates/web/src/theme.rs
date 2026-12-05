@@ -246,6 +246,54 @@ pub fn subtle_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     )
 }
 
+/// データを消すボタン（2 段階）。1 回目で「本当に消す／やめる」と注意書きに変わり、「本当に消す」を押した回だけ true。
+/// 状態は egui のメモリに `id_salt` ごとに持つ（画面を離れても次のフレームまでで消える）。
+pub fn confirm_delete_button(
+    ui: &mut egui::Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    label: &str,
+    warning: &str,
+    enabled: bool,
+) -> bool {
+    let p = palette(ui.ctx());
+    let id = ui.scope_id().with(("confirm_delete", id_salt));
+    let armed = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let mut confirmed = false;
+    if armed {
+        ui.horizontal_wrapped(|ui| {
+            if !warning.is_empty() {
+                ui.label(RichText::new(warning).size(13.0).color(p.error));
+            }
+            if ui
+                .add(
+                    egui::Button::new(RichText::new("本当に消す").size(13.0).color(p.on_accent))
+                        .fill(p.error)
+                        .corner_radius(CornerRadius::same(8)),
+                )
+                .clicked()
+            {
+                confirmed = true;
+                ui.ctx().data_mut(|d| d.remove::<bool>(id));
+            }
+            if subtle_button(ui, "やめる").clicked() {
+                ui.ctx().data_mut(|d| d.remove::<bool>(id));
+            }
+        });
+    } else if ui
+        .add_enabled(
+            enabled,
+            egui::Button::new(RichText::new(label).size(13.0).color(p.error))
+                .fill(Color32::TRANSPARENT)
+                .stroke(Stroke::new(1.0, p.card_stroke))
+                .corner_radius(CornerRadius::same(8)),
+        )
+        .clicked()
+    {
+        ui.ctx().data_mut(|d| d.insert_temp(id, true));
+    }
+    confirmed
+}
+
 /// モーダルの見出し（題名と右上の ✕）。✕ が押されたら true。
 /// モーダルのスクロールの外に置き、指でも押しやすいよう ✕ の当たり判定を大きくとる。
 pub fn modal_header(

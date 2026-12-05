@@ -623,7 +623,10 @@ mod tests {
         );
         let html = r#"<html><head><meta name="citation_title" content="Attention  Is All
             You Need"></head></html>"#;
-        assert_eq!(arxiv_abs_title(html), Some("Attention Is All You Need".into()));
+        assert_eq!(
+            arxiv_abs_title(html),
+            Some("Attention Is All You Need".into())
+        );
         assert_eq!(arxiv_abs_title("<html></html>"), None);
     }
 

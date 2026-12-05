@@ -126,13 +126,15 @@ pub fn words_tab(shared: &SharedRef, ui: &mut egui::Ui) {
             if theme::subtle_button(ui, "選択を解除").clicked() {
                 shared.borrow_mut().words.selected.clear();
             }
-            ui.add_enabled_ui(!busy, |ui| {
-                if theme::primary_button(ui, &format!("選んだ {selected_n} 語を削除"), !busy)
-                    .clicked()
-                {
-                    state::delete_selected_words(shared, &ctx);
-                }
-            });
+            if theme::confirm_delete_button(
+                ui,
+                "words_delete_selected",
+                &format!("選んだ {selected_n} 語を削除"),
+                &format!("{selected_n} 語を単語帳から消します。元に戻せません。"),
+                !busy,
+            ) {
+                state::delete_selected_words(shared, &ctx);
+            }
         }
     });
 
@@ -153,7 +155,16 @@ pub fn words_tab(shared: &SharedRef, ui: &mut egui::Ui) {
                     .speed(10.0),
             );
             ui.label(RichText::new("語を").size(13.5));
-            if theme::primary_button(ui, "削除", !busy && store.count > 0).clicked() {
+            if theme::confirm_delete_button(
+                ui,
+                "words_prune",
+                "削除",
+                &format!(
+                    "検索回数の少ない {} 語を消します（自分で登録した語は残ります）。元に戻せません。",
+                    group(count.min(store.count))
+                ),
+                !busy && store.count > 0,
+            ) {
                 state::prune_words(shared, &ctx, count);
             }
         });

@@ -72,7 +72,7 @@ ollama serve          # 127.0.0.1:11434 で待ち受け（外部には公開し�
 
 ```sh
 # 1. サーバー（127.0.0.1:8080）
-scripts/setup_env.sh   # .env を作る（GITHUB_REPO は git remote から。トークンは省略可）
+scripts/setup_env.sh   # .env を作る（GitHub のトークンは DEV_RUNNER_ENABLED=true のときだけ聞く）
 cargo run -p paper-reader-server
 ```
 
@@ -105,9 +105,12 @@ cargo run -p paper-reader-server   # http://127.0.0.1:8080 で UI も配信
 | `WEBLLM_DIR` | `data/webllm` | 実験モード（端末の LLM）の WebLLM とモデル。`/webllm/` で配信する（`scripts/fetch_webllm.py` が置く） |
 | `ALLOWED_HOSTS` | `arxiv.org,www.arxiv.org,biorxiv.org,www.biorxiv.org,medrxiv.org,www.medrxiv.org,api.biorxiv.org,chemrxiv.org,www.chemrxiv.org` | 論文取得を許可するホスト（https のみ）。`.env` で arXiv だけにしている場合、bioRxiv・medRxiv・ChemRxiv を使うにはこれらのホストを足す |
 | `GRAMMAR_TAGS_PATH` | `data/grammar_tags.yaml` | 文法タグのマスター |
-| `GITHUB_REPO` | （空） | フィードバックを Issue にするリポジトリ `owner/name`。`scripts/setup_env.sh` が git remote から入れる |
-| `GITHUB_TOKEN` | （空） | Fine-grained token（そのリポジトリの Issues: Read and write だけ）。ブラウザ・LLM・ログには出さない |
+| `FEEDBACK_ENABLED` | `true` | 不具合・要望（フィードバック）をサーバーの DB に保存する機能。`false` なら `/api/feedback*` は 404・画面にも出さない（[feedback.md](feedback.md)） |
+| `DEV_RUNNER_ENABLED` | `false` | アプリから Claude Code で Issue を実装する機能。`true` のときだけ有効（[dev-runner.md](dev-runner.md)） |
+| `DEV_RUNNER_TOKEN` | （空） | その機能を tailnet の利用者・Mac 上以外の端末から使うときのトークン。これだけでは有効にならない |
+| `GITHUB_REPO` / `GITHUB_TOKEN` | （空） | Issue 自動実装の `scripts/gh.py` と `deploy/update.sh` が使う。サーバー本体は読まない。ブラウザ・LLM・ログには出さない |
 | `OLLAMA_API_KEY` | （空） | チャットの Web 検索に使う ollama.com の API キー（[作成](https://ollama.com/settings/keys)）。未設定なら Web 検索は出さない。ブラウザ・LLM・ログには出さない |
 | `WORD_STORE_MAX` | `20000` | 単語帳に残す語数の上限（100〜1,000,000）。超えたら検索回数の少ない語から消す |
 
-`.env` の作成・更新は `scripts/setup_env.sh` で行えます（[GitHub の設定](feedback.md#github-の設定) を参照）。
+`.env` の作成・更新は `scripts/setup_env.sh` で行えます。`.env.example` に増えた設定は既定値で足し、既にある値は変えません。
+GitHub のトークンは Issue 自動実装を使うとき（`DEV_RUNNER_ENABLED=true`）だけ聞きます（[dev-runner.md](dev-runner.md#準備)）。

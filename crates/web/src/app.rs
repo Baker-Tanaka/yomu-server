@@ -117,7 +117,7 @@ fn gear_button(ui: &mut egui::Ui, p: &Palette) -> bool {
             .frame(false)
             .min_size(egui::vec2(GEAR_WIDTH, 28.0)),
     )
-    .on_hover_text("設定（不具合・要望の送信もここ）")
+    .on_hover_text("設定（不具合・要望もここから書けます）")
     .clicked()
 }
 
@@ -359,8 +359,10 @@ impl PaperReaderApp {
             (s.tab, s.library.open)
         };
         let admin = self.account.borrow().is_admin();
-        let dev_runner =
-            admin && matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.dev_runner);
+        let (dev_runner, feedback) = match &self.shared.borrow().health {
+            HealthStatus::Ok(h) => (admin && h.dev_runner, h.feedback),
+            _ => (false, false),
+        };
         ui.spacing_mut().item_spacing.y = 6.0;
         ui.vertical_centered(|ui| {
             ui.add_space(2.0);
@@ -398,11 +400,11 @@ impl PaperReaderApp {
             {
                 open();
             }
-            if admin
+            if feedback
                 && theme::ribbon_button(
                     ui,
                     "💬",
-                    "不具合・要望を送る（GitHub の Issue になります。送る前に内容を確認できます）",
+                    "不具合・要望を書く（このサーバーに保存します。保存する前に内容を確認できます）",
                     false,
                 )
                 .clicked()
@@ -731,19 +733,21 @@ impl PaperReaderApp {
         }
         self.knowledge_settings(ui, p);
         ui.separator();
-        // 不具合・要望の送信と、アプリからの実装は管理者だけ
+        // 不具合・要望はログインしていれば誰でも書ける（サーバーで無効にできる）。アプリからの実装は管理者だけ
         let admin = self.account.borrow().is_admin();
-        if admin
+        let (dev_runner, feedback) = match &self.shared.borrow().health {
+            HealthStatus::Ok(h) => (admin && h.dev_runner, h.feedback),
+            _ => (false, false),
+        };
+        if feedback
             && ui
-                .button("💬 不具合・要望を送る…")
-                .on_hover_text("GitHub の Issue になります（送る前に内容を確認できます）")
+                .button("💬 不具合・要望を書く…")
+                .on_hover_text("このサーバーに保存します（保存する前に内容を確認できます）")
                 .clicked()
         {
             self.close_settings(false);
             state::open_feedback(&self.shared, ui.ctx());
         }
-        let dev_runner =
-            admin && matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.dev_runner);
         if dev_runner
             && ui
                 .button("🛠 Issue を実装する（Claude Code）…")
@@ -3325,7 +3329,7 @@ impl PaperReaderApp {
         crate::dev_view::body(&self.shared, ui, p);
     }
 
-    /// 不具合・要望を送る画面（モーダル）。
+    /// 不具合・要望を書く画面（モーダル）。
     fn feedback_modal(&mut self, ctx: &egui::Context) {
         let layout = {
             use std::hash::{Hash, Hasher};
@@ -3336,7 +3340,7 @@ impl PaperReaderApp {
             f.error.is_some().hash(&mut h);
             f.list
                 .as_ref()
-                .map(|l| (l.items.len(), l.configured))
+                .map(|l| (l.items.len(), l.all_users))
                 .hash(&mut h);
             h.finish()
         };
@@ -3369,7 +3373,7 @@ impl PaperReaderApp {
         if theme::modal_header(
             ui,
             p,
-            "不具合・要望を送る",
+            "不具合・要望を書く",
             !busy,
             "閉じる（書いた内容は残ります）",
         ) {
@@ -3380,7 +3384,13 @@ impl PaperReaderApp {
     fn feedback_body(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let ctx = ui.ctx().clone();
         let list = self.shared.borrow().feedback.list.clone();
-        destination_note(ui, p, list.as_ref());
+        ui.label(
+            RichText::new(
+                "このサーバーに保存します（外部には送りません）。管理者が読んで対応します。",
+            )
+            .size(12.0)
+            .color(p.weak),
+        );
         ui.add_space(6.0);
 
         let stage = self.shared.borrow().feedback.stage.clone();
@@ -3404,11 +3414,11 @@ impl PaperReaderApp {
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("送信しています…").color(p.weak));
+                    ui.label(RichText::new("保存しています…").color(p.weak));
                 });
                 ui.add_space(12.0);
             }
-            FeedbackStage::Done(item) => self.feedback_done(ui, p, &ctx, &item, list.as_ref()),
+            FeedbackStage::Done(item) => self.feedback_done(ui, p, &item),
         }
 
         if let Some(e) = self.shared.borrow().feedback.error.clone() {
@@ -3421,20 +3431,21 @@ impl PaperReaderApp {
         {
             ui.add_space(10.0);
             ui.separator();
-            egui::CollapsingHeader::new(
-                RichText::new(format!("送ったフィードバック（{} 件）", list.items.len()))
-                    .size(13.0)
-                    .color(p.weak),
-            )
-            .id_salt("feedback_list")
-            .default_open(false)
-            .show(ui, |ui| {
-                for item in &list.items {
-                    if feedback_row(ui, p, item, list.configured) {
-                        state::retry_feedback(&self.shared, &ctx, item.id);
+            let heading = if list.all_users {
+                format!("みんなのフィードバック（{} 件）", list.items.len())
+            } else {
+                format!("自分が書いたもの（{} 件）", list.items.len())
+            };
+            egui::CollapsingHeader::new(RichText::new(heading).size(13.0).color(p.weak))
+                .id_salt("feedback_list")
+                .default_open(list.all_users)
+                .show(ui, |ui| {
+                    for item in &list.items {
+                        if feedback_row(ui, p, item, list.all_users) {
+                            state::delete_feedback(&self.shared, &ctx, item.id);
+                        }
                     }
-                }
-            });
+                });
         }
     }
 
@@ -3522,7 +3533,6 @@ impl PaperReaderApp {
         preview: &paper_reader_shared::FeedbackPreview,
         list: Option<&FeedbackListResponse>,
     ) {
-        let configured = list.is_some_and(|l| l.configured);
         let all_labels: Vec<FeedbackLabel> = list.map(|l| l.labels.clone()).unwrap_or_default();
         {
             let mut s = self.shared.borrow_mut();
@@ -3553,28 +3563,25 @@ impl PaperReaderApp {
             });
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
-                // 種類・場所のラベルと、いま付いている自動ラベル（from-app など）
+                // 種類・場所のラベルと、いま付いている自動ラベル（needs-triage）
                 let shown: Vec<&FeedbackLabel> = all_labels
                     .iter()
                     .filter(|l| l.kind != "meta" || f.labels.contains(&l.name))
                     .collect();
                 for l in shown {
                     let on = f.labels.contains(&l.name);
-                    let fixed = l.name == "from-app";
                     let (fg, bg) = if on {
                         (p.on_accent, p.accent)
                     } else {
                         (p.weak, p.card_stroke)
                     };
                     let resp = ui
-                        .add_enabled(
-                            !fixed,
+                        .add(
                             egui::Button::new(RichText::new(&l.name).size(12.0).color(fg))
                                 .fill(bg)
                                 .corner_radius(egui::CornerRadius::same(11)),
                         )
-                        .on_hover_text(&l.description)
-                        .on_disabled_hover_text("アプリから送った印として必ず付きます");
+                        .on_hover_text(&l.description);
                     if resp.clicked() {
                         if on {
                             f.labels.retain(|x| x != &l.name);
@@ -3590,7 +3597,7 @@ impl PaperReaderApp {
             let mut s = self.shared.borrow_mut();
             let f = &mut s.feedback;
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("送られる本文").size(12.5).color(p.weak));
+                ui.label(RichText::new("保存する本文").size(12.5).color(p.weak));
                 if preview.rewritten {
                     let mut original = f.use_original;
                     if theme::segmented(
@@ -3617,10 +3624,10 @@ impl PaperReaderApp {
             });
             preview.rewritten && f.use_original
         };
-        let issue_body = if use_original {
-            &preview.original_issue_body
+        let saved_body = if use_original {
+            &preview.original_saved_body
         } else {
-            &preview.issue_body
+            &preview.saved_body
         };
         egui::Frame::new()
             .fill(p.bg)
@@ -3633,7 +3640,7 @@ impl PaperReaderApp {
                     .max_height(220.0)
                     .show(ui, |ui| {
                         ui.label(
-                            RichText::new(issue_body)
+                            RichText::new(saved_body)
                                 .monospace()
                                 .size(12.0)
                                 .color(p.text),
@@ -3642,13 +3649,8 @@ impl PaperReaderApp {
             });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let label = if configured {
-                "GitHub に Issue を作成"
-            } else {
-                "保存する（未送信）"
-            };
             let title_ok = !self.shared.borrow().feedback.title.trim().is_empty();
-            if theme::primary_button(ui, label, title_ok).clicked() {
+            if theme::primary_button(ui, "サーバーに保存", title_ok).clicked() {
                 state::submit_feedback(&self.shared, ctx);
             }
             if theme::subtle_button(ui, "← 戻って直す").clicked() {
@@ -3657,48 +3659,20 @@ impl PaperReaderApp {
         });
     }
 
-    fn feedback_done(
-        &mut self,
-        ui: &mut egui::Ui,
-        p: &Palette,
-        ctx: &egui::Context,
-        item: &FeedbackItem,
-        list: Option<&FeedbackListResponse>,
-    ) {
-        let configured = list.is_some_and(|l| l.configured);
+    fn feedback_done(&mut self, ui: &mut egui::Ui, p: &Palette, item: &FeedbackItem) {
         ui.add_space(6.0);
         theme::card(ui, |ui| {
-            match (&item.issue_url, item.issue_number) {
-                (Some(url), Some(n)) if item.status == "created" => {
-                    ui.label(
-                        RichText::new(format!("✓ Issue #{n} を作成しました"))
-                            .size(16.0)
-                            .strong()
-                            .color(p.ok),
-                    );
-                    ui.hyperlink_to(RichText::new("GitHub で開く ↗").size(13.0), url);
-                }
-                _ => {
-                    ui.label(
-                        RichText::new("この Mac に保存しました（未送信）")
-                            .size(16.0)
-                            .strong()
-                            .color(p.strong),
-                    );
-                    let note = if configured {
-                        "GitHub に送れませんでした。下の理由を確認して「再送」を押してください（次にサーバーを起動したときにも自動で再送します）。"
-                    } else {
-                        "GitHub への送信が設定されていません。.env に GITHUB_REPO と GITHUB_TOKEN を設定すると、次の起動時に送信されます。"
-                    };
-                    ui.label(RichText::new(note).size(12.5).color(p.weak));
-                    if let Some(e) = &item.error {
-                        notice(ui, p, e);
-                    }
-                    if configured && theme::subtle_button(ui, "↻ 再送").clicked() {
-                        state::retry_feedback(&self.shared, ctx, item.id);
-                    }
-                }
-            }
+            ui.label(
+                RichText::new("✓ サーバーに保存しました")
+                    .size(16.0)
+                    .strong()
+                    .color(p.ok),
+            );
+            ui.label(
+                RichText::new(format!("「{}」 管理者が読んで対応します。", item.title))
+                    .size(12.5)
+                    .color(p.weak),
+            );
             ui.horizontal_wrapped(|ui| {
                 for l in &item.labels {
                     theme::chip(ui, l, p.accent, p.accent_soft);
@@ -3719,44 +3693,47 @@ impl PaperReaderApp {
     }
 }
 
-/// 送信先の説明。
-fn destination_note(ui: &mut egui::Ui, p: &Palette, list: Option<&FeedbackListResponse>) {
-    let text = match list {
-        None => "送信先を確認しています…".to_string(),
-        Some(l) => match (&l.repo, l.configured) {
-            (Some(repo), true) => format!(
-                "GitHub の {repo} に Issue として送ります。公開リポジトリなら誰でも読めるので、個人的な情報は書かないでください。"
-            ),
-            _ => "GitHub への送信が未設定のため、この Mac に保存します（設定すると次の起動時に送られます）。".into(),
-        },
-    };
-    ui.label(RichText::new(text).size(12.0).color(p.weak));
-}
-
-/// 送ったフィードバックの 1 行。「再送」が押されたら true。
-fn feedback_row(ui: &mut egui::Ui, p: &Palette, item: &FeedbackItem, configured: bool) -> bool {
-    let mut retry = false;
+/// 保存したフィードバックの 1 件。管理者の一覧では書いた人と本文を出し、消せる。「消す」が確定したら true。
+fn feedback_row(ui: &mut egui::Ui, p: &Palette, item: &FeedbackItem, admin: bool) -> bool {
+    let mut delete = false;
     ui.horizontal_wrapped(|ui| {
-        match (&item.issue_url, item.issue_number) {
-            (Some(url), Some(n)) if item.status == "created" => {
-                ui.hyperlink_to(RichText::new(format!("#{n}")).size(12.5), url);
-            }
-            _ => {
-                theme::chip(ui, "未送信", p.weak, p.card_stroke)
-                    .on_hover_text(item.error.as_deref().unwrap_or("GitHub が未設定です"));
-            }
-        }
         ui.label(RichText::new(&item.title).size(13.0).color(p.text));
         ui.label(
             RichText::new(format_time(item.created_at))
                 .size(11.5)
                 .color(p.weak),
         );
-        if item.status != "created" && configured && ui.small_button("再送").clicked() {
-            retry = true;
+        if admin {
+            ui.label(RichText::new(&item.author).size(11.5).color(p.weak));
+        }
+        for l in &item.labels {
+            theme::chip(ui, l, p.weak, p.card_stroke);
         }
     });
-    retry
+    if !item.body.is_empty() {
+        egui::CollapsingHeader::new(RichText::new("本文").size(12.0).color(p.weak))
+            .id_salt(("feedback_body", item.id))
+            .default_open(false)
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(&item.body)
+                        .monospace()
+                        .size(12.0)
+                        .color(p.text),
+                );
+            });
+    }
+    if admin {
+        delete = theme::confirm_delete_button(
+            ui,
+            ("feedback", item.id),
+            "消す",
+            "このフィードバックを消します。元に戻せません",
+            true,
+        );
+    }
+    ui.add_space(4.0);
+    delete
 }
 
 /// 論文の URL・検索の入力欄を出すか。論文を開く前と「検索」タブでだけ出し、

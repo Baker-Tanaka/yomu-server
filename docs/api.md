@@ -10,7 +10,7 @@
 - 利用者ごとに分けるデータ: 単語帳（検索回数・読み・訳）、付箋、後で読む、見た論文、履歴、学習ランキング、知識（RAG）、設定（機能のオン・オフと優先順）
 - 全員で共有するデータ: 論文・図のキャッシュ、解説のキャッシュ、辞書、文法タグ、PDF の中身（`pdf_blobs`。同じファイルは 1 回だけ保存する。
   一覧・題名など利用者ごとの部分は `pdf_docs` で、見られるのは持っている人だけ）。サーバーが論文のサイトから取ってきた PDF は、ほかの利用者が同じ論文を開いたときにも使う
-- 管理者だけ: 利用者の管理（`/api/users`）、フィードバック（`/api/feedback*`）、アプリから実装（`/api/dev/*`）。文法タグの読み直しは今までどおり Mac 上から直接の要求だけ
+- 管理者だけ: 利用者の管理（`/api/users`）、フィードバックの削除（`DELETE /api/feedback/<id>`）、アプリから実装（`/api/dev/*`）。文法タグの読み直しは今までどおり Mac 上から直接の要求だけ
 
 ログインせずに使える: `GET /api/health`、`GET /api/auth/me`、`POST /api/auth/login`、`POST /api/auth/logout`、`POST /api/auth/setup`、`POST /api/admin/reload-grammar`
 
@@ -186,18 +186,23 @@
   - arXiv API の利用規約に従って問い合わせは 3 秒に 1 回までにし、同じ検索は 10 分間メモリにキャッシュします
   - arXiv に制限（HTTP 429 / 503）や拒否（HTTP 403）をされたら、60 秒から倍々（最大 15 分）の間は問い合わせずに 503 を返します。
     メッセージには、論文の URL や arXiv ID なら検索を使わずに開けることを添えます（自動サーチでも、続くキーワードを送り続けません）
-- `GET /api/feedback` → `{ configured, repo, labels: [{ name, color, description, kind }], items: [{ id, created_at, title, labels, status, issue_url, issue_number, error }] }`
+- フィードバック（不具合・要望）はサーバーの DB に保存するだけで、外部には送らない（[feedback.md](feedback.md)）。ログインしていれば誰でも書ける。
+  `FEEDBACK_ENABLED=false` なら `/api/feedback*` は 404
+- `GET /api/feedback` → `{ labels: [{ name, color, description, kind }], items: [{ id, created_at, title, labels, status, author, body, mine }], all_users }`
+  （管理者は全員分（`all_users: true`）、それ以外は自分の分だけ。新しい順に 200 件。`status` は `saved`、以前 GitHub に送っていたころの行は `created` / `pending` のまま。
+  書いた人が分からない以前の行の `author` は「（以前の記録）」）
 - `POST /api/feedback/preview` body: `{ title, body, include_context, context: { paper_id, paper_title, selection, tab, user_agent }, rewrite? }`
-  → `{ title, labels, issue_body, llm_labeled, body, rewritten, original_issue_body }`（LLM のラベル付けは同時実行 1 件の枠を使い、20 秒待っても空かなければラベル無し）
+  → `{ title, labels, saved_body, llm_labeled, body, rewritten, original_saved_body }`（LLM のラベル付けは同時実行 1 件の枠を使い、20 秒待っても空かなければラベル無し）
   - `rewrite: true`（web の既定）なら、同じ 1 回の問い合わせで本文の文章も整える（意味を変えず、書いていない内容は足さない）。
-    整えたら `rewritten: true`、`body` と `issue_body` は整えた文章、`original_issue_body` は書いたままの文章で組んだ本文（確認画面で戻す用）
-- `POST /api/feedback` body: `{ title, body, labels, include_context, context }` → 保存した 1 件（`status` は `created` か `pending`）
-- `POST /api/feedback/<id>/retry` → 送り直した結果（GitHub 未設定なら 400）
+    整えたら `rewritten: true`、`body` と `saved_body` は整えた文章、`original_saved_body` は書いたままの文章で組んだ本文（確認画面で戻す用）
+- `POST /api/feedback` body: `{ title, body, labels, include_context, context }` → 保存した 1 件（`status` は `saved`。書いた利用者の user_id と一緒に保存する。
+  ラベルは固定の一覧に無いものを捨てる。同じ利用者は 5 秒あける（400）。管理者でない利用者は 1 人 500 件まで（409））
+- `DELETE /api/feedback/<id>` → `{ id }`（管理者だけ。無ければ 404）
 - `GET /api/grammar-tags` → `{ categories: [string], tags: [{ id, name, category, aliases, hint, guide, count }] }`（count は履歴の英文での出現回数）
 - `POST /api/admin/reload-grammar` → `{ tags }`（127.0.0.1 から直接の要求のみ。それ以外は 403）
 - `GET /api/dev/state` → `{ run, limits }`（アプリから Claude Code で Issue を実装する。[dev-runner.md](dev-runner.md)。`/api/dev/*` は管理者のアカウントだけ（違えば 403）。
   そのうえで、tailnet の利用者（`Tailscale-User-Login`）と Mac 上からの直接の要求以外は `x-dev-token` ヘッダーが要る。
-  `DEV_RUNNER_TOKEN` が未設定なら 404、違えば 401）
+  `DEV_RUNNER_ENABLED` が true でなければルートが無く 404。トークンが要る要求で `DEV_RUNNER_TOKEN` が未設定なら 403、違えば 401）
   - `run`: `{ id, issues, status: running|waiting|done|failed|stopped|asking, started_at, finished_at, log: [{ at, kind: text|tool|info|error, text }], before, after, usage, summary, session_id, resume_at, resumes, messages: [{ at, from: claude|user, text }] }`
     （waiting は利用枠の回復待ち。`resume_at` に同じセッションで続きから再開する。`usage` は再開した分も足す。
     asking は Claude Code が利用者に確認を求めて止まった状態。`messages` は確認と回答のやり取り）
@@ -214,9 +219,10 @@
   - 新しい順に最大 200 件。`paper` を省くと全論文。`has_explanation` は今のモデルの解説がキャッシュにあるか
 - `POST /api/history` body: `{ paper_id, paper_title, mode, text, context }` → 204（同じ論文・mode・text なら時刻と文脈を更新）
 - `DELETE /api/history/<id>` → 204
-- `GET /api/health` → `{ server, llm, model, model_available, version, git_hash, git_date, web_search }`（web_search は OLLAMA_API_KEY があるか）（LLM ランタイムの `/models` で疎通とモデルの有無を確認）
+- `GET /api/health` → `{ server, llm, model, model_available, version, git_hash, git_date, web_search, dev_runner, feedback, openalex }`
+  （web_search は OLLAMA_API_KEY があるか、dev_runner は DEV_RUNNER_ENABLED=true か、feedback は FEEDBACK_ENABLED が false でないか、openalex は OPENALEX_SEARCH が false でないか）（LLM ランタイムの `/models` で疎通とモデルの有無を確認）
   - `version` は Cargo.toml のバージョン、`git_hash` / `git_date` はサーバーをビルドしたコミットの短いハッシュと日付（`crates/shared/build.rs` がビルド時に埋め込みます。
     git が無い環境では空文字。環境変数 `PAPER_READER_GIT_HASH` / `PAPER_READER_GIT_DATE` をビルド時に与えると上書きできます）
   - 画面の ⚙（設定）の下に、画面（wasm）とサーバーのそれぞれのバージョンとハッシュを表示します。食い違っていたら再読み込みを促します。
-    フィードバックの Issue に添付する「アプリ」の行にもハッシュが入ります
+    フィードバックの本文に添付する「アプリ」の行にもハッシュが入ります
   - コミットしていない変更はハッシュに表れません（ハッシュはビルドした時点の HEAD）

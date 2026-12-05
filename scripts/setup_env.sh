@@ -1,13 +1,16 @@
 #!/bin/bash
 # .env を用意する。
 #   - 無ければ .env.example から作る（既にある値はそのまま残す）
-#   - GITHUB_REPO が空なら git の remote（origin）から owner/name を入れる
-#   - GITHUB_TOKEN を画面に出さずに入力し、GitHub API でリポジトリと Issues にアクセスできるか確かめる
+#   - 環境変数 DEV_RUNNER_ENABLED を渡したら、その値を .env に書く（例: DEV_RUNNER_ENABLED=true scripts/setup_env.sh）
+#   - Issue 自動実装（DEV_RUNNER_ENABLED=true）を使うときだけ、GitHub の設定を聞く（サーバー本体は GitHub を使わない。
+#     scripts/gh.py と deploy/update.sh のため）
+#     - GITHUB_REPO が空なら git の remote（origin）から owner/name を入れる
+#     - GITHUB_TOKEN を画面に出さずに入力し、GitHub API でリポジトリと Issues にアクセスできるか確かめる
 #   - .env のパーミッションを 600 にする
 #   - --apply で、deploy/install.sh の配置先へコピーしてサーバーを再起動する
 #
 # 使い方: scripts/setup_env.sh [--token] [--no-verify] [--apply] [--remote <name>]
-#   --token       GITHUB_TOKEN を入れ直す（既定では未設定のときだけ聞く）
+#   --token       GITHUB_TOKEN を入れ直す（既定では未設定のときだけ聞く。DEV_RUNNER_ENABLED=true のときだけ）
 #   --no-verify   GitHub API での確認を省く
 #   --apply       配置先（~/Library/Application Support/paper-reader）の .env を置き換えてサーバーを再起動する
 #   --remote      GITHUB_REPO を取り出す remote（既定: origin）
@@ -25,7 +28,7 @@ while [ $# -gt 0 ]; do
     --no-verify) verify=0 ;;
     --apply) apply=1 ;;
     --remote) remote="${2:?--remote には remote 名が必要です}"; shift ;;
-    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "不明な引数: $1" >&2; exit 2 ;;
   esac
   shift
@@ -99,6 +102,26 @@ else
 fi
 chmod 600 "$env_file"
 
+# --- DEV_RUNNER_ENABLED ---
+# 環境変数で渡したら .env に書く（同じキーを末尾に足すと先の行が勝つので、書き換える）
+if [ -n "${DEV_RUNNER_ENABLED:-}" ]; then
+  set_kv DEV_RUNNER_ENABLED "$DEV_RUNNER_ENABLED"
+  echo "DEV_RUNNER_ENABLED=${DEV_RUNNER_ENABLED}（.env に書きました）"
+fi
+# サーバーと同じく、true・1・yes・on のときだけ有効
+case "$(get_kv DEV_RUNNER_ENABLED | tr '[:upper:]' '[:lower:]')" in
+  1|true|yes|on) dev_runner=1 ;;
+  *) dev_runner=0 ;;
+esac
+
+repo="" token=""
+if [ "$dev_runner" = 0 ]; then
+  echo "Issue 自動実装は無効です（DEV_RUNNER_ENABLED が true ではありません）。GitHub の設定は聞きません。"
+  if [ "$ask_token" = 1 ]; then
+    echo "  GitHub のトークンを入れるなら: DEV_RUNNER_ENABLED=true scripts/setup_env.sh --token" >&2
+  fi
+else
+
 # --- GITHUB_REPO ---
 repo="$(get_kv GITHUB_REPO)"
 if [ -z "$repo" ]; then
@@ -146,11 +169,13 @@ if [ -z "$token" ] || [ "$ask_token" = 1 ]; then
     set_kv GITHUB_TOKEN "$token"
     echo "GITHUB_TOKEN を保存しました（${env_file}, パーミッション 600）"
   elif [ -z "$token" ]; then
-    echo "GITHUB_TOKEN は未設定のままです（フィードバックはこの Mac に保存だけします）。あとで scripts/setup_env.sh --token で設定できます。"
+    echo "GITHUB_TOKEN は未設定のままです（Issue 自動実装は Issue を読めません）。あとで scripts/setup_env.sh --token で設定できます。"
   fi
 else
   echo "GITHUB_TOKEN=***（設定済み。入れ直すなら --token）"
 fi
+
+fi # dev_runner
 
 # --- GitHub API で確かめる ---
 # トークンはコマンドライン引数に載せない（curl の -H @- で標準入力からヘッダーを渡す）
@@ -161,7 +186,7 @@ gh_get() {
       "https://api.github.com$1"
 }
 
-if [ "$verify" = 1 ] && [ -n "$repo" ] && [ -n "$token" ]; then
+if [ "$dev_runner" = 1 ] && [ "$verify" = 1 ] && [ -n "$repo" ] && [ -n "$token" ]; then
   echo
   echo "GitHub API で確認しています…"
   body="$(mktemp)"
@@ -179,7 +204,7 @@ if [ "$verify" = 1 ] && [ -n "$repo" ] && [ -n "$token" ]; then
     exit 1
   fi
   if grep -q '"private": *false' "$body"; then
-    echo "  ※ ${repo} は公開リポジトリです。フィードバックの Issue は誰でも読めます。"
+    echo "  ※ ${repo} は公開リポジトリです。Issue と PR は誰でも読めます。"
   fi
   code="$(gh_get "/repos/${repo}/issues?per_page=1" "$body" || echo 000)"
   if [ "$code" != 200 ]; then

@@ -10,6 +10,10 @@
 その実行で使ったトークン（入力・キャッシュ・出力）・ターン数・時間・API 料金に換算した目安を出します。
 サブスクリプション（Pro / Max）では料金は請求されず、利用枠から引かれます。
 
+**既定では無効です。** `.env` に `DEV_RUNNER_ENABLED=true` と書いたときだけ有効になります（`DEV_RUNNER_TOKEN` を置いただけでは有効になりません）。
+無効のあいだは `/api/dev/*` が 404 になり、`/api/health` の `dev_runner` は `false`、画面にも出ません。
+以前の設定（`DEV_RUNNER_TOKEN` だけ）のまま起動すると、無効になったことを起動時のログに警告します。
+
 ## 準備
 
 1. claude CLI を入れてログインする（`brew install --cask claude-code` → `claude` を一度起動してログイン）
@@ -24,20 +28,29 @@
 
    push できるよう、git の認証（キーチェーンの https 認証か SSH 鍵）を済ませておきます。
    その clone の中でコミットしていない変更があると、実行を始めません（始める前に main を最新にします）。
-3. サーバーの `.env`（`$APP/.env`）に、長いランダムなトークンを入れてサーバーを再起動する（これでこの機能が有効になる）
+3. GitHub のトークンを用意する（`scripts/gh.py` が Issue を読み書きするのと、`deploy/update.sh` が「反映しました」とコメントするのに使う。サーバー本体は読まない）
+   - GitHub の Settings → Developer settings → Personal access tokens → **Fine-grained tokens** で作る
+   - Repository access: **Only select repositories** で対象のリポジトリだけ。Permissions: **Issues: Read and write**（PR を作るなら **Pull requests: Read and write** も。docs/development.md）
+4. この機能を有効にし、トークンを `.env` に書いて、配置先に反映する（サーバーも再起動する）
 
    ```sh
-   echo "DEV_RUNNER_TOKEN=$(openssl rand -hex 24)" >> "$APP/.env"
-   launchctl kickstart -k "gui/$(id -u)/local.paper-reader.server"
+   DEV_RUNNER_ENABLED=true scripts/setup_env.sh --token --apply
    ```
 
-4. 管理者のアカウントでログインし、アプリの ⚙ →「🛠 Issue を実装する」を開く（管理者でない利用者には出ません）。tailnet の利用者としてつないだ端末（tailscale serve 経由）と
-   Mac 上の 127.0.0.1 からは、トークンを入れずに使えます。それ以外（tagged の端末など）では入力欄が出るので、同じトークンを入れます
-   （その端末の localStorage に保存）
+   - `DEV_RUNNER_ENABLED=true` を `.env` に書き込みます（`DEV_RUNNER_ENABLED` が true でないと、GitHub の設定は聞きません）
+   - `GITHUB_REPO` が空なら git の remote（`origin`）から `owner/name` を入れ、トークンは画面に出さずに貼り付けて、GitHub API で確かめてから保存します（`--no-verify` で省略）
+   - tailnet の利用者・Mac 上以外の端末（tagged の端末など）からも使うときだけ、`.env` の `DEV_RUNNER_TOKEN=` に長いランダムな値（`openssl rand -hex 24`）を書いてから `--apply` します。
+     `>>` で末尾に足すと、先にある空の `DEV_RUNNER_TOKEN=` の行が勝つので、行を書き換えてください
+
+5. 管理者のアカウントでログインし、アプリの ⚙ →「🛠 Issue を実装する」を開く（管理者でない利用者には出ません）。tailnet の利用者としてつないだ端末（tailscale serve 経由）と
+   Mac 上の 127.0.0.1 からは、トークンを入れずに使えます。それ以外（tagged の端末など）では入力欄が出るので、`DEV_RUNNER_TOKEN` と同じ値を入れます
+   （その端末の localStorage に保存）。`DEV_RUNNER_TOKEN` が未設定なら、それらの端末からは使えません（403）
 
 | 環境変数 | 既定 | 説明 |
 |---|---|---|
-| `DEV_RUNNER_TOKEN` | （空） | この機能のトークン。空ならこの機能は無効（⚙ にも出ない） |
+| `DEV_RUNNER_ENABLED` | `false` | この機能を有効にする。`true`（`1`・`yes`・`on` も可）のときだけ有効。それ以外なら `/api/dev/*` は 404・⚙ にも出ない |
+| `DEV_RUNNER_TOKEN` | （空） | tailnet の利用者・Mac 上以外の端末から使うときのトークン（`x-dev-token`）。空ならそれらの端末からは使えない。これだけでは機能は有効にならない |
+| `GITHUB_REPO` / `GITHUB_TOKEN` | （空） | `scripts/gh.py` と `deploy/update.sh` が使う（サーバー本体は読まない）。ブラウザ・LLM・ログには出さない |
 | `DEV_REPO_DIR` | `data/dev-repo` | 作業用の clone（サーバーの作業ディレクトリからの相対パスか絶対パス） |
 | `CLAUDE_BIN` | `claude` | claude コマンド（`/opt/homebrew/bin` などを PATH に足して探す） |
 | `DEV_MAX_BUDGET_USD` | `20` | 1 回の実行の上限（API 料金換算のドル。`--max-budget-usd`） |
@@ -47,7 +60,7 @@
 - サーバーは 127.0.0.1 だけで待ち受けるので、要求は Mac 上のプロセスか tailscale serve から届きます。
   tailscale serve が付ける `Tailscale-User-Login`（tailnet の利用者。端末からは偽れません）のある要求と、
   転送ヘッダーの無い Mac 上からの直接の要求は、トークンなしで通します。tailnet を他人と共有しているときは、その人も使えることに注意してください
-- それ以外の要求には `x-dev-token` ヘッダーのトークンが要ります（違えば 401）。トークンはサーバーの環境変数と、入れた端末にだけ置きます
+- それ以外の要求には `x-dev-token` ヘッダーのトークンが要ります（違えば 401、`DEV_RUNNER_TOKEN` が未設定なら 403）。トークンはサーバーの環境変数と、入れた端末にだけ置きます
 - Claude Code は非対話（`-p`）・`acceptEdits` で動き、使える道具を絞っています
   - 許可: ファイルの読み書き、スキルとサブエージェント（下の「作業の分担」）、`git status / diff / log / switch / add / commit / pull --ff-only / fetch`、
     `git push -u origin issue-…`、`scripts/gh.py`、`cargo fmt / clippy / test / build / check`、`trunk build`、読むだけのコマンド

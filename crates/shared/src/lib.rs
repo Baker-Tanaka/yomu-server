@@ -282,9 +282,12 @@ pub struct HealthResponse {
     /// チャットの Web 検索が使えるか（OLLAMA_API_KEY が設定されているか）
     #[serde(default)]
     pub web_search: bool,
-    /// アプリから Claude Code で Issue を実装できるか（DEV_RUNNER_TOKEN が設定されているか）
+    /// アプリから Claude Code で Issue を実装できるか（DEV_RUNNER_ENABLED=true のときだけ）
     #[serde(default)]
     pub dev_runner: bool,
+    /// 不具合・要望（フィードバック）を書けるか（FEEDBACK_ENABLED が無効でないか）
+    #[serde(default)]
+    pub feedback: bool,
     /// 全分野の検索（OpenAlex）が使えるか（OPENALEX_SEARCH が無効でないか）
     #[serde(default)]
     pub openalex: bool,
@@ -940,7 +943,7 @@ pub fn is_arxiv_id(s: &str) -> bool {
     false
 }
 
-/// フィードバックに添える、アプリの状態（「状況を添付する」をオンにしたときだけ Issue に載る）。
+/// フィードバックに添える、アプリの状態（「状況を添付する」をオンにしたときだけ保存する本文に載る）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FeedbackContext {
     #[serde(default)]
@@ -974,25 +977,25 @@ pub struct FeedbackDraft {
     pub rewrite: bool,
 }
 
-/// `POST /api/feedback/preview` の応答。この内容で Issue を作る。
+/// `POST /api/feedback/preview` の応答。この内容でサーバーに保存する。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FeedbackPreview {
     pub title: String,
-    /// LLM が選んだラベル（from-app などの固定のものを含む）
+    /// LLM が選んだラベル（付けられなければ needs-triage）
     pub labels: Vec<String>,
-    /// Issue の本文（Markdown）
-    pub issue_body: String,
+    /// 保存する本文（Markdown。添付した状況を含む）
+    pub saved_body: String,
     /// ラベルを LLM が付けたか（失敗したら needs-triage だけ）
     pub llm_labeled: bool,
-    /// Issue の本文に使った内容（整えたなら整えた文章、そうでなければ書いたまま）
+    /// 保存する本文に使った内容（整えたなら整えた文章、そうでなければ書いたまま）
     #[serde(default)]
     pub body: String,
     /// 本文の文章を LLM が整えたか
     #[serde(default)]
     pub rewritten: bool,
-    /// 整えたときの、書いたままの文章で組み立てた Issue の本文（元に戻す用。整えていなければ空）
+    /// 整えたときの、書いたままの文章で組み立てた本文（元に戻す用。整えていなければ空）
     #[serde(default)]
-    pub original_issue_body: String,
+    pub original_saved_body: String,
 }
 
 /// `POST /api/feedback` の body（プレビューを確認・修正したもの）。
@@ -1007,22 +1010,30 @@ pub struct FeedbackSubmit {
     pub context: FeedbackContext,
 }
 
-/// 送ったフィードバック 1 件。
+/// 保存したフィードバック 1 件。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FeedbackItem {
     pub id: i64,
     pub created_at: i64,
     pub title: String,
     pub labels: Vec<String>,
-    /// "created"（Issue を作った）か "pending"（未送信。GitHub 未設定や送信失敗）
+    /// "saved"。以前 GitHub に送っていたころの行は "created" / "pending" のまま
     pub status: String,
+    /// 書いた利用者の名前（以前の行は「（以前の記録）」）
     #[serde(default)]
-    pub issue_url: Option<String>,
+    pub author: String,
+    /// 保存した本文（Markdown）
     #[serde(default)]
-    pub issue_number: Option<i64>,
-    /// 最後に送信に失敗した理由
+    pub body: String,
+    /// 自分が書いたものか
     #[serde(default)]
-    pub error: Option<String>,
+    pub mine: bool,
+}
+
+/// `DELETE /api/feedback/{id}` の応答。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FeedbackDeleteResponse {
+    pub id: i64,
 }
 
 /// ラベルの定義（表示用）。
@@ -1039,14 +1050,12 @@ pub struct FeedbackLabel {
 /// `GET /api/feedback` の応答。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FeedbackListResponse {
-    /// GitHub への送信が設定されているか（GITHUB_REPO と GITHUB_TOKEN）
-    pub configured: bool,
-    /// 送信先（owner/name）
-    #[serde(default)]
-    pub repo: Option<String>,
     pub labels: Vec<FeedbackLabel>,
-    /// 新しい順
+    /// 新しい順（管理者は全員分、それ以外は自分の分だけ）
     pub items: Vec<FeedbackItem>,
+    /// 全員分の一覧か（管理者）
+    #[serde(default)]
+    pub all_users: bool,
 }
 
 /// フィードバック本文の上限（文字数）

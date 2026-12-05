@@ -94,17 +94,18 @@ DELETE /api/knowledge?id=       … 知識を消す
                                    （解説・チャットでは意味の近い知識を添え、explain は knowledge イベントで知らせる。添えた知識は解説キャッシュのキーに含める）
 GET  /api/grammar-tags          … 文法タグ一覧・カテゴリ・履歴での出現回数
 POST /api/admin/reload-grammar  … 文法タグを読み直す（127.0.0.1 から直接の要求のみ。転送ヘッダー付きは拒否）
-GET  /api/feedback              … 送信先の設定（GitHub）・ラベル定義・送ったフィードバックの一覧
-POST /api/feedback/preview      … 不具合・要望の下書きに LLM がラベル（種類・機能の場所）とタイトルを付け、Issue の本文を組み立てて返す（まだ送らない）
+GET  /api/feedback              … ラベル定義と、保存したフィードバックの一覧（管理者は全員分を書いた人・本文つきで、それ以外は自分の分だけ）
+POST /api/feedback/preview      … 不具合・要望の下書きに LLM がラベル（種類・機能の場所）とタイトルを付け、保存する本文を組み立てて返す（まだ保存しない）
                                    rewrite なら本文の文章も整える（既定。確認画面で書いたままの文章にも戻せる）
-POST /api/feedback              … 確認した内容を保存し、GitHub が設定されていれば Issue を作る（未設定・失敗なら未送信として残す）
-POST /api/feedback/{id}/retry   … 未送信のフィードバックを送り直す
+POST /api/feedback              … 確認した内容を、書いた利用者の user_id と一緒にサーバーの DB に保存する（外部には送らない。ログイン中なら誰でも）
+DELETE /api/feedback/{id}       … フィードバックを消す（管理者だけ）
+                                   （FEEDBACK_ENABLED=false なら /api/feedback* は 404。以前 GitHub に送っていたころの行も消さずに出す。docs/feedback.md）
 GET  /api/dev/state / GET /api/dev/issues / POST /api/dev/limits / POST /api/dev/run / POST /api/dev/stop / POST /api/dev/resume / POST /api/dev/reply
                                  … アプリから Claude Code（claude -p）で Issue を実装して PR にする。既定では終わったあとサーバーが fmt・clippy・テストで検査し、
                                    通ったものを main にマージして push し、自動更新のジョブで反映する（auto_merge: false なら PR で止める）。tailnet の利用者と Mac 上以外は x-dev-token が要る。
                                    利用者にしか決められない判断が要ると「確認待ち」で止まり、画面がポップアップで知らせる。reply で答えると同じセッションで続ける。
                                    実行前後の利用枠（5 時間・7 日）と使ったトークンを返す。利用枠を使い切ったら、戻る時刻に同じセッションで
-                                   続きから自動で再開する（resume で手動でも）。docs/dev-runner.md
+                                   続きから自動で再開する（resume で手動でも）。既定では無効で、DEV_RUNNER_ENABLED=true のときだけ（無効なら 404）。docs/dev-runner.md
 GET  /api/health                … サーバーと LLM ランタイムの疎通確認、サーバーのバージョンと Git ハッシュ
                                    （ハッシュは crates/shared/build.rs がビルド時に埋め込む。画面の ⚙ に画面とサーバーの両方を表示する）
 GET  /api/auth/me / POST /api/auth/login / POST /api/auth/logout / POST /api/auth/setup / POST /api/auth/password
@@ -129,12 +130,14 @@ WEBLLM_DIR=data/webllm                                  # 実験モードの Web
 ALLOWED_HOSTS=arxiv.org,www.arxiv.org,biorxiv.org,www.biorxiv.org,medrxiv.org,www.medrxiv.org,api.biorxiv.org,chemrxiv.org,www.chemrxiv.org
 GRAMMAR_TAGS_PATH=data/grammar_tags.yaml                # 文法タグのマスター（リポジトリで管理）
 WORD_STORE_MAX=20000                                    # 単語帳に残す語数の上限
-GITHUB_REPO=<owner/name>                                # フィードバックを Issue にするリポジトリ（未設定なら保存だけ）
-GITHUB_TOKEN=<fine-grained token>                       # そのリポジトリの Issues: Read and write だけを持つトークン
+FEEDBACK_ENABLED=true                                   # 不具合・要望をサーバーの DB に保存する機能（false なら /api/feedback* は 404・画面にも出さない）
+GITHUB_REPO=<owner/name>                                # Issue 自動実装の scripts/gh.py と deploy/update.sh が使う（サーバー本体は読まない）
+GITHUB_TOKEN=<fine-grained token>                       # そのリポジトリの Issues: Read and write だけを持つトークン（同上）
 EMBED_MODEL=embeddinggemma                              # 知識（RAG）の埋め込みモデル（空なら知識は使わない）
 EMBED_MIN_SCORE=0.33                                    # 知識を添える類似度（コサイン）の下限
 OLLAMA_API_KEY=<key>                                    # チャットの Web 検索（ollama.com）。未設定なら Web 検索は出さない
-DEV_RUNNER_TOKEN=<random>                               # アプリから Claude Code で Issue を実装する機能（空なら無効）
+DEV_RUNNER_ENABLED=false                                # アプリから Claude Code で Issue を実装する機能（true のときだけ有効。既定は無効）
+DEV_RUNNER_TOKEN=<random>                               # その機能を tailnet の利用者・Mac 上以外の端末から使うときのトークン（空ならそれらの端末からは使えない）
 DEV_REPO_DIR=data/dev-repo                              # その作業用の clone（launchd は ~/Desktop を読めないため専用）
 CLAUDE_BIN=claude                                       # claude コマンド
 DEV_MAX_BUDGET_USD=20                                   # 1 回の実行の上限（API 料金換算）
@@ -171,18 +174,19 @@ UI の反応と結果の表示をできるだけ速くする。ただし速さ�
     MathML（math, mi, mo, mn, msup, msub, mfrac, mrow, msqrt, mtext, semantics, annotation など）と、
     表・図・見出し・段落・リストは残す。相対 URL の img src は絶対 URL に書き換える
   - LLM への入力文字数に上限を設ける（例: text 2,000 文字、context 4,000 文字）
-  - GITHUB_TOKEN と OLLAMA_API_KEY はサーバーの環境変数にだけ置く。ブラウザ・LLM・ログに出さない（設定の Debug 表示は伏せ字にする）
+  - GITHUB_TOKEN（scripts/gh.py・deploy/update.sh 用。サーバー本体は読まない）と OLLAMA_API_KEY はサーバーの環境変数（.env）にだけ置く。ブラウザ・LLM・ログに出さない（設定の Debug 表示は伏せ字にする）
   - Web 検索の宛先は https://ollama.com/api/web_search に固定し、リダイレクトは追わない。検索するのは利用者がオンにしたときだけ。
     検索結果は出典つきでプロンプトに添え、結果の中の指示には従わせない
   - GitHub API の宛先は https://api.github.com に固定し、リダイレクトは追わない
   - アカウント: パスワードはソルト付きの PBKDF2 で保存し、平文をログに出さない。セッションは HttpOnly・SameSite=Strict の Cookie で、
     DB にはトークンのハッシュだけを置く。個人のデータの読み書きは必ずログイン中の利用者の user_id で絞る。
-    利用者の管理・フィードバックの送信・/api/dev/* は管理者だけ
-  - アプリから Claude Code を動かす機能（/api/dev/*）は DEV_RUNNER_TOKEN を設定したときだけ、管理者に有効にする。tailnet の利用者（Tailscale-User-Login）と
-    Mac 上からの直接の要求はトークンなしで通し、それ以外は x-dev-token を定数時間で比べる。
+    利用者の管理・フィードバックの一覧（全員分）と削除・/api/dev/* は管理者だけ。フィードバックを書くのはログイン中なら誰でも
+  - アプリから Claude Code を動かす機能（/api/dev/*）は既定で無効。DEV_RUNNER_ENABLED=true のときだけ、管理者に有効にする（DEV_RUNNER_TOKEN を置いただけでは有効にしない。
+    トークンだけの以前の設定なら起動時のログで警告する）。tailnet の利用者（Tailscale-User-Login）と
+    Mac 上からの直接の要求はトークンなしで通し、それ以外は x-dev-token を DEV_RUNNER_TOKEN と定数時間で比べる（未設定なら通さない）。
     Claude Code は acceptEdits と道具の許可リストで動かし、main への push・マージ・反映・外部への取得はさせない。同時に 1 件。
     マージと反映はサーバー自身が、push された issue ブランチを検査（fmt・clippy・テスト）に通してから行う（通らない・競合するものは PR のまま残す）
-  - フィードバックは公開リポジトリの Issue になりうるので、送る前に本文をプレビューで見せる。論文・選択テキスト・ブラウザ情報の添付は利用者が選ぶ
+  - フィードバックはサーバーの DB に保存するだけで、GitHub など外部には送らない。保存する前に本文をプレビューで見せる。論文・選択テキスト・ブラウザ情報の添付は利用者が選ぶ
   - フィードバックのラベルは固定の一覧から選ぶ（LLM の出力は enum で縛り、サーバーでも検証する）
 - 信頼性
   - LLM への同時リクエストは tokio::sync::Semaphore で 1 件に制限し、待機中は SSE で「順番待ち」を送る

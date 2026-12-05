@@ -46,7 +46,7 @@ AI の解説や訳には、誤りが含まれることがあります。
 サーバー、辞書、AI、データベースは、すべて MacBook Air（M2 / 16GB）1 台で動かします。
 調べた単語や英文を、クラウドの AI に送ることはありません。
 論文は arXiv から取得して保存するので、2 回目からは保存したものを表示します。
-不具合や要望を GitHub に送る機能もあります。使うかどうかは任意で、送る前に内容を確認できます。
+不具合や要望をアプリから書いて、サーバーに保存する機能もあります（外部には送りません）。保存する前に内容を確認できます。
 
 Rust で書いていて、サーバーは axum、解説画面は egui（WebAssembly）です。
 
@@ -65,7 +65,6 @@ flowchart LR
     end
 
     arxiv["arXiv<br>arxiv.org<br>export.arxiv.org"]
-    github["GitHub API<br>api.github.com"]
 
     phone -->|"HTTPS（tailnet 内だけ）"| ts
     ts -->|HTTP| server
@@ -73,7 +72,6 @@ flowchart LR
     server -->|"HTTP（Mac の中だけ）"| llm
     server --> db
     server -->|"HTTPS: 論文・図の取得、検索"| arxiv
-    server -.->|"HTTPS: 不具合・要望の送信（任意）"| github
 ```
 
 - サーバーと LLM は `127.0.0.1` で待ち受けます。ほかの端末からつなぐ場合は `tailscale serve` を使い、インターネットには公開しません
@@ -120,7 +118,7 @@ http://127.0.0.1:8080 を開き、`https://arxiv.org/abs/1706.03762` を貼っ�
 | [常時稼働](docs/operations.md) | 自動起動・自動更新、iPhone から使う |
 | [Docker](docs/docker.md) | Ubuntu などの Linux サーバーで動かす（任意） |
 | [文法タグ](docs/grammar.md) | 文法項目の定義と、判定の仕組み |
-| [不具合・要望の送信](docs/feedback.md) | アプリから GitHub の Issue を作る |
+| [不具合・要望](docs/feedback.md) | アプリから不具合・要望を書いて、サーバーに保存する |
 | [実験モード](docs/webllm.md) | iPhone などの GPU で LLM を動かす |
 | [API](docs/api.md) | サーバーの API |
 | [開発](docs/development.md) | 構成、テスト、Issue からの開発 |

@@ -1,7 +1,8 @@
 //! 開発: アプリから Claude Code（`claude -p`）を動かして、選んだ Issue を実装し PR にする（`/api/dev/*`）。
 //!
-//! - `DEV_RUNNER_TOKEN` を設定したときだけ、管理者のアカウントで使える。tailnet の利用者（tailscale serve が付ける `Tailscale-User-Login`）と
-//!   Mac 上からの直接の要求はそのまま通し、それ以外（tagged の端末など）は `x-dev-token` ヘッダーでそのトークンが要る
+//! - 既定では無効。`DEV_RUNNER_ENABLED=true` のときだけルートを作り、管理者のアカウントで使える（`DEV_RUNNER_TOKEN` を置いただけでは有効にしない）。
+//!   tailnet の利用者（tailscale serve が付ける `Tailscale-User-Login`）と Mac 上からの直接の要求はそのまま通し、
+//!   それ以外（tagged の端末など）は `x-dev-token` ヘッダーで `DEV_RUNNER_TOKEN` が要る（未設定ならそれらの端末からは使えない）
 //! - 作業は `DEV_REPO_DIR`（このリポジトリの専用の clone）で行う。始める前に、変更が無く main にいることを確かめて main を最新にする
 //! - Claude Code には `/issue-dev` の手順 3（実装・PR・Issue へのコメント）だけを頼む。マージと反映はしない。
 //!   使える道具は git・cargo・trunk・scripts/gh.py・ファイルの読み書きなどに絞り、main への push・curl・Web 取得は禁じる
@@ -293,22 +294,28 @@ fn clip(s: &str, max: usize) -> String {
 
 // ───────────── 認可 ─────────────
 
-/// 管理者か、トークンを確かめる。機能が無効なら 404、管理者でなければ 403、トークンが違えば 401。
+/// 管理者か、トークンを確かめる。機能が無効なら 404、管理者でない・トークンを置いていない端末からなら 403、トークンが違えば 401。
+/// （無効ならルート自体を作らないが、ここでも確かめる）
 fn authorize(
     state: &AppState,
     user: &CurrentUser,
     peer: &SocketAddr,
     headers: &HeaderMap,
 ) -> AppResult<()> {
-    let Some(token) = &state.config.dev_runner_token else {
+    if !state.config.dev_runner_enabled {
         return Err(AppError::NotFound(
-            "この機能は無効です（サーバーの DEV_RUNNER_TOKEN が未設定です）".into(),
+            "この機能は無効です（サーバーの DEV_RUNNER_ENABLED が true ではありません）".into(),
         ));
-    };
+    }
     user.require_admin()?;
     if trusted_without_token(peer, headers) {
         return Ok(());
     }
+    let Some(token) = &state.config.dev_runner_token else {
+        return Err(AppError::Forbidden(
+            "この端末からは使えません。tailnet の利用者か Mac 上から使ってください（ほかの端末から使うにはサーバーに DEV_RUNNER_TOKEN が要ります）".into(),
+        ));
+    };
     let given = headers
         .get(DEV_TOKEN_HEADER)
         .and_then(|v| v.to_str().ok())

@@ -225,6 +225,7 @@ def launch(d: Path, port: int, info: dict, snap: Path) -> None:
         GITHUB_TOKEN="",
         OLLAMA_API_KEY="",
         DEV_RUNNER_TOKEN="",
+        DEV_RUNNER_ENABLED="false",
         RUST_LOG=env.get("RUST_LOG", "info"),
     )
     # 作業ディレクトリは本体のリポジトリ（.env の LLM の設定と data/ の辞書を読むため）

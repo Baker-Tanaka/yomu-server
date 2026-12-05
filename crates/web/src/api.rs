@@ -91,8 +91,9 @@ pub async fn submit_feedback(sub: &FeedbackSubmit) -> Result<FeedbackItem, Strin
     post_json("/api/feedback", Some(sub)).await
 }
 
-pub async fn retry_feedback(id: i64) -> Result<FeedbackItem, String> {
-    post_json::<FeedbackItem, ()>(&format!("/api/feedback/{id}/retry"), None).await
+/// 1 件消す（管理者だけ）。
+pub async fn delete_feedback(id: i64) -> Result<(), String> {
+    send_without_body("DELETE", &format!("/api/feedback/{id}"), None).await
 }
 
 pub async fn fetch_knowledge() -> Result<paper_reader_shared::KnowledgeListResponse, String> {

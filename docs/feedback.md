@@ -1,39 +1,38 @@
-# 不具合・要望を送る（GitHub Issue）
+# 不具合・要望を書く（サーバーに保存）
 
-⚙（設定）の「💬 不具合・要望を送る…」から（PC はコマンドパレットからも）、気づいた不具合や欲しい機能を書いて送れます。
+ログインしていれば誰でも、⚙（設定）の「💬 不具合・要望を書く…」から（PC はリボンの 💬 とコマンドパレットからも）、
+気づいた不具合や欲しい機能を書いて残せます。書いた内容は **このサーバーの SQLite（`feedback` テーブル）に保存するだけ** で、
+GitHub など外部には送りません。
 
 1. 内容を書く（タイトルは空欄でよい）。「状況を添付する」をオンにすると、開いている論文・選択中のテキスト・ブラウザの種類も載ります
 2. 「AI 補完」を選ぶ … 既定の「文章も整える」では、誤字や言い回しを直して伝わりやすい文章にします（意味は変えず、書いていない内容は足しません）。
-   「ラベルだけ」にすると、書いた文章はそのままです。確認画面の「AI が整えた文章｜元の文章」で、送る文章をいつでも切り替えられます
+   「ラベルだけ」にすると、書いた文章はそのままです。確認画面の「AI が整えた文章｜元の文章」で、保存する文章をいつでも切り替えられます
 3. 「AI で整えて確認」（「ラベルだけ」なら「AI でラベルを付けて確認」）… ローカル LLM が種類（`bug` / `enhancement` / `question`）と機能の場所
    （`area:paper` `area:search` `area:dict` `area:explain` `area:grammar` `area:history` `area:ui` `area:mobile` `area:ops`）
-   のラベルを選び、タイトルが空なら要約を付けます。ラベルは押して付け外しでき、送られる本文もそのまま表示されます
-4. 「GitHub に Issue を作成」… Issue になり、リンクが出ます。`from-app` ラベルが必ず付きます
-   （LLM がラベルを付けられなかったときは `needs-triage`）
+   のラベルを選び、タイトルが空なら要約を付けます（LLM がラベルを付けられなかったときは `needs-triage`）。
+   ラベルは押して付け外しでき、保存する本文もそのまま表示されます
+4. 「サーバーに保存」… 書いた利用者と一緒に保存します
 
-GitHub が未設定のとき・送信に失敗したときは、この Mac の SQLite に「未送信」として残ります。設定してサーバーを再起動すると自動で送られ、
-不具合・要望を送る画面の「送ったフィードバック」から手動で再送もできます。ラベルは最初の送信時にリポジトリへ作られます（色と説明つき）。
+## 一覧と整理
 
-## GitHub の設定
+- 管理者 … 画面の下の「みんなのフィードバック」に、全員の分が書いた人・ラベル・本文つきで出ます（新しい順に 200 件）。「消す」で 1 件ずつ消せます（確かめてから消えます。元に戻せません）
+- それ以外の利用者 … 「自分が書いたもの」だけが出ます。消せるのは管理者だけです
+- 以前（GitHub に送っていたころ）の行は消さずに残り、管理者の一覧に「（以前の記録）」として出ます
+- 管理者でない利用者 1 人が残せるのは 500 件まで。同じ利用者が続けて保存するには 5 秒あけます。本文は 4,000 文字、タイトルは 120 文字まで
 
-1. GitHub の Settings → Developer settings → Personal access tokens → **Fine-grained tokens** でトークンを作る
-   - Repository access: **Only select repositories** で対象のリポジトリだけ
-   - Permissions: Repository permissions の **Issues: Read and write** だけ（Metadata: Read-only は自動で付く）
-2. `.env` に書く（`.env` は git 管理外）
+SQLite から直接読むなら:
 
-   ```sh
-   scripts/setup_env.sh --token --apply
-   ```
+```sh
+sqlite3 data/app.db "SELECT f.id, datetime(f.created_at, 'unixepoch', 'localtime'), u.name, f.title, f.labels FROM feedback f LEFT JOIN users u ON u.id = f.user_id ORDER BY f.id DESC LIMIT 20"
+```
 
-   - `GITHUB_REPO` が空なら git の remote（`origin`）から `owner/name` を入れます（`--remote <name>` で変更可）
-   - トークンは画面に出さずに貼り付けます（`pbpaste | scripts/setup_env.sh --token` でも可）。
-     コマンドライン引数には載せず、GitHub API でリポジトリと Issues にアクセスできるか確かめてから保存します（`--no-verify` で省略）
-   - `.env` は 600（本人だけ読める）にします。`.env.example` に増えた設定は既定値で足し、既にある値は変えません
-   - 手で書く場合は `GITHUB_REPO=owner/name` と `GITHUB_TOKEN=github_pat_...`
+## 無効にする
 
-3. 配置先に反映する … 上の `--apply` が配置先の `.env` を置き換えてサーバーを再起動します
-   （`deploy/install.sh --no-build` でも同じく `.env` をコピーします）
+`.env` に `FEEDBACK_ENABLED=false` と書いてサーバーを再起動すると、`/api/feedback*` は 404 になり、
+画面のボタン・⚙・コマンドパレットの項目も出なくなります（保存済みの行は消えません）。
 
-- トークンはサーバーにだけ置き、ブラウザや LLM には渡しません。ログの設定表示も `Secret(***)` になります
-- 宛先は `https://api.github.com` 固定です。連続送信は 5 秒あけ、本文は 4,000 文字まで
-- **公開リポジトリの Issue は誰でも読めます。** 個人的な情報は書かず、添付する内容は確認画面で確かめてください
+## Issue 自動実装との関係
+
+不具合・要望は GitHub の Issue にはなりません。GitHub の Issue をアプリから Claude Code に実装させる機能（docs/dev-runner.md）は別の機能で、
+既定では無効です（`DEV_RUNNER_ENABLED=true` のときだけ）。`GITHUB_REPO` / `GITHUB_TOKEN` はその機能と `deploy/update.sh` の
+「反映しました」のコメントのためだけに使い、サーバー本体は読みません。

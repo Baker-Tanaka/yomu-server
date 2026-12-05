@@ -23,10 +23,8 @@ pub struct Config {
     pub allowed_hosts: Vec<String>,
     /// 文法タグのマスター
     pub grammar_tags_path: PathBuf,
-    /// フィードバックを Issue にするリポジトリ（owner/name）。未設定なら送信せずに保存だけする
-    pub github_repo: Option<String>,
-    /// Issue を作る GitHub のトークン（Fine-grained token、そのリポジトリの Issues: Read and write だけ）
-    pub github_token: Option<Secret>,
+    /// 不具合・要望（フィードバック）をサーバーの DB に保存する機能。false なら /api/feedback* は 404
+    pub feedback_enabled: bool,
     /// 単語帳（検索回数・カタカナの読み・辞書に無い語の訳）に残す語数の上限
     pub word_store_max: i64,
     /// 知識（RAG）の埋め込みモデル（LLM_BASE_URL の /embeddings で使う）。空なら知識は使わない
@@ -35,7 +33,9 @@ pub struct Config {
     pub embed_min_score: f32,
     /// チャットの Web 検索に使う ollama.com の API キー。未設定なら Web 検索は使わない
     pub ollama_api_key: Option<Secret>,
-    /// アプリから Claude Code で Issue を実装する機能のトークン。未設定ならこの機能は使えない。tailnet の利用者と Mac 上からの要求には要らず、それ以外の端末は x-dev-token で送る
+    /// アプリから Claude Code で Issue を実装する機能（/api/dev/*）。既定は無効で、true のときだけ管理者に有効にする
+    pub dev_runner_enabled: bool,
+    /// その機能を、tailnet の利用者・Mac 上以外の端末から使うときのトークン（x-dev-token で送る）。未設定ならそれらの端末からは使えない
     pub dev_runner_token: Option<Secret>,
     /// Claude Code が作業する、このリポジトリの clone（launchd のジョブは ~/Desktop を読めないため専用に置く）
     pub dev_repo_dir: PathBuf,
@@ -84,12 +84,12 @@ impl Config {
             webllm_dir: get("WEBLLM_DIR", "data/webllm").into(),
             allowed_hosts: parse_hosts(&get("ALLOWED_HOSTS", DEFAULT_ALLOWED_HOSTS)),
             grammar_tags_path: get("GRAMMAR_TAGS_PATH", "data/grammar_tags.yaml").into(),
-            github_repo: parse_repo(&get("GITHUB_REPO", ""))?,
-            github_token: secret(&get("GITHUB_TOKEN", "")),
+            feedback_enabled: parse_bool(&get("FEEDBACK_ENABLED", "true")),
             word_store_max: parse_word_store_max(&get("WORD_STORE_MAX", "20000"))?,
             embed_model: get("EMBED_MODEL", "embeddinggemma").trim().to_string(),
             embed_min_score: parse_min_score(&get("EMBED_MIN_SCORE", "0.33"))?,
             ollama_api_key: secret(&get("OLLAMA_API_KEY", "")),
+            dev_runner_enabled: parse_opt_in(&get("DEV_RUNNER_ENABLED", "false")),
             dev_runner_token: secret(&get("DEV_RUNNER_TOKEN", "")),
             dev_repo_dir: get("DEV_REPO_DIR", "data/dev-repo").into(),
             claude_bin: get("CLAUDE_BIN", "claude"),
@@ -141,27 +141,6 @@ fn parse_budget(s: &str) -> Result<f64> {
     Ok(v)
 }
 
-/// `owner/name` の形か確かめる（空なら未設定）。
-fn parse_repo(s: &str) -> Result<Option<String>> {
-    let s = s.trim().trim_end_matches(".git");
-    if s.is_empty() {
-        return Ok(None);
-    }
-    let ok_part = |p: &str| {
-        !p.is_empty()
-            && p != "."
-            && p != ".."
-            && p.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-    };
-    match s.split_once('/') {
-        Some((owner, name)) if ok_part(owner) && ok_part(name) => Ok(Some(s.to_string())),
-        _ => anyhow::bail!(
-            "GITHUB_REPO は owner/name の形で指定してください（例: octocat/hello）: {s}"
-        ),
-    }
-}
-
 /// 単語帳の上限（100 〜 1,000,000 語）。
 fn parse_word_store_max(s: &str) -> Result<i64> {
     let n: i64 = s
@@ -186,6 +165,14 @@ fn parse_min_score(s: &str) -> Result<f32> {
         "EMBED_MIN_SCORE は 0 〜 1 の範囲で指定してください: {v}"
     );
     Ok(v)
+}
+
+/// 既定でオフの機能を有効にするか。はっきり true・1・yes・on と書いたときだけ有効（書き間違いで有効にならない）。
+fn parse_opt_in(s: &str) -> bool {
+    matches!(
+        s.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
 }
 
 fn parse_bool(s: &str) -> bool {
@@ -237,27 +224,6 @@ mod tests {
     }
 
     #[test]
-    fn repo() {
-        assert_eq!(super::parse_repo("").unwrap(), None);
-        assert_eq!(
-            super::parse_repo(" Baker-Tanaka/yomu-server.git ")
-                .unwrap()
-                .as_deref(),
-            Some("Baker-Tanaka/yomu-server")
-        );
-        for bad in [
-            "noslash",
-            "a/b/c",
-            "a/..",
-            "a /b",
-            "https://github.com/a/b",
-            "a/b?x",
-        ] {
-            assert!(super::parse_repo(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
     fn secret_is_hidden() {
         let s = super::Secret("ghp_x".into());
         assert_eq!(format!("{s:?}"), "Secret(***)");
@@ -277,5 +243,10 @@ mod tests {
         assert!(super::parse_bool("1"));
         assert!(!super::parse_bool(" False "));
         assert!(!super::parse_bool("off"));
+        assert!(super::parse_opt_in(" TRUE "));
+        assert!(super::parse_opt_in("on"));
+        for off in ["", "false", "0", "ture", "enabled"] {
+            assert!(!super::parse_opt_in(off), "{off}");
+        }
     }
 }

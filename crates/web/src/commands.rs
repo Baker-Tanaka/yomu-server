@@ -88,7 +88,10 @@ pub fn items(shared: &SharedRef, query: &str) -> Vec<Item<Command>> {
     ] {
         all.push(item("設定", label, Command::Theme(choice)));
     }
-    all.push(item("設定", "不具合・要望を送る", Command::Feedback));
+    // 不具合・要望はサーバーで無効にできる（FEEDBACK_ENABLED）
+    if matches!(&s.health, crate::state::HealthStatus::Ok(h) if h.feedback) {
+        all.push(item("設定", "不具合・要望を書く", Command::Feedback));
+    }
 
     // 節と論文は数が多いので、何も打っていないときは出さない
     if !query.is_empty() {

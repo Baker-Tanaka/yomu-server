@@ -15,7 +15,7 @@ services:
     image: paper-reader:latest
     network_mode: host
     restart: unless-stopped
-    # .env があれば読む（GITHUB_TOKEN などの秘密の値はイメージに入れない）
+    # .env があれば読む（OLLAMA_API_KEY などの秘密の値はイメージに入れない）
     env_file:
       - path: ../../.env
         required: false
@@ -27,8 +27,11 @@ services:
       WEBLLM_DIR: data/webllm
       PDFJS_DIR: data/pdfjs
       BIND_ADDR: 127.0.0.1:8080
-      # アプリから Claude Code で Issue を実装する機能はコンテナでは使わない（claude も作業用の clone も無い）
+      # アプリから Claude Code で Issue を実装する機能はコンテナでは使わない（claude も作業用の clone も無い）。.env の値に関わらず無効にする
+      DEV_RUNNER_ENABLED: "false"
       DEV_RUNNER_TOKEN: ""
+      # サーバー本体は GitHub のトークンを読まないので、コンテナには渡さない
+      GITHUB_TOKEN: ""
     # ホストの data/（SQLite・辞書の元データ・PDF.js・WebLLM）をつなぐ。コンテナは uid 1000 で動く
     volumes:
       - ../../data:/app/data

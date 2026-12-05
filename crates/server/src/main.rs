@@ -76,8 +76,6 @@ pub struct AppState {
     grammar: Arc<RwLock<Arc<grammar::GrammarData>>>,
     /// LLM ランタイムが response_format: json_schema を使えるか
     pub structured_output: Arc<AtomicBool>,
-    /// GitHub API 用（フィードバックを Issue にする）
-    pub github_http: reqwest::Client,
     pub feedback: Arc<feedback::FeedbackState>,
     /// 知識（RAG）の索引
     pub knowledge: knowledge::SharedIndex,
@@ -156,7 +154,6 @@ async fn main() -> Result<()> {
         openalex: Arc::default(),
         grammar: Arc::new(RwLock::new(Arc::new(grammar_data))),
         structured_output: Arc::new(AtomicBool::new(true)),
-        github_http: feedback::build_client()?,
         web_search_http: web_search::client()?,
         dev: Arc::new(dev::DevState::default()),
         login_guard: Arc::default(),
@@ -168,18 +165,16 @@ async fn main() -> Result<()> {
             .await
             .context("知識（RAG）の読み込みに失敗しました")?;
     }
-    match &config.github_repo {
-        Some(repo) if config.github_token.is_some() => {
-            tracing::info!(%repo, "feedback will be sent to GitHub issues");
-            // 前回までに送れなかったフィードバックを送る
-            tokio::spawn(feedback::flush_pending(state.clone()));
-        }
-        _ => tracing::info!(
-            "GITHUB_REPO / GITHUB_TOKEN が未設定のため、フィードバックは保存だけします"
-        ),
+    if !config.feedback_enabled {
+        tracing::info!("FEEDBACK_ENABLED=false のため、不具合・要望（フィードバック）は使えません");
+    }
+    if let Some(warning) =
+        dev_runner_warning(config.dev_runner_enabled, config.dev_runner_token.is_some())
+    {
+        tracing::warn!("{warning}");
     }
 
-    if config.dev_runner_token.is_some() {
+    if config.dev_runner_enabled {
         // 利用枠の回復を待っていた実行があれば、再開の予定を立て直す
         dev::restore(&state);
     }
@@ -264,20 +259,7 @@ fn router(state: AppState, config: &Config) -> Router {
         )
         .route("/history/{id}", delete(history::delete_history))
         .route("/grammar-tags", get(grammar_api::get_grammar_tags))
-        .route(
-            "/feedback",
-            get(feedback::get_feedback).post(feedback::post_submit),
-        )
-        .route("/feedback/preview", post(feedback::post_preview))
-        .route("/feedback/{id}/retry", post(feedback::post_retry))
         .route("/admin/reload-grammar", post(grammar_api::post_reload))
-        .route("/dev/state", get(dev::get_state))
-        .route("/dev/issues", get(dev::get_issues))
-        .route("/dev/limits", post(dev::post_limits))
-        .route("/dev/run", post(dev::post_run))
-        .route("/dev/stop", post(dev::post_stop))
-        .route("/dev/resume", post(dev::post_resume))
-        .route("/dev/reply", post(dev::post_reply))
         .route(
             "/pdfs",
             get(pdfs::get_list).post(pdfs::post_upload).layer(
@@ -291,6 +273,7 @@ fn router(state: AppState, config: &Config) -> Router {
         )
         .route("/pdfs/{id}/file", get(pdfs::get_file))
         .route("/pdfs/shared/{key}", post(pdfs::post_import_shared))
+        .merge(optional_routes(config))
         .route("/auth/me", get(auth::get_me))
         .route("/auth/login", post(auth::post_login))
         .route("/auth/logout", post(auth::post_logout))
@@ -330,6 +313,39 @@ fn router(state: AppState, config: &Config) -> Router {
         .with_state(state)
 }
 
+/// 設定で切り替える機能のルート。無効ならルートを作らない（/api の fallback で 404 になる）。
+fn optional_routes(config: &Config) -> Router<AppState> {
+    let mut r = Router::new();
+    if config.feedback_enabled {
+        r = r
+            .route(
+                "/feedback",
+                get(feedback::get_feedback).post(feedback::post_submit),
+            )
+            .route("/feedback/preview", post(feedback::post_preview))
+            .route("/feedback/{id}", delete(feedback::delete_feedback));
+    }
+    if config.dev_runner_enabled {
+        r = r
+            .route("/dev/state", get(dev::get_state))
+            .route("/dev/issues", get(dev::get_issues))
+            .route("/dev/limits", post(dev::post_limits))
+            .route("/dev/run", post(dev::post_run))
+            .route("/dev/stop", post(dev::post_stop))
+            .route("/dev/resume", post(dev::post_resume))
+            .route("/dev/reply", post(dev::post_reply));
+    }
+    r
+}
+
+/// 以前の設定（DEV_RUNNER_TOKEN を置けば有効）のままだと、Issue 自動実装が黙って無効になるので、起動時に知らせる。
+fn dev_runner_warning(enabled: bool, token_set: bool) -> Option<&'static str> {
+    (!enabled && token_set).then_some(
+        "DEV_RUNNER_TOKEN が設定されていますが、DEV_RUNNER_ENABLED が true でないため Issue 自動実装（/api/dev/*）は無効です。\
+         使うなら .env に DEV_RUNNER_ENABLED=true を足してください（トークンは tailnet の利用者・Mac 上以外の端末から使うときだけ要ります）",
+    )
+}
+
 async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
     let model = state.config.llm_model.clone();
     let url = format!("{}/models", state.config.llm_base_url.trim_end_matches('/'));
@@ -350,7 +366,8 @@ async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         git_hash: paper_reader_shared::GIT_HASH.to_string(),
         git_date: paper_reader_shared::GIT_DATE.to_string(),
         web_search: state.config.ollama_api_key.is_some(),
-        dev_runner: state.config.dev_runner_token.is_some(),
+        dev_runner: state.config.dev_runner_enabled,
+        feedback: state.config.feedback_enabled,
         openalex: state.config.openalex_search,
     })
 }
@@ -421,5 +438,17 @@ mod tests {
         assert!(model_matches("qwen3", "qwen3:latest"));
         assert!(!model_matches("gemma4:e4b", "gemma4:12b"));
         assert!(!model_matches("x", ""));
+    }
+
+    #[test]
+    fn dev_runner_needs_explicit_opt_in() {
+        assert!(dev_runner_warning(false, false).is_none());
+        assert!(
+            dev_runner_warning(false, true)
+                .unwrap()
+                .contains("DEV_RUNNER_ENABLED=true")
+        );
+        assert!(dev_runner_warning(true, true).is_none());
+        assert!(dev_runner_warning(true, false).is_none());
     }
 }

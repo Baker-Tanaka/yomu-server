@@ -284,7 +284,7 @@ pub enum GrammarOrder {
     Frequency,
 }
 
-/// フィードバック（不具合・要望を GitHub の Issue にする）の段階。
+/// フィードバック（不具合・要望をサーバーの DB に保存する）の段階。
 #[derive(Debug, Clone, Default)]
 pub enum FeedbackStage {
     /// 書いている
@@ -292,10 +292,11 @@ pub enum FeedbackStage {
     Edit,
     /// LLM がラベルとタイトルを付けている
     Labeling,
-    /// 送る内容を確認している
+    /// 保存する内容を確認している
     Review(FeedbackPreview),
+    /// 保存している
     Sending,
-    /// 保存した（Issue を作ったか、未送信）
+    /// 保存した
     Done(FeedbackItem),
 }
 
@@ -314,10 +315,10 @@ pub struct Feedback {
     pub rewrite: bool,
     /// AI が整える前の、書いたままの本文（確認画面で元に戻す用）
     pub original_body: String,
-    /// 確認画面で、整えた文章ではなく書いたままの文章を送る
+    /// 確認画面で、整えた文章ではなく書いたままの文章を保存する
     pub use_original: bool,
     pub error: Option<String>,
-    /// 送信先の設定と、送ったフィードバックの一覧
+    /// 保存したフィードバックの一覧（管理者は全員分）
     pub list: Option<FeedbackListResponse>,
 }
 
@@ -2351,7 +2352,7 @@ pub fn refresh_feedback_list(this: &SharedRef, ctx: &egui::Context) {
     });
 }
 
-/// 送信時の状況（添付する場合だけ Issue に載る）。
+/// 書いたときの状況（添付する場合だけ保存する本文に載る）。
 fn feedback_context(s: &Shared) -> FeedbackContext {
     let (paper_id, paper_title) = match s.paper_ref() {
         Some((id, title)) => (Some(id), Some(title)),
@@ -2409,7 +2410,7 @@ pub fn preview_feedback(this: &SharedRef, ctx: &egui::Context) {
             Ok(p) => {
                 f.title = p.title.clone();
                 f.labels = p.labels.clone();
-                // 整えた文章を送る内容にし、書いたままの文章は戻せるように残す
+                // 整えた文章を保存する内容にし、書いたままの文章は戻せるように残す
                 f.original_body = draft.body;
                 f.use_original = false;
                 if p.rewritten {
@@ -2426,7 +2427,7 @@ pub fn preview_feedback(this: &SharedRef, ctx: &egui::Context) {
     });
 }
 
-/// 確認した内容で送る（GitHub が未設定なら保存だけ）。
+/// 確認した内容をサーバーに保存する。
 pub fn submit_feedback(this: &SharedRef, ctx: &egui::Context) {
     let sub = {
         let mut s = this.borrow_mut();
@@ -2452,7 +2453,7 @@ pub fn submit_feedback(this: &SharedRef, ctx: &egui::Context) {
             let f = &mut s.feedback;
             match result {
                 Ok(item) => {
-                    // 送れたら（保存できたら）書いた内容は消す
+                    // 保存できたら書いた内容は消す
                     f.title.clear();
                     f.body.clear();
                     f.original_body.clear();
@@ -2470,24 +2471,22 @@ pub fn submit_feedback(this: &SharedRef, ctx: &egui::Context) {
     });
 }
 
-/// 未送信のものを送り直す。
-pub fn retry_feedback(this: &SharedRef, ctx: &egui::Context, id: i64) {
+/// 1 件消す（管理者だけ）。消したら一覧を読み直す。
+pub fn delete_feedback(this: &SharedRef, ctx: &egui::Context, id: i64) {
     let this = this.clone();
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        let result = crate::api::retry_feedback(id).await;
-        {
-            let mut s = this.borrow_mut();
-            match result {
-                Ok(item) => {
-                    if let FeedbackStage::Done(done) = &mut s.feedback.stage
-                        && done.id == item.id
-                    {
-                        *done = item;
+        match crate::api::delete_feedback(id).await {
+            Ok(()) => {
+                {
+                    let mut s = this.borrow_mut();
+                    if let Some(list) = &mut s.feedback.list {
+                        list.items.retain(|i| i.id != id);
                     }
                 }
-                Err(e) => s.feedback.error = Some(e),
+                toast(&this, &ctx, "フィードバックを消しました", false);
             }
+            Err(e) => toast(&this, &ctx, format!("消せませんでした: {e}"), true),
         }
         refresh_feedback_list(&this, &ctx);
     });

@@ -1,0 +1,20 @@
+[
+  {
+    "name": "library",
+    "path": "/",
+    "steps": [{"shot": "home"}]
+  },
+  {
+    "name": "paper",
+    "path": "/?paper=https://arxiv.org/abs/1711.10137",
+    "steps": [
+      {"wait_for": "document.querySelector('#paper p')", "timeout": 45000},
+      {"wait": 800},
+      {"shot": "opened"},
+      {"dblclick_text": "capability", "after": 1200},
+      {"shot": "word"},
+      {"select_text": "Learning from experience is an important capability", "after": 1000},
+      {"shot": "sentence"}
+    ]
+  }
+]

@@ -107,8 +107,11 @@ impl AppState {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // .env が無くてもよい
-    let _ = dotenvy::dotenv();
+    // .env が無くてもよい。PAPER_READER_NO_DOTENV があれば読まない（security/target.sh のテスト用サーバー。
+    // dotenvy は親のディレクトリもさかのぼって .env を探すので、作業ディレクトリを変えるだけでは本番の設定を読みうる）
+    if std::env::var_os("PAPER_READER_NO_DOTENV").is_none() {
+        let _ = dotenvy::dotenv();
+    }
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()

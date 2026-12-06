@@ -33,7 +33,8 @@ paper-reader/（このリポジトリのルート）
 │     └─ assets/         # 日本語フォント（Noto Sans JP サブセット）, paper.css
 ├─ data/                 # 辞書の元データ, SQLite ファイル（git 管理外）
 ├─ scripts/              # 辞書インポートなど。ui_*.py は UI レビュー用の撮影・差分・点検（docs/ui-review.md）
-├─ .claude/              # skills/（issue-dev・ui-review）と agents/（ui-capture・ui-code-reviewer・ui-visual-reviewer。/ui-review が使う）
+├─ .claude/              # skills/（issue-dev・ui-review・pentest）と agents/（ui-capture・ui-code-reviewer・ui-visual-reviewer。/ui-review が使う。sec-* は /pentest が使う）
+├─ security/             # ペネトレーションテスト（標的の起動・smoke・静的検査・ZAP・範囲を守るフック。結果は security/out/（git 管理外）。docs/security-testing.md）
 ├─ claude-plugin/        # /api/dev/* の Claude Code に読ませるスキル（下調べ・検査・差分の確認を別のコンテキストに分けてトークンを節約。docs/dev-runner.md）
 └─ deploy/               # launchd plist, 起動スクリプト。docker/ は Linux サーバー向けの任意の Docker（docs/docker.md）
 

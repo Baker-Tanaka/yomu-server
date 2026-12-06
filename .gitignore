@@ -9,3 +9,9 @@
 __pycache__/
 
 mydata/
+
+# ペネトレーションテストの結果（公開リポジトリに載せない。docs/security-testing.md）
+/security/out/
+
+# エージェントの作業用 worktree
+/.claude/worktrees/

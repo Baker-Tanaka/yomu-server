@@ -1,0 +1,16 @@
+# cargo deny の設定（security/scripts/static.sh が使う）。ライセンスは見ず、脆弱性・使ってはいけない取り込み方・取得元だけを見る
+[graph]
+all-features = false
+
+[advisories]
+version = 2
+yanked = "warn"
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

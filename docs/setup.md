@@ -105,6 +105,7 @@ cargo run -p paper-reader-server   # http://127.0.0.1:8080 で UI も配信
 | `WEBLLM_DIR` | `data/webllm` | 実験モード（端末の LLM）の WebLLM とモデル。`/webllm/` で配信する（`scripts/fetch_webllm.py` が置く） |
 | `ALLOWED_HOSTS` | `arxiv.org,www.arxiv.org,biorxiv.org,www.biorxiv.org,medrxiv.org,www.medrxiv.org,api.biorxiv.org,chemrxiv.org,www.chemrxiv.org` | 論文取得を許可するホスト（https のみ）。`.env` で arXiv だけにしている場合、bioRxiv・medRxiv・ChemRxiv を使うにはこれらのホストを足す |
 | `GRAMMAR_TAGS_PATH` | `data/grammar_tags.yaml` | 文法タグのマスター |
+| `SERVER_HOSTNAMES` | `localhost,127.0.0.1,[::1],*.ts.net` | 受け付ける Host（DNS リバインディング対策。ほかは 421）。`*.example.com` はそのサブドメイン、`*` はすべて。社内のホスト名・IP でつなぐなら足す |
 | `FEEDBACK_ENABLED` | `true` | 不具合・要望（フィードバック）をサーバーの DB に保存する機能。`false` なら `/api/feedback*` は 404・画面にも出さない（[feedback.md](feedback.md)） |
 | `DEV_RUNNER_ENABLED` | `false` | アプリから Claude Code で Issue を実装する機能。`true` のときだけ有効（[dev-runner.md](dev-runner.md)） |
 | `DEV_RUNNER_TOKEN` | （空） | その機能を tailnet の利用者・Mac 上以外の端末から使うときのトークン。これだけでは有効にならない |

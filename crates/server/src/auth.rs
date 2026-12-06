@@ -40,6 +40,8 @@ const PBKDF2_ROUNDS: u32 = 600_000;
 /// 続けて失敗したらしばらくログインさせない回数と時間
 const MAX_FAILURES: u32 = 5;
 const LOCKOUT: Duration = Duration::from_secs(60);
+/// 失敗を覚えておく利用者名の数の上限（いろいろな名前を送られてもメモリを増やし続けない）
+const MAX_TRACKED_NAMES: usize = 10_000;
 
 /// アカウントを作る前のデータの持ち主（まだ誰のものでもない）
 pub const LEGACY_USER_ID: i64 = 0;
@@ -86,10 +88,22 @@ fn not_logged_in() -> AppError {
     AppError::Unauthorized("ログインしてください".into())
 }
 
-/// ログインの失敗回数（利用者名ごと。メモリだけに持つ）
+/// ログインの失敗回数（利用者名ごと。メモリだけに持つ）。
+///
+/// 照合（PBKDF2）に時間がかかるあいだに同じ名前で大量に並列で送られても数えられるよう、
+/// 照合の**前**に失敗 1 回分を数え（`begin`）、成功したら消す（`succeed`）。ロックの判定と数え始めは 1 つのロックの中で行う。
 #[derive(Default)]
 pub struct LoginGuard {
     failures: Mutex<HashMap<String, (u32, Instant)>>,
+}
+
+/// ログインを試せない理由。
+#[derive(Debug, PartialEq, Eq)]
+pub enum LoginBlocked {
+    /// この名前で続けて失敗している
+    Locked,
+    /// 覚えている名前が上限に達している（いろいろな名前で総当たりされている）
+    Busy,
 }
 
 impl LoginGuard {
@@ -98,25 +112,41 @@ impl LoginGuard {
         f(&mut g)
     }
 
-    fn locked(&self, name: &str) -> bool {
+    /// 照合の前に呼ぶ。ロック中なら Err、そうでなければ失敗 1 回分を先に数える。
+    pub fn begin(&self, name: &str) -> Result<(), LoginBlocked> {
         self.with(|m| {
-            m.get(name)
-                .is_some_and(|(n, at)| *n >= MAX_FAILURES && at.elapsed() < LOCKOUT)
+            if let Some((n, at)) = m.get_mut(name) {
+                if at.elapsed() >= LOCKOUT {
+                    *n = 0;
+                }
+                if *n >= MAX_FAILURES {
+                    return Err(LoginBlocked::Locked);
+                }
+                *n += 1;
+                *at = Instant::now();
+                return Ok(());
+            }
+            if m.len() >= MAX_TRACKED_NAMES {
+                // 古い記録は捨てる（メモリを増やし続けない）
+                m.retain(|_, (_, at)| at.elapsed() < LOCKOUT);
+                if m.len() >= MAX_TRACKED_NAMES {
+                    // 古いものを追い出すと、狙った名前の記録も消せてしまうので、新しい名前は受け付けない
+                    return Err(LoginBlocked::Busy);
+                }
+            }
+            m.insert(name.to_string(), (1, Instant::now()));
+            Ok(())
         })
     }
 
-    fn fail(&self, name: &str) {
-        self.with(|m| {
-            // 古い記録は捨てる（メモリを増やし続けない）
-            m.retain(|_, (_, at)| at.elapsed() < LOCKOUT);
-            let e = m.entry(name.to_string()).or_insert((0, Instant::now()));
-            e.0 += 1;
-            e.1 = Instant::now();
-        });
+    /// 照合に成功したら、先に数えた分も含めて記録を消す。
+    pub fn succeed(&self, name: &str) {
+        self.with(|m| m.remove(name));
     }
 
-    fn clear(&self, name: &str) {
-        self.with(|m| m.remove(name));
+    #[cfg(test)]
+    fn tracked(&self) -> usize {
+        self.with(|m| m.len())
     }
 }
 
@@ -491,10 +521,19 @@ pub async fn post_login(
     let req = parse(body)?;
     let name = req.name.trim().to_string();
     let key = name.to_lowercase();
-    if state.login_guard.locked(&key) {
-        return Err(AppError::Unauthorized(
-            "ログインに続けて失敗したので、1 分ほど待ってからもう一度試してください".into(),
-        ));
+    match state.login_guard.begin(&key) {
+        Ok(()) => {}
+        Err(LoginBlocked::Locked) => {
+            return Err(AppError::Unauthorized(
+                "ログインに続けて失敗したので、1 分ほど待ってからもう一度試してください".into(),
+            ));
+        }
+        Err(LoginBlocked::Busy) => {
+            tracing::warn!("login rejected: too many names are being tried");
+            return Err(AppError::ServiceUnavailable(
+                "ログインの試行が多すぎます。1 分ほど待ってからもう一度試してください".into(),
+            ));
+        }
     }
     let row: Option<(i64, String, bool, String)> =
         sqlx::query_as("SELECT id, name, is_admin, password_hash FROM users WHERE name = ?")
@@ -510,13 +549,13 @@ pub async fn post_login(
         }
     };
     let Some((id, name, admin, _)) = row.filter(|_| ok) else {
-        state.login_guard.fail(&key);
+        // 失敗の 1 回は begin で数えてある
         tracing::warn!("login failed");
         return Err(AppError::Unauthorized(
             "利用者名かパスワードが違います".into(),
         ));
     };
-    state.login_guard.clear(&key);
+    state.login_guard.succeed(&key);
     let token = create_session(&state.db, id).await?;
     tracing::info!(user = %name, "logged in");
     let info = UserInfo { id, name, admin };
@@ -622,12 +661,18 @@ pub async fn post_password(
         .execute(&state.db)
         .await?;
     let keep = session_token(&headers).map(|t| token_hash(&t));
-    sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash <> COALESCE(?, '')")
-        .bind(user.id)
-        .bind(keep)
-        .execute(&state.db)
-        .await?;
+    revoke_sessions(&state.db, user.id, keep.as_deref()).await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+/// 利用者のセッションを消す。`keep`（トークンのハッシュ）があれば、そのセッションだけ残す。
+async fn revoke_sessions(pool: &SqlitePool, user_id: i64, keep: Option<&str>) -> sqlx::Result<u64> {
+    let r = sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash <> COALESCE(?, '')")
+        .bind(user_id)
+        .bind(keep)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected())
 }
 
 /// `GET /api/users`（管理者）
@@ -680,6 +725,7 @@ pub async fn post_user(
 pub async fn post_update_user(
     State(state): State<AppState>,
     user: CurrentUser,
+    headers: HeaderMap,
     Path(id): Path<i64>,
     body: Result<Json<UpdateUserRequest>, JsonRejection>,
 ) -> AppResult<Json<Value>> {
@@ -709,12 +755,13 @@ pub async fn post_update_user(
             .bind(id)
             .execute(&state.db)
             .await?;
-        // 再設定したら、その人のほかのセッションは切る（自分自身なら今の端末は残す）
-        sqlx::query("DELETE FROM sessions WHERE user_id = ? AND user_id <> ?")
-            .bind(id)
-            .bind(user.id)
-            .execute(&state.db)
-            .await?;
+        // 再設定したら、自分自身なら今の端末（Cookie のセッション）以外を、ほかの人ならその人のセッションをすべて切る
+        let keep = if id == user.id {
+            session_token(&headers).map(|t| token_hash(&t))
+        } else {
+            None
+        };
+        revoke_sessions(&state.db, id, keep.as_deref()).await?;
     }
     if let Some(admin) = req.admin {
         sqlx::query("UPDATE users SET is_admin = ? WHERE id = ?")
@@ -804,15 +851,92 @@ mod tests {
     #[test]
     fn lockout_after_failures() {
         let g = LoginGuard::default();
-        for _ in 0..MAX_FAILURES - 1 {
-            g.fail("a");
+        for _ in 0..MAX_FAILURES {
+            assert_eq!(g.begin("a"), Ok(()));
         }
-        assert!(!g.locked("a"));
-        g.fail("a");
-        assert!(g.locked("a"));
-        assert!(!g.locked("b"));
-        g.clear("a");
-        assert!(!g.locked("a"));
+        assert_eq!(g.begin("a"), Err(LoginBlocked::Locked));
+        assert_eq!(g.begin("b"), Ok(()));
+        g.succeed("a");
+        assert_eq!(g.begin("a"), Ok(()));
+        // 成功すると先に数えた分も消える
+        g.succeed("b");
+        for _ in 0..MAX_FAILURES {
+            assert_eq!(g.begin("b"), Ok(()));
+        }
+    }
+
+    #[test]
+    fn parallel_attempts_are_counted_before_checking() {
+        // 照合を待たずに 40 件同時に始めても、照合まで進めるのは MAX_FAILURES 件だけ
+        let g = std::sync::Arc::new(LoginGuard::default());
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(40));
+        let handles: Vec<_> = (0..40)
+            .map(|_| {
+                let (g, barrier) = (g.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    g.begin("victim").is_ok()
+                })
+            })
+            .collect();
+        let passed = handles
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .filter(|ok| *ok)
+            .count();
+        assert_eq!(passed, MAX_FAILURES as usize);
+    }
+
+    #[test]
+    fn tracked_names_are_capped() {
+        let g = LoginGuard::default();
+        for i in 0..MAX_TRACKED_NAMES {
+            assert_eq!(g.begin(&format!("u{i}")), Ok(()));
+        }
+        assert_eq!(g.tracked(), MAX_TRACKED_NAMES);
+        // 新しい名前は受け付けず、覚えている名前は今までどおり数える（古い記録を追い出さない）
+        assert_eq!(g.begin("new"), Err(LoginBlocked::Busy));
+        assert_eq!(g.begin("u0"), Ok(()));
+        assert_eq!(g.tracked(), MAX_TRACKED_NAMES);
+        g.succeed("u1");
+        assert_eq!(g.begin("new"), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn password_reset_revokes_sessions() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        for (hash, user) in [
+            ("me-now", 1),
+            ("me-phone", 1),
+            ("other-1", 2),
+            ("other-2", 2),
+        ] {
+            sqlx::query("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, 0, 9999999999)")
+                .bind(hash)
+                .bind(user)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let left = |pool: SqlitePool| async move {
+            let rows: Vec<(String,)> =
+                sqlx::query_as("SELECT token_hash FROM sessions ORDER BY token_hash")
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
+            rows.into_iter().map(|(h,)| h).collect::<Vec<_>>()
+        };
+        // 自分を再設定: 今の Cookie のセッションだけ残す
+        assert_eq!(revoke_sessions(&pool, 1, Some("me-now")).await.unwrap(), 1);
+        assert_eq!(left(pool.clone()).await, ["me-now", "other-1", "other-2"]);
+        // 他人を再設定: その人のセッションをすべて消す
+        assert_eq!(revoke_sessions(&pool, 2, None).await.unwrap(), 2);
+        assert_eq!(left(pool.clone()).await, ["me-now"]);
     }
 
     #[tokio::test]

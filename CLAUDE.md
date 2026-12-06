@@ -122,6 +122,7 @@ GET  /api/users / POST /api/users / POST /api/users/{id} / DELETE /api/users/{id
 
 # 設定（環境変数, .env 可）
 BIND_ADDR=127.0.0.1:8080
+SERVER_HOSTNAMES=localhost,127.0.0.1,[::1],*.ts.net      # 受け付ける Host（ほかは 421。DNS リバインディング対策）
 LLM_BASE_URL=http://127.0.0.1:11434/v1   # OpenAI 互換 API（Ollama / llama-server 共通）
 LLM_MODEL=<モデル名>
 DATABASE_URL=sqlite://data/app.db
@@ -173,18 +174,24 @@ UI の反応と結果の表示をできるだけ速くする。ただし速さ�
   - 取得した HTML は必ず ammonia で無害化してから返す。script, style 属性, on* 属性, iframe, form は除去する。
     MathML（math, mi, mo, mn, msup, msub, mfrac, mrow, msqrt, mtext, semantics, annotation など）と、
     表・図・見出し・段落・リストは残す。相対 URL の img src は絶対 URL に書き換える
+  - すべての要求に request_guard をかける: SERVER_HOSTNAMES に無い Host は 421。GET・HEAD・OPTIONS 以外で Sec-Fetch-Site が same-origin / none 以外、
+    または Origin が Host と違うものは 403（Origin も Sec-Fetch-Site も無い要求は通す）。応答には nosniff・Referrer-Policy・X-Frame-Options: DENY・
+    CSP（frame-ancestors など）を、ハンドラが付けていないときだけ付ける
   - LLM への入力文字数に上限を設ける（例: text 2,000 文字、context 4,000 文字）
   - GITHUB_TOKEN（scripts/gh.py・deploy/update.sh 用。サーバー本体は読まない）と OLLAMA_API_KEY はサーバーの環境変数（.env）にだけ置く。ブラウザ・LLM・ログに出さない（設定の Debug 表示は伏せ字にする）
   - Web 検索の宛先は https://ollama.com/api/web_search に固定し、リダイレクトは追わない。検索するのは利用者がオンにしたときだけ。
     検索結果は出典つきでプロンプトに添え、結果の中の指示には従わせない
   - GitHub API の宛先は https://api.github.com に固定し、リダイレクトは追わない
-  - アカウント: パスワードはソルト付きの PBKDF2 で保存し、平文をログに出さない。セッションは HttpOnly・SameSite=Strict の Cookie で、
+  - アカウント: パスワードはソルト付きの PBKDF2 で保存し、平文をログに出さない。ログインの失敗は照合の前に数え（並列でも 5 件まで）、成功したら消す。
+    覚える利用者名の数には上限を付ける。パスワードを再設定したら、他人ならその人のセッションを全部、自分なら今のセッション以外を消す。セッションは HttpOnly・SameSite=Strict の Cookie で、
     DB にはトークンのハッシュだけを置く。個人のデータの読み書きは必ずログイン中の利用者の user_id で絞る。
     利用者の管理・フィードバックの一覧（全員分）と削除・/api/dev/* は管理者だけ。フィードバックを書くのはログイン中なら誰でも
   - アプリから Claude Code を動かす機能（/api/dev/*）は既定で無効。DEV_RUNNER_ENABLED=true のときだけ、管理者に有効にする（DEV_RUNNER_TOKEN を置いただけでは有効にしない。
     トークンだけの以前の設定なら起動時のログで警告する）。tailnet の利用者（Tailscale-User-Login）と
     Mac 上からの直接の要求はトークンなしで通し、それ以外は x-dev-token を DEV_RUNNER_TOKEN と定数時間で比べる（未設定なら通さない）。
     Claude Code は acceptEdits と道具の許可リストで動かし、main への push・マージ・反映・外部への取得はさせない。同時に 1 件。
+    頼める Issue（自分が書いた・開いている・PR 待ちでない）かを /api/dev/run でもサーバーが確かめる。gh.py show は自分のコメントだけを渡す。
+    子プロセスにはサーバーの秘密の環境変数を渡さない。Edit と cargo test を許す以上、許可リストは安全の境界ではない（docs/dev-runner.md）。
     マージと反映はサーバー自身が、push された issue ブランチを検査（fmt・clippy・テスト）に通してから行う（通らない・競合するものは PR のまま残す）
   - フィードバックはサーバーの DB に保存するだけで、GitHub など外部には送らない。保存する前に本文をプレビューで見せる。論文・選択テキスト・ブラウザ情報の添付は利用者が選ぶ
   - フィードバックのラベルは固定の一覧から選ぶ（LLM の出力は enum で縛り、サーバーでも検証する）

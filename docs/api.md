@@ -2,6 +2,17 @@
 
 型は [crates/shared](../crates/shared) に定義しています。
 
+## すべての要求にかける確認
+
+- **Host の検証（DNS リバインディング対策）**: Host（HTTP/2 は URI の authority）が `SERVER_HOSTNAMES`（既定 `localhost,127.0.0.1,[::1],*.ts.net`）に無ければ 421。
+  ポートは見ない。`*.example.com` はそのサブドメイン（`example.com` 自身は含まない）、`*` はすべて。社内のホスト名や IP でつなぐなら足す
+- **別サイトからの書き込みを断る（CSRF 対策）**: GET・HEAD・OPTIONS 以外で、`Sec-Fetch-Site` が `same-origin` / `none` 以外か、
+  `Origin` が Host と違う（scheme の既定ポートは無視して比べる。`Origin: null` も）ものは 403。`Origin` も `Sec-Fetch-Site` も無い要求（curl・スクリプト）は通す。
+  Cookie の要らない `POST /api/admin/reload-grammar` もこれで守る
+- **防御用のヘッダー**: ハンドラが付けていなければ `X-Content-Type-Options: nosniff`・`Referrer-Policy: same-origin`・`X-Frame-Options: DENY`・
+  `Content-Security-Policy: frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'` を付ける（断った応答にも）。
+  script-src は wasm・WebLLM・PDF.js の確認が要るので、まだ絞っていない
+
 ## アカウント
 
 `/api` は、下の「ログインせずに使える」もの以外はログインが要ります（無ければ 401 と `{ "error": "ログインしてください" }`）。
@@ -16,7 +27,9 @@
 
 - `GET /api/auth/me` → `{ user: { id, name, admin } | null, setup_required }`（`setup_required` は利用者が 1 人もいないとき true）
 - `POST /api/auth/login` body: `{ name, password }` → `/api/auth/me` と同じ形と Cookie。違えば 401。
-  同じ利用者名で 5 回続けて失敗すると 1 分間はログインできない
+  同じ利用者名で 5 回続けて失敗すると 1 分間はログインできない（401）。照合（PBKDF2）の前に失敗 1 回分を数え、成功したら消すので、
+  並列に大量に送っても照合まで進むのは 5 件まで。失敗を覚える利用者名は 1 万件までで、いっぱいのあいだは新しい名前のログインを 503 で断る
+  （古い記録を追い出すと、狙った名前の記録も消せてしまうため）
 - `POST /api/auth/logout` → セッションを消し、Cookie を消す
 - `POST /api/auth/setup` body: `{ name, password }` → 最初の管理者を作ってログインする。利用者がいれば 409。
   tailnet の利用者（`Tailscale-User-Login`）か Mac 上からの直接の要求だけ（それ以外は 403）
@@ -24,7 +37,8 @@
 - `GET /api/users`（管理者）→ `{ users: [{ id, name, admin, created_at }], legacy_data }`（`legacy_data` はアカウントを作る前のデータがまだ誰にも引き継がれていないか）
 - `POST /api/users`（管理者）body: `{ name, password, admin, inherit_legacy }` → 追加した 1 人。
   `inherit_legacy` ならアカウントを作る前のデータ（`user_id = 0`）をこの利用者に付け替える。同じ名前（大文字小文字は区別しない）は 409
-- `POST /api/users/<id>`（管理者）body: `{ password?, admin? }` → パスワードの再設定（その人のセッションは切る）・権限の変更。最後の管理者は外せない
+- `POST /api/users/<id>`（管理者）body: `{ password?, admin? }` → パスワードの再設定・権限の変更。最後の管理者は外せない。
+  パスワードを再設定したら、他人ならその人のセッションをすべて、自分なら今の Cookie のセッション以外を消す
 - `DELETE /api/users/<id>`（管理者）→ 利用者と、その人の個人のデータを消す（自分は消せない）
 
 利用者名は半角英数字と `._-` の 1〜32 文字、パスワードは 8〜128 文字。パスワードは PBKDF2-HMAC-SHA256（60 万回・ソルト付き）で保存し、
@@ -210,6 +224,7 @@
 - `GET /api/dev/issues` → `{ items: [{ number, title, labels, status, excluded }] }`（作業用の clone で `scripts/gh.py list`。excluded は選べない理由）
 - `POST /api/dev/limits` → 利用状況（haiku に 1 回問い合わせる）
 - `POST /api/dev/run` body: `{ issues: [番号], auto_merge?: bool }` → `run`（1〜5 件。実行中・回復待ちなら 409。clone に変更があれば 409。始める前に main を最新にする）。
+  選んだ Issue が `gh.py list` で頼めるもの（開いていて、自分が書いた・PR 待ちでも実装中でもない）かをサーバーでも確かめ、違えば 400。
   `auto_merge`（既定 true）なら、Claude Code が終わったあとサーバーが push された `issue-<番号>` を 1 つずつ main にマージし、
   fmt・clippy（全体と wasm）・テストに通ったものだけを残して main を push し、自動更新のジョブを起こして反映する。マージした Issue は `run.merged`
 - `POST /api/dev/stop` → `{ run, limits }`（回復待ちなら待つのをやめる。確認待ちなら回答せずに終える）

@@ -12,6 +12,8 @@ medrxiv.org,www.medrxiv.org,api.biorxiv.org,chemrxiv.org,www.chemrxiv.org";
 #[derive(Debug, Clone)]
 pub struct Config {
     pub bind_addr: SocketAddr,
+    /// 受け付ける Host（DNS リバインディング対策）。`*.example.com` はそのサブドメイン、`*` はすべて。ほかの Host は 421
+    pub server_hostnames: Vec<String>,
     pub llm_base_url: String,
     pub llm_model: String,
     /// thinking を行うモデルで推論を無効にする（`reasoning_effort: "none"` を付ける）
@@ -76,6 +78,17 @@ impl Config {
             bind_addr: get("BIND_ADDR", "127.0.0.1:8080")
                 .parse()
                 .context("BIND_ADDR を解釈できません")?,
+            server_hostnames: {
+                let v = crate::request_guard::parse_hostnames(&get(
+                    "SERVER_HOSTNAMES",
+                    crate::request_guard::DEFAULT_SERVER_HOSTNAMES,
+                ));
+                anyhow::ensure!(
+                    !v.is_empty(),
+                    "SERVER_HOSTNAMES が空です（例: localhost,127.0.0.1,[::1],*.ts.net）"
+                );
+                v
+            },
             llm_base_url: get("LLM_BASE_URL", "http://127.0.0.1:11434/v1"),
             llm_model: get("LLM_MODEL", "gemma4:e4b-it-qat"),
             llm_disable_thinking: parse_bool(&get("LLM_DISABLE_THINKING", "true")),

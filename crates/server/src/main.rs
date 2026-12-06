@@ -25,6 +25,7 @@ mod preprints;
 mod prompts;
 mod ranking;
 mod read_later;
+mod request_guard;
 mod sanitize;
 mod search;
 mod settings;
@@ -309,6 +310,12 @@ fn router(state: AppState, config: &Config) -> Router {
         .layer(CompressionLayer::new())
         .nest("/webllm", webllm)
         .nest("/pdfjs", pdfjs)
+        // Host・送信元の確認と、防御用のヘッダー（ハンドラが付けていないときだけ。断った応答にも付ける）。すべての要求にかける
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            request_guard::check_request,
+        ))
+        .layer(axum::middleware::from_fn(request_guard::security_headers))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

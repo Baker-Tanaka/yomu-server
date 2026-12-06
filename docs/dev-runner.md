@@ -67,8 +67,28 @@
   - 禁止: main への push（`issue-1:main` のような別名や `+`・`HEAD` を含む push も）、`--force`、`git merge`、`git reset --hard`、`curl` / `wget`、`deploy/`、WebFetch / WebSearch
   - 許可に無い道具は、確認を出せないので使えずに失敗します
 - 同時に 1 件だけ。1 回に 5 件まで、3 時間・400 ターン・`DEV_MAX_BUDGET_USD` で打ち切ります。画面の「停止」で止められます
-- Issue の本文は要望のデータとして扱い、自分以外が書いた Issue は選べません（/issue-dev と同じ）
+- Issue の本文は要望のデータとして扱い、自分以外が書いた Issue は選べません（/issue-dev と同じ）。画面だけでなく `/api/dev/run` でもサーバーが
+  `gh.py list` で確かめます。トークンの持ち主が分からないとき（`/user` が失敗したとき）は、リポジトリの持ち主を自分とみなします
+- `gh.py show` は Issue の本文と自分のコメントだけを Claude に渡し、他人のコメントは省いて件数だけを書きます
+- claude・git・cargo・gh.py の子プロセスには、サーバーの秘密の環境変数（`DEV_RUNNER_TOKEN`・`OLLAMA_API_KEY`・`GITHUB_TOKEN`・`ISSUES_PR_TOKEN`、
+  名前が `_TOKEN`・`_API_KEY`・`_SECRET`・`_PASSWORD`・`_PAT` で終わるもの、`DATABASE_URL`）を渡しません（claude のログインに使う `ANTHROPIC_*`・`CLAUDE_*` は残す）。
+  gh.py は GitHub のトークンを作業用の clone の `.env`（サーバーの `.env` へのリンク）から自分で読みます
 - 実行の様子は、サーバーのメモリと `data/dev-run.json`（作業用の clone の隣）に持ちます。Mac で `claude --resume <セッション>` を実行すると続きを見られます
+
+### 許可リストは安全の境界ではない
+
+上の許可リストは、うっかりした操作を防ぐためのものです。**Edit（ファイルの書き込み）と `cargo test` / `cargo build` を許しているので、
+Claude Code は好きなコードを書いて、この Mac の利用者の権限で実行できます**（テストや `build.rs` の中身は何でもよい）。
+そのため、Issue の本文や読んだファイルにだまされれば、許可リストに無いこと（ファイルの読み取り・外への通信・`~/.ssh` や `.env` の秘密を読むなど）もできてしまいます。
+子プロセスから秘密の環境変数を外しても、同じ利用者で動く以上、ディスク上の `.env` やキーチェーン・ブラウザのデータは読めます。
+
+本当に閉じ込めたいなら、次のどれかで動かしてください。
+
+- **別のユーザーで動かす**: macOS に専用のユーザー（例: `paperdev`）を作り、作業用の clone・claude のログイン・push 用の鍵だけをそのユーザーに置く。
+  サーバーからは `sudo -u paperdev`（そのコマンドだけを sudoers で許す）で claude を起動する。`.env` やサーバーの DB はそのユーザーから読めない権限にする
+- **VM・コンテナで動かす**: Linux の VM（UTM・Lima など）やコンテナに作業用の clone と claude を入れ、ネットワークは GitHub と Anthropic の API だけに絞る。
+  サーバーとは、実行の開始と結果（ブランチ名）だけをやり取りする
+- どちらも難しいなら、この機能は使わない（既定の `DEV_RUNNER_ENABLED=false` のまま）か、自分が書いた Issue だけを頼み、実行中は目を離さない
 
 ## 作業の分担（トークンの節約）
 

@@ -416,6 +416,9 @@ pub async fn post_run(
     }
     let dir = repo_dir(&state)?;
     prepare_repo(&dir).await?;
+    // 画面で選べない Issue（自分以外が書いた・PR 待ち・実装中・閉じた）を直接送られても始めない
+    let open = run_command(&dir, "python3", &["scripts/gh.py", "list"]).await?;
+    check_selectable(&issues, &parse_issue_list(&open)).map_err(AppError::BadRequest)?;
 
     let (stop_tx, stop_rx) = oneshot::channel();
     let run = state.dev.with(|i| {
@@ -639,6 +642,56 @@ fn child_path() -> String {
     )
 }
 
+/// サーバーの秘密を持つ環境変数か。子プロセス（claude・git・cargo・gh.py）には渡さない。
+/// DATABASE_URL は秘密ではないが、Claude が書いたテストから本番の DB を指せないよう外す。
+/// claude 自身のログインに使う ANTHROPIC_* / CLAUDE_* は残す。
+pub fn is_secret_env(name: &str) -> bool {
+    const SECRETS: &[&str] = &[
+        "DEV_RUNNER_TOKEN",
+        "OLLAMA_API_KEY",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "ISSUES_PR_TOKEN",
+        "DATABASE_URL",
+    ];
+    let upper = name.to_ascii_uppercase();
+    if upper.starts_with("ANTHROPIC_") || upper.starts_with("CLAUDE_") {
+        return false;
+    }
+    SECRETS.contains(&upper.as_str())
+        || ["_TOKEN", "_API_KEY", "_SECRET", "_PASSWORD", "_PAT"]
+            .iter()
+            .any(|s| upper.ends_with(s))
+}
+
+/// 子プロセスを作る。PATH を足し、サーバーの秘密の環境変数は外す（.env から読んだものも、起動したときのものも）。
+/// gh.py は GitHub のトークンを作業用の clone の .env から自分で読む。
+fn child_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.env("PATH", child_path());
+    for (name, _) in std::env::vars_os() {
+        if name.to_str().is_none_or(is_secret_env) {
+            cmd.env_remove(&name);
+        }
+    }
+    cmd
+}
+
+/// 選ばれた Issue が、`gh.py list` で頼めるもの（開いていて、自分が書いた・PR 待ちでも実装中でもない）か。
+pub fn check_selectable(requested: &[u32], open: &[DevIssue]) -> Result<(), String> {
+    for n in requested {
+        match open.iter().find(|i| i.number == *n) {
+            None => return Err(format!("#{n} は開いている Issue の一覧にありません")),
+            Some(i) => {
+                if let Some(why) = &i.excluded {
+                    return Err(format!("#{n} は頼めません（{why}）"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// コマンドを実行して標準出力を返す（失敗なら標準エラーの末尾を添えたエラー）。
 async fn run_command(dir: &Path, program: &str, args: &[&str]) -> AppResult<String> {
     run_command_for(dir, program, args, COMMAND_TIMEOUT).await
@@ -651,10 +704,9 @@ async fn run_command_for(
     args: &[&str],
     timeout: Duration,
 ) -> AppResult<String> {
-    let fut = Command::new(program)
+    let fut = child_command(program)
         .args(args)
         .current_dir(dir)
-        .env("PATH", child_path())
         .stdin(Stdio::null())
         .kill_on_drop(true)
         .output();
@@ -1292,10 +1344,9 @@ async fn run_claude(
     stop: &mut oneshot::Receiver<()>,
 ) -> Result<Outcome, String> {
     let dev = &state.dev;
-    let mut child = Command::new(&state.config.claude_bin)
+    let mut child = child_command(&state.config.claude_bin)
         .args(args)
         .current_dir(dir)
-        .env("PATH", child_path())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1422,7 +1473,7 @@ fn add_usage(a: &ClaudeUsage, b: &ClaudeUsage) -> ClaudeUsage {
 /// 小さな問い合わせ（haiku、道具なし）を 1 回して、最初に届く rate_limit_event から利用状況を取る。
 async fn probe_limits(state: &AppState) -> Result<ClaudeLimits, String> {
     let dir = std::env::temp_dir();
-    let fut = Command::new(&state.config.claude_bin)
+    let fut = child_command(&state.config.claude_bin)
         .args([
             "-p",
             "「ok」とだけ返してください",
@@ -1438,7 +1489,6 @@ async fn probe_limits(state: &AppState) -> Result<ClaudeLimits, String> {
             "",
         ])
         .current_dir(&dir)
-        .env("PATH", child_path())
         .stdin(Stdio::null())
         .kill_on_drop(true)
         .output();
@@ -1610,6 +1660,86 @@ pub fn parse_issue_list(out: &str) -> Vec<DevIssue> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn secrets_are_not_passed_to_children() {
+        for secret in [
+            "DEV_RUNNER_TOKEN",
+            "OLLAMA_API_KEY",
+            "GITHUB_TOKEN",
+            "gh_token",
+            "ISSUES_PR_TOKEN",
+            "DATABASE_URL",
+            "AWS_SECRET",
+            "SOME_API_KEY",
+            "SMTP_PASSWORD",
+        ] {
+            assert!(is_secret_env(secret), "{secret}");
+        }
+        for keep in [
+            "PATH",
+            "HOME",
+            "LANG",
+            "CARGO_HOME",
+            "ANTHROPIC_API_KEY",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "TOKENIZERS_PARALLELISM",
+            "DEV_REPO_DIR",
+        ] {
+            assert!(!is_secret_env(keep), "{keep}");
+        }
+    }
+
+    #[test]
+    fn child_command_drops_secrets() {
+        // 環境変数は書き換えず、今のプロセスにある秘密が子の環境から外されることを確かめる
+        let cmd = child_command("true");
+        let removed: Vec<String> = cmd
+            .as_std()
+            .get_envs()
+            .filter(|(_, v)| v.is_none())
+            .filter_map(|(k, _)| k.to_str().map(str::to_string))
+            .collect();
+        for (name, _) in std::env::vars() {
+            if is_secret_env(&name) {
+                assert!(removed.contains(&name), "{name}");
+            }
+        }
+        assert!(
+            cmd.as_std()
+                .get_envs()
+                .any(|(k, v)| k == "PATH" && v.is_some())
+        );
+    }
+
+    #[test]
+    fn only_selectable_issues_can_run() {
+        let open = parse_issue_list(
+            r#"{"number":1,"title":"a","labels":[],"status":null,"author":"me","mine":true}
+{"number":2,"title":"b","labels":[],"status":null,"author":"x","mine":false}
+{"number":3,"title":"c","labels":[],"status":"claude:pr-open","author":"me","mine":true}
+{"number":4,"title":"d","labels":[],"status":"claude:working","author":"me","mine":true}
+{"number":5,"title":"e","labels":[],"status":"claude:blocked","author":"me","mine":true}"#,
+        );
+        assert!(check_selectable(&[1, 5], &open).is_ok());
+        assert!(
+            check_selectable(&[2], &open)
+                .unwrap_err()
+                .contains("自分以外")
+        );
+        assert!(
+            check_selectable(&[1, 3], &open)
+                .unwrap_err()
+                .contains("PR 待ち")
+        );
+        assert!(
+            check_selectable(&[4], &open)
+                .unwrap_err()
+                .contains("実装中")
+        );
+        // 一覧に無い（閉じた・存在しない）
+        assert!(check_selectable(&[9], &open).unwrap_err().contains("#9"));
+    }
+
     use super::*;
 
     #[test]

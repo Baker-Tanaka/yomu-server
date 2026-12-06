@@ -16,6 +16,8 @@ Mac の手順・ファイルは何も変わりません。
   `data/` はその利用者が書けるようにしておきます（`sudo chown -R 1000:1000 data`）
 - 設定は、リポジトリのルートに `.env` があれば読みます（[セットアップ](setup.md) と同じ項目）。秘密の値はイメージには入りません。
   イメージの中の配置に関わる `STATIC_DIR`・`GRAMMAR_TAGS_PATH`・`DATABASE_URL`・`BIND_ADDR` などは compose.yaml の値が優先します
+- サーバーは `SERVER_HOSTNAMES`（既定 `localhost,127.0.0.1,[::1],*.ts.net`）に無い Host を 421 で断ります。tailscale serve 以外のホスト名
+  （社内の DNS 名・IP）でつなぐなら、`.env` の `SERVER_HOSTNAMES` に足してください
 - アプリから Claude Code で Issue を実装する機能（[docs/dev-runner.md](dev-runner.md)）と、GitHub の main からの自動更新はコンテナでは使いません
 
 ## 始め方

@@ -100,7 +100,11 @@ POST /api/feedback/preview      … 不具合・要望の下書きに LLM がラ
                                    rewrite なら本文の文章も整える（既定。確認画面で書いたままの文章にも戻せる）
 POST /api/feedback              … 確認した内容を、書いた利用者の user_id と一緒にサーバーの DB に保存する（外部には送らない。ログイン中なら誰でも）
 DELETE /api/feedback/{id}       … フィードバックを消す（管理者だけ）
-                                   （FEEDBACK_ENABLED=false なら /api/feedback* は 404。以前 GitHub に送っていたころの行も消さずに出す。docs/feedback.md）
+PUT  /api/feedback/{id}/screenshot / GET /api/feedback/{id}/screenshot
+                                 … 報告に添えるスクリーンショット（画面が 💬 を押したときに撮る。書いた本人と管理者だけ）
+POST /api/feedback/{id}/issue   … 管理者が報告を GitHub の Issue にする（Issue 自動実装も有効なときだけ。スクリーンショットは Issue に載せず、
+                                   実装のときにサーバーが Claude Code に作業用の clone の target/ のファイルで渡す）
+                                   （既定では無効で、FEEDBACK_ENABLED=true のときだけ。無効なら /api/feedback* は 404。以前 GitHub に送っていたころの行も消さずに出す。docs/feedback.md）
 GET  /api/dev/state / GET /api/dev/issues / POST /api/dev/limits / POST /api/dev/run / POST /api/dev/stop / POST /api/dev/resume / POST /api/dev/reply
                                  … アプリから Claude Code（claude -p）で Issue を実装して PR にする。既定では終わったあとサーバーが fmt・clippy・テストで検査し、
                                    通ったものを main にマージして push し、自動更新のジョブで反映する（auto_merge: false なら PR で止める）。tailnet の利用者と Mac 上以外は x-dev-token が要る。
@@ -132,7 +136,7 @@ WEBLLM_DIR=data/webllm                                  # 実験モードの Web
 ALLOWED_HOSTS=arxiv.org,www.arxiv.org,biorxiv.org,www.biorxiv.org,medrxiv.org,www.medrxiv.org,api.biorxiv.org,chemrxiv.org,www.chemrxiv.org
 GRAMMAR_TAGS_PATH=data/grammar_tags.yaml                # 文法タグのマスター（リポジトリで管理）
 WORD_STORE_MAX=20000                                    # 単語帳に残す語数の上限
-FEEDBACK_ENABLED=true                                   # 不具合・要望をサーバーの DB に保存する機能（false なら /api/feedback* は 404・画面にも出さない）
+FEEDBACK_ENABLED=false                                  # 不具合・要望をサーバーの DB に保存する機能（既定は無効。true のときだけ、どの画面にも 💬 を出し、スクリーンショットを添えられる）
 GITHUB_REPO=<owner/name>                                # Issue 自動実装の scripts/gh.py と deploy/update.sh が使う（サーバー本体は読まない）
 GITHUB_TOKEN=<fine-grained token>                       # そのリポジトリの Issues: Read and write だけを持つトークン（同上）
 EMBED_MODEL=embeddinggemma                              # 知識（RAG）の埋め込みモデル（空なら知識は使わない）
@@ -194,7 +198,8 @@ UI の反応と結果の表示をできるだけ速くする。ただし速さ�
     頼める Issue（自分が書いた・開いている・PR 待ちでない）かを /api/dev/run でもサーバーが確かめる。gh.py show は自分のコメントだけを渡す。
     子プロセスにはサーバーの秘密の環境変数を渡さない。Edit と cargo test を許す以上、許可リストは安全の境界ではない（docs/dev-runner.md）。
     マージと反映はサーバー自身が、push された issue ブランチを検査（fmt・clippy・テスト）に通してから行う（通らない・競合するものは PR のまま残す）
-  - フィードバックはサーバーの DB に保存するだけで、GitHub など外部には送らない。保存する前に本文をプレビューで見せる。論文・選択テキスト・ブラウザ情報の添付は利用者が選ぶ
+  - フィードバックは既定で無効（FEEDBACK_ENABLED=true のときだけ）。サーバーの DB に保存するだけで、GitHub など外部には送らない。保存する前に本文をプレビューで見せる。
+    論文・選択テキスト・ブラウザ情報・スクリーンショットの添付は利用者が選ぶ。Issue にするのは管理者が選んだときだけで、スクリーンショットは Issue に載せない
   - フィードバックのラベルは固定の一覧から選ぶ（LLM の出力は enum で縛り、サーバーでも検証する）
 - 信頼性
   - LLM への同時リクエストは tokio::sync::Semaphore で 1 件に制限し、待機中は SSE で「順番待ち」を送る

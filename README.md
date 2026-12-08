@@ -118,7 +118,7 @@ http://127.0.0.1:8080 を開き、`https://arxiv.org/abs/1706.03762` を貼っ�
 | [常時稼働](docs/operations.md) | 自動起動・自動更新、iPhone から使う |
 | [Docker](docs/docker.md) | Ubuntu などの Linux サーバーで動かす（任意） |
 | [文法タグ](docs/grammar.md) | 文法項目の定義と、判定の仕組み |
-| [不具合・要望](docs/feedback.md) | アプリから不具合・要望を書いて、サーバーに保存する |
+| [不具合・要望](docs/feedback.md) | どの画面の 💬 からも、スクリーンショットつきで不具合・要望を書いてサーバーに保存する（既定は無効） |
 | [実験モード](docs/webllm.md) | iPhone などの GPU で LLM を動かす |
 | [API](docs/api.md) | サーバーの API |
 | [開発](docs/development.md) | 構成、テスト、Issue からの開発 |

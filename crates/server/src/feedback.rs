@@ -7,20 +7,27 @@
 //!
 //! - ログインしていれば誰でも書ける。一覧は管理者なら全員分（書いた人と本文つき）、それ以外は自分の分だけ
 //! - 消す（`DELETE /api/feedback/{id}`）のは管理者だけ
-//! - FEEDBACK_ENABLED=false ならルートを作らない（/api/feedback* は 404）
+//! - 既定では無効。FEEDBACK_ENABLED=true のときだけルートを作る（それ以外は /api/feedback* は 404）
+//! - 画面が撮ったスクリーンショットを `PUT /api/feedback/{id}/screenshot` で添えられる（書いた本人と管理者だけが読める）
+//! - Issue 自動実装も有効なら、管理者は `POST /api/feedback/{id}/issue` で GitHub の Issue にできる。
+//!   スクリーンショットは Issue に載せず、実装のときにサーバーが Claude Code に手元のファイルで渡す
 //! - ラベルは下の固定の一覧からだけ選ぶ（LLM の出力は enum で縛り、サーバーでも検証する）
 //! - 以前 GitHub に送っていたころの行（status が 'created' / 'pending'、user_id は NULL）も消さずに一覧に出す
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::rejection::{JsonRejection, PathRejection};
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, State};
+use axum::http::{HeaderMap, HeaderValue, header};
+use axum::response::{IntoResponse, Response};
 use paper_reader_shared::{
     FeedbackContext, FeedbackDeleteResponse, FeedbackDraft, FeedbackItem, FeedbackLabel,
     FeedbackListResponse, FeedbackPreview, FeedbackSubmit, MAX_FEEDBACK_BODY_CHARS,
-    MAX_FEEDBACK_TITLE_CHARS,
+    MAX_FEEDBACK_SCREENSHOT_BYTES, MAX_FEEDBACK_TITLE_CHARS,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -459,7 +466,7 @@ fn code_safe(s: &str) -> String {
 
 // ───────────── 保存 ─────────────
 
-/// id, created_at, title, body, labels, status, user_id, 書いた人の名前
+/// id, created_at, title, body, labels, status, user_id, 書いた人の名前, スクリーンショットの有無, Issue の番号と URL
 type FeedbackRow = (
     i64,
     i64,
@@ -469,10 +476,13 @@ type FeedbackRow = (
     String,
     Option<i64>,
     Option<String>,
+    bool,
+    Option<i64>,
+    Option<String>,
 );
 
 fn row_to_item(r: FeedbackRow, me: i64) -> FeedbackItem {
-    let (id, created_at, title, body, labels, status, user_id, name) = r;
+    let (id, created_at, title, body, labels, status, user_id, name, shot, issue, url) = r;
     let author = match (user_id, name) {
         (_, Some(name)) => name,
         (Some(_), None) => "（削除した利用者）".into(),
@@ -487,10 +497,14 @@ fn row_to_item(r: FeedbackRow, me: i64) -> FeedbackItem {
         author,
         body,
         mine: user_id == Some(me),
+        has_screenshot: shot,
+        issue_number: issue.and_then(|n| u32::try_from(n).ok()),
+        issue_url: url,
     }
 }
 
-const SELECT: &str = "SELECT f.id, f.created_at, f.title, f.body, f.labels, f.status, f.user_id, u.name \
+const SELECT: &str = "SELECT f.id, f.created_at, f.title, f.body, f.labels, f.status, f.user_id, u.name, \
+     f.screenshot IS NOT NULL, f.issue_number, f.issue_url \
      FROM feedback f LEFT JOIN users u ON u.id = f.user_id";
 
 async fn load(pool: &SqlitePool, id: i64) -> sqlx::Result<Option<FeedbackRow>> {
@@ -766,9 +780,237 @@ pub async fn delete_feedback(
     Ok(Json(FeedbackDeleteResponse { id }))
 }
 
+// ───────────── スクリーンショット ─────────────
+
+/// 画像の種類を中身の先頭で見分ける（JPEG / PNG / WebP だけ受け付ける）。
+pub fn image_mime(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// 書いた本人か管理者だけが、そのフィードバックのスクリーンショットを読み書きできる。
+async fn check_access(pool: &SqlitePool, user: &CurrentUser, id: i64) -> AppResult<()> {
+    let owner: Option<Option<i64>> =
+        sqlx::query_scalar("SELECT user_id FROM feedback WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
+    match owner {
+        Some(owner) if user.admin || owner == Some(user.id) => Ok(()),
+        _ => Err(AppError::NotFound("フィードバックが見つかりません".into())),
+    }
+}
+
+fn parse_id(id: Result<Path<i64>, PathRejection>) -> AppResult<i64> {
+    id.map(|Path(id)| id)
+        .map_err(|_| AppError::BadRequest("ID が不正です".into()))
+}
+
+/// `PUT /api/feedback/{id}/screenshot` — 本文に画像（JPEG / PNG / WebP）をそのまま。保存したあとに画面が送る。
+pub async fn put_screenshot(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    id: Result<Path<i64>, PathRejection>,
+    body: Bytes,
+) -> AppResult<Json<FeedbackItem>> {
+    let id = parse_id(id)?;
+    check_access(&state.db, &user, id).await?;
+    if body.len() > MAX_FEEDBACK_SCREENSHOT_BYTES {
+        return Err(AppError::BadRequest(format!(
+            "スクリーンショットが大きすぎます（上限 {} MB）",
+            MAX_FEEDBACK_SCREENSHOT_BYTES >> 20
+        )));
+    }
+    let Some(mime) = image_mime(&body) else {
+        return Err(AppError::BadRequest(
+            "画像（JPEG・PNG・WebP）ではありません".into(),
+        ));
+    };
+    sqlx::query("UPDATE feedback SET screenshot = ?, screenshot_mime = ? WHERE id = ?")
+        .bind(body.as_ref())
+        .bind(mime)
+        .bind(id)
+        .execute(&state.db)
+        .await?;
+    tracing::info!(id, size = body.len(), "feedback screenshot saved");
+    let row = load(&state.db, id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("フィードバックが見つかりません".into()))?;
+    Ok(Json(row_to_item(row, user.id)))
+}
+
+/// `GET /api/feedback/{id}/screenshot` — 書いた本人か管理者だけ。
+pub async fn get_screenshot(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    id: Result<Path<i64>, PathRejection>,
+) -> AppResult<Response> {
+    let id = parse_id(id)?;
+    check_access(&state.db, &user, id).await?;
+    let row: Option<(Option<Vec<u8>>, Option<String>)> =
+        sqlx::query_as("SELECT screenshot, screenshot_mime FROM feedback WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await?;
+    let Some((Some(data), mime)) = row else {
+        return Err(AppError::NotFound("スクリーンショットはありません".into()));
+    };
+    let mime = mime
+        .as_deref()
+        .and_then(|m| image_mime(&data).filter(|sniffed| *sniffed == m))
+        .unwrap_or("application/octet-stream");
+    let mut resp = data.into_response();
+    let h = resp.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox"),
+    );
+    // 撮り直すと中身が変わるので、使うたびに確かめさせる
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-cache"),
+    );
+    Ok(resp)
+}
+
+/// Issue 自動実装に渡すスクリーンショット（その Issue にしたフィードバックのもの）。(フィードバックの ID, 中身, 拡張子)
+pub async fn screenshots_for_issue(
+    pool: &SqlitePool,
+    issue: u32,
+) -> sqlx::Result<Vec<(i64, Vec<u8>, &'static str)>> {
+    let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
+        "SELECT id, screenshot FROM feedback WHERE issue_number = ? AND screenshot IS NOT NULL ORDER BY id",
+    )
+    .bind(i64::from(issue))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, data)| {
+            let ext = match image_mime(&data)? {
+                "image/png" => "png",
+                "image/webp" => "webp",
+                _ => "jpg",
+            };
+            Some((id, data, ext))
+        })
+        .collect())
+}
+
+// ───────────── GitHub の Issue にする（Issue 自動実装が有効なときだけ） ─────────────
+
+/// Issue の本文の末尾に置く印（どのフィードバックから作ったか）。
+pub fn issue_marker(id: i64) -> String {
+    format!("<!-- paper-reader-feedback:{id} -->")
+}
+
+/// フィードバックから Issue の本文を組み立てる。スクリーンショットは公開リポジトリに載せず、あることだけを書く。
+pub fn issue_body(item: &FeedbackItem) -> String {
+    let mut out = item.body.trim().to_string();
+    out.push_str("\n\n---\n");
+    if !item.labels.is_empty() {
+        out.push_str(&format!("ラベル: {}\n", item.labels.join(", ")));
+    }
+    out.push_str(&format!(
+        "アプリのフィードバック #{} から作りました（書いた人: {}）。\n",
+        item.id, item.author
+    ));
+    if item.has_screenshot {
+        out.push_str(
+            "スクリーンショットはサーバーにだけ保存しています（公開しません）。\
+             アプリから実装を頼むと、サーバーが Claude Code に手元のファイルで渡します。\n",
+        );
+    }
+    out.push('\n');
+    out.push_str(&issue_marker(item.id));
+    out
+}
+
+/// `POST /api/feedback/{id}/issue` — 管理者が、保存したフィードバックを GitHub の Issue にする（Issue 自動実装で選べるようにする）。
+pub async fn post_issue(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    id: Result<Path<i64>, PathRejection>,
+) -> AppResult<Json<FeedbackItem>> {
+    // Issue 自動実装と同じ条件（管理者で、tailnet・Mac 上か x-dev-token）
+    crate::dev::authorize(&state, &user, &peer, &headers)?;
+    let id = parse_id(id)?;
+    let row = load(&state.db, id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("フィードバックが見つかりません".into()))?;
+    let item = row_to_item(row, user.id);
+    if let Some(n) = item.issue_number {
+        return Err(AppError::Conflict(format!("もう Issue #{n} にしています")));
+    }
+    let (number, url) = crate::dev::create_issue(&state, &item.title, &issue_body(&item)).await?;
+    sqlx::query("UPDATE feedback SET issue_number = ?, issue_url = ? WHERE id = ?")
+        .bind(i64::from(number))
+        .bind(&url)
+        .bind(id)
+        .execute(&state.db)
+        .await?;
+    tracing::info!(id, number, "feedback turned into an issue");
+    let row = load(&state.db, id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("フィードバックが見つかりません".into()))?;
+    Ok(Json(row_to_item(row, user.id)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sniffs_screenshot_images() {
+        assert_eq!(image_mime(&[0xFF, 0xD8, 0xFF, 0xE0, 0]), Some("image/jpeg"));
+        assert_eq!(image_mime(b"\x89PNG\r\n\x1a\n...."), Some("image/png"));
+        assert_eq!(image_mime(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
+        assert_eq!(image_mime(b"<svg xmlns="), None);
+        assert_eq!(image_mime(b"RIFF"), None);
+        assert_eq!(image_mime(b""), None);
+    }
+
+    #[test]
+    fn issue_body_keeps_screenshot_private() {
+        let item = FeedbackItem {
+            id: 7,
+            created_at: 0,
+            title: "t".into(),
+            labels: vec!["bug".into(), "area:mobile".into()],
+            status: "saved".into(),
+            author: "alice".into(),
+            body: "本文\n".into(),
+            mine: false,
+            has_screenshot: true,
+            issue_number: None,
+            issue_url: None,
+        };
+        let body = issue_body(&item);
+        assert!(body.starts_with("本文\n\n---\nラベル: bug, area:mobile\n"));
+        assert!(body.contains("フィードバック #7") && body.contains("公開しません"));
+        assert!(body.ends_with(&issue_marker(7)));
+        assert!(
+            !issue_body(&FeedbackItem {
+                has_screenshot: false,
+                ..item
+            })
+            .contains("スクリーンショット")
+        );
+    }
 
     #[test]
     fn label_definitions() {

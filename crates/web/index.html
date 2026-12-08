@@ -25,6 +25,8 @@
   <!-- 実験モード（端末の LLM）の橋渡し。dist にコピーするだけで、実験モードをオンにしたときに wasm から import() する -->
   <link data-trunk rel="copy-file" href="assets/local_llm.js" />
   <link data-trunk rel="copy-file" href="assets/local_llm_worker.js" />
+  <!-- 不具合・要望のスクリーンショットと浮かぶボタン。機能が有効なときだけ wasm から import() する -->
+  <link data-trunk rel="copy-file" href="assets/feedback_shot.js" />
 </head>
 <body>
   <!-- スマホ用: 画面の上端（ステータスバーの下）を不透明な固定の帯で覆う（paper.css） -->
@@ -54,5 +56,8 @@
       <canvas id="egui_canvas"></canvas>
     </aside>
   </div>
+  <!-- どの画面からも不具合・要望を書けるボタン（feedback_shot.rs が出し入れする。ドラッグで動かせる） -->
+  <button id="feedback-fab" type="button" hidden aria-label="不具合・要望を書く（今の画面を撮って添付します）"
+          title="不具合・要望を書く（今の画面を撮って添付します。ドラッグで動かせます）">💬</button>
 </body>
 </html>

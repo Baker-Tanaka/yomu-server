@@ -201,8 +201,8 @@
   - arXiv に制限（HTTP 429 / 503）や拒否（HTTP 403）をされたら、60 秒から倍々（最大 15 分）の間は問い合わせずに 503 を返します。
     メッセージには、論文の URL や arXiv ID なら検索を使わずに開けることを添えます（自動サーチでも、続くキーワードを送り続けません）
 - フィードバック（不具合・要望）はサーバーの DB に保存するだけで、外部には送らない（[feedback.md](feedback.md)）。ログインしていれば誰でも書ける。
-  `FEEDBACK_ENABLED=false` なら `/api/feedback*` は 404
-- `GET /api/feedback` → `{ labels: [{ name, color, description, kind }], items: [{ id, created_at, title, labels, status, author, body, mine }], all_users }`
+  既定では無効で、`FEEDBACK_ENABLED=true` のときだけ。それ以外なら `/api/feedback*` は 404
+- `GET /api/feedback` → `{ labels: [{ name, color, description, kind }], items: [{ id, created_at, title, labels, status, author, body, mine, has_screenshot, issue_number, issue_url }], all_users }`
   （管理者は全員分（`all_users: true`）、それ以外は自分の分だけ。新しい順に 200 件。`status` は `saved`、以前 GitHub に送っていたころの行は `created` / `pending` のまま。
   書いた人が分からない以前の行の `author` は「（以前の記録）」）
 - `POST /api/feedback/preview` body: `{ title, body, include_context, context: { paper_id, paper_title, selection, tab, user_agent }, rewrite? }`
@@ -212,6 +212,12 @@
 - `POST /api/feedback` body: `{ title, body, labels, include_context, context }` → 保存した 1 件（`status` は `saved`。書いた利用者の user_id と一緒に保存する。
   ラベルは固定の一覧に無いものを捨てる。同じ利用者は 5 秒あける（400）。管理者でない利用者は 1 人 500 件まで（409））
 - `DELETE /api/feedback/<id>` → `{ id }`（管理者だけ。無ければ 404）
+- `PUT /api/feedback/<id>/screenshot` 本文に画像（JPEG・PNG・WebP をそのまま。8 MB まで）→ その 1 件（`has_screenshot: true`）。
+  画面は保存した直後に、開く前に撮った画面を送る。書いた本人と管理者だけ（ほかは 404）。画像でなければ 400。もう一度送ると置き換える
+- `GET /api/feedback/<id>/screenshot` → 画像（書いた本人と管理者だけ。`Cache-Control: private, no-cache`、`CSP: sandbox`）
+- `POST /api/feedback/<id>/issue` → その 1 件（`issue_number`・`issue_url` が入る）。管理者が GitHub の Issue にする（作業用の clone の `scripts/gh.py create`）。
+  Issue 自動実装も有効なとき（`DEV_RUNNER_ENABLED=true`）だけルートがあり、`/api/dev/*` と同じ条件（管理者で、tailnet・Mac 上か `x-dev-token`）で通す。
+  本文には保存した本文・ラベル・元のフィードバックの番号を書き、スクリーンショットは載せない（あることだけを書く）。もう Issue にしていれば 409
 - `GET /api/grammar-tags` → `{ categories: [string], tags: [{ id, name, category, aliases, hint, guide, count }] }`（count は履歴の英文での出現回数）
 - `POST /api/admin/reload-grammar` → `{ tags }`（127.0.0.1 から直接の要求のみ。それ以外は 403）
 - `GET /api/dev/state` → `{ run, limits }`（アプリから Claude Code で Issue を実装する。[dev-runner.md](dev-runner.md)。`/api/dev/*` は管理者のアカウントだけ（違えば 403）。
@@ -235,7 +241,7 @@
 - `POST /api/history` body: `{ paper_id, paper_title, mode, text, context }` → 204（同じ論文・mode・text なら時刻と文脈を更新）
 - `DELETE /api/history/<id>` → 204
 - `GET /api/health` → `{ server, llm, model, model_available, version, git_hash, git_date, web_search, dev_runner, feedback, openalex }`
-  （web_search は OLLAMA_API_KEY があるか、dev_runner は DEV_RUNNER_ENABLED=true か、feedback は FEEDBACK_ENABLED が false でないか、openalex は OPENALEX_SEARCH が false でないか）（LLM ランタイムの `/models` で疎通とモデルの有無を確認）
+  （web_search は OLLAMA_API_KEY があるか、dev_runner は DEV_RUNNER_ENABLED=true か、feedback は FEEDBACK_ENABLED=true か、openalex は OPENALEX_SEARCH が false でないか）（LLM ランタイムの `/models` で疎通とモデルの有無を確認）
   - `version` は Cargo.toml のバージョン、`git_hash` / `git_date` はサーバーをビルドしたコミットの短いハッシュと日付（`crates/shared/build.rs` がビルド時に埋め込みます。
     git が無い環境では空文字。環境変数 `PAPER_READER_GIT_HASH` / `PAPER_READER_GIT_DATE` をビルド時に与えると上書きできます）
   - 画面の ⚙（設定）の下に、画面（wasm）とサーバーのそれぞれのバージョンとハッシュを表示します。食い違っていたら再読み込みを促します。

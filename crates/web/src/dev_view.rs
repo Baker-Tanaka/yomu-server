@@ -98,6 +98,8 @@ fn now_secs() -> f64 {
 
 /// 開く。保存したトークンがあれば状態と Issue を読みに行く。
 pub fn open(shared: &SharedRef, ctx: &egui::Context) {
+    // スマホは画面が収まるようシートを全体にする
+    dom::raise_sheet(dom::Sheet::Full);
     {
         let mut s = shared.borrow_mut();
         let d = &mut s.dev;

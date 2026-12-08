@@ -151,7 +151,7 @@ pub fn run(shared: &SharedRef, ctx: &egui::Context, command: Command) {
         Command::OpenToc => toc::open(),
         Command::Section(index) => toc::jump(index),
         Command::Theme(choice) => shared.borrow_mut().requested_theme = Some(choice),
-        Command::Feedback => state::open_feedback(shared, ctx),
+        Command::Feedback => state::request_feedback(shared, ctx),
         Command::OpenLibrary => crate::library_view::open(shared, ctx),
         Command::OpenGraph(id, title) => crate::library_view::open_graph(shared, ctx, &id, &title),
         Command::OpenUrl(url) => state::open_paper(shared, ctx, url),

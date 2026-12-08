@@ -170,7 +170,9 @@ async fn main() -> Result<()> {
             .context("知識（RAG）の読み込みに失敗しました")?;
     }
     if !config.feedback_enabled {
-        tracing::info!("FEEDBACK_ENABLED=false のため、不具合・要望（フィードバック）は使えません");
+        tracing::info!(
+            "FEEDBACK_ENABLED が true でないため、不具合・要望（フィードバック）は使えません（既定は無効）"
+        );
     }
     if let Some(warning) =
         dev_runner_warning(config.dev_runner_enabled, config.dev_runner_token.is_some())
@@ -333,9 +335,23 @@ fn optional_routes(config: &Config) -> Router<AppState> {
                 get(feedback::get_feedback).post(feedback::post_submit),
             )
             .route("/feedback/preview", post(feedback::post_preview))
-            .route("/feedback/{id}", delete(feedback::delete_feedback));
+            .route("/feedback/{id}", delete(feedback::delete_feedback))
+            .route(
+                "/feedback/{id}/screenshot",
+                get(feedback::get_screenshot)
+                    .put(feedback::put_screenshot)
+                    .layer(
+                        // 画像をそのまま受け取る（上限超えは feedback で 400 にする）
+                        axum::extract::DefaultBodyLimit::max(
+                            paper_reader_shared::MAX_FEEDBACK_SCREENSHOT_BYTES + 1024,
+                        ),
+                    ),
+            );
     }
     if config.dev_runner_enabled {
+        if config.feedback_enabled {
+            r = r.route("/feedback/{id}/issue", post(feedback::post_issue));
+        }
         r = r
             .route("/dev/state", get(dev::get_state))
             .route("/dev/issues", get(dev::get_issues))

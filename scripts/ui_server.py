@@ -225,7 +225,11 @@ def launch(d: Path, port: int, info: dict, snap: Path) -> None:
         GITHUB_TOKEN="",
         OLLAMA_API_KEY="",
         DEV_RUNNER_TOKEN="",
-        DEV_RUNNER_ENABLED="false",
+        # UI_DEV_RUNNER=true で Issue 自動実装の画面も出す（作業用の clone は無い場所を指し、実行・Issue 作成はできない）
+        DEV_RUNNER_ENABLED=env.get("UI_DEV_RUNNER", "false"),
+        DEV_REPO_DIR=str(d / "no-dev-repo"),
+        # 不具合・要望（既定はオフ）は画面を確かめられるよう有効にする
+        FEEDBACK_ENABLED="true",
         RUST_LOG=env.get("RUST_LOG", "info"),
     )
     # 作業ディレクトリは本体のリポジトリ（.env の LLM の設定と data/ の辞書を読むため）

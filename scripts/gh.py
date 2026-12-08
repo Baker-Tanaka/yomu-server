@@ -8,6 +8,9 @@
                                            他人のコメントは Claude に渡さず、省いた件数だけを書く
   scripts/gh.py status <番号> <状態|none>   claude:working / claude:pr-open / claude:blocked のどれかにする
   scripts/gh.py comment <番号> <ファイル>    ファイルの中身をコメントする
+  scripts/gh.py create <タイトル> <本文ファイル>
+                                           Issue を作る（アプリのフィードバックを Issue にするときにサーバーが使う）。
+                                           JSON 1 行（number, url）を出す
   scripts/gh.py pr <ブランチ> <タイトル> <本文ファイル> [base]
                                            PR を作る（ISSUES_PR_TOKEN が無ければ PR を作る URL を出す）
 """
@@ -97,6 +100,11 @@ def main() -> None:
         n, path = int(args[0]), Path(args[1])
         gh.comment(n, path.read_text(encoding="utf-8"))
         print(f"#{n} にコメントしました")
+    elif cmd == "create":
+        title, path = args[0], Path(args[1])
+        issue = gh.call("POST", gh.repo_path("/issues"),
+                        {"title": title, "body": path.read_text(encoding="utf-8")})
+        print(json.dumps({"number": issue["number"], "url": issue["html_url"]}))
     elif cmd == "pr":
         branch, title, body_path = args[0], args[1], Path(args[2])
         base = args[3] if len(args) > 3 else "main"

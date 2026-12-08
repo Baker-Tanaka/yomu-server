@@ -285,7 +285,7 @@ pub struct HealthResponse {
     /// アプリから Claude Code で Issue を実装できるか（DEV_RUNNER_ENABLED=true のときだけ）
     #[serde(default)]
     pub dev_runner: bool,
-    /// 不具合・要望（フィードバック）を書けるか（FEEDBACK_ENABLED が無効でないか）
+    /// 不具合・要望（フィードバック）を書けるか（FEEDBACK_ENABLED=true か。既定は無効）
     #[serde(default)]
     pub feedback: bool,
     /// 全分野の検索（OpenAlex）が使えるか（OPENALEX_SEARCH が無効でないか）
@@ -1028,6 +1028,14 @@ pub struct FeedbackItem {
     /// 自分が書いたものか
     #[serde(default)]
     pub mine: bool,
+    /// スクリーンショットがあるか（`GET /api/feedback/{id}/screenshot`）
+    #[serde(default)]
+    pub has_screenshot: bool,
+    /// 管理者が GitHub の Issue にしたときの番号と URL（以前 GitHub に送っていたころの行も）
+    #[serde(default)]
+    pub issue_number: Option<u32>,
+    #[serde(default)]
+    pub issue_url: Option<String>,
 }
 
 /// `DELETE /api/feedback/{id}` の応答。
@@ -1062,6 +1070,8 @@ pub struct FeedbackListResponse {
 pub const MAX_FEEDBACK_BODY_CHARS: usize = 4_000;
 /// フィードバックのタイトルの上限（文字数）
 pub const MAX_FEEDBACK_TITLE_CHARS: usize = 120;
+/// フィードバックに添えるスクリーンショットの上限（バイト）
+pub const MAX_FEEDBACK_SCREENSHOT_BYTES: usize = 8 * 1024 * 1024;
 
 /// 解説した英文で検出した文法項目（SSE の tags イベント）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

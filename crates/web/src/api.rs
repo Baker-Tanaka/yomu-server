@@ -91,6 +91,48 @@ pub async fn submit_feedback(sub: &FeedbackSubmit) -> Result<FeedbackItem, Strin
     post_json("/api/feedback", Some(sub)).await
 }
 
+/// 保存したフィードバックにスクリーンショット（JPEG）を付ける。
+pub async fn upload_feedback_screenshot(
+    id: i64,
+    blob: &web_sys::Blob,
+) -> Result<FeedbackItem, String> {
+    let window = web_sys::window().ok_or("window が取得できません")?;
+    let init = RequestInit::new();
+    init.set_method("PUT");
+    let headers = Headers::new().map_err(|e| js_error(&e))?;
+    headers
+        .set("Content-Type", "image/jpeg")
+        .map_err(|e| js_error(&e))?;
+    init.set_headers(&headers);
+    init.set_body(blob);
+    let request = Request::new_with_str_and_init(&format!("/api/feedback/{id}/screenshot"), &init)
+        .map_err(|e| js_error(&e))?;
+    let resp: Response = JsFuture::from(window.fetch_with_request(&request))
+        .await
+        .map_err(|e| format!("スクリーンショットを送れません（{}）", js_error(&e)))?
+        .dyn_into()
+        .map_err(|_| "不正な応答です".to_string())?;
+    note_status(&resp);
+    if !resp.ok() {
+        let fallback = format!(
+            "スクリーンショットを保存できません（HTTP {}）",
+            resp.status()
+        );
+        return Err(error_of(&resp, &fallback).await);
+    }
+    let text = JsFuture::from(resp.text().map_err(|e| js_error(&e))?)
+        .await
+        .map_err(|e| js_error(&e))?
+        .as_string()
+        .unwrap_or_default();
+    serde_json::from_str(&text).map_err(|e| format!("応答を解釈できません: {e}"))
+}
+
+/// フィードバックを GitHub の Issue にする（管理者で、Issue 自動実装が有効なときだけ）。
+pub async fn feedback_to_issue(id: i64) -> Result<FeedbackItem, String> {
+    post_json::<FeedbackItem, ()>(&format!("/api/feedback/{id}/issue"), None).await
+}
+
 /// 1 件消す（管理者だけ）。
 pub async fn delete_feedback(id: i64) -> Result<(), String> {
     send_without_body("DELETE", &format!("/api/feedback/{id}"), None).await

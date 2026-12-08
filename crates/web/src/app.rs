@@ -409,7 +409,7 @@ impl PaperReaderApp {
                 )
                 .clicked()
             {
-                state::open_feedback(&self.shared, &ctx);
+                state::request_feedback(&self.shared, &ctx);
             }
             if dev_runner
                 && theme::ribbon_button(
@@ -746,7 +746,7 @@ impl PaperReaderApp {
                 .clicked()
         {
             self.close_settings(false);
-            state::open_feedback(&self.shared, ui.ctx());
+            state::request_feedback(&self.shared, ui.ctx());
         }
         if dev_runner
             && ui
@@ -2933,6 +2933,21 @@ impl eframe::App for PaperReaderApp {
         self.placed_inputs.clear();
         // ログインしていなければ、ログイン（初期設定）の画面だけを出す
         crate::account_view::watch_auth_lost(&self.account);
+        // どの画面にも出す報告のボタン（機能が有効で、ログインしていて、報告・Issue 実装の画面を開いていないとき）
+        let feedback_on = self.account.borrow().logged_in()
+            && matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.feedback);
+        crate::feedback_shot::sync_fab(&ctx, feedback_on && !feedback_open && !dev_open);
+        if feedback_on {
+            if crate::feedback_shot::take_tap() {
+                // 設定などを開いていたら閉じ、次の描画（モーダルの無い画面）を撮る
+                self.close_settings(false);
+                state::request_feedback(&self.shared, &ctx);
+            }
+            if !self.settings_open {
+                state::begin_feedback_capture(&self.shared, &ctx);
+            }
+            state::poll_feedback_capture(&self.shared, &ctx);
+        }
         if !self.account.borrow().logged_in() {
             self.close_settings(false);
             if mobile && dom::sheet() != dom::Sheet::Full {
@@ -3338,6 +3353,7 @@ impl PaperReaderApp {
             let mut h = std::collections::hash_map::DefaultHasher::new();
             std::mem::discriminant(&f.stage).hash(&mut h);
             f.error.is_some().hash(&mut h);
+            (f.shot.is_some(), f.composing).hash(&mut h);
             f.list
                 .as_ref()
                 .map(|l| (l.items.len(), l.all_users))
@@ -3363,6 +3379,154 @@ impl PaperReaderApp {
         if esc && !busy {
             self.shared.borrow_mut().feedback.open = false;
         }
+        self.shot_viewer(ctx);
+    }
+
+    /// スクリーンショットを拡大して見る（報告の画面の上に重ねる）。
+    fn shot_viewer(&mut self, ctx: &egui::Context) {
+        let Some(viewer) = self.shared.borrow().feedback.viewer.clone() else {
+            return;
+        };
+        let p = theme::palette(ctx);
+        let screen = ctx.content_rect();
+        let mut close = false;
+        let resp = egui::Modal::new(egui::Id::unique("feedback_shot_viewer"))
+            .backdrop_color(egui::Color32::from_black_alpha(160))
+            .frame(
+                egui::Frame::new()
+                    .fill(p.card)
+                    .stroke(egui::Stroke::new(1.0, p.card_stroke))
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .inner_margin(Margin::same(10)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("📷 スクリーンショット")
+                            .strong()
+                            .color(p.text),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::subtle_button(ui, "✕ 閉じる").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                match (&viewer.shot, &viewer.error) {
+                    (Some(shot), _) => {
+                        let max = egui::vec2(
+                            (screen.width() - 40.0).max(120.0),
+                            (screen.height() - 130.0).max(120.0),
+                        );
+                        let size = fit_size(shot.size, max);
+                        let resp = ui.add(
+                            egui::Image::from_texture(egui::load::SizedTexture::from_handle(
+                                &shot.texture,
+                            ))
+                            .fit_to_exact_size(size)
+                            .sense(egui::Sense::click()),
+                        );
+                        if resp.clicked() {
+                            close = true;
+                        }
+                    }
+                    (None, Some(e)) => notice(ui, &p, &format!("読めませんでした: {e}")),
+                    (None, None) => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(RichText::new("読み込んでいます…").color(p.weak));
+                        });
+                    }
+                }
+                ui.add_space(6.0);
+                let blob = viewer.shot.as_ref().and_then(|s| s.blob.clone());
+                if (viewer.id.is_some() || blob.is_some())
+                    && theme::subtle_button(ui, "↗ 別のタブで開く（拡大できます）").clicked()
+                {
+                    match (viewer.id, blob) {
+                        (Some(id), _) => crate::feedback_shot::open_saved(id),
+                        (None, Some(blob)) => crate::feedback_shot::open_blob(&blob),
+                        _ => {}
+                    }
+                }
+            });
+        if close || resp.should_close() {
+            self.shared.borrow_mut().feedback.viewer = None;
+        }
+    }
+
+    /// 報告に添えるスクリーンショット（書く画面と確認画面に出す）。
+    fn feedback_shot_section(&mut self, ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
+        let (shot, composing) = {
+            let s = self.shared.borrow();
+            (s.feedback.shot.clone(), s.feedback.composing)
+        };
+        if composing {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(
+                    RichText::new("画面を画像にしています…")
+                        .size(12.5)
+                        .color(p.weak),
+                );
+            });
+            return;
+        }
+        let Some(shot) = shot else {
+            if theme::subtle_button(ui, "📷 今の画面を撮って添付する").clicked() {
+                state::retake_feedback_shot(&self.shared, ctx);
+            }
+            return;
+        };
+        {
+            let mut s = self.shared.borrow_mut();
+            ui.checkbox(
+                &mut s.feedback.attach_shot,
+                "スクリーンショットを添付する（開く前の画面を自動で撮りました）",
+            );
+        }
+        let attach = self.shared.borrow().feedback.attach_shot;
+        ui.horizontal(|ui| {
+            let max = egui::vec2((ui.available_width() * 0.45).clamp(90.0, 200.0), 150.0);
+            let size = fit_size(shot.size, max);
+            let resp = ui
+                .add(
+                    egui::Image::from_texture(egui::load::SizedTexture::from_handle(&shot.texture))
+                        .fit_to_exact_size(size)
+                        .corner_radius(6)
+                        .tint(if attach {
+                            egui::Color32::WHITE
+                        } else {
+                            egui::Color32::from_white_alpha(90)
+                        })
+                        .sense(egui::Sense::click()),
+                )
+                .on_hover_text("押すと拡大します");
+            if resp.clicked() {
+                state::view_draft_shot(&self.shared);
+            }
+            ui.vertical(|ui| {
+                if theme::subtle_button(ui, "🔍 拡大して見る").clicked() {
+                    state::view_draft_shot(&self.shared);
+                }
+                if theme::subtle_button(ui, "📷 撮り直す")
+                    .on_hover_text(
+                        "この画面を閉じて、今の画面を撮り直します（書いた内容は残ります）",
+                    )
+                    .clicked()
+                {
+                    state::retake_feedback_shot(&self.shared, ctx);
+                }
+                if shot.text_only {
+                    ui.label(
+                        RichText::new("本文は簡易な描き方で撮りました（文字と図だけ）")
+                            .size(11.0)
+                            .color(p.weak),
+                    );
+                }
+            });
+        });
     }
 
     fn feedback_header(&mut self, ui: &mut egui::Ui, p: &Palette) {
@@ -3391,6 +3555,19 @@ impl PaperReaderApp {
             .size(12.0)
             .color(p.weak),
         );
+        // 管理者は、ここから Issue 自動実装の画面にも移れる（スマホでは ⚙ を開かなくて済む）
+        let dev_runner = self.account.borrow().is_admin()
+            && matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.dev_runner);
+        if dev_runner
+            && theme::subtle_button(ui, "🛠 Issue を実装する（Claude Code）…")
+                .on_hover_text(
+                    "一覧の「Issue にする」で Issue にした報告を、Mac の Claude Code が実装します",
+                )
+                .clicked()
+        {
+            self.shared.borrow_mut().feedback.open = false;
+            crate::dev_view::open(&self.shared, &ctx);
+        }
         ui.add_space(6.0);
 
         let stage = self.shared.borrow().feedback.stage.clone();
@@ -3440,9 +3617,24 @@ impl PaperReaderApp {
                 .id_salt("feedback_list")
                 .default_open(list.all_users)
                 .show(ui, |ui| {
+                    let (dev_runner, busy) = {
+                        let s = self.shared.borrow();
+                        let dev = matches!(&s.health, HealthStatus::Ok(h) if h.dev_runner);
+                        (dev && list.all_users, s.feedback.issue_busy)
+                    };
                     for item in &list.items {
-                        if feedback_row(ui, p, item, list.all_users) {
-                            state::delete_feedback(&self.shared, &ctx, item.id);
+                        let issue = dev_runner.then_some(busy == Some(item.id));
+                        match feedback_row(ui, p, item, list.all_users, issue) {
+                            RowAction::None => {}
+                            RowAction::Delete => {
+                                state::delete_feedback(&self.shared, &ctx, item.id);
+                            }
+                            RowAction::ViewShot => {
+                                state::view_saved_shot(&self.shared, &ctx, item.id);
+                            }
+                            RowAction::MakeIssue => {
+                                state::feedback_to_issue(&self.shared, &ctx, item.id);
+                            }
                         }
                     }
                 });
@@ -3489,6 +3681,10 @@ impl PaperReaderApp {
             &mut f.include_context,
             "状況を添付する（開いている論文・選択中のテキスト・ブラウザの種類）",
         );
+        drop(s);
+        self.feedback_shot_section(ui, p, ctx);
+        let mut s = self.shared.borrow_mut();
+        let f = &mut s.feedback;
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("AI 補完").size(12.5).color(p.weak));
@@ -3647,6 +3843,8 @@ impl PaperReaderApp {
                         );
                     });
             });
+        ui.add_space(6.0);
+        self.feedback_shot_section(ui, p, ctx);
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             let title_ok = !self.shared.borrow().feedback.title.trim().is_empty();
@@ -3693,11 +3891,35 @@ impl PaperReaderApp {
     }
 }
 
-/// 保存したフィードバックの 1 件。管理者の一覧では書いた人と本文を出し、消せる。「消す」が確定したら true。
-fn feedback_row(ui: &mut egui::Ui, p: &Palette, item: &FeedbackItem, admin: bool) -> bool {
-    let mut delete = false;
+/// 一覧の 1 件で押されたもの。
+enum RowAction {
+    None,
+    Delete,
+    ViewShot,
+    MakeIssue,
+}
+
+/// 画像の大きさ（画素）を、縦横比を保って `max` に収める。
+fn fit_size(size: [usize; 2], max: egui::Vec2) -> egui::Vec2 {
+    let (w, h) = (size[0].max(1) as f32, size[1].max(1) as f32);
+    let scale = (max.x / w).min(max.y / h);
+    egui::vec2(w * scale, h * scale)
+}
+
+/// 保存したフィードバックの 1 件。管理者の一覧では書いた人と本文を出し、消せる。
+/// `issue` は Issue 自動実装が有効な管理者のときだけ Some（中身は Issue にしている最中か）。
+fn feedback_row(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    item: &FeedbackItem,
+    admin: bool,
+    issue: Option<bool>,
+) -> RowAction {
+    let mut action = RowAction::None;
+    // 題名は 1 行目に置いて折り返す（ほかの部品と同じ行に並べると、題名が長いときに行が画面の外まで伸び、
+    // それを測ったモーダルが左にずれて画面の外に出ていた）
+    ui.add(egui::Label::new(RichText::new(&item.title).size(13.0).color(p.text)).wrap());
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(&item.title).size(13.0).color(p.text));
         ui.label(
             RichText::new(format_time(item.created_at))
                 .size(11.5)
@@ -3723,17 +3945,48 @@ fn feedback_row(ui: &mut egui::Ui, p: &Palette, item: &FeedbackItem, admin: bool
                 );
             });
     }
-    if admin {
-        delete = theme::confirm_delete_button(
-            ui,
-            ("feedback", item.id),
-            "消す",
-            "このフィードバックを消します。元に戻せません",
-            true,
-        );
-    }
+    ui.horizontal_wrapped(|ui| {
+        if item.has_screenshot && theme::subtle_button(ui, "📷 スクリーンショット").clicked() {
+            action = RowAction::ViewShot;
+        }
+        match (&item.issue_number, &item.issue_url) {
+            (Some(n), Some(url)) => {
+                ui.hyperlink_to(RichText::new(format!("Issue #{n} ↗")).size(12.5), url);
+            }
+            (Some(n), None) => {
+                ui.label(RichText::new(format!("Issue #{n}")).size(12.5).color(p.weak));
+            }
+            (None, _) => match issue {
+                Some(true) => {
+                    ui.spinner();
+                    ui.label(RichText::new("Issue にしています…").size(12.0).color(p.weak));
+                }
+                Some(false)
+                    if theme::subtle_button(ui, "🛠 Issue にする")
+                        .on_hover_text(
+                            "GitHub の Issue にして、Issue 自動実装で選べるようにします（公開リポジトリなら本文が公開されます。スクリーンショットは載せません）",
+                        )
+                        .clicked() =>
+                {
+                    action = RowAction::MakeIssue;
+                }
+                _ => {}
+            },
+        }
+        if admin
+            && theme::confirm_delete_button(
+                ui,
+                ("feedback", item.id),
+                "消す",
+                "このフィードバックを消します。元に戻せません",
+                true,
+            )
+        {
+            action = RowAction::Delete;
+        }
+    });
     ui.add_space(4.0);
-    delete
+    action
 }
 
 /// 論文の URL・検索の入力欄を出すか。論文を開く前と「検索」タブでだけ出し、

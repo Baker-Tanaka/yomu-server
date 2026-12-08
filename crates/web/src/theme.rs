@@ -218,7 +218,9 @@ pub fn chip(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) -> egui::Re
         .x
         + 14.0;
     let full = ui.max_rect().width();
-    if ui.layout().main_wrap && width > ui.available_width() && ui.available_width() < full - 1.0 {
+    // 折り返す並びでは available_width() は行全体の幅を返すので、今の行に残っている幅で比べる
+    let left = ui.available_size_before_wrap().x;
+    if ui.layout().main_wrap && width > left && left < full - 1.0 {
         ui.end_row();
     }
     egui::Frame::new()

@@ -1,6 +1,6 @@
 # アプリから Issue を実装する（Claude Code）
 
-⚙（設定）の「🛠 Issue を実装する（Claude Code）」から、開いている Issue を選ぶと、
+⚙（設定）の「🛠 Issue を実装する（Claude Code）」（PC はリボンの 🛠、不具合・要望が有効ならどの画面の 💬 からも）から、開いている Issue を選ぶと、
 この Mac の Claude Code（`claude -p`）が [/issue-dev](../.claude/skills/issue-dev/SKILL.md) の手順で実装し、
 ブランチを push して PR（比較の URL）と Issue へのコメントを作ります。
 そのあと（既定）、**サーバーが検査してから main にマージし、反映します**（下の「自動マージと反映」）。
@@ -13,6 +13,10 @@
 **既定では無効です。** `.env` に `DEV_RUNNER_ENABLED=true` と書いたときだけ有効になります（`DEV_RUNNER_TOKEN` を置いただけでは有効になりません）。
 無効のあいだは `/api/dev/*` が 404 になり、`/api/health` の `dev_runner` は `false`、画面にも出ません。
 以前の設定（`DEV_RUNNER_TOKEN` だけ）のまま起動すると、無効になったことを起動時のログに警告します。
+
+アプリの不具合・要望（[feedback.md](feedback.md)。`FEEDBACK_ENABLED=true`）も有効なら、管理者は報告の一覧の「🛠 Issue にする」で報告を Issue にして、
+そのままこの画面で実装を頼めます。報告に添えたスクリーンショットは Issue に載せず、実行のときにサーバーが
+作業用の clone の `target/feedback-shots/` に書き出して Claude Code に見せます。
 
 ## 準備
 

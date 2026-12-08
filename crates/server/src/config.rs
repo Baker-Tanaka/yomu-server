@@ -97,7 +97,7 @@ impl Config {
             webllm_dir: get("WEBLLM_DIR", "data/webllm").into(),
             allowed_hosts: parse_hosts(&get("ALLOWED_HOSTS", DEFAULT_ALLOWED_HOSTS)),
             grammar_tags_path: get("GRAMMAR_TAGS_PATH", "data/grammar_tags.yaml").into(),
-            feedback_enabled: parse_bool(&get("FEEDBACK_ENABLED", "true")),
+            feedback_enabled: parse_opt_in(&get("FEEDBACK_ENABLED", "false")),
             word_store_max: parse_word_store_max(&get("WORD_STORE_MAX", "20000"))?,
             embed_model: get("EMBED_MODEL", "embeddinggemma").trim().to_string(),
             embed_min_score: parse_min_score(&get("EMBED_MIN_SCORE", "0.33"))?,

@@ -1064,3 +1064,34 @@ body.library-open #explain-pane {
   }
   body.library-open #top-edge { background: var(--pane-bg); }
 }
+
+/* どの画面からも不具合・要望を書ける浮かぶボタン（feedback_shot.js。ドラッグで動かせ、位置は覚える） */
+#feedback-fab {
+  position: fixed;
+  right: calc(12px + env(safe-area-inset-right));
+  bottom: calc(76px + env(safe-area-inset-bottom));
+  z-index: 50;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--rule);
+  background: var(--abstract-bg);
+  color: var(--paper-fg);
+  font-size: 20px;
+  line-height: 1;
+  box-shadow: 0 4px 14px var(--shadow);
+  opacity: 0.85;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+#feedback-fab:hover, #feedback-fab:focus-visible { opacity: 1; }
+#feedback-fab.dragging { opacity: 1; cursor: grabbing; box-shadow: 0 8px 24px var(--shadow); }
+#feedback-fab[hidden] { display: none; }
+@media (max-width: 800px) {
+  /* スマホは解説のシートの上、本文の右端（目次のボタンより上） */
+  #feedback-fab { top: calc(env(safe-area-inset-top) + 40%); bottom: auto; width: 40px; height: 40px; font-size: 18px; }
+}

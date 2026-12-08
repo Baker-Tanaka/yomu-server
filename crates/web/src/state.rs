@@ -320,6 +320,29 @@ pub struct Feedback {
     pub error: Option<String>,
     /// 保存したフィードバックの一覧（管理者は全員分）
     pub list: Option<FeedbackListResponse>,
+    /// 開く前に撮った画面（保存するときに添える）
+    pub shot: Option<crate::feedback_shot::Shot>,
+    /// スクリーンショットを添えて保存する
+    pub attach_shot: bool,
+    /// 次の描画で画面を撮ってから開く
+    pub want_shot: bool,
+    /// 画面を撮るよう頼んだ時刻（ミリ秒。撮れないまま時間が経ったら、撮らずに開く）
+    pub capturing_since: Option<f64>,
+    /// 撮った画面を画像にしている
+    pub composing: bool,
+    /// 拡大して見ている画像
+    pub viewer: Option<ShotViewer>,
+    /// Issue にしているフィードバック
+    pub issue_busy: Option<i64>,
+}
+
+/// スクリーンショットを拡大して見る画面。
+#[derive(Debug, Clone)]
+pub struct ShotViewer {
+    /// 保存したもの（フィードバックの ID）。None なら書いている報告に添えるもの
+    pub id: Option<i64>,
+    pub shot: Option<crate::feedback_shot::Shot>,
+    pub error: Option<String>,
 }
 
 impl Default for Feedback {
@@ -336,6 +359,13 @@ impl Default for Feedback {
             use_original: false,
             error: None,
             list: None,
+            shot: None,
+            attach_shot: true,
+            want_shot: false,
+            capturing_since: None,
+            composing: false,
+            viewer: None,
+            issue_busy: None,
         }
     }
 }
@@ -2323,6 +2353,170 @@ pub fn refresh_grammar(this: &SharedRef, ctx: &egui::Context) {
     });
 }
 
+/// 報告を書き始める（浮かぶボタン・⚙・リボン・コマンドパレットから）。
+/// 書きかけでなければ、先に今の画面を撮ってから開く（次の描画で `begin_feedback_capture`）。
+pub fn request_feedback(this: &SharedRef, ctx: &egui::Context) {
+    let mut s = this.borrow_mut();
+    let f = &mut s.feedback;
+    if f.open || f.want_shot || f.capturing_since.is_some() {
+        return;
+    }
+    let drafting = !f.body.trim().is_empty() && f.shot.is_some();
+    if drafting {
+        drop(s);
+        open_feedback(this, ctx);
+    } else {
+        f.want_shot = true;
+        ctx.request_repaint();
+    }
+}
+
+/// 報告の画面を閉じて、今の画面を撮り直す。
+pub fn retake_feedback_shot(this: &SharedRef, ctx: &egui::Context) {
+    let mut s = this.borrow_mut();
+    let f = &mut s.feedback;
+    f.open = false;
+    f.viewer = None;
+    f.want_shot = true;
+    ctx.request_repaint();
+}
+
+/// 頼まれていれば、画面を撮り始める（設定などのモーダルが閉じた描画で呼ぶ）。
+pub fn begin_feedback_capture(this: &SharedRef, ctx: &egui::Context) {
+    let mut s = this.borrow_mut();
+    let f = &mut s.feedback;
+    if !f.want_shot {
+        return;
+    }
+    f.want_shot = false;
+    f.capturing_since = Some(now_ms());
+    crate::feedback_shot::request(ctx);
+}
+
+/// 撮れた画面を受け取り、報告の画面を開いて画像にする。撮れないまま 2 秒経ったら撮らずに開く。
+pub fn poll_feedback_capture(this: &SharedRef, ctx: &egui::Context) {
+    let Some(since) = this.borrow().feedback.capturing_since else {
+        return;
+    };
+    let Some(image) = crate::feedback_shot::take_captured() else {
+        if now_ms() - since > 2_000.0 {
+            this.borrow_mut().feedback.capturing_since = None;
+            open_feedback(this, ctx);
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        return;
+    };
+    {
+        let mut s = this.borrow_mut();
+        s.feedback.capturing_since = None;
+        s.feedback.composing = true;
+    }
+    open_feedback(this, ctx);
+    let this = this.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = crate::feedback_shot::compose(&ctx, image).await;
+        {
+            let mut s = this.borrow_mut();
+            let f = &mut s.feedback;
+            f.composing = false;
+            match result {
+                Ok(shot) => {
+                    f.shot = Some(shot);
+                    f.attach_shot = true;
+                }
+                Err(e) => {
+                    log::warn!("スクリーンショットを作れません: {e}");
+                    f.error = Some(format!("画面を撮れませんでした（{e}）"));
+                }
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
+/// 書いている報告のスクリーンショットを拡大して見る。
+pub fn view_draft_shot(this: &SharedRef) {
+    let mut s = this.borrow_mut();
+    let f = &mut s.feedback;
+    if let Some(shot) = f.shot.clone() {
+        f.viewer = Some(ShotViewer {
+            id: None,
+            shot: Some(shot),
+            error: None,
+        });
+    }
+}
+
+/// 保存したフィードバックのスクリーンショットを読み、拡大して見る。
+pub fn view_saved_shot(this: &SharedRef, ctx: &egui::Context, id: i64) {
+    this.borrow_mut().feedback.viewer = Some(ShotViewer {
+        id: Some(id),
+        shot: None,
+        error: None,
+    });
+    let this = this.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = crate::feedback_shot::load_saved(&ctx, id).await;
+        {
+            let mut s = this.borrow_mut();
+            if let Some(v) = s.feedback.viewer.as_mut().filter(|v| v.id == Some(id)) {
+                match result {
+                    Ok(shot) => v.shot = Some(shot),
+                    Err(e) => v.error = Some(e),
+                }
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
+/// 保存したフィードバックを GitHub の Issue にする（管理者）。できたら Issue 自動実装の画面で選べる。
+pub fn feedback_to_issue(this: &SharedRef, ctx: &egui::Context, id: i64) {
+    {
+        let mut s = this.borrow_mut();
+        if s.feedback.issue_busy.is_some() {
+            return;
+        }
+        s.feedback.issue_busy = Some(id);
+    }
+    let this = this.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = crate::api::feedback_to_issue(id).await;
+        this.borrow_mut().feedback.issue_busy = None;
+        match result {
+            Ok(item) => {
+                let n = item.issue_number.unwrap_or_default();
+                {
+                    let mut s = this.borrow_mut();
+                    if let Some(list) = &mut s.feedback.list
+                        && let Some(slot) = list.items.iter_mut().find(|i| i.id == id)
+                    {
+                        *slot = item;
+                    }
+                }
+                toast(
+                    &this,
+                    &ctx,
+                    format!("Issue #{n} にしました。🛠（Issue を実装する）から実装を頼めます"),
+                    false,
+                );
+            }
+            Err(e) => toast(&this, &ctx, format!("Issue にできませんでした: {e}"), true),
+        }
+        ctx.request_repaint();
+    });
+}
+
+fn now_ms() -> f64 {
+    web_sys::window()
+        .and_then(|w| w.performance())
+        .map_or(0.0, |p| p.now())
+}
+
 /// フィードバックの画面を開く（書きかけの内容は残す）。
 pub fn open_feedback(this: &SharedRef, ctx: &egui::Context) {
     dom::raise_sheet(dom::Sheet::Full);
@@ -2429,12 +2623,18 @@ pub fn preview_feedback(this: &SharedRef, ctx: &egui::Context) {
 
 /// 確認した内容をサーバーに保存する。
 pub fn submit_feedback(this: &SharedRef, ctx: &egui::Context) {
+    let shot_blob;
     let sub = {
         let mut s = this.borrow_mut();
         let context = feedback_context(&s);
         let f = &mut s.feedback;
         f.error = None;
         f.stage = FeedbackStage::Sending;
+        shot_blob = f
+            .shot
+            .as_ref()
+            .filter(|_| f.attach_shot)
+            .and_then(|s| s.blob.clone());
         FeedbackSubmit {
             title: f.title.clone(),
             body: f.body.clone(),
@@ -2447,7 +2647,15 @@ pub fn submit_feedback(this: &SharedRef, ctx: &egui::Context) {
     let this = this.clone();
     let ctx2 = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        let result = crate::api::submit_feedback(&sub).await;
+        let mut result = crate::api::submit_feedback(&sub).await;
+        // 本文を保存できたら、スクリーンショットを付ける（付けられなくても本文は残る）
+        let mut shot_error = None;
+        if let (Ok(item), Some(blob)) = (&result, &shot_blob) {
+            match crate::api::upload_feedback_screenshot(item.id, blob).await {
+                Ok(with_shot) => result = Ok(with_shot),
+                Err(e) => shot_error = Some(e),
+            }
+        }
         {
             let mut s = this.borrow_mut();
             let f = &mut s.feedback;
@@ -2458,6 +2666,12 @@ pub fn submit_feedback(this: &SharedRef, ctx: &egui::Context) {
                     f.body.clear();
                     f.original_body.clear();
                     f.labels.clear();
+                    f.shot = None;
+                    f.error = shot_error.map(|e| {
+                        format!(
+                            "本文は保存しましたが、スクリーンショットを保存できませんでした: {e}"
+                        )
+                    });
                     f.stage = FeedbackStage::Done(item);
                 }
                 Err(e) => {

@@ -259,6 +259,7 @@ fn current() -> Option<Rc<Viewer>> {
 /// 表示中の PDF を閉じる（読み込み中のものも止める）。
 pub fn close() {
     OPEN_SEQ.with(|s| s.set(s.get().wrapping_add(1)));
+    crate::pdf_gesture::reset();
     if let Some(v) = CURRENT.with(|c| c.borrow_mut().take()) {
         v.observer.disconnect();
         if let (Some(t), Some(w)) = (v.state.borrow_mut().settle_timer.take(), web_sys::window()) {
@@ -388,7 +389,11 @@ impl Viewer {
     /// 1 ページを canvas に描き、文字のレイヤーを重ねる。
     async fn render_page(&self, div: &HtmlElement, n: u32) -> Result<(), String> {
         let generation = self.state.borrow().generation;
-        let stale = || self.is_closed() || self.state.borrow().generation != generation;
+        // 拡大率が変わった・描いている間に画面から離れて捨てた（rendered から外れた）ものは、描いても置かない
+        let stale = || {
+            let st = self.state.borrow();
+            self.is_closed() || st.generation != generation || !st.rendered.contains(&n)
+        };
         let page = await_value(call(&self.doc, "getPage", &[JsValue::from(n)])?).await?;
         if stale() {
             return Ok(());
@@ -439,6 +444,9 @@ impl Viewer {
         }
         let text: HtmlElement = create(&html_doc, "div")?;
         text.set_class_name("textLayer");
+        if stale() {
+            return Ok(());
+        }
         div.replace_children_with_node_2(&canvas, &text);
 
         let text_layer: Function = get(&self.lib, "TextLayer")?
@@ -474,7 +482,6 @@ impl Viewer {
             st.rendered.clear();
             ratio
         };
-        save_setting(ZOOM_KEY, &next.to_string());
         let anchor = anchor.unwrap_or_else(|| self.view_center());
         let point = self.point_at(anchor);
         let scale = next_scale.to_string();
@@ -563,7 +570,13 @@ impl Viewer {
 
     /// 見えているページから描き直す（observe し直すと、交わっているものがすぐ通知される）。
     fn rerender(&self) {
-        self.state.borrow_mut().settle_timer = None;
+        let zoom = {
+            let mut st = self.state.borrow_mut();
+            st.settle_timer = None;
+            st.zoom
+        };
+        // 止まってから 1 回だけ保存する（ホイールのたびに localStorage に書かない）
+        save_setting(ZOOM_KEY, &zoom.to_string());
         self.observer.disconnect();
         self.observe_all();
     }

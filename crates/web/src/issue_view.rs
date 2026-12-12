@@ -1,0 +1,381 @@
+//! ⚙ の Issue の設定: 自分の GitHub・GitLab のアカウント（だれでも）と、Issue の送り先（管理者だけ）。
+//!
+//! トークンはサーバーに送って確かめ、サーバーが暗号化して保存する。画面には残さない（送ったら欄を空にする）。
+
+use eframe::egui::{self, RichText};
+use paper_reader_shared::issue::{
+    IssueAccount, IssueAccountPut, IssueAccountsResponse, IssueProvider, IssueTracker,
+    IssueTrackerResponse, MAX_GITLAB_URL_CHARS, MAX_ISSUE_TOKEN_CHARS, MAX_REPO_CHARS,
+    normalize_gitlab_url, normalize_repo,
+};
+
+use crate::account_view::AccountRef;
+use crate::theme::{self, Palette};
+
+#[derive(Default)]
+pub struct IssuePanel {
+    open: bool,
+    loading: bool,
+    busy: bool,
+    tracker: Option<IssueTrackerResponse>,
+    accounts: Option<IssueAccountsResponse>,
+    /// 登録するトークン（サービスごと。送ったら空にする）
+    github_token: String,
+    gitlab_token: String,
+    /// 送り先の編集（管理者）
+    edit_provider: Option<IssueProvider>,
+    edit_repo: String,
+    edit_gitlab_url: String,
+    /// (成功したか, 文言)
+    message: Option<(bool, String)>,
+}
+
+impl IssuePanel {
+    fn token_mut(&mut self, provider: IssueProvider) -> &mut String {
+        match provider {
+            IssueProvider::Github => &mut self.github_token,
+            IssueProvider::Gitlab => &mut self.gitlab_token,
+        }
+    }
+
+    fn set_tracker(&mut self, t: IssueTrackerResponse) {
+        self.edit_provider = t.tracker.as_ref().map(|t| t.provider);
+        self.edit_repo = t
+            .tracker
+            .as_ref()
+            .map(|t| t.repo.clone())
+            .unwrap_or_default();
+        self.edit_gitlab_url = t.gitlab_url.clone();
+        self.tracker = Some(t);
+    }
+}
+
+enum Action {
+    Register(IssueAccountPut),
+    Remove(IssueProvider),
+    SaveTracker,
+}
+
+/// ⚙ の「Issue（GitHub・GitLab）」の欄。フィードバックが有効なときだけ呼ぶ。
+pub fn settings_section(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette, admin: bool) {
+    let open = acct.borrow().issue.open;
+    let header = egui::CollapsingHeader::new("Issue のアカウント（GitHub・GitLab）")
+        .id_salt("issue_settings")
+        .open(Some(open))
+        .show(ui, |ui| body(acct, ui, p, admin));
+    if header.header_response.clicked() {
+        let mut a = acct.borrow_mut();
+        a.issue.open = !open;
+        let need = a.issue.open && a.issue.tracker.is_none() && !a.issue.loading;
+        drop(a);
+        if need {
+            load(acct, ui.ctx());
+        }
+    }
+    if let Some(Some(action)) = header.body_returned {
+        run(acct, ui.ctx(), action);
+    }
+}
+
+fn load(acct: &AccountRef, ctx: &egui::Context) {
+    acct.borrow_mut().issue.loading = true;
+    let acct = acct.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let tracker = crate::api::fetch_issue_tracker().await;
+        let accounts = crate::api::fetch_issue_accounts().await;
+        let mut a = acct.borrow_mut();
+        let panel = &mut a.issue;
+        panel.loading = false;
+        match (tracker, accounts) {
+            (Ok(t), Ok(list)) => {
+                panel.set_tracker(t);
+                panel.accounts = Some(list);
+            }
+            (Err(e), _) | (_, Err(e)) => panel.message = Some((false, e)),
+        }
+        ctx.request_repaint();
+    });
+}
+
+fn body(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette, admin: bool) -> Option<Action> {
+    let mut a = acct.borrow_mut();
+    let panel = &mut a.issue;
+    if panel.loading || panel.tracker.is_none() {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(RichText::new("読み込んでいます…").color(p.weak));
+        });
+        message(ui, p, panel);
+        return None;
+    }
+    let mut action = None;
+    tracker_summary(ui, p, panel);
+    ui.add_space(4.0);
+    for provider in IssueProvider::ALL {
+        if let Some(a) = account_row(ui, p, panel, provider) {
+            action = Some(a);
+        }
+        ui.add_space(4.0);
+    }
+    if admin {
+        ui.separator();
+        if let Some(a) = tracker_form(ui, p, panel) {
+            action = Some(a);
+        }
+    }
+    message(ui, p, panel);
+    action
+}
+
+fn message(ui: &mut egui::Ui, p: &Palette, panel: &IssuePanel) {
+    if let Some((ok, m)) = &panel.message {
+        ui.label(RichText::new(m).color(if *ok { p.ok } else { p.error }));
+    }
+}
+
+fn tracker_summary(ui: &mut egui::Ui, p: &Palette, panel: &IssuePanel) {
+    let tracker = panel.tracker.as_ref().and_then(|t| t.tracker.as_ref());
+    let text = match tracker {
+        Some(t) => format!(
+            "Issue の送り先: {}（{}）。不具合・要望の一覧の「Issue にする」で、ここに登録した自分の {} のアカウントで作ります",
+            t.repo_url(),
+            t.provider.label(),
+            t.provider.label()
+        ),
+        None => "Issue の送り先はまだ設定されていません（管理者が設定します）".into(),
+    };
+    ui.label(RichText::new(text).size(12.0).color(p.weak));
+}
+
+/// 登録したアカウントが、今の送り先で使えるか（GitLab はサーバーが同じか）。
+fn usable(account: &IssueAccount, tracker: Option<&IssueTracker>, gitlab_url: &str) -> bool {
+    match account.provider {
+        IssueProvider::Github => true,
+        IssueProvider::Gitlab => {
+            account.host_url == tracker.map_or(gitlab_url, |t| t.gitlab_url.as_str())
+        }
+    }
+}
+
+fn account_row(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    panel: &mut IssuePanel,
+    provider: IssueProvider,
+) -> Option<Action> {
+    let t = panel.tracker.as_ref()?;
+    let (tracker, gitlab_url) = (t.tracker.clone(), t.gitlab_url.clone());
+    let accounts = panel.accounts.clone().unwrap_or_default();
+    let account = accounts.accounts.iter().find(|a| a.provider == provider);
+    let mut action = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(provider.label()).strong().color(p.strong));
+        if tracker.as_ref().is_some_and(|t| t.provider == provider) {
+            theme::chip(ui, "送り先", p.accent, p.accent_soft);
+        }
+        match account {
+            Some(acc) => {
+                ui.label(RichText::new(format!("@{}", acc.login)).color(p.text));
+                if provider == IssueProvider::Gitlab {
+                    ui.label(RichText::new(&acc.host_url).size(11.5).color(p.weak));
+                }
+                if !usable(acc, tracker.as_ref(), &gitlab_url) {
+                    ui.label(
+                        RichText::new(
+                            "送り先の GitLab のサーバーが変わったため、登録し直してください",
+                        )
+                        .size(11.5)
+                        .color(p.error),
+                    );
+                }
+                if theme::confirm_delete_button(
+                    ui,
+                    ("issue_account", provider.as_str()),
+                    "登録を外す",
+                    "サーバーからこのアカウントのトークンを消します",
+                    !panel.busy,
+                ) {
+                    action = Some(Action::Remove(provider));
+                }
+            }
+            None => {
+                ui.label(RichText::new("未登録").size(12.0).color(p.weak));
+            }
+        }
+    });
+    if !accounts.can_register {
+        ui.label(
+            RichText::new(
+                "サーバーに ISSUE_TOKEN_KEY が無いため登録できません（管理者に伝えてください）",
+            )
+            .size(11.5)
+            .color(p.weak),
+        );
+        return action;
+    }
+    ui.label(
+        RichText::new(token_help(provider, &gitlab_url))
+            .size(11.5)
+            .color(p.weak),
+    );
+    let busy = panel.busy;
+    ui.horizontal(|ui| {
+        let token = panel.token_mut(provider);
+        ui.add(
+            egui::TextEdit::singleline(token)
+                .password(true)
+                .hint_text("トークン")
+                .char_limit(MAX_ISSUE_TOKEN_CHARS)
+                .desired_width(200.0),
+        );
+        let label = if account.is_some() {
+            "登録し直す"
+        } else {
+            "登録"
+        };
+        if theme::primary_button(ui, label, !busy && !token.trim().is_empty()).clicked() {
+            action = Some(Action::Register(IssueAccountPut {
+                provider,
+                token: std::mem::take(token),
+            }));
+        }
+    });
+    action
+}
+
+/// どんなトークンを作ればよいか。
+fn token_help(provider: IssueProvider, gitlab_url: &str) -> String {
+    match provider {
+        IssueProvider::Github => {
+            "github.com の Settings → Developer settings → Fine-grained tokens で、\
+             送り先のリポジトリの Issues: Read and write だけを持つトークンを作って貼ってください"
+                .into()
+        }
+        IssueProvider::Gitlab => format!(
+            "{gitlab_url} の Preferences → Access tokens で、api スコープのトークン\
+             （送り先のプロジェクトで Reporter 以上）を作って貼ってください"
+        ),
+    }
+}
+
+/// 送り先の設定（管理者）。
+fn tracker_form(ui: &mut egui::Ui, p: &Palette, panel: &mut IssuePanel) -> Option<Action> {
+    ui.label(
+        RichText::new("Issue の送り先（管理者）")
+            .strong()
+            .color(p.strong),
+    );
+    ui.horizontal_wrapped(|ui| {
+        theme::segmented(
+            ui,
+            &mut panel.edit_provider,
+            &[
+                (None, "使わない"),
+                (Some(IssueProvider::Github), "GitHub"),
+                (Some(IssueProvider::Gitlab), "GitLab"),
+            ],
+        );
+    });
+    egui::Grid::new("issue_tracker_grid")
+        .num_columns(2)
+        .spacing([8.0, 6.0])
+        .show(ui, |ui| {
+            if panel.edit_provider == Some(IssueProvider::Gitlab) {
+                ui.label("GitLab の URL");
+                ui.add(
+                    egui::TextEdit::singleline(&mut panel.edit_gitlab_url)
+                        .hint_text("https://gitlab.com")
+                        .char_limit(MAX_GITLAB_URL_CHARS)
+                        .desired_width(220.0),
+                );
+                ui.end_row();
+            }
+            if panel.edit_provider.is_some() {
+                ui.label("リポジトリ");
+                ui.add(
+                    egui::TextEdit::singleline(&mut panel.edit_repo)
+                        .hint_text(match panel.edit_provider {
+                            Some(IssueProvider::Gitlab) => "group/project",
+                            _ => "owner/name",
+                        })
+                        .char_limit(MAX_REPO_CHARS)
+                        .desired_width(220.0),
+                );
+                ui.end_row();
+            }
+        });
+    let problem = tracker_problem(panel);
+    if let Some(e) = &problem {
+        ui.label(RichText::new(e).size(11.5).color(p.weak));
+    }
+    let changed = panel.tracker.as_ref().is_some_and(|t| {
+        t.tracker.as_ref().map(|t| t.provider) != panel.edit_provider
+            || t.tracker.as_ref().map(|t| t.repo.as_str()).unwrap_or("") != panel.edit_repo.trim()
+            || (panel.edit_provider == Some(IssueProvider::Gitlab)
+                && t.gitlab_url != panel.edit_gitlab_url.trim())
+    });
+    let enabled = !panel.busy && changed && problem.is_none();
+    theme::primary_button(ui, "送り先を保存", enabled)
+        .clicked()
+        .then_some(Action::SaveTracker)
+}
+
+/// 送り先の入力の誤り（サーバーと同じ確かめ方）。
+fn tracker_problem(panel: &IssuePanel) -> Option<String> {
+    let provider = panel.edit_provider?;
+    if provider == IssueProvider::Gitlab
+        && let Err(e) = normalize_gitlab_url(&panel.edit_gitlab_url)
+    {
+        return Some(e);
+    }
+    normalize_repo(provider, &panel.edit_repo).err()
+}
+
+fn run(acct: &AccountRef, ctx: &egui::Context, action: Action) {
+    let put = {
+        let mut a = acct.borrow_mut();
+        a.issue.busy = true;
+        a.issue.message = None;
+        crate::api::IssueTrackerPut {
+            provider: a.issue.edit_provider,
+            repo: a.issue.edit_repo.trim().to_string(),
+            gitlab_url: a.issue.edit_gitlab_url.trim().to_string(),
+        }
+    };
+    let acct = acct.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = match action {
+            Action::Register(req) => crate::api::put_issue_account(&req)
+                .await
+                .map(|list| Outcome::Accounts(list, "登録しました")),
+            Action::Remove(provider) => crate::api::delete_issue_account(provider)
+                .await
+                .map(|list| Outcome::Accounts(list, "登録を外しました")),
+            Action::SaveTracker => crate::api::put_issue_tracker(&put)
+                .await
+                .map(Outcome::Tracker),
+        };
+        let mut a = acct.borrow_mut();
+        let panel = &mut a.issue;
+        panel.busy = false;
+        match result {
+            Ok(Outcome::Accounts(list, msg)) => {
+                panel.accounts = Some(list);
+                panel.message = Some((true, msg.into()));
+            }
+            Ok(Outcome::Tracker(t)) => {
+                panel.set_tracker(t);
+                panel.message = Some((true, "送り先を保存しました".into()));
+            }
+            Err(e) => panel.message = Some((false, e)),
+        }
+        ctx.request_repaint();
+    });
+}
+
+enum Outcome {
+    Accounts(IssueAccountsResponse, &'static str),
+    Tracker(IssueTrackerResponse),
+}

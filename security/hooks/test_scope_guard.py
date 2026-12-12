@@ -88,7 +88,6 @@ class ScopeGuardTest(unittest.TestCase):
             "deploy/update.sh --force",
             "bash deploy/install.sh",
             "python3 scripts/ui_server.py start",
-            "python3 scripts/gh.py list",
             "scripts/setup_env.sh --apply",
             "echo x > crates/server/src/main.rs",
             "echo x >> /tmp/outside.txt",

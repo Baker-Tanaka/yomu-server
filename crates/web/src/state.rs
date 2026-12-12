@@ -560,8 +560,6 @@ pub struct Shared {
     pub feedback: Feedback,
     pub knowledge: Knowledge,
     pub ranking: Ranking,
-    /// アプリから Claude Code で Issue を実装する画面
-    pub dev: crate::dev_view::DevPanel,
     /// 機能（英語・数式・学術）のオン・オフと優先順（アカウントごとにサーバーへ保存する）。
     /// 読み込むまでは既定（すべてオン）で動く
     pub features: FeatureSettings,
@@ -2473,7 +2471,7 @@ pub fn view_saved_shot(this: &SharedRef, ctx: &egui::Context, id: i64) {
     });
 }
 
-/// 保存したフィードバックを GitHub の Issue にする（管理者）。できたら Issue 自動実装の画面で選べる。
+/// 保存したフィードバックを、設定した送り先（GitHub・GitLab）の Issue にする（書いた本人と管理者。自分のアカウントで作る）。
 pub fn feedback_to_issue(this: &SharedRef, ctx: &egui::Context, id: i64) {
     {
         let mut s = this.borrow_mut();
@@ -2498,12 +2496,7 @@ pub fn feedback_to_issue(this: &SharedRef, ctx: &egui::Context, id: i64) {
                         *slot = item;
                     }
                 }
-                toast(
-                    &this,
-                    &ctx,
-                    format!("Issue #{n} にしました。🛠（Issue を実装する）から実装を頼めます"),
-                    false,
-                );
+                toast(&this, &ctx, format!("Issue #{n} にしました"), false);
             }
             Err(e) => toast(&this, &ctx, format!("Issue にできませんでした: {e}"), true),
         }

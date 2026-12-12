@@ -42,17 +42,29 @@ sqlite3 data/app.db "SELECT f.id, datetime(f.created_at, 'unixepoch', 'localtime
 画面の 💬 のボタン・⚙・コマンドパレットの項目も出なくなります（保存済みの行は消えません）。
 `deploy/update.sh` の自動更新は配置先の `.env` を使うので、配置先（`~/Library/Application Support/paper-reader/.env`）にも書きます。
 
-## Issue 自動実装との関係（報告から実装まで）
+## Issue にする（GitHub・GitLab）
 
-不具合・要望はそのままでは GitHub の Issue になりません。Issue 自動実装（[dev-runner.md](dev-runner.md)。`DEV_RUNNER_ENABLED=true` のときだけ）も
-有効なら、管理者は次の流れで、報告をそのまま Claude Code に実装させられます（スマホからでも）。
+保存した不具合・要望は、そのままでは Issue になりません。管理者が送り先を設定し、各利用者が自分のアカウントを登録すると、
+報告の一覧の「🐞 Issue にする」で Issue にできます（書いた本人と管理者だけ）。
 
-1. 💬 で報告の画面を開き、「みんなのフィードバック」の 1 件で「🛠 Issue にする」を押す … サーバーが作業用の clone の `scripts/gh.py create` で
-   GitHub の Issue を作ります。本文には保存した本文・ラベル・元のフィードバックの番号を書きます。
-   **公開リポジトリなら本文は公開されます。スクリーンショットは Issue に載せません**（「サーバーにだけ保存している」とだけ書きます）
-2. 報告の画面の上の「🛠 Issue を実装する（Claude Code）…」で実装の画面に移り、その Issue を選んで実行する
-3. 実行を始めるとき、サーバーはその Issue にしたフィードバックのスクリーンショットを、作業用の clone の
-   `target/feedback-shots/issue-<番号>-feedback-<ID>.jpg`（git 管理外）に書き出し、場所を Claude Code への依頼に添えます。
-   Claude Code はそれを Read で画像として見て実装します
+1. **送り先（管理者）**: ⚙ →「Issue のアカウント（GitHub・GitLab）」→「Issue の送り先（管理者）」で、GitHub か GitLab を選び、
+   リポジトリ（GitHub は `owner/name`、GitLab は `group/project`）を入れて保存します。GitLab は自前のサーバー（https）も指定できます
+2. **自分のアカウント（各利用者）**: 同じ欄で、自分の GitHub・GitLab のトークンを貼って「登録」します。サーバーがそのトークンで
+   GitHub・GitLab に問い合わせ、ユーザー名を確かめてから保存します
+   - GitHub: [Fine-grained token](https://github.com/settings/personal-access-tokens/new) で、送り先のリポジトリだけ・**Issues: Read and write** だけ
+   - GitLab: Preferences → Access tokens で `api` スコープ（送り先のプロジェクトで Reporter 以上）
+3. 💬 の画面の一覧で「🐞 Issue にする」を押すと、**押した人のアカウントで** Issue を作ります。本文には保存した本文・ラベル・元のフィードバックの番号を書きます。
+   **公開リポジトリなら本文は公開されます。スクリーンショットは Issue に載せません**（「アプリのサーバーにだけ保存している」とだけ書きます）
 
-`GITHUB_REPO` / `GITHUB_TOKEN` はその機能と `deploy/update.sh` の「反映しました」のコメントのためだけに使い、サーバー本体は読みません。
+トークンについて:
+
+- サーバーの `.env` の `ISSUE_TOKEN_KEY`（64 桁の 16 進。`scripts/setup_env.sh` が作る）で暗号化して DB に置きます。鍵が無いと登録できません。
+  鍵を失う・変えると、登録したトークンは読めなくなり、各自が登録し直しになります
+- 暗号化が守るのは DB（`data/app.db`）だけが漏れたとき（バックアップなど）です。鍵は同じ Mac の `.env` にあるので、
+  DB と `.env` を同じ場所にバックアップしないでください
+- 管理者がほかの人の報告を Issue にすると、Issue は管理者のアカウントで作られます（本文には書いた人の名前と文章が入ります）
+- アカウントの登録（サービスへの問い合わせ）は、同じ利用者なら 5 秒あけます
+- 画面・ログ・LLM には出しません。一覧の API もユーザー名だけを返します。利用者を消すと、その人のトークンも消えます
+- 送り先の GitLab のサーバーを変えると、前のサーバーで登録した GitLab のアカウントは使えなくなります（登録し直し）
+- 宛先は GitHub は `https://api.github.com` に固定、GitLab は管理者が設定した https のサーバーだけで、リダイレクトとプロキシは使いません。
+  名前を引いた先がループバック・内部向け・tailnet（100.64.0.0/10）などのアドレスならつなぎません（設定のときも、IP の書き方や .local・.ts.net などは断ります）

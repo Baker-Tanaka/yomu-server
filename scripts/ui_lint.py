@@ -32,7 +32,7 @@ OK_WORDS = {
     "pdf", "arxiv", "biorxiv", "medrxiv", "chemrxiv", "url", "id", "llm", "ai", "web", "github", "esc", "enter",
     "tab", "shift", "ctrl", "cmd", "alt", "api", "html", "latex", "doi", "ok", "rag", "ollama", "claude", "code",
     "issue", "pr", "e", "s", "x", "webgpu", "webllm", "sse", "json", "csv", "mathml", "abstract", "dev",
-    "token", "runner", "dev_runner_token", "main", "push", "fmt", "clippy", "tailscale", "pdf.js",
+    "token", "main", "push", "fmt", "clippy", "tailscale", "pdf.js", "gitlab", "issue_token_key", "reporter",
 }
 UI_CALL = re.compile(
     r"(?:\.(?:label|button|small_button|heading|selectable_label|checkbox|radio_value|radio|hint_text|on_hover_text|"

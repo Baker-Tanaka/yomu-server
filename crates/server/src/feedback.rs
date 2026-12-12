@@ -1,4 +1,4 @@
-//! フィードバック（不具合・要望）を、このサーバーの DB（SQLite）に保存する。外部（GitHub など）には送らない。
+//! フィードバック（不具合・要望）を、このサーバーの DB（SQLite）に保存する。Issue にすると選ぶまで外部には送らない。
 //!
 //! 流れ:
 //! 1. `POST /api/feedback/preview` … ローカル LLM が種類（bug / enhancement / question）と機能の場所（area:*）の
@@ -9,20 +9,19 @@
 //! - 消す（`DELETE /api/feedback/{id}`）のは管理者だけ
 //! - 既定では無効。FEEDBACK_ENABLED=true のときだけルートを作る（それ以外は /api/feedback* は 404）
 //! - 画面が撮ったスクリーンショットを `PUT /api/feedback/{id}/screenshot` で添えられる（書いた本人と管理者だけが読める）
-//! - Issue 自動実装も有効なら、管理者は `POST /api/feedback/{id}/issue` で GitHub の Issue にできる。
-//!   スクリーンショットは Issue に載せず、実装のときにサーバーが Claude Code に手元のファイルで渡す
+//! - 書いた本人と管理者は `POST /api/feedback/{id}/issue` で、管理者が設定した送り先（GitHub・GitLab）の Issue にできる。
+//!   Issue は押した人が登録した自分のアカウントで作る（issues.rs）。スクリーンショットは Issue に載せない
 //! - ラベルは下の固定の一覧からだけ選ぶ（LLM の出力は enum で縛り、サーバーでも検証する）
 //! - 以前 GitHub に送っていたころの行（status が 'created' / 'pending'、user_id は NULL）も消さずに一覧に出す
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::rejection::{JsonRejection, PathRejection};
-use axum::extract::{ConnectInfo, Path, State};
-use axum::http::{HeaderMap, HeaderValue, header};
+use axum::extract::{Path, State};
+use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use paper_reader_shared::{
     FeedbackContext, FeedbackDeleteResponse, FeedbackDraft, FeedbackItem, FeedbackLabel,
@@ -591,10 +590,13 @@ pub async fn get_feedback(
         .into_iter()
         .map(|r| row_to_item(r, user.id))
         .collect();
+    let (tracker, can_issue) = crate::issues::status_for(&state.db, user.id).await?;
     Ok(Json(FeedbackListResponse {
         labels: label_infos(),
         items,
         all_users: user.admin,
+        tracker,
+        can_issue,
     }))
 }
 
@@ -885,31 +887,7 @@ pub async fn get_screenshot(
     Ok(resp)
 }
 
-/// Issue 自動実装に渡すスクリーンショット（その Issue にしたフィードバックのもの）。(フィードバックの ID, 中身, 拡張子)
-pub async fn screenshots_for_issue(
-    pool: &SqlitePool,
-    issue: u32,
-) -> sqlx::Result<Vec<(i64, Vec<u8>, &'static str)>> {
-    let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
-        "SELECT id, screenshot FROM feedback WHERE issue_number = ? AND screenshot IS NOT NULL ORDER BY id",
-    )
-    .bind(i64::from(issue))
-    .fetch_all(pool)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .filter_map(|(id, data)| {
-            let ext = match image_mime(&data)? {
-                "image/png" => "png",
-                "image/webp" => "webp",
-                _ => "jpg",
-            };
-            Some((id, data, ext))
-        })
-        .collect())
-}
-
-// ───────────── GitHub の Issue にする（Issue 自動実装が有効なときだけ） ─────────────
+// ───────────── Issue にする（GitHub・GitLab。作る人が登録した自分のアカウントで） ─────────────
 
 /// Issue の本文の末尾に置く印（どのフィードバックから作ったか）。
 pub fn issue_marker(id: i64) -> String {
@@ -929,8 +907,7 @@ pub fn issue_body(item: &FeedbackItem) -> String {
     ));
     if item.has_screenshot {
         out.push_str(
-            "スクリーンショットはサーバーにだけ保存しています（公開しません）。\
-             アプリから実装を頼むと、サーバーが Claude Code に手元のファイルで渡します。\n",
+            "スクリーンショットはアプリのサーバーにだけ保存しています（Issue には載せません）。\n",
         );
     }
     out.push('\n');
@@ -938,32 +915,51 @@ pub fn issue_body(item: &FeedbackItem) -> String {
     out
 }
 
-/// `POST /api/feedback/{id}/issue` — 管理者が、保存したフィードバックを GitHub の Issue にする（Issue 自動実装で選べるようにする）。
+/// `POST /api/feedback/{id}/issue` — 保存したフィードバックを、管理者が設定した送り先（GitHub・GitLab）の Issue にする。
+/// 書いた本人と管理者が使え、Issue は押した人が登録した自分のアカウントで作る。
 pub async fn post_issue(
     State(state): State<AppState>,
     user: CurrentUser,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
     id: Result<Path<i64>, PathRejection>,
 ) -> AppResult<Json<FeedbackItem>> {
-    // Issue 自動実装と同じ条件（管理者で、tailnet・Mac 上か x-dev-token）
-    crate::dev::authorize(&state, &user, &peer, &headers)?;
     let id = parse_id(id)?;
-    let row = load(&state.db, id)
+    let item = load(&state.db, id)
         .await?
+        .map(|row| row_to_item(row, user.id))
+        .filter(|item| user.admin || item.mine)
         .ok_or_else(|| AppError::NotFound("フィードバックが見つかりません".into()))?;
-    let item = row_to_item(row, user.id);
     if let Some(n) = item.issue_number {
         return Err(AppError::Conflict(format!("もう Issue #{n} にしています")));
     }
-    let (number, url) = crate::dev::create_issue(&state, &item.title, &issue_body(&item)).await?;
-    sqlx::query("UPDATE feedback SET issue_number = ?, issue_url = ? WHERE id = ?")
+    // 同じ報告を 2 回押しても Issue を 2 つ作らない（押さえるのはこの報告だけ。ほかの報告・利用者は待たせない）
+    let _claim = state
+        .issues
+        .claim(id)
+        .ok_or_else(|| AppError::Conflict("この報告は今 Issue にしています".into()))?;
+    let already: Option<i64> = sqlx::query_scalar("SELECT issue_number FROM feedback WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?
+        .flatten();
+    if let Some(n) = already {
+        return Err(AppError::Conflict(format!("もう Issue #{n} にしています")));
+    }
+    let (number, url) =
+        crate::issues::create_issue(&state, user.id, &item.title, &issue_body(&item)).await?;
+    // Issue はもうできているので、保存に失敗しても番号はログに残す
+    if let Err(e) = sqlx::query("UPDATE feedback SET issue_number = ?, issue_url = ? WHERE id = ?")
         .bind(i64::from(number))
         .bind(&url)
         .bind(id)
         .execute(&state.db)
-        .await?;
-    tracing::info!(id, number, "feedback turned into an issue");
+        .await
+    {
+        tracing::warn!(id, number, %url, error = %e, "issue created but not recorded");
+        return Err(AppError::Conflict(format!(
+            "Issue #{number} はできましたが、この報告への記録に失敗しました（{url}）。押し直さないでください"
+        )));
+    }
+    tracing::info!(id, number, user = user.id, "feedback turned into an issue");
     let row = load(&state.db, id)
         .await?
         .ok_or_else(|| AppError::NotFound("フィードバックが見つかりません".into()))?;
@@ -1001,7 +997,7 @@ mod tests {
         };
         let body = issue_body(&item);
         assert!(body.starts_with("本文\n\n---\nラベル: bug, area:mobile\n"));
-        assert!(body.contains("フィードバック #7") && body.contains("公開しません"));
+        assert!(body.contains("フィードバック #7") && body.contains("Issue には載せません"));
         assert!(body.ends_with(&issue_marker(7)));
         assert!(
             !issue_body(&FeedbackItem {

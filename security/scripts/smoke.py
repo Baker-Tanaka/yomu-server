@@ -245,13 +245,14 @@ EXPECT: dict[tuple[str, str], str] = {
     ("DELETE", "/pdfs/{id}"): "login",
     ("GET", "/pdfs/{id}/file"): "login",
     ("POST", "/pdfs/shared/{key}"): "login",
-    ("GET", "/dev/state"): "disabled",
-    ("GET", "/dev/issues"): "disabled",
-    ("POST", "/dev/limits"): "disabled",
-    ("POST", "/dev/run"): "disabled",
-    ("POST", "/dev/stop"): "disabled",
-    ("POST", "/dev/resume"): "disabled",
-    ("POST", "/dev/reply"): "disabled",
+    ("GET", "/feedback/{id}/screenshot"): "login",
+    ("PUT", "/feedback/{id}/screenshot"): "login",
+    ("POST", "/feedback/{id}/issue"): "login",
+    ("GET", "/issue-tracker"): "login",
+    ("PUT", "/issue-tracker"): "admin",
+    ("GET", "/issue-accounts"): "login",
+    ("PUT", "/issue-accounts"): "login",
+    ("DELETE", "/issue-accounts"): "login",
 }
 
 # 叩くときの中身（無ければ空）。危険な操作（ログアウトなど）はここで無害にする
@@ -300,8 +301,14 @@ SAMPLE: dict[tuple[str, str], dict] = {
     ("POST", "/users"): {"body": None},  # 下で使い捨ての利用者にする
     ("POST", "/users/{id}"): {"body": {"admin": False}},
     ("DELETE", "/users/{id}"): {},
-    ("POST", "/dev/run"): {"body": {"issues": [1]}},
-    ("POST", "/dev/reply"): {"body": {"text": "x"}},
+    ("POST", "/feedback/{id}/issue"): {"id": "999999"},
+    ("GET", "/feedback/{id}/screenshot"): {"id": "999999"},
+    ("PUT", "/feedback/{id}/screenshot"): {"id": "999999", "raw": b"\xff\xd8\xff\xe0authz"},
+    # 送り先を「使わない」にするだけ（無害）
+    ("PUT", "/issue-tracker"): {"body": {"provider": None, "repo": "", "gitlab_url": ""}},
+    # Issue の API はプロキシを使わないので、外へ出ないよう、形の正しくないトークンで送って 400（ハンドラまでは届く）にする
+    ("PUT", "/issue-accounts"): {"body": {"provider": "github", "token": "not a token"}},
+    ("DELETE", "/issue-accounts"): {"query": "provider=github"},
 }
 
 
@@ -563,11 +570,19 @@ def run_regression(base: str, accounts: dict) -> None:
     me = accounts["alice"].get("id")
     r = alice.request("POST", f"/api/users/{me}", {"admin": True})
     check("regression", "一般の利用者は自分を管理者にできない（403）", r.status == 403, f"HTTP {r.status}")
-    # dev 機能は無効・フィードバックの再送は無い
+    # アプリから Claude Code を動かす機能（/api/dev/*）は削除した・フィードバックの再送は無い
     admin = session(base, accounts, "admin")
-    check("regression", "health の dev_runner が false",
-          (anon.request("GET", "/api/health").json() or {}).get("dev_runner") is False)
+    check("regression", "health に dev_runner が無い",
+          "dev_runner" not in (anon.request("GET", "/api/health").json() or {}))
     check("regression", "/api/dev/state は管理者でも 404", admin.request("GET", "/api/dev/state").status == 404)
+    # Issue のアカウントの一覧にトークンを返さない
+    r = alice.request("GET", "/api/issue-accounts")
+    check("regression", "/api/issue-accounts はトークンを返さない",
+          r.status == 200 and "token\"" not in r.text.replace("can_register", ""), f"HTTP {r.status}")
+    # 送り先の GitLab の URL に内部向けのアドレスは入れられない
+    r = admin.request("PUT", "/api/issue-tracker",
+                      {"provider": "gitlab", "repo": "g/p", "gitlab_url": "https://127.0.0.1:18089"})
+    check("regression", "送り先の GitLab に 127.0.0.1 は入れられない（400）", r.status == 400, f"HTTP {r.status}")
     check("regression", "/api/feedback/{id}/retry は 404",
           admin.request("POST", "/api/feedback/1/retry").status == 404)
     # SSRF の入口と外への取得

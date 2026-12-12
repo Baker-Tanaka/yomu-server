@@ -220,14 +220,10 @@ def launch(d: Path, port: int, info: dict, snap: Path) -> None:
         GRAMMAR_TAGS_PATH=str(src / "data" / "grammar_tags.yaml"),
         PDFJS_DIR=str(data_path("pdfjs")),
         WEBLLM_DIR=str(data_path("webllm")),
-        # 秘密は空に（.env より環境変数が優先される）。Issue・Web 検索・dev 機能を動かさない
-        GITHUB_REPO="",
-        GITHUB_TOKEN="",
+        # 秘密は空に（.env より環境変数が優先される）。Web 検索を動かさない
         OLLAMA_API_KEY="",
-        DEV_RUNNER_TOKEN="",
-        # UI_DEV_RUNNER=true で Issue 自動実装の画面も出す（作業用の clone は無い場所を指し、実行・Issue 作成はできない）
-        DEV_RUNNER_ENABLED=env.get("UI_DEV_RUNNER", "false"),
-        DEV_REPO_DIR=str(d / "no-dev-repo"),
+        # Issue のアカウントの欄を出すための使い捨ての鍵（本番の鍵は使わない）
+        ISSUE_TOKEN_KEY="5" * 64,
         # 不具合・要望（既定はオフ）は画面を確かめられるよう有効にする
         FEEDBACK_ENABLED="true",
         RUST_LOG=env.get("RUST_LOG", "info"),

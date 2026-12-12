@@ -72,7 +72,7 @@ ollama serve          # 127.0.0.1:11434 で待ち受け（外部には公開し�
 
 ```sh
 # 1. サーバー（127.0.0.1:8080）
-scripts/setup_env.sh   # .env を作る（GitHub のトークンは DEV_RUNNER_ENABLED=true のときだけ聞く）
+scripts/setup_env.sh   # .env を作る（Issue のトークンを暗号化する ISSUE_TOKEN_KEY も作る）
 cargo run -p paper-reader-server
 ```
 
@@ -107,11 +107,9 @@ cargo run -p paper-reader-server   # http://127.0.0.1:8080 で UI も配信
 | `GRAMMAR_TAGS_PATH` | `data/grammar_tags.yaml` | 文法タグのマスター |
 | `SERVER_HOSTNAMES` | `localhost,127.0.0.1,[::1],*.ts.net` | 受け付ける Host（DNS リバインディング対策。ほかは 421）。`*.example.com` はそのサブドメイン、`*` はすべて。社内のホスト名・IP でつなぐなら足す |
 | `FEEDBACK_ENABLED` | `false` | 不具合・要望（フィードバック）をサーバーの DB に保存する機能（スクリーンショットつき）。`true` のときだけ有効で、どの画面にも 💬 のボタンを出す。それ以外なら `/api/feedback*` は 404・画面にも出さない（[feedback.md](feedback.md)） |
-| `DEV_RUNNER_ENABLED` | `false` | アプリから Claude Code で Issue を実装する機能。`true` のときだけ有効（[dev-runner.md](dev-runner.md)） |
-| `DEV_RUNNER_TOKEN` | （空） | その機能を tailnet の利用者・Mac 上以外の端末から使うときのトークン。これだけでは有効にならない |
-| `GITHUB_REPO` / `GITHUB_TOKEN` | （空） | Issue 自動実装の `scripts/gh.py` と `deploy/update.sh` が使う。サーバー本体は読まない。ブラウザ・LLM・ログには出さない |
+| `ISSUE_TOKEN_KEY` | （空） | 利用者が登録した GitHub・GitLab のトークン（Issue を作る）を DB に暗号化して置く鍵（64 桁の 16 進）。空なら登録できない。失うと登録し直し（[feedback.md](feedback.md#issue-にするgithubgitlab)） |
 | `OLLAMA_API_KEY` | （空） | チャットの Web 検索に使う ollama.com の API キー（[作成](https://ollama.com/settings/keys)）。未設定なら Web 検索は出さない。ブラウザ・LLM・ログには出さない |
 | `WORD_STORE_MAX` | `20000` | 単語帳に残す語数の上限（100〜1,000,000）。超えたら検索回数の少ない語から消す |
 
 `.env` の作成・更新は `scripts/setup_env.sh` で行えます。`.env.example` に増えた設定は既定値で足し、既にある値は変えません。
-GitHub のトークンは Issue 自動実装を使うとき（`DEV_RUNNER_ENABLED=true`）だけ聞きます（[dev-runner.md](dev-runner.md#準備)）。
+`ISSUE_TOKEN_KEY` が空なら作ります（配置先の `.env` に鍵があればそれを使います）。

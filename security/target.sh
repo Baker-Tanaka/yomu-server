@@ -11,7 +11,8 @@
 #   PAPER_READER_NO_DOTENV=1 で .env を読ませない（dotenvy は親のディレクトリの .env も探すため）
 # - 外への取得を止める: ALLOWED_HOSTS は存在しないホストだけ、OpenAlex は無効、arXiv の検索などの外向きの HTTPS は
 #   届かないプロキシ（127.0.0.1:9）に向ける（NO_PROXY で 127.0.0.1 だけ直接）
-# - Issue 実装機能（/api/dev/*）は無効
+# - Issue のトークンを暗号化する鍵は使い捨ての固定値。Issue の API（GitHub・GitLab）はプロキシを使わないので、smoke は
+#   トークンの形で断られる要求だけを送る（GitHub・GitLab には送らない）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -103,11 +104,8 @@ start() {
       ALLOWED_HOSTS="pentest.invalid" \
       OPENALEX_SEARCH=false \
       FEEDBACK_ENABLED=true \
-      DEV_RUNNER_ENABLED=false \
-      DEV_RUNNER_TOKEN="" \
       OLLAMA_API_KEY="" \
-      GITHUB_REPO="" \
-      GITHUB_TOKEN="" \
+      ISSUE_TOKEN_KEY="$(printf '7%.0s' $(seq 64))" \
       PDF_MAX_MB=5 \
       PDF_STORE_MAX_MB=50 \
       HTTPS_PROXY="http://127.0.0.1:9" HTTP_PROXY="http://127.0.0.1:9" ALL_PROXY="http://127.0.0.1:9" \

@@ -156,7 +156,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn unhex(s: &str) -> Option<Vec<u8>> {
+pub(crate) fn unhex(s: &str) -> Option<Vec<u8>> {
     if !s.len().is_multiple_of(2) {
         return None;
     }
@@ -344,6 +344,7 @@ const PERSONAL_TABLES: &[&str] = &[
     "user_settings",
     "library_nodes",
     "library_suggestions",
+    "issue_accounts",
 ];
 
 /// アカウントを作る前のデータが残っているか。
@@ -586,6 +587,21 @@ pub async fn post_logout(State(state): State<AppState>, headers: HeaderMap) -> A
     ))
 }
 
+/// 初期設定を受け付ける要求か。サーバーは 127.0.0.1 だけで待ち受けるので、届くのは Mac 上のプロセスか tailscale serve。
+/// - tailscale serve 経由で、tailnet の利用者として届いた要求（`Tailscale-User-Login` は tailscale serve が付け直し、
+///   端末からは偽れない。tagged の端末やインターネットからの要求には付かない）
+/// - 転送ヘッダーの無い、Mac 上からの直接の要求
+fn trusted_local(peer: &SocketAddr, headers: &HeaderMap) -> bool {
+    if !peer.ip().is_loopback() {
+        return false;
+    }
+    let ts_user = headers
+        .get("tailscale-user-login")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| !v.trim().is_empty());
+    ts_user || crate::grammar_api::is_direct_local(peer, headers)
+}
+
 /// `POST /api/auth/setup` — 利用者が 1 人もいないときに、最初の管理者を作ってログインする。
 /// tailnet の利用者か Mac 上からの要求だけ受け付ける。
 pub async fn post_setup(
@@ -594,7 +610,7 @@ pub async fn post_setup(
     headers: HeaderMap,
     body: Result<Json<LoginRequest>, JsonRejection>,
 ) -> AppResult<Response> {
-    if !crate::dev::trusted_without_token(&peer, &headers) {
+    if !trusted_local(&peer, &headers) {
         return Err(AppError::Forbidden(
             "初期設定は tailnet の利用者か、Mac 上からだけ行えます".into(),
         ));
@@ -796,6 +812,28 @@ pub async fn delete_user(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_only_from_tailnet_users_or_the_mac() {
+        let local: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+        let remote: SocketAddr = "100.64.0.2:5000".parse().unwrap();
+        assert!(trusted_local(&local, &HeaderMap::new()));
+        assert!(!trusted_local(&remote, &HeaderMap::new()));
+        // tailscale serve 経由で、tailnet の利用者
+        let mut ts = HeaderMap::new();
+        ts.insert(
+            "tailscale-user-login",
+            HeaderValue::from_static("a@example.com"),
+        );
+        ts.insert("x-forwarded-for", HeaderValue::from_static("100.64.0.3"));
+        assert!(trusted_local(&local, &ts));
+        // 転送されてきたが、tailnet の利用者ではない（Funnel など）
+        let mut proxied = HeaderMap::new();
+        proxied.insert("x-forwarded-for", HeaderValue::from_static("203.0.113.1"));
+        assert!(!trusted_local(&local, &proxied));
+        ts.insert("tailscale-user-login", HeaderValue::from_static("  "));
+        assert!(!trusted_local(&local, &ts));
+    }
 
     #[test]
     fn password_hash_roundtrip() {

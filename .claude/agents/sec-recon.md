@@ -30,7 +30,7 @@ hooks:
    - `security/scripts/smoke.py` の認可の表（EXPECT）と食い違うところ
 2. `security/out/recon/openapi.yaml` … ZAP に渡す OpenAPI 3
    - `python3 security/scripts/openapi_from_routes.py > security/out/recon/openapi.yaml` で骨組みを作り、
-     `crates/shared/src/` の型を見て requestBody の例・クエリの名前を正しくする（JSON で書いてよい）。無効なルート（/api/dev/*）は入れない
+     `crates/shared/src/` の型を見て requestBody の例・クエリの名前を正しくする（JSON で書いてよい）
 
 ## 進め方
 

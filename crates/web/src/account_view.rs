@@ -70,6 +70,8 @@ pub struct Account {
     form: LoginForm,
     password: PasswordForm,
     users: UsersAdmin,
+    /// ⚙ の Issue のアカウント・送り先
+    pub issue: crate::issue_view::IssuePanel,
 }
 
 pub type AccountRef = Rc<RefCell<Account>>;
@@ -81,6 +83,7 @@ impl Account {
             form: LoginForm::default(),
             password: PasswordForm::default(),
             users: UsersAdmin::default(),
+            issue: Default::default(),
         }))
     }
 

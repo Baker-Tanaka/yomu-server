@@ -18,10 +18,10 @@
 `/api` は、下の「ログインせずに使える」もの以外はログインが要ります（無ければ 401 と `{ "error": "ログインしてください" }`）。
 ログインすると `pr_session` の Cookie（HttpOnly・Secure・SameSite=Strict、30 日）が付き、以降の要求はその利用者として扱います。
 
-- 利用者ごとに分けるデータ: 単語帳（検索回数・読み・訳）、付箋、後で読む、見た論文、履歴、学習ランキング、知識（RAG）、設定（機能のオン・オフと優先順）
+- 利用者ごとに分けるデータ: 単語帳（検索回数・読み・訳）、付箋、後で読む、見た論文、履歴、学習ランキング、知識（RAG）、設定（機能のオン・オフと優先順）、Issue 用の GitHub・GitLab のアカウント
 - 全員で共有するデータ: 論文・図のキャッシュ、解説のキャッシュ、辞書、文法タグ、PDF の中身（`pdf_blobs`。同じファイルは 1 回だけ保存する。
   一覧・題名など利用者ごとの部分は `pdf_docs` で、見られるのは持っている人だけ）。サーバーが論文のサイトから取ってきた PDF は、ほかの利用者が同じ論文を開いたときにも使う
-- 管理者だけ: 利用者の管理（`/api/users`）、フィードバックの削除（`DELETE /api/feedback/<id>`）、アプリから実装（`/api/dev/*`）。文法タグの読み直しは今までどおり Mac 上から直接の要求だけ
+- 管理者だけ: 利用者の管理（`/api/users`）、フィードバックの削除（`DELETE /api/feedback/<id>`）、Issue の送り先の設定（`PUT /api/issue-tracker`）。文法タグの読み直しは今までどおり Mac 上から直接の要求だけ
 
 ログインせずに使える: `GET /api/health`、`GET /api/auth/me`、`POST /api/auth/login`、`POST /api/auth/logout`、`POST /api/auth/setup`、`POST /api/admin/reload-grammar`
 
@@ -202,7 +202,8 @@
     メッセージには、論文の URL や arXiv ID なら検索を使わずに開けることを添えます（自動サーチでも、続くキーワードを送り続けません）
 - フィードバック（不具合・要望）はサーバーの DB に保存するだけで、外部には送らない（[feedback.md](feedback.md)）。ログインしていれば誰でも書ける。
   既定では無効で、`FEEDBACK_ENABLED=true` のときだけ。それ以外なら `/api/feedback*` は 404
-- `GET /api/feedback` → `{ labels: [{ name, color, description, kind }], items: [{ id, created_at, title, labels, status, author, body, mine, has_screenshot, issue_number, issue_url }], all_users }`
+- `GET /api/feedback` → `{ labels: [{ name, color, description, kind }], items: [{ id, created_at, title, labels, status, author, body, mine, has_screenshot, issue_number, issue_url }], all_users, tracker, can_issue }`
+  （`tracker` は Issue の送り先（未設定なら null）、`can_issue` は自分がその送り先のアカウントを登録しているか）
   （管理者は全員分（`all_users: true`）、それ以外は自分の分だけ。新しい順に 200 件。`status` は `saved`、以前 GitHub に送っていたころの行は `created` / `pending` のまま。
   書いた人が分からない以前の行の `author` は「（以前の記録）」）
 - `POST /api/feedback/preview` body: `{ title, body, include_context, context: { paper_id, paper_title, selection, tab, user_agent }, rewrite? }`
@@ -215,33 +216,28 @@
 - `PUT /api/feedback/<id>/screenshot` 本文に画像（JPEG・PNG・WebP をそのまま。8 MB まで）→ その 1 件（`has_screenshot: true`）。
   画面は保存した直後に、開く前に撮った画面を送る。書いた本人と管理者だけ（ほかは 404）。画像でなければ 400。もう一度送ると置き換える
 - `GET /api/feedback/<id>/screenshot` → 画像（書いた本人と管理者だけ。`Cache-Control: private, no-cache`、`CSP: sandbox`）
-- `POST /api/feedback/<id>/issue` → その 1 件（`issue_number`・`issue_url` が入る）。管理者が GitHub の Issue にする（作業用の clone の `scripts/gh.py create`）。
-  Issue 自動実装も有効なとき（`DEV_RUNNER_ENABLED=true`）だけルートがあり、`/api/dev/*` と同じ条件（管理者で、tailnet・Mac 上か `x-dev-token`）で通す。
-  本文には保存した本文・ラベル・元のフィードバックの番号を書き、スクリーンショットは載せない（あることだけを書く）。もう Issue にしていれば 409
+- `POST /api/feedback/<id>/issue` → その 1 件（`issue_number`・`issue_url` が入る）。管理者が設定した送り先（GitHub・GitLab）の Issue にする。
+  書いた本人と管理者が使え（ほかは 404）、Issue は**押した利用者が登録した自分のアカウント**で作る。送り先が未設定・アカウントが未登録なら 409。
+  本文には保存した本文・ラベル・元のフィードバックの番号を書き、スクリーンショットは載せない（あることだけを書く）。もう Issue にしていれば 409。
+  GitLab の `issue_number` はプロジェクト内の番号（iid）
+- `GET /api/issue-tracker` → `{ tracker: { provider: github|gitlab, repo, gitlab_url } | null, gitlab_url }`（ログインしていれば誰でも）
+- `PUT /api/issue-tracker` body: `{ provider: github|gitlab|null, repo, gitlab_url }` → 同上（管理者だけ）。`provider: null` で送り先を外す。
+  `repo` は GitHub なら `owner/name`、GitLab なら `group/project`（サブグループも可）。`gitlab_url` は https のオリジンだけ（空なら https://gitlab.com）。
+  ループバック・内部向けの IP・`localhost`・`.local` は 400
+- `GET /api/issue-accounts` → `{ accounts: [{ provider, host_url, login, created_at }], can_register }`（自分の分だけ。トークンは返さない。
+  `can_register` はサーバーに `ISSUE_TOKEN_KEY` があるか）
+- `PUT /api/issue-accounts` body: `{ provider, token }` → 同上。サーバーがトークンで GitHub（`https://api.github.com/user`）か
+  GitLab（送り先の設定のサーバーの `/api/v4/user`）に問い合わせ、受け付けられたらユーザー名と一緒に、`ISSUE_TOKEN_KEY` で暗号化して保存する
+  （ChaCha20-Poly1305。利用者・サービス・サーバーを関連データに入れる）。断られたら 400、鍵が無ければ 503。同じサービスは置き換える
+- `DELETE /api/issue-accounts?provider=github|gitlab` → 同上（登録を外し、トークンを消す）
 - `GET /api/grammar-tags` → `{ categories: [string], tags: [{ id, name, category, aliases, hint, guide, count }] }`（count は履歴の英文での出現回数）
 - `POST /api/admin/reload-grammar` → `{ tags }`（127.0.0.1 から直接の要求のみ。それ以外は 403）
-- `GET /api/dev/state` → `{ run, limits }`（アプリから Claude Code で Issue を実装する。[dev-runner.md](dev-runner.md)。`/api/dev/*` は管理者のアカウントだけ（違えば 403）。
-  そのうえで、tailnet の利用者（`Tailscale-User-Login`）と Mac 上からの直接の要求以外は `x-dev-token` ヘッダーが要る。
-  `DEV_RUNNER_ENABLED` が true でなければルートが無く 404。トークンが要る要求で `DEV_RUNNER_TOKEN` が未設定なら 403、違えば 401）
-  - `run`: `{ id, issues, status: running|waiting|done|failed|stopped|asking, started_at, finished_at, log: [{ at, kind: text|tool|info|error, text }], before, after, usage, summary, session_id, resume_at, resumes, messages: [{ at, from: claude|user, text }] }`
-    （waiting は利用枠の回復待ち。`resume_at` に同じセッションで続きから再開する。`usage` は再開した分も足す。
-    asking は Claude Code が利用者に確認を求めて止まった状態。`messages` は確認と回答のやり取り）
-  - `before` / `after` / `limits`: `{ five_hour: { utilization, resets_at }, seven_day: {…}, status, checked_at }`。`usage`: `{ input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, turns, duration_ms }`
-- `GET /api/dev/issues` → `{ items: [{ number, title, labels, status, excluded }] }`（作業用の clone で `scripts/gh.py list`。excluded は選べない理由）
-- `POST /api/dev/limits` → 利用状況（haiku に 1 回問い合わせる）
-- `POST /api/dev/run` body: `{ issues: [番号], auto_merge?: bool }` → `run`（1〜5 件。実行中・回復待ちなら 409。clone に変更があれば 409。始める前に main を最新にする）。
-  選んだ Issue が `gh.py list` で頼めるもの（開いていて、自分が書いた・PR 待ちでも実装中でもない）かをサーバーでも確かめ、違えば 400。
-  `auto_merge`（既定 true）なら、Claude Code が終わったあとサーバーが push された `issue-<番号>` を 1 つずつ main にマージし、
-  fmt・clippy（全体と wasm）・テストに通ったものだけを残して main を push し、自動更新のジョブを起こして反映する。マージした Issue は `run.merged`
-- `POST /api/dev/stop` → `{ run, limits }`（回復待ちなら待つのをやめる。確認待ちなら回答せずに終える）
-- `POST /api/dev/resume` → `run`（失敗・停止・回復待ちの実行を、同じ Claude Code のセッションで続きから再開する。実行中なら 409、確認待ちなら 400）
-- `POST /api/dev/reply` body: `{ message }` → `run`（確認待ちの実行に答え、同じセッションで続ける。1〜4,000 文字。確認待ちでなければ 409）
 - `GET /api/history?paper=<論文 ID>` → `{ entries: [{ id, paper_id, paper_title, mode, text, context, updated_at, has_explanation }] }`
   - 新しい順に最大 200 件。`paper` を省くと全論文。`has_explanation` は今のモデルの解説がキャッシュにあるか
 - `POST /api/history` body: `{ paper_id, paper_title, mode, text, context }` → 204（同じ論文・mode・text なら時刻と文脈を更新）
 - `DELETE /api/history/<id>` → 204
-- `GET /api/health` → `{ server, llm, model, model_available, version, git_hash, git_date, web_search, dev_runner, feedback, openalex }`
-  （web_search は OLLAMA_API_KEY があるか、dev_runner は DEV_RUNNER_ENABLED=true か、feedback は FEEDBACK_ENABLED=true か、openalex は OPENALEX_SEARCH が false でないか）（LLM ランタイムの `/models` で疎通とモデルの有無を確認）
+- `GET /api/health` → `{ server, llm, model, model_available, version, git_hash, git_date, web_search, feedback, openalex }`
+  （web_search は OLLAMA_API_KEY があるか、feedback は FEEDBACK_ENABLED=true か、openalex は OPENALEX_SEARCH が false でないか）（LLM ランタイムの `/models` で疎通とモデルの有無を確認）
   - `version` は Cargo.toml のバージョン、`git_hash` / `git_date` はサーバーをビルドしたコミットの短いハッシュと日付（`crates/shared/build.rs` がビルド時に埋め込みます。
     git が無い環境では空文字。環境変数 `PAPER_READER_GIT_HASH` / `PAPER_READER_GIT_DATE` をビルド時に与えると上書きできます）
   - 画面の ⚙（設定）の下に、画面（wasm）とサーバーのそれぞれのバージョンとハッシュを表示します。食い違っていたら再読み込みを促します。

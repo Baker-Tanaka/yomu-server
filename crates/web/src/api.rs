@@ -128,9 +128,52 @@ pub async fn upload_feedback_screenshot(
     serde_json::from_str(&text).map_err(|e| format!("応答を解釈できません: {e}"))
 }
 
-/// フィードバックを GitHub の Issue にする（管理者で、Issue 自動実装が有効なときだけ）。
+/// フィードバックを、設定した送り先（GitHub・GitLab）の Issue にする（書いた本人と管理者。自分のアカウントで作る）。
 pub async fn feedback_to_issue(id: i64) -> Result<FeedbackItem, String> {
     post_json::<FeedbackItem, ()>(&format!("/api/feedback/{id}/issue"), None).await
+}
+
+// ───────────── Issue（GitHub・GitLab） ─────────────
+
+use paper_reader_shared::issue::{
+    IssueAccountPut, IssueAccountsResponse, IssueProvider, IssueTrackerResponse,
+};
+
+/// `PUT /api/issue-tracker` の body（管理者）。
+#[derive(Debug, Clone, Serialize)]
+pub struct IssueTrackerPut {
+    pub provider: Option<IssueProvider>,
+    pub repo: String,
+    pub gitlab_url: String,
+}
+
+pub async fn fetch_issue_tracker() -> Result<IssueTrackerResponse, String> {
+    get_json("/api/issue-tracker").await
+}
+
+pub async fn put_issue_tracker(req: &IssueTrackerPut) -> Result<IssueTrackerResponse, String> {
+    send_json("PUT", "/api/issue-tracker", req).await
+}
+
+pub async fn fetch_issue_accounts() -> Result<IssueAccountsResponse, String> {
+    get_json("/api/issue-accounts").await
+}
+
+/// 自分のアカウントを登録する（サーバーがトークンを確かめて暗号化して保存する）。
+pub async fn put_issue_account(req: &IssueAccountPut) -> Result<IssueAccountsResponse, String> {
+    send_json("PUT", "/api/issue-accounts", req).await
+}
+
+pub async fn delete_issue_account(
+    provider: IssueProvider,
+) -> Result<IssueAccountsResponse, String> {
+    request_json::<_, ()>(
+        "DELETE",
+        &format!("/api/issue-accounts?provider={}", provider.as_str()),
+        None,
+        None,
+    )
+    .await
 }
 
 /// 1 件消す（管理者だけ）。
@@ -160,49 +203,6 @@ pub async fn reset_ranking(since: i64) -> Result<paper_reader_shared::RankingRes
     .await
 }
 
-/// 開発の API（`x-dev-token` ヘッダーでトークンを送る）。`body` が None なら GET。
-pub async fn dev_request<T: DeserializeOwned>(
-    path: &str,
-    token: &str,
-    body: Option<String>,
-) -> Result<T, String> {
-    let window = web_sys::window().ok_or("window が取得できません")?;
-    let init = RequestInit::new();
-    let headers = Headers::new().map_err(|e| js_error(&e))?;
-    headers
-        .set(paper_reader_shared::DEV_TOKEN_HEADER, token)
-        .map_err(|e| js_error(&e))?;
-    if let Some(json) = body {
-        init.set_method("POST");
-        headers
-            .set("Content-Type", "application/json")
-            .map_err(|e| js_error(&e))?;
-        init.set_body(&JsValue::from_str(&json));
-    } else {
-        init.set_method("GET");
-    }
-    init.set_headers(&headers);
-    let request = Request::new_with_str_and_init(path, &init).map_err(|e| js_error(&e))?;
-    let resp: Response = JsFuture::from(window.fetch_with_request(&request))
-        .await
-        .map_err(|e| format!("サーバーに接続できません（{}）", js_error(&e)))?
-        .dyn_into()
-        .map_err(|_| "不正な応答です".to_string())?;
-    let text = JsFuture::from(resp.text().map_err(|e| js_error(&e))?)
-        .await
-        .map_err(|e| js_error(&e))?
-        .as_string()
-        .unwrap_or_default();
-    if resp.ok() {
-        serde_json::from_str(&text).map_err(|e| format!("応答を解釈できません: {e}"))
-    } else {
-        match serde_json::from_str::<ErrorResponse>(&text) {
-            Ok(err) => Err(err.error),
-            Err(_) => Err(format!("サーバーエラー（HTTP {}）", resp.status())),
-        }
-    }
-}
-
 pub async fn delete_knowledge(id: i64) -> Result<(), String> {
     send_without_body("DELETE", &format!("/api/knowledge?id={id}"), None).await
 }
@@ -221,9 +221,27 @@ async fn post_json_with_signal<T: DeserializeOwned, B: Serialize>(
     body: Option<&B>,
     signal: Option<&AbortSignal>,
 ) -> Result<T, String> {
+    request_json("POST", path, body, signal).await
+}
+
+/// JSON を PUT・DELETE などで送って JSON を受け取る。
+async fn send_json<T: DeserializeOwned, B: Serialize>(
+    method: &str,
+    path: &str,
+    body: &B,
+) -> Result<T, String> {
+    request_json(method, path, Some(body), None).await
+}
+
+async fn request_json<T: DeserializeOwned, B: Serialize>(
+    method: &str,
+    path: &str,
+    body: Option<&B>,
+    signal: Option<&AbortSignal>,
+) -> Result<T, String> {
     let window = web_sys::window().ok_or("window が取得できません")?;
     let init = RequestInit::new();
-    init.set_method("POST");
+    init.set_method(method);
     if let Some(signal) = signal {
         init.set_signal(Some(signal));
     }

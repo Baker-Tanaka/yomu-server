@@ -4,6 +4,7 @@ pub mod account;
 pub mod citations;
 mod cite;
 mod formula;
+pub mod issue;
 pub mod library;
 mod mathtex;
 mod palette;
@@ -282,9 +283,6 @@ pub struct HealthResponse {
     /// チャットの Web 検索が使えるか（OLLAMA_API_KEY が設定されているか）
     #[serde(default)]
     pub web_search: bool,
-    /// アプリから Claude Code で Issue を実装できるか（DEV_RUNNER_ENABLED=true のときだけ）
-    #[serde(default)]
-    pub dev_runner: bool,
     /// 不具合・要望（フィードバック）を書けるか（FEEDBACK_ENABLED=true か。既定は無効）
     #[serde(default)]
     pub feedback: bool,
@@ -1031,7 +1029,7 @@ pub struct FeedbackItem {
     /// スクリーンショットがあるか（`GET /api/feedback/{id}/screenshot`）
     #[serde(default)]
     pub has_screenshot: bool,
-    /// 管理者が GitHub の Issue にしたときの番号と URL（以前 GitHub に送っていたころの行も）
+    /// Issue にしたときの番号（GitLab はプロジェクト内の番号 iid）と URL（以前 GitHub に送っていたころの行も）
     #[serde(default)]
     pub issue_number: Option<u32>,
     #[serde(default)]
@@ -1064,6 +1062,12 @@ pub struct FeedbackListResponse {
     /// 全員分の一覧か（管理者）
     #[serde(default)]
     pub all_users: bool,
+    /// Issue の送り先（管理者が設定したとき）
+    #[serde(default)]
+    pub tracker: Option<issue::IssueTracker>,
+    /// 自分が送り先のアカウントを登録しているか（Issue を作れるか）
+    #[serde(default)]
+    pub can_issue: bool,
 }
 
 /// フィードバック本文の上限（文字数）
@@ -1395,189 +1399,6 @@ pub struct RankedGrammar {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RankingReset {
     pub since: i64,
-}
-
-// ───────────── 開発（アプリから Claude Code で Issue を実装する） ─────────────
-
-/// 開発の機能に使うトークンを送るヘッダー
-pub const DEV_TOKEN_HEADER: &str = "x-dev-token";
-/// 1 回に実装を頼める Issue の数
-pub const MAX_DEV_ISSUES: usize = 5;
-
-/// Claude の利用枠の 1 つ（5 時間枠・7 日枠）。
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
-pub struct LimitWindow {
-    /// 使った割合（0〜1）
-    pub utilization: f64,
-    /// リセットされる時刻（UNIX 秒）
-    pub resets_at: i64,
-}
-
-/// Claude の利用状況（Claude Code の rate_limit_event から取る）。
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct ClaudeLimits {
-    #[serde(default)]
-    pub five_hour: Option<LimitWindow>,
-    #[serde(default)]
-    pub seven_day: Option<LimitWindow>,
-    /// "allowed" など
-    #[serde(default)]
-    pub status: String,
-    /// 確かめた時刻（UNIX 秒）
-    pub checked_at: i64,
-}
-
-/// 1 回の実行で使ったトークンと費用の目安。
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct ClaudeUsage {
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    pub cache_read_tokens: u64,
-    pub cache_creation_tokens: u64,
-    /// API の料金に換算した目安（サブスクリプションでは請求されない）
-    pub cost_usd: f64,
-    pub turns: u64,
-    pub duration_ms: u64,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum DevStatus {
-    Running,
-    /// 利用枠（5 時間枠・7 日枠）を使い切ったので、回復を待っている（`resume_at` に続きから再開する）
-    Waiting,
-    Done,
-    Failed,
-    Stopped,
-    /// Claude Code が利用者に確認を求めて止まった。回答（`POST /api/dev/reply`）が届くと同じセッションで続ける
-    Asking,
-}
-
-/// 確認のやり取りで、誰の発言か。
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum DevSpeaker {
-    Claude,
-    User,
-}
-
-/// 確認のやり取りの 1 件（Claude の質問か、利用者の回答）。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct DevMessage {
-    pub at: i64,
-    pub from: DevSpeaker,
-    pub text: String,
-}
-
-/// 確認への回答の文字数の上限
-pub const MAX_DEV_REPLY_CHARS: usize = 4_000;
-
-/// `POST /api/dev/reply` の body。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct DevReplyRequest {
-    pub message: String,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum DevLogKind {
-    /// Claude の文章
-    Text,
-    /// 道具の使用（コマンド・ファイル）
-    Tool,
-    /// 実行の始まり・終わりなど
-    Info,
-    Error,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct DevLogLine {
-    pub at: i64,
-    pub kind: DevLogKind,
-    pub text: String,
-}
-
-/// 実行中・最後の実行。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct DevRun {
-    pub id: u64,
-    pub issues: Vec<u32>,
-    pub status: DevStatus,
-    pub started_at: i64,
-    #[serde(default)]
-    pub finished_at: Option<i64>,
-    /// 新しいものが後ろ（古いものは捨てる）
-    pub log: Vec<DevLogLine>,
-    /// 実行を始めたときの利用状況
-    #[serde(default)]
-    pub before: Option<ClaudeLimits>,
-    /// 実行を終えたあとの利用状況
-    #[serde(default)]
-    pub after: Option<ClaudeLimits>,
-    #[serde(default)]
-    pub usage: Option<ClaudeUsage>,
-    /// Claude の最後のまとめ（Markdown）
-    #[serde(default)]
-    pub summary: String,
-    /// Claude Code のセッション（`claude --resume` で続きを見られる）
-    #[serde(default)]
-    pub session_id: String,
-    /// 利用枠の回復を待っているとき、続きから再開する時刻（秒）
-    #[serde(default)]
-    pub resume_at: Option<i64>,
-    /// 続きから再開した回数
-    #[serde(default)]
-    pub resumes: u32,
-    /// Claude の確認と利用者の回答（古い順）
-    #[serde(default)]
-    pub messages: Vec<DevMessage>,
-    /// 終わったらサーバーがマージ・反映するか
-    #[serde(default)]
-    pub auto_merge: bool,
-    /// サーバーが検査して main にマージした Issue
-    #[serde(default)]
-    pub merged: Vec<u32>,
-}
-
-/// `GET /api/dev/state` の応答。
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct DevStateResponse {
-    pub run: Option<DevRun>,
-    /// 最後に確かめた利用状況
-    pub limits: Option<ClaudeLimits>,
-}
-
-/// 実装を頼める Issue。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct DevIssue {
-    pub number: u32,
-    pub title: String,
-    #[serde(default)]
-    pub labels: Vec<String>,
-    /// claude:working などの状態（無ければ None）
-    #[serde(default)]
-    pub status: Option<String>,
-    /// 候補から外す理由（自分以外が書いた・PR 待ち）。None なら頼める
-    #[serde(default)]
-    pub excluded: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct DevIssuesResponse {
-    pub items: Vec<DevIssue>,
-}
-
-/// `POST /api/dev/run` の body。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct DevRunRequest {
-    pub issues: Vec<u32>,
-    /// 終わったら、サーバーが検査してから main にマージし、反映する（既定）
-    #[serde(default = "default_true")]
-    pub auto_merge: bool,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 /// 連続する空白（改行含む）を 1 つの半角スペースにまとめ、前後を削る。

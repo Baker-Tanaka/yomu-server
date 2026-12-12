@@ -69,7 +69,6 @@ pub struct PaperReaderApp {
     theme: dom::ThemeChoice,
     /// フィードバックの画面の大きさ
     feedback_size: ModalSize,
-    dev_size: ModalSize,
     /// 設定画面で、知識（RAG）の一覧を開いているか
     knowledge_open: bool,
     /// 設定の画面を開いているか
@@ -259,7 +258,6 @@ impl PaperReaderApp {
             markdown_cache: CommonMarkCache::default(),
             theme,
             feedback_size: ModalSize::default(),
-            dev_size: ModalSize::default(),
             knowledge_open: false,
             settings_open: false,
             settings_size: ModalSize::default(),
@@ -358,11 +356,7 @@ impl PaperReaderApp {
             let s = self.shared.borrow();
             (s.tab, s.library.open)
         };
-        let admin = self.account.borrow().is_admin();
-        let (dev_runner, feedback) = match &self.shared.borrow().health {
-            HealthStatus::Ok(h) => (admin && h.dev_runner, h.feedback),
-            _ => (false, false),
-        };
+        let feedback = matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.feedback);
         ui.spacing_mut().item_spacing.y = 6.0;
         ui.vertical_centered(|ui| {
             ui.add_space(2.0);
@@ -410,17 +404,6 @@ impl PaperReaderApp {
                 .clicked()
             {
                 state::request_feedback(&self.shared, &ctx);
-            }
-            if dev_runner
-                && theme::ribbon_button(
-                    ui,
-                    "🛠",
-                    "Issue を実装する（Mac の Claude Code が実装して PR にします）",
-                    false,
-                )
-                .clicked()
-            {
-                crate::dev_view::open(&self.shared, &ctx);
             }
         });
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
@@ -618,6 +601,11 @@ impl PaperReaderApp {
 
     fn settings_body(&mut self, ui: &mut egui::Ui, p: &Palette) {
         crate::account_view::settings_section(&self.account, ui, p);
+        // Issue はフィードバックから作るので、フィードバックが有効なときだけ
+        if matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.feedback) {
+            let admin = self.account.borrow().is_admin();
+            crate::issue_view::settings_section(&self.account, ui, p, admin);
+        }
         ui.separator();
         self.features_settings(ui, p);
         ui.separator();
@@ -733,12 +721,8 @@ impl PaperReaderApp {
         }
         self.knowledge_settings(ui, p);
         ui.separator();
-        // 不具合・要望はログインしていれば誰でも書ける（サーバーで無効にできる）。アプリからの実装は管理者だけ
-        let admin = self.account.borrow().is_admin();
-        let (dev_runner, feedback) = match &self.shared.borrow().health {
-            HealthStatus::Ok(h) => (admin && h.dev_runner, h.feedback),
-            _ => (false, false),
-        };
+        // 不具合・要望はログインしていれば誰でも書ける（サーバーで無効にできる）
+        let feedback = matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.feedback);
         if feedback
             && ui
                 .button("💬 不具合・要望を書く…")
@@ -747,15 +731,6 @@ impl PaperReaderApp {
         {
             self.close_settings(false);
             state::request_feedback(&self.shared, ui.ctx());
-        }
-        if dev_runner
-            && ui
-                .button("🛠 Issue を実装する（Claude Code）…")
-                .on_hover_text("選んだ Issue を Mac の Claude Code が実装して PR にします")
-                .clicked()
-        {
-            self.close_settings(false);
-            crate::dev_view::open(&self.shared, ui.ctx());
         }
         ui.separator();
         self.version_info(ui);
@@ -1272,8 +1247,6 @@ impl PaperReaderApp {
             let s = self.shared.borrow();
             self.settings_open
                 || s.feedback.open
-                || s.dev.open
-                || s.dev.popup
                 || s.store_warning.is_some()
                 || egui::Popup::is_any_open(ui.ctx())
         };
@@ -2907,8 +2880,7 @@ impl eframe::App for PaperReaderApp {
             dom::raise_sheet(dom::Sheet::Full);
         }
         let feedback_open = self.shared.borrow().feedback.open;
-        let dev_open = self.shared.borrow().dev.open;
-        if !feedback_open && !dev_open && !self.settings_open && !ctx.egui_wants_keyboard_input() {
+        if !feedback_open && !self.settings_open && !ctx.egui_wants_keyboard_input() {
             let (explain, clear) = ctx.input(|i| {
                 (
                     i.key_pressed(egui::Key::E) && i.modifiers.is_none(),
@@ -2936,7 +2908,7 @@ impl eframe::App for PaperReaderApp {
         // どの画面にも出す報告のボタン（機能が有効で、ログインしていて、報告・Issue 実装の画面を開いていないとき）
         let feedback_on = self.account.borrow().logged_in()
             && matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.feedback);
-        crate::feedback_shot::sync_fab(&ctx, feedback_on && !feedback_open && !dev_open);
+        crate::feedback_shot::sync_fab(&ctx, feedback_on && !feedback_open);
         if feedback_on {
             if crate::feedback_shot::take_tap() {
                 // 設定などを開いていたら閉じ、次の描画（モーダルの無い画面）を撮る
@@ -2984,10 +2956,6 @@ impl eframe::App for PaperReaderApp {
                 s.tab = Tab::Explain;
             }
         }
-        // アプリから実装している Issue で Claude Code が確認を求めたら知らせる（管理者で、機能が有効なときだけ）
-        let dev_runner = self.account.borrow().is_admin()
-            && matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.dev_runner);
-        crate::dev_view::watch(&self.shared, &ctx, dev_runner);
         let library_open = self.shared.borrow().library.open;
 
         // PC は左端にリボン（アプリ全体の操作）を置き、残りに読む画面かライブラリを出す
@@ -2996,7 +2964,6 @@ impl eframe::App for PaperReaderApp {
         }
         if library_open {
             if !feedback_open
-                && !dev_open
                 && !self.settings_open
                 && !ctx.egui_wants_keyboard_input()
                 && !egui::Popup::is_any_open(&ctx)
@@ -3121,14 +3088,10 @@ impl eframe::App for PaperReaderApp {
             // コマンドパレットなどから開いたときは、設定を閉じる
             self.close_settings(false);
             self.feedback_modal(&ctx);
-        } else if dev_open {
-            self.dev_modal(&ctx);
         } else if self.settings_open {
             self.settings_modal(&ctx);
         } else if self.store_warning_shown() {
             crate::words_view::store_warning_modal(&self.shared, &ctx);
-        } else {
-            crate::dev_view::question_popup(&self.shared, &ctx);
         }
         toast(&self.shared, &ctx, &p);
     }
@@ -3313,35 +3276,6 @@ impl PaperReaderApp {
             ctx.request_repaint();
         }
         resp
-    }
-
-    /// アプリから Claude Code で Issue を実装する画面（モーダル）。
-    fn dev_modal(&mut self, ctx: &egui::Context) {
-        let layout = self.shared.borrow().dev.layout_key();
-        let mut size = std::mem::take(&mut self.dev_size);
-        let resp = self.app_modal(
-            ctx,
-            "dev_modal",
-            layout,
-            &mut size,
-            Self::dev_header,
-            Self::dev_body,
-        );
-        self.dev_size = size;
-        // 背景のクリックでは閉じない。Esc・✕ で閉じる（実行は続く）
-        if resp.is_top_modal && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.shared.borrow_mut().dev.open = false;
-        }
-    }
-
-    fn dev_header(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        if crate::dev_view::header(ui, p) {
-            self.shared.borrow_mut().dev.open = false;
-        }
-    }
-
-    fn dev_body(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        crate::dev_view::body(&self.shared, ui, p);
     }
 
     /// 不具合・要望を書く画面（モーダル）。
@@ -3555,19 +3489,6 @@ impl PaperReaderApp {
             .size(12.0)
             .color(p.weak),
         );
-        // 管理者は、ここから Issue 自動実装の画面にも移れる（スマホでは ⚙ を開かなくて済む）
-        let dev_runner = self.account.borrow().is_admin()
-            && matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.dev_runner);
-        if dev_runner
-            && theme::subtle_button(ui, "🛠 Issue を実装する（Claude Code）…")
-                .on_hover_text(
-                    "一覧の「Issue にする」で Issue にした報告を、Mac の Claude Code が実装します",
-                )
-                .clicked()
-        {
-            self.shared.borrow_mut().feedback.open = false;
-            crate::dev_view::open(&self.shared, &ctx);
-        }
         ui.add_space(6.0);
 
         let stage = self.shared.borrow().feedback.stage.clone();
@@ -3617,14 +3538,24 @@ impl PaperReaderApp {
                 .id_salt("feedback_list")
                 .default_open(list.all_users)
                 .show(ui, |ui| {
-                    let (dev_runner, busy) = {
-                        let s = self.shared.borrow();
-                        let dev = matches!(&s.health, HealthStatus::Ok(h) if h.dev_runner);
-                        (dev && list.all_users, s.feedback.issue_busy)
-                    };
+                    let busy = self.shared.borrow().feedback.issue_busy;
+                    let issue_hint = issue_hint(list);
+                    if let (Some(t), false) = (&list.tracker, list.can_issue) {
+                        ui.label(
+                            RichText::new(format!(
+                                "Issue にするには、⚙ のアカウントで自分の {} のアカウントを登録してください（送り先: {}）",
+                                t.provider.label(),
+                                t.repo_url()
+                            ))
+                            .size(11.5)
+                            .color(p.weak),
+                        );
+                    }
                     for item in &list.items {
-                        let issue = dev_runner.then_some(busy == Some(item.id));
-                        match feedback_row(ui, p, item, list.all_users, issue) {
+                        // Issue にできるのは、書いた本人と管理者（送り先が設定され、自分のアカウントを登録しているとき）
+                        let issue = (list.can_issue && (list.all_users || item.mine))
+                            .then_some(busy == Some(item.id));
+                        match feedback_row(ui, p, item, list.all_users, issue, &issue_hint) {
                             RowAction::None => {}
                             RowAction::Delete => {
                                 state::delete_feedback(&self.shared, &ctx, item.id);
@@ -3906,14 +3837,29 @@ fn fit_size(size: [usize; 2], max: egui::Vec2) -> egui::Vec2 {
     egui::vec2(w * scale, h * scale)
 }
 
+/// 「Issue にする」の説明（送り先と、自分のアカウントで作ること）。
+fn issue_hint(list: &paper_reader_shared::FeedbackListResponse) -> String {
+    match &list.tracker {
+        Some(t) => format!(
+            "{} の Issue にします（送り先: {}）。あなたが登録した {} のアカウントで作ります。\
+             公開リポジトリなら本文が公開されます。スクリーンショットは載せません",
+            t.provider.label(),
+            t.repo_url(),
+            t.provider.label()
+        ),
+        None => String::new(),
+    }
+}
+
 /// 保存したフィードバックの 1 件。管理者の一覧では書いた人と本文を出し、消せる。
-/// `issue` は Issue 自動実装が有効な管理者のときだけ Some（中身は Issue にしている最中か）。
+/// `issue` は Issue にできるときだけ Some（中身は Issue にしている最中か）。
 fn feedback_row(
     ui: &mut egui::Ui,
     p: &Palette,
     item: &FeedbackItem,
     admin: bool,
     issue: Option<bool>,
+    issue_hint: &str,
 ) -> RowAction {
     let mut action = RowAction::None;
     // 題名は 1 行目に置いて折り返す（ほかの部品と同じ行に並べると、題名が長いときに行が画面の外まで伸び、
@@ -3946,7 +3892,8 @@ fn feedback_row(
             });
     }
     ui.horizontal_wrapped(|ui| {
-        if item.has_screenshot && theme::subtle_button(ui, "📷 スクリーンショット").clicked() {
+        if item.has_screenshot && theme::subtle_button(ui, "📷 スクリーンショット").clicked()
+        {
             action = RowAction::ViewShot;
         }
         match (&item.issue_number, &item.issue_url) {
@@ -3954,18 +3901,24 @@ fn feedback_row(
                 ui.hyperlink_to(RichText::new(format!("Issue #{n} ↗")).size(12.5), url);
             }
             (Some(n), None) => {
-                ui.label(RichText::new(format!("Issue #{n}")).size(12.5).color(p.weak));
+                ui.label(
+                    RichText::new(format!("Issue #{n}"))
+                        .size(12.5)
+                        .color(p.weak),
+                );
             }
             (None, _) => match issue {
                 Some(true) => {
                     ui.spinner();
-                    ui.label(RichText::new("Issue にしています…").size(12.0).color(p.weak));
+                    ui.label(
+                        RichText::new("Issue にしています…")
+                            .size(12.0)
+                            .color(p.weak),
+                    );
                 }
                 Some(false)
-                    if theme::subtle_button(ui, "🛠 Issue にする")
-                        .on_hover_text(
-                            "GitHub の Issue にして、Issue 自動実装で選べるようにします（公開リポジトリなら本文が公開されます。スクリーンショットは載せません）",
-                        )
+                    if theme::subtle_button(ui, "🐞 Issue にする")
+                        .on_hover_text(issue_hint)
                         .clicked() =>
                 {
                     action = RowAction::MakeIssue;

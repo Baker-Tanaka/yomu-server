@@ -6,7 +6,6 @@ mod chat;
 mod citations;
 mod config;
 mod db;
-mod dev;
 mod dict;
 mod error;
 mod explain;
@@ -14,6 +13,7 @@ mod feedback;
 mod grammar;
 mod grammar_api;
 mod history;
+mod issues;
 mod knowledge;
 mod library;
 mod llm;
@@ -82,8 +82,9 @@ pub struct AppState {
     pub knowledge: knowledge::SharedIndex,
     /// チャットの Web 検索用（宛先は ollama.com に固定）
     pub web_search_http: reqwest::Client,
-    /// アプリから Claude Code で Issue を実装する（実行中・最後の実行）
-    pub dev: Arc<dev::DevState>,
+    /// GitHub・GitLab の API 用（リダイレクトは追わない）
+    pub issue_http: reqwest::Client,
+    pub issues: Arc<issues::IssueState>,
     /// ログインに続けて失敗した利用者名
     pub login_guard: Arc<auth::LoginGuard>,
 }
@@ -159,7 +160,8 @@ async fn main() -> Result<()> {
         grammar: Arc::new(RwLock::new(Arc::new(grammar_data))),
         structured_output: Arc::new(AtomicBool::new(true)),
         web_search_http: web_search::client()?,
-        dev: Arc::new(dev::DevState::default()),
+        issue_http: issues::client()?,
+        issues: Arc::default(),
         login_guard: Arc::default(),
         feedback: Arc::default(),
         knowledge: Arc::default(),
@@ -174,15 +176,8 @@ async fn main() -> Result<()> {
             "FEEDBACK_ENABLED が true でないため、不具合・要望（フィードバック）は使えません（既定は無効）"
         );
     }
-    if let Some(warning) =
-        dev_runner_warning(config.dev_runner_enabled, config.dev_runner_token.is_some())
-    {
+    for warning in config.legacy_warnings() {
         tracing::warn!("{warning}");
-    }
-
-    if config.dev_runner_enabled {
-        // 利用枠の回復を待っていた実行があれば、再開の予定を立て直す
-        dev::restore(&state);
     }
 
     let app = router(state, &config);
@@ -346,30 +341,20 @@ fn optional_routes(config: &Config) -> Router<AppState> {
                             paper_reader_shared::MAX_FEEDBACK_SCREENSHOT_BYTES + 1024,
                         ),
                     ),
+            )
+            .route("/feedback/{id}/issue", post(feedback::post_issue))
+            .route(
+                "/issue-tracker",
+                get(issues::get_tracker).put(issues::put_tracker),
+            )
+            .route(
+                "/issue-accounts",
+                get(issues::get_accounts)
+                    .put(issues::put_account)
+                    .delete(issues::delete_account),
             );
     }
-    if config.dev_runner_enabled {
-        if config.feedback_enabled {
-            r = r.route("/feedback/{id}/issue", post(feedback::post_issue));
-        }
-        r = r
-            .route("/dev/state", get(dev::get_state))
-            .route("/dev/issues", get(dev::get_issues))
-            .route("/dev/limits", post(dev::post_limits))
-            .route("/dev/run", post(dev::post_run))
-            .route("/dev/stop", post(dev::post_stop))
-            .route("/dev/resume", post(dev::post_resume))
-            .route("/dev/reply", post(dev::post_reply));
-    }
     r
-}
-
-/// 以前の設定（DEV_RUNNER_TOKEN を置けば有効）のままだと、Issue 自動実装が黙って無効になるので、起動時に知らせる。
-fn dev_runner_warning(enabled: bool, token_set: bool) -> Option<&'static str> {
-    (!enabled && token_set).then_some(
-        "DEV_RUNNER_TOKEN が設定されていますが、DEV_RUNNER_ENABLED が true でないため Issue 自動実装（/api/dev/*）は無効です。\
-         使うなら .env に DEV_RUNNER_ENABLED=true を足してください（トークンは tailnet の利用者・Mac 上以外の端末から使うときだけ要ります）",
-    )
 }
 
 async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
@@ -392,7 +377,6 @@ async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         git_hash: paper_reader_shared::GIT_HASH.to_string(),
         git_date: paper_reader_shared::GIT_DATE.to_string(),
         web_search: state.config.ollama_api_key.is_some(),
-        dev_runner: state.config.dev_runner_enabled,
         feedback: state.config.feedback_enabled,
         openalex: state.config.openalex_search,
     })
@@ -464,17 +448,5 @@ mod tests {
         assert!(model_matches("qwen3", "qwen3:latest"));
         assert!(!model_matches("gemma4:e4b", "gemma4:12b"));
         assert!(!model_matches("x", ""));
-    }
-
-    #[test]
-    fn dev_runner_needs_explicit_opt_in() {
-        assert!(dev_runner_warning(false, false).is_none());
-        assert!(
-            dev_runner_warning(false, true)
-                .unwrap()
-                .contains("DEV_RUNNER_ENABLED=true")
-        );
-        assert!(dev_runner_warning(true, true).is_none());
-        assert!(dev_runner_warning(true, false).is_none());
     }
 }

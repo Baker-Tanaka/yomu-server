@@ -10,7 +10,7 @@
 - 本番に触れるもの: 配置先（~/Library/Application Support/paper-reader）、.env（.env.example は可）、
   security/out の外の SQLite（*.db）、data/dev-repo、~/.ssh などの鍵
 - 危ないコマンド: git push / commit / reset などの書き換え、launchctl、sudo、su、ssh、scp、kill / pkill / killall、
-  deploy/ のスクリプト、scripts/setup_env.sh・scripts/ui_server.py・scripts/gh.py、入れ子の claude
+  deploy/ のスクリプト、scripts/setup_env.sh・scripts/ui_server.py、入れ子の claude
 - 書き込み: Write / Edit と、Bash のリダイレクト・cp・mv・rm・mkdir・touch・tee・sed -i などの行き先が、
   security/out/ の下か、このリポジトリの git worktree（isolation: worktree の作業場所）の中でなければ止める
 
@@ -42,7 +42,7 @@ BLOCKED_CMDS = {"launchctl", "sudo", "su", "ssh", "scp", "sftp", "kill", "pkill"
 GIT_WRITE = {"push", "commit", "reset", "clean", "merge", "rebase", "remote", "config", "tag", "stash",
              "checkout", "restore", "switch", "am", "apply", "cherry-pick", "revert", "filter-branch",
              "update-ref", "gc", "prune"}
-BLOCKED_SCRIPTS = ("deploy/", "scripts/setup_env.sh", "scripts/ui_server.py", "scripts/gh.py", "scripts/issues.py")
+BLOCKED_SCRIPTS = ("deploy/", "scripts/setup_env.sh", "scripts/ui_server.py")
 WRITE_CMDS = {"cp", "mv", "rm", "rmdir", "mkdir", "touch", "tee", "install", "ln", "chmod", "chown", "truncate",
               "unlink", "rsync"}
 SEP = re.compile(r"\|\||&&|[;|\n]|\$\(|`")

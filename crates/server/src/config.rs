@@ -9,6 +9,17 @@ use anyhow::{Context, Result};
 pub const DEFAULT_ALLOWED_HOSTS: &str = "arxiv.org,www.arxiv.org,biorxiv.org,www.biorxiv.org,\
 medrxiv.org,www.medrxiv.org,api.biorxiv.org,chemrxiv.org,www.chemrxiv.org";
 
+/// 削除した Issue 自動実装（アプリから Claude Code を動かす機能）の設定。残っていても使わない
+const LEGACY_DEV_KEYS: &[&str] = &[
+    "DEV_RUNNER_ENABLED",
+    "DEV_RUNNER_TOKEN",
+    "DEV_REPO_DIR",
+    "CLAUDE_BIN",
+    "DEV_MAX_BUDGET_USD",
+    "GITHUB_REPO",
+    "GITHUB_TOKEN",
+];
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub bind_addr: SocketAddr,
@@ -35,16 +46,10 @@ pub struct Config {
     pub embed_min_score: f32,
     /// チャットの Web 検索に使う ollama.com の API キー。未設定なら Web 検索は使わない
     pub ollama_api_key: Option<Secret>,
-    /// アプリから Claude Code で Issue を実装する機能（/api/dev/*）。既定は無効で、true のときだけ管理者に有効にする
-    pub dev_runner_enabled: bool,
-    /// その機能を、tailnet の利用者・Mac 上以外の端末から使うときのトークン（x-dev-token で送る）。未設定ならそれらの端末からは使えない
-    pub dev_runner_token: Option<Secret>,
-    /// Claude Code が作業する、このリポジトリの clone（launchd のジョブは ~/Desktop を読めないため専用に置く）
-    pub dev_repo_dir: PathBuf,
-    /// claude コマンド（PATH から探す。/opt/homebrew/bin などは足してから探す）
-    pub claude_bin: String,
-    /// 1 回の実行の費用の上限（API 料金換算のドル。claude --max-budget-usd）
-    pub dev_max_budget_usd: f64,
+    /// 利用者が登録した GitHub・GitLab のトークンを DB に暗号化して置くための鍵（32 バイトの 16 進）。未設定なら登録できない
+    pub issue_token_key: Option<Secret>,
+    /// 以前の Issue 自動実装の設定（DEV_RUNNER_ENABLED など）が残っているか（起動時に知らせるだけ）
+    pub legacy_dev_settings: Vec<String>,
     /// PDF.js（scripts/fetch_pdfjs.py が置く。/pdfjs/ で配信）
     pub pdfjs_dir: PathBuf,
     /// アップロードできる PDF 1 つの上限（バイト）
@@ -60,6 +65,10 @@ pub struct Config {
 pub struct Secret(String);
 
 impl Secret {
+    pub fn new(s: String) -> Self {
+        Self(s)
+    }
+
     pub fn expose(&self) -> &str {
         &self.0
     }
@@ -102,11 +111,12 @@ impl Config {
             embed_model: get("EMBED_MODEL", "embeddinggemma").trim().to_string(),
             embed_min_score: parse_min_score(&get("EMBED_MIN_SCORE", "0.33"))?,
             ollama_api_key: secret(&get("OLLAMA_API_KEY", "")),
-            dev_runner_enabled: parse_opt_in(&get("DEV_RUNNER_ENABLED", "false")),
-            dev_runner_token: secret(&get("DEV_RUNNER_TOKEN", "")),
-            dev_repo_dir: get("DEV_REPO_DIR", "data/dev-repo").into(),
-            claude_bin: get("CLAUDE_BIN", "claude"),
-            dev_max_budget_usd: parse_budget(&get("DEV_MAX_BUDGET_USD", "20"))?,
+            issue_token_key: secret(&get("ISSUE_TOKEN_KEY", "")),
+            legacy_dev_settings: LEGACY_DEV_KEYS
+                .iter()
+                .filter(|k| std::env::var_os(k).is_some())
+                .map(|k| (*k).to_string())
+                .collect(),
             pdfjs_dir: get("PDFJS_DIR", "data/pdfjs").into(),
             pdf_max_bytes: parse_mb("PDF_MAX_MB", &get("PDF_MAX_MB", "50"), 1..=500)?,
             pdf_store_max_bytes: parse_mb(
@@ -117,6 +127,25 @@ impl Config {
             openalex_search: parse_bool(&get("OPENALEX_SEARCH", "true")),
         })
     }
+}
+
+impl Config {
+    /// 起動時に知らせる、もう使わない設定。
+    pub fn legacy_warnings(&self) -> Vec<String> {
+        legacy_warning(&self.legacy_dev_settings)
+            .into_iter()
+            .collect()
+    }
+}
+
+fn legacy_warning(keys: &[String]) -> Option<String> {
+    (!keys.is_empty()).then(|| {
+        format!(
+            "{} はもう使いません（アプリから Claude Code で Issue を実装する機能は削除しました）。\
+             Issue の送り先は管理者が ⚙ で、各自のアカウントは ⚙ のアカウントで登録します。.env から消してください",
+            keys.join("・")
+        )
+    })
 }
 
 /// MB 単位の大きさ（範囲内の整数）をバイトにする。
@@ -139,19 +168,6 @@ fn secret(s: &str) -> Option<Secret> {
     Some(s.trim())
         .filter(|t| !t.is_empty())
         .map(|t| Secret(t.into()))
-}
-
-/// 1 回の実行の費用の上限（0.5 〜 500 ドル）。
-fn parse_budget(s: &str) -> Result<f64> {
-    let v: f64 = s
-        .trim()
-        .parse()
-        .with_context(|| format!("DEV_MAX_BUDGET_USD はドルの数で指定してください: {s}"))?;
-    anyhow::ensure!(
-        (0.5..=500.0).contains(&v),
-        "DEV_MAX_BUDGET_USD は 0.5 〜 500 の範囲で指定してください: {v}"
-    );
-    Ok(v)
 }
 
 /// 単語帳の上限（100 〜 1,000,000 語）。
@@ -205,6 +221,14 @@ fn parse_hosts(s: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn warns_about_removed_dev_settings() {
+        assert!(super::legacy_warning(&[]).is_none());
+        let w =
+            super::legacy_warning(&["GITHUB_TOKEN".into(), "DEV_RUNNER_ENABLED".into()]).unwrap();
+        assert!(w.contains("GITHUB_TOKEN・DEV_RUNNER_ENABLED"));
+    }
+
+    #[test]
     fn megabytes() {
         assert_eq!(super::parse_mb("K", " 50 ", 1..=500).unwrap(), 50 << 20);
         for bad in ["", "x", "0", "501", "-1", "1.5"] {
@@ -217,14 +241,6 @@ mod tests {
         assert_eq!(super::parse_min_score(" 0.4 ").unwrap(), 0.4);
         for bad in ["", "x", "-0.1", "1.5"] {
             assert!(super::parse_min_score(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn budget() {
-        assert_eq!(super::parse_budget(" 20 ").unwrap(), 20.0);
-        for bad in ["", "x", "0", "1000"] {
-            assert!(super::parse_budget(bad).is_err(), "{bad}");
         }
     }
 

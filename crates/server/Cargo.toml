@@ -27,3 +27,4 @@ roxmltree = "0.21.2"
 serde_yaml_ng = "0.10.0"
 dotenvy = "0.15.7"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc"] }

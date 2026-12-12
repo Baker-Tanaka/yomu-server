@@ -15,6 +15,7 @@ pub mod reading;
 pub mod share;
 mod slash;
 mod word;
+pub mod zoom;
 
 pub use cite::{cited_arxiv_id, cited_title, title_search_query};
 pub use formula::{

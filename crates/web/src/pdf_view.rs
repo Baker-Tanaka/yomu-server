@@ -7,6 +7,10 @@
 //! - 上の道具の行で拡大・縮小（幅に合わせた大きさが 100%）と、ページの色（自動・暗く・白）を変えられる。
 //!   どちらも localStorage に保存し、次に開く PDF にも使う。暗くするのは描いたページを CSS の filter で
 //!   反転するだけで、描き直さない（paper.css の .pdf-doc[data-dark]）
+//! - Ctrl（⌘）＋ホイール・トラックパッドのピンチ・2 本指のピンチ・Ctrl（⌘）＋ ＋／−／0 でも拡大・縮小する（pdf_gesture.rs）。
+//!   ポインタ（指の中心）の下の位置を保ち、動かしている間は今の絵を引き伸ばして見せ、止まってから描き直す
+//! - 画面の倍率どおりの解像度（最大 3 倍）で描き、離れたページの絵は捨ててメモリを抑える
+//! - 埋め込んでいないフォントと日本語などの CMap は、PDF.js のデータ（/pdfjs/standard_fonts/・/pdfjs/cmaps/）で描く
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -15,6 +19,9 @@ use std::rc::Rc;
 use eframe::egui::{self, RichText};
 use js_sys::{Array, Function, Object, Promise, Reflect};
 use paper_reader_shared::pdf::{PdfItem, PdfListResponse};
+use paper_reader_shared::zoom::{
+    MAX_ZOOM, MIN_ZOOM, clamp_zoom, parse_saved_zoom, render_ratio, step_zoom, zoom_label,
+};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
@@ -29,9 +36,11 @@ use crate::theme::{self, Palette};
 const PDFJS_URL: &str = "/pdfjs/build/pdf.min.mjs";
 const WORKER_URL: &str = "/pdfjs/build/pdf.worker.min.mjs";
 const CSS_URL: &str = "/pdfjs/web/pdf_viewer.css";
-
-/// 拡大率の段階（1 = 幅に合わせる）
-const ZOOMS: [f64; 9] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+/// 埋め込んでいない標準のフォントと CMap（scripts/fetch_pdfjs.py が置く）
+const STANDARD_FONTS_URL: &str = "/pdfjs/standard_fonts/";
+const CMAPS_URL: &str = "/pdfjs/cmaps/";
+/// 拡大率を変えてから描き直すまで待つ時間（ホイール・ピンチの途中で何度も描かない）
+const RERENDER_DELAY_MS: i32 = 150;
 /// ページの色: アプリの配色に合わせる・いつも暗く・いつも白（paper.css の data-dark の値）
 const DARK_MODES: [&str; 3] = ["auto", "on", "off"];
 /// iOS の Safari は大きすぎる canvas を描けないので、1 ページの画素数を抑える
@@ -175,13 +184,7 @@ fn save_setting(key: &str, value: &str) {
 }
 
 fn saved_zoom() -> f64 {
-    parse_zoom(load_setting(ZOOM_KEY).as_deref()).unwrap_or(1.0)
-}
-
-/// 保存した拡大率を読む。段階に無い値は使わない。
-fn parse_zoom(v: Option<&str>) -> Option<f64> {
-    let z: f64 = v?.parse().ok()?;
-    ZOOMS.contains(&z).then_some(z)
+    parse_saved_zoom(load_setting(ZOOM_KEY).as_deref()).unwrap_or(1.0)
 }
 
 fn saved_dark() -> &'static str {
@@ -190,16 +193,6 @@ fn saved_dark() -> &'static str {
         .into_iter()
         .find(|m| v.as_deref() == Some(*m))
         .unwrap_or("auto")
-}
-
-/// 拡大・縮小のボタンを押したあとの拡大率。`dir` が 0 なら「幅に合わせる」（1）。
-fn step_zoom(zoom: f64, dir: i32) -> f64 {
-    if dir == 0 {
-        return 1.0;
-    }
-    let fit = ZOOMS.iter().position(|z| *z == 1.0).unwrap_or(0);
-    let i = ZOOMS.iter().position(|z| *z == zoom).unwrap_or(fit) as i32;
-    ZOOMS[(i + dir).clamp(0, ZOOMS.len() as i32 - 1) as usize]
 }
 
 fn next_dark(mode: &str) -> &'static str {
@@ -268,6 +261,9 @@ pub fn close() {
     OPEN_SEQ.with(|s| s.set(s.get().wrapping_add(1)));
     if let Some(v) = CURRENT.with(|c| c.borrow_mut().take()) {
         v.observer.disconnect();
+        if let (Some(t), Some(w)) = (v.state.borrow_mut().settle_timer.take(), web_sys::window()) {
+            w.clear_timeout_with_handle(t);
+        }
         // 道具の行のボタンは Viewer の持つ関数を呼ぶので、Viewer と一緒に外す
         v.root.remove();
         if let Err(e) = call(&v.doc, "destroy", &[]) {
@@ -282,6 +278,8 @@ struct ViewState {
     scale: f64,
     generation: u32,
     rendered: HashSet<u32>,
+    /// 拡大率を変えたあと、描き直すのを待っているタイマー（その間は新しく描かない）
+    settle_timer: Option<i32>,
 }
 
 /// 拡大・縮小とページの色を変える道具の行
@@ -294,10 +292,9 @@ struct Toolbar {
 
 impl Toolbar {
     fn show_zoom(&self, zoom: f64) {
-        self.level
-            .set_text_content(Some(&format!("{}%", (zoom * 100.0).round())));
-        self.out.set_disabled(zoom <= ZOOMS[0]);
-        self.into.set_disabled(zoom >= ZOOMS[ZOOMS.len() - 1]);
+        self.level.set_text_content(Some(&zoom_label(zoom)));
+        self.out.set_disabled(zoom <= MIN_ZOOM + 1e-6);
+        self.into.set_disabled(zoom >= MAX_ZOOM - 1e-6);
     }
 
     fn show_dark(&self, mode: &str) {
@@ -324,6 +321,8 @@ struct Viewer {
     /// 監視と道具の行が呼ぶ関数（Viewer は持たず、開いている番号で CURRENT から引く）
     _callbacks: Vec<Closure<dyn FnMut(JsValue)>>,
     _on_intersect: Closure<dyn FnMut(Array, IntersectionObserver)>,
+    /// 拡大率を変えてしばらくしたら描き直す
+    on_settle: Closure<dyn FnMut()>,
 }
 
 impl Viewer {
@@ -347,9 +346,6 @@ impl Viewer {
             let Ok(entry) = entry.dyn_into::<IntersectionObserverEntry>() else {
                 continue;
             };
-            if !entry.is_intersecting() {
-                continue;
-            }
             let Ok(div) = entry.target().dyn_into::<HtmlElement>() else {
                 continue;
             };
@@ -359,8 +355,24 @@ impl Viewer {
             else {
                 continue;
             };
-            if !self.state.borrow_mut().rendered.insert(n) {
+            if !entry.is_intersecting() {
+                // 画面から離れたページの絵は捨てる（高い解像度で描くので、残すとメモリが足りなくなる）。近づいたら描き直す
+                // 拡大率を変えたあとに残っている、古い大きさの絵も捨てる（描き直しを待つ間は、引き伸ばした絵を見せておく）
+                let mut st = self.state.borrow_mut();
+                if st.settle_timer.is_none() {
+                    st.rendered.remove(&n);
+                    drop(st);
+                    if div.first_child().is_some() {
+                        release_page(&div);
+                    }
+                }
                 continue;
+            }
+            {
+                let mut st = self.state.borrow_mut();
+                if st.settle_timer.is_some() || !st.rendered.insert(n) {
+                    continue;
+                }
             }
             let this = self.clone();
             wasm_bindgen_futures::spawn_local(async move {
@@ -390,11 +402,8 @@ impl Viewer {
         set_style(div, "--total-scale-factor", &scale.to_string());
         set_style(div, "--user-unit", "1");
 
-        let dpr = web_sys::window()
-            .map(|w| w.device_pixel_ratio())
-            .filter(|r| *r > 0.0)
-            .unwrap_or(1.0);
-        let ratio = dpr.min(2.0).min((MAX_CANVAS_PIXELS / (w * h)).sqrt());
+        let dpr = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio());
+        let ratio = render_ratio(dpr, w, h, MAX_CANVAS_PIXELS);
         let html_doc = document()?;
         let canvas: HtmlCanvasElement = create(&html_doc, "canvas")?;
         canvas.set_width((w * ratio).floor() as u32);
@@ -447,32 +456,27 @@ impl Viewer {
         Ok(())
     }
 
-    /// 拡大率を変える。いま見ている位置（縦・横の割合）を保ち、見えているページから描き直す。
-    fn set_zoom(&self, next: f64) {
+    /// 拡大率を変える。`anchor`（画面の座標。None なら表示の真ん中）の下にある位置を保つ。
+    /// すぐに今の絵を新しい大きさに引き伸ばし、続けて変えている間は描かず、止まってから見えているページを描き直す。
+    fn set_zoom(&self, next: f64, anchor: Option<(f64, f64)>) {
+        let next = clamp_zoom(next);
         let next_scale = self.fit_scale() * next;
         let ratio = {
             let mut st = self.state.borrow_mut();
-            if next == st.zoom && (next_scale - st.scale).abs() < 1e-6 {
+            if (next - st.zoom).abs() < 1e-9 && (next_scale - st.scale).abs() < 1e-6 {
                 return;
             }
             let ratio = next_scale / st.scale;
             st.zoom = next;
             st.scale = next_scale;
+            // 古い大きさで描いている途中のものは捨てる
             st.generation = st.generation.wrapping_add(1);
             st.rendered.clear();
             ratio
         };
         save_setting(ZOOM_KEY, &next.to_string());
-        let paper = &self.paper;
-        let fraction = |pos: i32, size: i32| {
-            if size > 0 {
-                f64::from(pos) / f64::from(size)
-            } else {
-                0.0
-            }
-        };
-        let top = fraction(paper.scroll_top(), paper.scroll_height());
-        let left = fraction(paper.scroll_left(), paper.scroll_width());
+        let anchor = anchor.unwrap_or_else(|| self.view_center());
+        let point = self.point_at(anchor);
         let scale = next_scale.to_string();
         for div in &self.pages {
             let w = px(style_px(div, "width") * ratio);
@@ -492,10 +496,74 @@ impl Viewer {
                 set_style(&canvas, "height", &h);
             }
         }
-        paper.set_scroll_top((top * f64::from(paper.scroll_height())) as i32);
-        paper.set_scroll_left((left * f64::from(paper.scroll_width())) as i32);
+        if let Some(point) = point {
+            self.keep_point(point, anchor);
+        }
         self.toolbar.show_zoom(next);
-        // 見えているページから描き直す（observe し直すと、交わっているものがすぐ通知される）
+        self.schedule_rerender();
+    }
+
+    /// 表示（#paper）の真ん中の、画面の座標。
+    fn view_center(&self) -> (f64, f64) {
+        let r = self.paper.get_bounding_client_rect();
+        (
+            r.left() + f64::from(self.paper.client_width()) / 2.0,
+            r.top() + f64::from(self.paper.client_height()) / 2.0,
+        )
+    }
+
+    /// 画面の座標の下にあるページと、そのページの中の位置（幅・高さに対する割合）。
+    fn point_at(&self, (x, y): (f64, f64)) -> Option<(usize, f64, f64)> {
+        let i = self
+            .pages
+            .iter()
+            .position(|div| div.get_bounding_client_rect().bottom() >= y)
+            .unwrap_or(self.pages.len().checked_sub(1)?);
+        let r = self.pages[i].get_bounding_client_rect();
+        let frac = |v: f64, start: f64, len: f64| {
+            if len > 0.0 {
+                ((v - start) / len).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        Some((
+            i,
+            frac(x, r.left(), r.width()),
+            frac(y, r.top(), r.height()),
+        ))
+    }
+
+    /// 大きさを変えたあと、ページの中の同じ位置が画面の座標 `anchor` に来るようにスクロールする。
+    fn keep_point(&self, (i, fx, fy): (usize, f64, f64), (x, y): (f64, f64)) {
+        let r = self.pages[i].get_bounding_client_rect();
+        let dx = r.left() + fx * r.width() - x;
+        let dy = r.top() + fy * r.height() - y;
+        let paper = &self.paper;
+        paper.set_scroll_left((f64::from(paper.scroll_left()) + dx).round() as i32);
+        paper.set_scroll_top((f64::from(paper.scroll_top()) + dy).round() as i32);
+    }
+
+    /// 少し待ってから描き直す（待っている間に拡大率をまた変えたら、待ち直す）。
+    fn schedule_rerender(&self) {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        if let Some(t) = self.state.borrow_mut().settle_timer.take() {
+            window.clear_timeout_with_handle(t);
+        }
+        match window.set_timeout_with_callback_and_timeout_and_arguments_0(
+            self.on_settle.as_ref().unchecked_ref(),
+            RERENDER_DELAY_MS,
+        ) {
+            Ok(t) => self.state.borrow_mut().settle_timer = Some(t),
+            Err(_) => self.rerender(),
+        }
+    }
+
+    /// 見えているページから描き直す（observe し直すと、交わっているものがすぐ通知される）。
+    fn rerender(&self) {
+        self.state.borrow_mut().settle_timer = None;
         self.observer.disconnect();
         self.observe_all();
     }
@@ -503,7 +571,7 @@ impl Viewer {
     fn on_zoom(&self, dir: i32) {
         // 0 は「幅に合わせる」（画面の幅が変わったあとも押せば合わせ直す）
         let zoom = self.state.borrow().zoom;
-        self.set_zoom(step_zoom(zoom, dir));
+        self.set_zoom(step_zoom(zoom, dir), None);
     }
 
     fn toggle_dark(&self) {
@@ -512,6 +580,43 @@ impl Viewer {
         save_setting(DARK_KEY, mode);
         self.toolbar.show_dark(mode);
     }
+}
+
+/// ページの絵と文字のレイヤーを捨てる（大きさの枠は残す）。canvas は大きさを 0 にして、すぐにメモリを返す。
+fn release_page(div: &HtmlElement) {
+    if let Some(canvas) = div
+        .query_selector("canvas")
+        .ok()
+        .flatten()
+        .and_then(|c| c.dyn_into::<HtmlCanvasElement>().ok())
+    {
+        canvas.set_width(0);
+        canvas.set_height(0);
+    }
+    div.replace_children_with_node_0();
+}
+
+// ───────────── pdf_gesture.rs から ─────────────
+
+/// 開いている番号 `seq` の PDF の拡大率。
+pub(crate) fn zoom_of(seq: u32) -> Option<f64> {
+    viewer_of(seq).map(|v| v.state.borrow().zoom)
+}
+
+/// 開いている番号 `seq` の PDF の拡大率を変える（`anchor` の下の位置を保つ）。
+pub(crate) fn zoom_to(seq: u32, zoom: f64, anchor: Option<(f64, f64)>) {
+    if let Some(v) = viewer_of(seq) {
+        v.set_zoom(zoom, anchor);
+    }
+}
+
+/// 表示中の PDF を段階で拡大・縮小する（キーボード）。PDF を表示していなければ false。
+pub(crate) fn zoom_step(dir: i32) -> bool {
+    let Some(v) = current().filter(|v| !v.is_closed()) else {
+        return false;
+    };
+    v.on_zoom(dir);
+    true
 }
 
 /// 道具の行のボタンを作って `bar` に足す。押したら `on_click` を呼ぶ。
@@ -567,7 +672,13 @@ pub async fn open(url: &str) -> Result<u32, String> {
         .map_err(|_| "#paper がありません".to_string())?;
     let lib = pdfjs().await?;
     let data = crate::api::fetch_pdf_bytes(url).await?;
-    let params = object(&[("data", data.into()), ("isEvalSupported", JsValue::FALSE)])?;
+    let params = object(&[
+        ("data", data.into()),
+        ("isEvalSupported", JsValue::FALSE),
+        ("cMapUrl", JsValue::from_str(CMAPS_URL)),
+        ("cMapPacked", JsValue::TRUE),
+        ("standardFontDataUrl", JsValue::from_str(STANDARD_FONTS_URL)),
+    ])?;
     let task = call(&lib, "getDocument", &[params])?;
     let doc = await_value(get(&task, "promise")?).await?;
     let destroy = |doc: &JsValue| {
@@ -644,14 +755,23 @@ fn build(
     };
     let toolbar = Toolbar {
         out: button("−", "縮小", None, |v| v.on_zoom(-1))?,
-        level: button("100%", "幅に合わせる", Some("pdf-zoom-level"), |v| {
-            v.on_zoom(0)
-        })?,
+        level: button(
+            "100%",
+            "幅に合わせる（Ctrl／⌘＋ホイール・ピンチでも拡大・縮小できます）",
+            Some("pdf-zoom-level"),
+            |v| v.on_zoom(0),
+        )?,
         into: button("＋", "拡大", None, |v| v.on_zoom(1))?,
         dark: button("", "", Some("pdf-dark"), Viewer::toggle_dark)?,
     };
     toolbar.show_dark(dark);
     toolbar.show_zoom(zoom);
+    crate::pdf_gesture::install(&root, seq, &mut callbacks)?;
+    let on_settle = Closure::<dyn FnMut()>::new(move || {
+        if let Some(v) = viewer_of(seq) {
+            v.rerender();
+        }
+    });
 
     let on_intersect = Closure::new(move |entries: Array, _: IntersectionObserver| {
         if let Some(v) = viewer_of(seq) {
@@ -678,11 +798,13 @@ fn build(
             scale: 1.0,
             generation: 0,
             rendered: HashSet::new(),
+            settle_timer: None,
         }),
         observer,
         toolbar,
         _callbacks: callbacks,
         _on_intersect: on_intersect,
+        on_settle,
     });
     let scale = viewer.fit_scale() * zoom;
     viewer.state.borrow_mut().scale = scale;

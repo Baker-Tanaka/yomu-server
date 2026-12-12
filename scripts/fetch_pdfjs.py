@@ -7,7 +7,9 @@
 
 - 端末は外部にアクセスしない。Mac でこのスクリプトを一度だけ動かし、サーバーが同一オリジンで配信する
 - npm のメタデータの integrity（sha512）で、取ったファイルを確かめてから展開する
-- 使うのは build/pdf.min.mjs・build/pdf.worker.min.mjs・web/pdf_viewer.css（文字のレイヤーの見た目）だけ
+- 使うのは build/pdf.min.mjs・build/pdf.worker.min.mjs・web/pdf_viewer.css（文字のレイヤーの見た目）と、
+  cmaps/（日本語などの文字の対応表）・standard_fonts/（PDF に埋め込んでいない標準のフォント）だけ。
+  後の 2 つが無いと、フォントを埋め込んでいない PDF は代わりのフォントで描かれて字形が崩れ、日本語は欠けることがある
 """
 
 import argparse
@@ -23,6 +25,8 @@ from pathlib import Path
 VERSION = "4.10.38"
 REGISTRY = "https://registry.npmjs.org/pdfjs-dist"
 FILES = ["build/pdf.min.mjs", "build/pdf.worker.min.mjs", "web/pdf_viewer.css"]
+# 中のファイルをすべて置くディレクトリ（pdf_view.rs の cMapUrl・standardFontDataUrl）
+DIRS = ["cmaps/", "standard_fonts/"]
 
 
 def fetch(url: str) -> bytes:
@@ -57,6 +61,24 @@ def main() -> None:
                 sys.exit(f"{name} を取り出せません")
             out.joinpath(name).write_bytes(data.read())
             print(f"{out / name}")
+        for d in DIRS:
+            members = [
+                m for m in tar.getmembers()
+                if m.isfile() and m.name.startswith(f"package/{d}")
+                # ディレクトリの外へ書かない（素直なファイル名だけ）
+                and "/" not in m.name.removeprefix(f"package/{d}")
+                and not m.name.endswith("/..")
+            ]
+            if not members:
+                sys.exit(f"{d} がパッケージにありません")
+            out.joinpath(d).mkdir(parents=True, exist_ok=True)
+            for m in members:
+                name = m.name.removeprefix("package/")
+                data = tar.extractfile(m)
+                if data is None:
+                    sys.exit(f"{name} を取り出せません")
+                out.joinpath(name).write_bytes(data.read())
+            print(f"{out / d}（{len(members)} ファイル）")
     out.joinpath("VERSION").write_text(VERSION + "\n", encoding="utf-8")
     print(f"PDF.js {VERSION} を {out} に置きました")
 

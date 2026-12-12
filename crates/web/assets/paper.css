@@ -979,6 +979,8 @@ body.app-select #paper {
   /* 拡大して本文より広くなったら横にスクロールする */
   width: max-content;
   min-width: 100%;
+  /* 2 本指の拡大はブラウザではなくアプリが描き直して行う（pdf_gesture.rs。ブラウザの拡大は絵が粗くなる） */
+  touch-action: pan-x pan-y;
 }
 .pdf-page {
   position: relative;

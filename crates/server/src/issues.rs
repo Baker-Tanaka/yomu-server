@@ -15,8 +15,9 @@ use axum::extract::{Query, State};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use paper_reader_shared::issue::{
-    GITHUB_API, GITHUB_WEB, GITLAB_DEFAULT_URL, IssueAccount, IssueAccountPut,
-    IssueAccountsResponse, IssueProvider, IssueTracker, IssueTrackerResponse, is_internal_ip,
+    GITHUB_API, GITHUB_WEB, GITLAB_DEFAULT_URL, ISSUE_PAGE_SIZE, IssueAccount, IssueAccountPut,
+    IssueAccountsResponse, IssueCreated, IssueListResponse, IssueProvider, IssueStateFilter,
+    IssueSummary, IssueTracker, IssueTrackerResponse, MAX_ISSUE_PAGE, is_internal_ip,
     normalize_gitlab_url, normalize_repo, validate_token,
 };
 use serde::Deserialize;
@@ -34,6 +35,8 @@ const MAX_LOGIN_CHARS: usize = 100;
 const MAX_ISSUE_TITLE_CHARS: usize = 250;
 /// 同じ利用者がアカウントの登録（サービスへの問い合わせ）をあける間隔
 const REGISTER_INTERVAL: Duration = Duration::from_secs(5);
+/// Issue の一覧の応答の上限（30 件なら数百 KB。管理者の設定した GitLab でも読み過ぎない）
+const MAX_LIST_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 /// 登録の間隔を覚える利用者の数の上限（超えたら古いものを捨てる）
 const MAX_THROTTLED_USERS: usize = 1_000;
 
@@ -74,19 +77,19 @@ impl reqwest::dns::Resolve for PublicOnlyResolver {
 /// Issue の発行の状態（AppState で共有する）。
 #[derive(Default)]
 pub struct IssueState {
-    /// Issue にしている最中のフィードバック（同じ報告から 2 つ作らない）
+    /// Issue を作っている最中の利用者（続けて押しても 2 つ作らない）
     in_flight: Mutex<HashSet<i64>>,
     /// 利用者ごとの、最後にアカウントを登録しようとした時刻
     last_register: Mutex<HashMap<i64, Instant>>,
 }
 
-/// Issue にしている間だけフィードバックを押さえる（落ちたら外す）。
-pub struct FeedbackClaim<'a> {
+/// Issue を作っている間だけ利用者を押さえる（落ちたら外す）。
+pub struct UserClaim<'a> {
     state: &'a IssueState,
     id: i64,
 }
 
-impl Drop for FeedbackClaim<'_> {
+impl Drop for UserClaim<'_> {
     fn drop(&mut self) {
         if let Ok(mut set) = self.state.in_flight.lock() {
             set.remove(&self.id);
@@ -95,11 +98,14 @@ impl Drop for FeedbackClaim<'_> {
 }
 
 impl IssueState {
-    /// フィードバックを押さえる。ほかの要求が Issue にしている最中なら None。
-    pub fn claim(&self, id: i64) -> Option<FeedbackClaim<'_>> {
+    /// 利用者を押さえる。同じ利用者のほかの要求が Issue を作っている最中なら None。
+    pub fn claim(&self, user_id: i64) -> Option<UserClaim<'_>> {
         let mut set = self.in_flight.lock().ok()?;
-        // then_some だと、押さえられなかったときも FeedbackClaim を作って捨て、ロック中に Drop が走る
-        set.insert(id).then(|| FeedbackClaim { state: self, id })
+        // then_some だと、押さえられなかったときも UserClaim を作って捨て、ロック中に Drop が走る
+        set.insert(user_id).then(|| UserClaim {
+            state: self,
+            id: user_id,
+        })
     }
 
     /// 登録を受け付けてよいか（同じ利用者は REGISTER_INTERVAL あける）。
@@ -339,8 +345,24 @@ fn authorized(
     }
 }
 
-/// Issue を作る URL。GitLab のプロジェクトはパスを URL エンコードして ID の代わりにする。
-fn create_issue_url(tracker: &IssueTracker) -> String {
+/// Issue を作る body。ラベルは、権限の無い利用者ならサービスが黙って捨てる（本文の末尾にも書いておく）。
+fn create_issue_body(provider: IssueProvider, title: &str, body: &str, labels: &[String]) -> Value {
+    let title: String = title.chars().take(MAX_ISSUE_TITLE_CHARS).collect();
+    let mut v = match provider {
+        IssueProvider::Github => json!({ "title": title, "body": body }),
+        IssueProvider::Gitlab => json!({ "title": title, "description": body }),
+    };
+    if !labels.is_empty() {
+        v["labels"] = match provider {
+            IssueProvider::Github => json!(labels),
+            IssueProvider::Gitlab => json!(labels.join(",")),
+        };
+    }
+    v
+}
+
+/// プロジェクト（GitHub はリポジトリ）の Issue の API の URL。
+fn issues_api_url(tracker: &IssueTracker) -> String {
     let base = api_base(tracker.provider, &tracker.gitlab_url);
     match tracker.provider {
         IssueProvider::Github => format!("{base}/repos/{}/issues", tracker.repo),
@@ -353,11 +375,114 @@ fn create_issue_url(tracker: &IssueTracker) -> String {
     }
 }
 
-fn create_issue_body(provider: IssueProvider, title: &str, body: &str) -> Value {
-    let title: String = title.chars().take(MAX_ISSUE_TITLE_CHARS).collect();
+/// Issue の一覧の URL（新しい順。ページは 1..=MAX_ISSUE_PAGE に収める）。
+fn list_issues_url(tracker: &IssueTracker, state: IssueStateFilter, page: u32) -> String {
+    let state = match (tracker.provider, state) {
+        (IssueProvider::Github, IssueStateFilter::Open) => "open",
+        (IssueProvider::Gitlab, IssueStateFilter::Open) => "opened",
+        (_, IssueStateFilter::Closed) => "closed",
+    };
+    let page = page.clamp(1, MAX_ISSUE_PAGE);
+    format!(
+        "{}?state={state}&per_page={ISSUE_PAGE_SIZE}&page={page}",
+        issues_api_url(tracker)
+    )
+}
+
+/// 1 行の文字列にし、制御文字を落として長さを抑える。
+fn one_line(s: &str, max: usize) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(max)
+        .collect()
+}
+
+/// ユーザー名・ラベルなど短い名前（制御文字を含む・長すぎるものは捨てる）。
+fn short_name(v: Option<&Value>) -> Option<String> {
+    let s = v?.as_str()?.trim();
+    (!s.is_empty() && s.chars().count() <= MAX_LOGIN_CHARS && s.chars().all(|c| !c.is_control()))
+        .then(|| s.to_string())
+}
+
+/// 一覧の 1 行を読む。プルリクエスト（GitHub は Issue の一覧に混ぜて返す）と番号の無い行は None。
+fn parse_issue(tracker: &IssueTracker, v: &Value) -> Option<IssueSummary> {
+    let github = tracker.provider == IssueProvider::Github;
+    if github && v.get("pull_request").is_some() {
+        return None;
+    }
+    let (num_key, url_key, author_key, login_key, comments_key) = if github {
+        ("number", "html_url", "user", "login", "comments")
+    } else {
+        ("iid", "web_url", "author", "username", "user_notes_count")
+    };
+    let number = u32::try_from(v.get(num_key)?.as_u64()?).ok()?;
+    // 画面のリンクにするので、送り先のリポジトリの URL だけを使い、違えば番号から組み立てる
+    let built = issue_url(tracker, number);
+    let url = v
+        .get(url_key)
+        .and_then(Value::as_str)
+        .filter(|u| *u == built)
+        .map_or(built.clone(), str::to_string);
+    // GitHub はラベルをオブジェクト、GitLab は文字列で返す
+    let labels = v
+        .get("labels")
+        .and_then(Value::as_array)
+        .map(|ls| {
+            ls.iter()
+                .filter_map(|l| short_name(l.get("name").or(Some(l))))
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(IssueSummary {
+        number,
+        title: one_line(
+            v.get("title").and_then(Value::as_str).unwrap_or_default(),
+            MAX_ISSUE_TITLE_CHARS,
+        ),
+        open: matches!(
+            v.get("state").and_then(Value::as_str),
+            Some("open" | "opened")
+        ),
+        url,
+        author: short_name(v.get(author_key).and_then(|a| a.get(login_key))).unwrap_or_default(),
+        labels,
+        comments: v
+            .get(comments_key)
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(0),
+        created_at: one_line(
+            v.get("created_at")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            40,
+        ),
+    })
+}
+
+/// Issue の一覧の応答を読む（配列でなければ空）。
+fn parse_issue_list(tracker: &IssueTracker, v: &Value) -> Vec<IssueSummary> {
+    v.as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|r| parse_issue(tracker, r))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 次のページがあるか（GitHub は Link の rel="next"、GitLab は X-Next-Page）。
+fn has_next_page(provider: IssueProvider, headers: &reqwest::header::HeaderMap) -> bool {
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     match provider {
-        IssueProvider::Github => json!({ "title": title, "body": body }),
-        IssueProvider::Gitlab => json!({ "title": title, "description": body }),
+        IssueProvider::Github => header("link").is_some_and(|link| {
+            link.split(',')
+                .any(|part| part.trim_end().ends_with(r#"rel="next""#))
+        }),
+        IssueProvider::Gitlab => header("x-next-page").is_some_and(|n| !n.trim().is_empty()),
     }
 }
 
@@ -399,17 +524,20 @@ fn issue_url(tracker: &IssueTracker, number: u32) -> String {
     }
 }
 
-/// サービスが断った応答をエラーにする（本文は出さない）。トークン・入力の問題は 400、サービス側の問題は 502。
-fn rejection(provider: IssueProvider, resp: &reqwest::Response, creating: bool) -> AppError {
-    let status = resp.status().as_u16();
-    // GitHub は回数制限を 403 でも返す（x-ratelimit-remaining: 0 か retry-after が付く）
+/// 回数制限で断られたか（GitHub は 403 でも返す。x-ratelimit-remaining: 0 か retry-after が付く）。
+fn is_rate_limited(resp: &reqwest::Response) -> bool {
     let headers = resp.headers();
-    let limited = status == 429
+    resp.status().as_u16() == 429
         || headers.contains_key("retry-after")
         || headers
             .get("x-ratelimit-remaining")
-            .is_some_and(|v| v.as_bytes() == b"0");
-    let status = if limited { 429 } else { status };
+            .is_some_and(|v| v.as_bytes() == b"0")
+}
+
+/// サービスが断った応答をエラーにする（本文は出さない）。トークン・入力の問題は 400、サービス側の問題は 502。
+fn rejection(provider: IssueProvider, resp: &reqwest::Response, creating: bool) -> AppError {
+    let status = resp.status().as_u16();
+    let status = if is_rate_limited(resp) { 429 } else { status };
     let message = rejection_message(provider, status, creating);
     match status {
         400..=428 if !creating => AppError::BadRequest(message),
@@ -474,12 +602,16 @@ async fn post_issue(
     http: &reqwest::Client,
     tracker: &IssueTracker,
     token: &str,
-    title: &str,
-    body: &str,
+    issue: &NewIssue<'_>,
 ) -> AppResult<(u32, String)> {
     let provider = tracker.provider;
-    let resp = authorized(http.post(create_issue_url(tracker)), provider, token)
-        .json(&create_issue_body(provider, title, body))
+    let resp = authorized(http.post(issues_api_url(tracker)), provider, token)
+        .json(&create_issue_body(
+            provider,
+            issue.title,
+            issue.body,
+            issue.labels,
+        ))
         .send()
         .await
         .map_err(|e| send_error(provider, &e))?;
@@ -519,17 +651,28 @@ pub async fn status_for(
     Ok((Some(tracker), can))
 }
 
-/// 利用者の登録したアカウントで、設定した送り先に Issue を作る。(番号, URL)
+/// これから作る Issue。
+pub struct NewIssue<'a> {
+    pub title: &'a str,
+    pub body: &'a str,
+    pub labels: &'a [String],
+}
+
+/// 送り先（未設定なら 409）。
+async fn require_tracker(pool: &SqlitePool) -> AppResult<IssueTracker> {
+    load_tracker(pool).await?.0.ok_or_else(|| {
+        AppError::Conflict("Issue の送り先が設定されていません（管理者が ⚙ で設定します）".into())
+    })
+}
+
+/// 利用者の登録したアカウントで、設定した送り先に Issue を作る。
+/// 同じ利用者が続けて押しても、作っている間は 2 つ目を断る。
 pub async fn create_issue(
     state: &AppState,
     user_id: i64,
-    title: &str,
-    body: &str,
-) -> AppResult<(u32, String)> {
-    let (tracker, _) = load_tracker(&state.db).await?;
-    let tracker = tracker.ok_or_else(|| {
-        AppError::Conflict("Issue の送り先が設定されていません（管理者が ⚙ で設定します）".into())
-    })?;
+    issue: &NewIssue<'_>,
+) -> AppResult<IssueCreated> {
+    let tracker = require_tracker(&state.db).await?;
     let token = load_token(state, user_id, &tracker).await?.ok_or_else(|| {
         AppError::Conflict(format!(
             "{} のアカウントが登録されていません。⚙ のアカウントで、自分の {} のトークンを登録してください",
@@ -537,7 +680,80 @@ pub async fn create_issue(
             tracker.provider.label()
         ))
     })?;
-    post_issue(&state.issue_http, &tracker, token.expose(), title, body).await
+    let _claim = state.issues.claim(user_id).ok_or_else(|| {
+        AppError::Conflict("いま Issue を作っています。少し待ってください".into())
+    })?;
+    let (number, url) = post_issue(&state.issue_http, &tracker, token.expose(), issue).await?;
+    tracing::info!(
+        user = user_id,
+        provider = tracker.provider.as_str(),
+        number,
+        "issue created"
+    );
+    Ok(IssueCreated { number, url })
+}
+
+/// Issue の一覧の 1 ページを取る。token が None なら認証なし（公開リポジトリだけ見られる）。
+async fn fetch_issue_list(
+    http: &reqwest::Client,
+    tracker: &IssueTracker,
+    token: Option<&str>,
+    filter: IssueStateFilter,
+    page: u32,
+) -> AppResult<(Vec<IssueSummary>, bool)> {
+    let provider = tracker.provider;
+    let req = http.get(list_issues_url(tracker, filter, page));
+    let req = match token {
+        Some(t) => authorized(req, provider, t),
+        None if provider == IssueProvider::Github => req
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28"),
+        None => req,
+    };
+    let resp = req.send().await.map_err(|e| send_error(provider, &e))?;
+    let status = resp.status().as_u16();
+    if token.is_none() && matches!(status, 401 | 403 | 404) && !is_rate_limited(&resp) {
+        return Err(AppError::Conflict(format!(
+            "{} のリポジトリを認証なしでは見られません（非公開の可能性があります）。⚙ のアカウントで、自分の {} のトークンを登録してください",
+            provider.label(),
+            provider.label()
+        )));
+    }
+    if !resp.status().is_success() {
+        let err = rejection(provider, &resp, false);
+        // 認証なしの枠（GitHub は 1 時間に 60 回）はサーバー全体で共有する
+        if token.is_none() && is_rate_limited(&resp) {
+            return Err(AppError::Upstream(format!(
+                "{} の認証なしの読み取りの回数制限に達しました。⚙ のアカウントで自分の {} のトークンを登録すると読めます",
+                provider.label(),
+                provider.label()
+            )));
+        }
+        return Err(err);
+    }
+    let has_next = has_next_page(provider, resp.headers());
+    let unreadable = || AppError::Upstream(format!("{} の応答を読めません", provider.label()));
+    let body = read_limited(resp, MAX_LIST_RESPONSE_BYTES)
+        .await
+        .map_err(|e| send_error(provider, &e))?
+        .ok_or_else(unreadable)?;
+    let v: Value = serde_json::from_slice(&body).map_err(|_| unreadable())?;
+    Ok((parse_issue_list(tracker, &v), has_next))
+}
+
+/// 応答の本文を上限まで読む（超えたら None）。
+async fn read_limited(
+    mut resp: reqwest::Response,
+    max: usize,
+) -> Result<Option<Vec<u8>>, reqwest::Error> {
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if body.len() + chunk.len() > max {
+            return Ok(None);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(Some(body))
 }
 
 // ───────────── ハンドラ ─────────────
@@ -685,6 +901,50 @@ pub async fn delete_account(
     get_accounts(State(state), user).await
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct IssueListQuery {
+    #[serde(default)]
+    pub state: IssueStateFilter,
+    #[serde(default)]
+    pub page: Option<u32>,
+}
+
+/// `GET /api/issues?state=open|closed&page=N` — 送り先のリポジトリの Issue の一覧（新しい順）。
+/// 自分のトークンを登録していればそれで、無ければ認証なしで取る。送り先が無ければ空。
+pub async fn get_issues(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    query: Result<Query<IssueListQuery>, QueryRejection>,
+) -> AppResult<Json<IssueListResponse>> {
+    let Query(q) = query
+        .map_err(|_| AppError::BadRequest("state は open か closed を指定してください".into()))?;
+    let Some(tracker) = load_tracker(&state.db).await?.0 else {
+        return Ok(Json(IssueListResponse::default()));
+    };
+    // トークンを読めない（鍵が無い・変わった）ときは、認証なしで取る（画面には authenticated: false で知らせる）
+    let token = load_token(&state, user.id, &tracker)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(user = user.id, error = %e, "issue token unreadable; listing anonymously");
+            None
+        });
+    let page = q.page.unwrap_or(1);
+    let (items, has_next) = fetch_issue_list(
+        &state.issue_http,
+        &tracker,
+        token.as_ref().map(Secret::expose),
+        q.state,
+        page,
+    )
+    .await?;
+    Ok(Json(IssueListResponse {
+        has_next: has_next && page < MAX_ISSUE_PAGE,
+        authenticated: token.is_some(),
+        tracker: Some(tracker),
+        items,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -730,7 +990,7 @@ mod tests {
     }
 
     #[test]
-    fn claims_each_feedback_once() {
+    fn claims_each_user_once() {
         let state = IssueState::default();
         let first = state.claim(1).unwrap();
         assert!(state.claim(1).is_none());
@@ -761,11 +1021,11 @@ mod tests {
     #[test]
     fn issue_urls() {
         assert_eq!(
-            create_issue_url(&github()),
+            issues_api_url(&github()),
             "https://api.github.com/repos/owner/name/issues"
         );
         assert_eq!(
-            create_issue_url(&gitlab()),
+            issues_api_url(&gitlab()),
             "https://gitlab.example.com/api/v4/projects/group%2Fsub%2Fproj/issues"
         );
         assert_eq!(
@@ -776,15 +1036,153 @@ mod tests {
 
     #[test]
     fn issue_bodies() {
-        let gh = create_issue_body(IssueProvider::Github, "t", "b");
+        let gh = create_issue_body(IssueProvider::Github, "t", "b", &[]);
         assert_eq!(gh, json!({"title": "t", "body": "b"}));
-        let gl = create_issue_body(IssueProvider::Gitlab, "t", "b");
+        let gl = create_issue_body(IssueProvider::Gitlab, "t", "b", &[]);
         assert_eq!(gl, json!({"title": "t", "description": "b"}));
-        let long = create_issue_body(IssueProvider::Github, &"あ".repeat(400), "b");
+        let labels = ["bug".to_string(), "area:pdf".to_string()];
+        let gh = create_issue_body(IssueProvider::Github, "t", "b", &labels);
+        assert_eq!(gh["labels"], json!(["bug", "area:pdf"]));
+        // GitLab はカンマ区切りの文字列
+        let gl = create_issue_body(IssueProvider::Gitlab, "t", "b", &labels);
+        assert_eq!(gl["labels"], json!("bug,area:pdf"));
+        let long = create_issue_body(IssueProvider::Github, &"あ".repeat(400), "b", &[]);
         assert_eq!(
             long["title"].as_str().unwrap().chars().count(),
             MAX_ISSUE_TITLE_CHARS
         );
+    }
+
+    #[test]
+    fn issue_list_urls() {
+        assert_eq!(
+            list_issues_url(&github(), IssueStateFilter::Open, 1),
+            "https://api.github.com/repos/owner/name/issues?state=open&per_page=30&page=1"
+        );
+        assert_eq!(
+            list_issues_url(&gitlab(), IssueStateFilter::Closed, 3),
+            "https://gitlab.example.com/api/v4/projects/group%2Fsub%2Fproj/issues?state=closed&per_page=30&page=3"
+        );
+        // GitLab の open は "opened"
+        assert!(list_issues_url(&gitlab(), IssueStateFilter::Open, 1).contains("state=opened&"));
+        // ページは 1..=MAX_ISSUE_PAGE に収める
+        assert!(list_issues_url(&github(), IssueStateFilter::Open, 0).ends_with("&page=1"));
+        assert!(
+            list_issues_url(&github(), IssueStateFilter::Open, 10_000)
+                .ends_with(&format!("&page={MAX_ISSUE_PAGE}"))
+        );
+    }
+
+    #[test]
+    fn github_issue_list_skips_pull_requests() {
+        let v = json!([
+            {
+                "number": 7, "title": "落ちる", "state": "open",
+                "html_url": "https://github.com/owner/name/issues/7",
+                "user": {"login": "octo"},
+                "labels": [{"name": "bug"}, {"name": "area:pdf"}],
+                "comments": 2, "created_at": "2026-12-01T00:00:00Z"
+            },
+            {
+                "number": 8, "title": "PR", "state": "open",
+                "html_url": "https://github.com/owner/name/pull/8",
+                "pull_request": {"url": "x"}, "user": {"login": "octo"}
+            }
+        ]);
+        let items = parse_issue_list(&github(), &v);
+        assert_eq!(
+            items,
+            vec![IssueSummary {
+                number: 7,
+                title: "落ちる".into(),
+                open: true,
+                url: "https://github.com/owner/name/issues/7".into(),
+                author: "octo".into(),
+                labels: vec!["bug".into(), "area:pdf".into()],
+                comments: 2,
+                created_at: "2026-12-01T00:00:00Z".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn gitlab_issue_list() {
+        let v = json!([{
+            "iid": 4, "id": 999, "title": "要望", "state": "closed",
+            "web_url": "https://gitlab.example.com/group/sub/proj/-/issues/4",
+            "author": {"username": "tanuki"},
+            "labels": ["feature"], "user_notes_count": 5,
+            "created_at": "2026-11-30T12:00:00.000Z"
+        }]);
+        let items = parse_issue_list(&gitlab(), &v);
+        assert_eq!(items.len(), 1);
+        let it = &items[0];
+        assert_eq!((it.number, it.open, it.comments), (4, false, 5));
+        assert_eq!(it.author, "tanuki");
+        assert_eq!(it.labels, vec!["feature".to_string()]);
+        assert_eq!(
+            it.url,
+            "https://gitlab.example.com/group/sub/proj/-/issues/4"
+        );
+    }
+
+    #[test]
+    fn issue_list_urls_stay_in_the_repository() {
+        // 送り先のリポジトリ以外の URL は使わず、番号から組み立てる（画面のリンクになるため）
+        for url in [
+            "https://evil.example/x",
+            "javascript:alert(1)",
+            "https://github.com/other/repo/issues/1",
+            "https://github.com/owner/name.evil/issues/1",
+        ] {
+            let v = json!([{"number": 1, "title": "t", "state": "open", "html_url": url}]);
+            assert_eq!(
+                parse_issue_list(&github(), &v)[0].url,
+                "https://github.com/owner/name/issues/1",
+                "{url}"
+            );
+        }
+        // 番号が無い行・配列でない応答は捨てる
+        let v = json!([{"title": "t", "state": "open"}]);
+        assert!(parse_issue_list(&github(), &v).is_empty());
+        assert!(parse_issue_list(&github(), &json!({"message": "x"})).is_empty());
+    }
+
+    #[test]
+    fn issue_list_titles_are_cleaned() {
+        let v = json!([{
+            "number": 1, "title": format!("a\nb{}", "x".repeat(400)), "state": "open",
+            "user": {"login": "a\u{0007}b"}, "labels": [{"name": 3}]
+        }]);
+        let it = &parse_issue_list(&github(), &v)[0];
+        assert!(!it.title.contains('\n'));
+        assert!(it.title.chars().count() <= MAX_ISSUE_TITLE_CHARS);
+        assert_eq!(it.author, "");
+        assert!(it.labels.is_empty());
+    }
+
+    #[test]
+    fn next_pages() {
+        let mut h = reqwest::header::HeaderMap::new();
+        assert!(!has_next_page(IssueProvider::Github, &h));
+        h.insert(
+            "link",
+            r#"<https://api.github.com/x?page=2>; rel="next", <https://api.github.com/x?page=5>; rel="last""#
+                .parse()
+                .unwrap(),
+        );
+        assert!(has_next_page(IssueProvider::Github, &h));
+        h.insert(
+            "link",
+            r#"<https://api.github.com/x?page=1>; rel="prev""#.parse().unwrap(),
+        );
+        assert!(!has_next_page(IssueProvider::Github, &h));
+
+        let mut h = reqwest::header::HeaderMap::new();
+        h.insert("x-next-page", "".parse().unwrap());
+        assert!(!has_next_page(IssueProvider::Gitlab, &h));
+        h.insert("x-next-page", "3".parse().unwrap());
+        assert!(has_next_page(IssueProvider::Gitlab, &h));
     }
 
     #[test]

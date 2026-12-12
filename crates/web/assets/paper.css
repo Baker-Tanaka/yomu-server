@@ -1065,7 +1065,7 @@ body.library-open #explain-pane {
   body.library-open #top-edge { background: var(--pane-bg); }
 }
 
-/* どの画面からも不具合・要望を書ける浮かぶボタン（feedback_shot.js。ドラッグで動かせ、位置は覚える） */
+/* どの画面からも不具合・要望を書ける浮かぶボタン（feedback_fab.js。ドラッグで動かせ、位置は覚える） */
 #feedback-fab {
   position: fixed;
   right: calc(12px + env(safe-area-inset-right));

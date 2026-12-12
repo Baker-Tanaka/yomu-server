@@ -4,15 +4,15 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use eframe::egui;
+use paper_reader_shared::issue::{IssueCreated, IssueStateFilter, IssueSummary};
 use paper_reader_shared::{
     ChatMessage, ChatRequest, ChatRole, DictResponse, ExplainRequest, ExplainStyle, ExplainTag,
-    FeatureSettings, FeedbackContext, FeedbackDraft, FeedbackItem, FeedbackListResponse,
-    FeedbackPreview, FeedbackSubmit, GrammarTagsResponse, HealthResponse, HistoryEntry,
-    HistoryRecord, KnowledgeAdd, KnowledgeListResponse, KnowledgeRef, MAX_CHAT_ANSWER_CHARS,
-    MAX_CHAT_QUESTION_CHARS, MAX_CONTEXT_CHARS, MAX_TEXT_CHARS, Mode, ReadLaterItem,
-    SEARCH_PAGE_SIZE, SearchItem, SearchSort, WebSource, WordListResponse, WordNote, WordSort,
-    WordStoreStats, WordUpsert, clip_context, paper_url_from_input, recent_chat_messages,
-    sse_event,
+    FeatureSettings, FeedbackContext, FeedbackDraft, FeedbackMeta, FeedbackPreview, FeedbackSubmit,
+    GrammarTagsResponse, HealthResponse, HistoryEntry, HistoryRecord, KnowledgeAdd,
+    KnowledgeListResponse, KnowledgeRef, MAX_CHAT_ANSWER_CHARS, MAX_CHAT_QUESTION_CHARS,
+    MAX_CONTEXT_CHARS, MAX_TEXT_CHARS, Mode, ReadLaterItem, SEARCH_PAGE_SIZE, SearchItem,
+    SearchSort, WebSource, WordListResponse, WordNote, WordSort, WordStoreStats, WordUpsert,
+    clip_context, paper_url_from_input, recent_chat_messages, sse_event,
 };
 use web_sys::AbortController;
 
@@ -292,12 +292,28 @@ pub enum FeedbackStage {
     Edit,
     /// LLM がラベルとタイトルを付けている
     Labeling,
-    /// 保存する内容を確認している
+    /// Issue にする内容を確認している
     Review(FeedbackPreview),
-    /// 保存している
+    /// Issue を作っている
     Sending,
-    /// 保存した
-    Done(FeedbackItem),
+    /// Issue を作った
+    Done(IssueCreated),
+}
+
+/// 送り先のリポジトリの Issue の一覧（💬 の画面の下に出す）。
+#[derive(Debug, Clone, Default)]
+pub struct IssueList {
+    pub filter: IssueStateFilter,
+    pub items: Vec<IssueSummary>,
+    /// 読み込んだ最後のページ（0 ならまだ読んでいない）
+    pub page: u32,
+    pub has_next: bool,
+    /// 自分のトークンで取ったか（false なら認証なし）
+    pub authenticated: bool,
+    pub loading: bool,
+    pub error: Option<String>,
+    /// 読み直す・絞り込みを変えるたびに進める。古い要求の応答は世代が違うので捨てる
+    pub generation: u64,
 }
 
 /// フィードバックの画面の状態。
@@ -315,34 +331,13 @@ pub struct Feedback {
     pub rewrite: bool,
     /// AI が整える前の、書いたままの本文（確認画面で元に戻す用）
     pub original_body: String,
-    /// 確認画面で、整えた文章ではなく書いたままの文章を保存する
+    /// 確認画面で、整えた文章ではなく書いたままの文章で Issue にする
     pub use_original: bool,
     pub error: Option<String>,
-    /// 保存したフィードバックの一覧（管理者は全員分）
-    pub list: Option<FeedbackListResponse>,
-    /// 開く前に撮った画面（保存するときに添える）
-    pub shot: Option<crate::feedback_shot::Shot>,
-    /// スクリーンショットを添えて保存する
-    pub attach_shot: bool,
-    /// 次の描画で画面を撮ってから開く
-    pub want_shot: bool,
-    /// 画面を撮るよう頼んだ時刻（ミリ秒。撮れないまま時間が経ったら、撮らずに開く）
-    pub capturing_since: Option<f64>,
-    /// 撮った画面を画像にしている
-    pub composing: bool,
-    /// 拡大して見ている画像
-    pub viewer: Option<ShotViewer>,
-    /// Issue にしているフィードバック
-    pub issue_busy: Option<i64>,
-}
-
-/// スクリーンショットを拡大して見る画面。
-#[derive(Debug, Clone)]
-pub struct ShotViewer {
-    /// 保存したもの（フィードバックの ID）。None なら書いている報告に添えるもの
-    pub id: Option<i64>,
-    pub shot: Option<crate::feedback_shot::Shot>,
-    pub error: Option<String>,
+    /// ラベルの定義と、Issue を作れるか
+    pub meta: Option<FeedbackMeta>,
+    /// 送り先の Issue の一覧
+    pub issues: IssueList,
 }
 
 impl Default for Feedback {
@@ -358,14 +353,8 @@ impl Default for Feedback {
             original_body: String::new(),
             use_original: false,
             error: None,
-            list: None,
-            shot: None,
-            attach_shot: true,
-            want_shot: false,
-            capturing_since: None,
-            composing: false,
-            viewer: None,
-            issue_busy: None,
+            meta: None,
+            issues: IssueList::default(),
         }
     }
 }
@@ -2351,169 +2340,18 @@ pub fn refresh_grammar(this: &SharedRef, ctx: &egui::Context) {
     });
 }
 
-/// 報告を書き始める（浮かぶボタン・⚙・リボン・コマンドパレットから）。
-/// 書きかけでなければ、先に今の画面を撮ってから開く（次の描画で `begin_feedback_capture`）。
+/// 報告を書き始める（浮かぶボタン・⚙・リボン・コマンドパレットから）。書きかけの内容は残す。
 pub fn request_feedback(this: &SharedRef, ctx: &egui::Context) {
-    let mut s = this.borrow_mut();
-    let f = &mut s.feedback;
-    if f.open || f.want_shot || f.capturing_since.is_some() {
+    if this.borrow().feedback.open {
         return;
-    }
-    let drafting = !f.body.trim().is_empty() && f.shot.is_some();
-    if drafting {
-        drop(s);
-        open_feedback(this, ctx);
-    } else {
-        f.want_shot = true;
-        ctx.request_repaint();
-    }
-}
-
-/// 報告の画面を閉じて、今の画面を撮り直す。
-pub fn retake_feedback_shot(this: &SharedRef, ctx: &egui::Context) {
-    let mut s = this.borrow_mut();
-    let f = &mut s.feedback;
-    f.open = false;
-    f.viewer = None;
-    f.want_shot = true;
-    ctx.request_repaint();
-}
-
-/// 頼まれていれば、画面を撮り始める（設定などのモーダルが閉じた描画で呼ぶ）。
-pub fn begin_feedback_capture(this: &SharedRef, ctx: &egui::Context) {
-    let mut s = this.borrow_mut();
-    let f = &mut s.feedback;
-    if !f.want_shot {
-        return;
-    }
-    f.want_shot = false;
-    f.capturing_since = Some(now_ms());
-    crate::feedback_shot::request(ctx);
-}
-
-/// 撮れた画面を受け取り、報告の画面を開いて画像にする。撮れないまま 2 秒経ったら撮らずに開く。
-pub fn poll_feedback_capture(this: &SharedRef, ctx: &egui::Context) {
-    let Some(since) = this.borrow().feedback.capturing_since else {
-        return;
-    };
-    let Some(image) = crate::feedback_shot::take_captured() else {
-        if now_ms() - since > 2_000.0 {
-            this.borrow_mut().feedback.capturing_since = None;
-            open_feedback(this, ctx);
-        } else {
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
-        }
-        return;
-    };
-    {
-        let mut s = this.borrow_mut();
-        s.feedback.capturing_since = None;
-        s.feedback.composing = true;
     }
     open_feedback(this, ctx);
-    let this = this.clone();
-    let ctx = ctx.clone();
-    wasm_bindgen_futures::spawn_local(async move {
-        let result = crate::feedback_shot::compose(&ctx, image).await;
-        {
-            let mut s = this.borrow_mut();
-            let f = &mut s.feedback;
-            f.composing = false;
-            match result {
-                Ok(shot) => {
-                    f.shot = Some(shot);
-                    f.attach_shot = true;
-                }
-                Err(e) => {
-                    log::warn!("スクリーンショットを作れません: {e}");
-                    f.error = Some(format!("画面を撮れませんでした（{e}）"));
-                }
-            }
-        }
-        ctx.request_repaint();
-    });
 }
 
-/// 書いている報告のスクリーンショットを拡大して見る。
-pub fn view_draft_shot(this: &SharedRef) {
-    let mut s = this.borrow_mut();
-    let f = &mut s.feedback;
-    if let Some(shot) = f.shot.clone() {
-        f.viewer = Some(ShotViewer {
-            id: None,
-            shot: Some(shot),
-            error: None,
-        });
-    }
-}
-
-/// 保存したフィードバックのスクリーンショットを読み、拡大して見る。
-pub fn view_saved_shot(this: &SharedRef, ctx: &egui::Context, id: i64) {
-    this.borrow_mut().feedback.viewer = Some(ShotViewer {
-        id: Some(id),
-        shot: None,
-        error: None,
-    });
-    let this = this.clone();
-    let ctx = ctx.clone();
-    wasm_bindgen_futures::spawn_local(async move {
-        let result = crate::feedback_shot::load_saved(&ctx, id).await;
-        {
-            let mut s = this.borrow_mut();
-            if let Some(v) = s.feedback.viewer.as_mut().filter(|v| v.id == Some(id)) {
-                match result {
-                    Ok(shot) => v.shot = Some(shot),
-                    Err(e) => v.error = Some(e),
-                }
-            }
-        }
-        ctx.request_repaint();
-    });
-}
-
-/// 保存したフィードバックを、設定した送り先（GitHub・GitLab）の Issue にする（書いた本人と管理者。自分のアカウントで作る）。
-pub fn feedback_to_issue(this: &SharedRef, ctx: &egui::Context, id: i64) {
-    {
-        let mut s = this.borrow_mut();
-        if s.feedback.issue_busy.is_some() {
-            return;
-        }
-        s.feedback.issue_busy = Some(id);
-    }
-    let this = this.clone();
-    let ctx = ctx.clone();
-    wasm_bindgen_futures::spawn_local(async move {
-        let result = crate::api::feedback_to_issue(id).await;
-        this.borrow_mut().feedback.issue_busy = None;
-        match result {
-            Ok(item) => {
-                let n = item.issue_number.unwrap_or_default();
-                {
-                    let mut s = this.borrow_mut();
-                    if let Some(list) = &mut s.feedback.list
-                        && let Some(slot) = list.items.iter_mut().find(|i| i.id == id)
-                    {
-                        *slot = item;
-                    }
-                }
-                toast(&this, &ctx, format!("Issue #{n} にしました"), false);
-            }
-            Err(e) => toast(&this, &ctx, format!("Issue にできませんでした: {e}"), true),
-        }
-        ctx.request_repaint();
-    });
-}
-
-fn now_ms() -> f64 {
-    web_sys::window()
-        .and_then(|w| w.performance())
-        .map_or(0.0, |p| p.now())
-}
-
-/// フィードバックの画面を開く（書きかけの内容は残す）。
+/// フィードバックの画面を開く（書きかけの内容は残す）。Issue の一覧はまだ読んでいなければ読む。
 pub fn open_feedback(this: &SharedRef, ctx: &egui::Context) {
     dom::raise_sheet(dom::Sheet::Full);
-    {
+    let first = {
         let mut s = this.borrow_mut();
         let f = &mut s.feedback;
         f.open = true;
@@ -2521,25 +2359,78 @@ pub fn open_feedback(this: &SharedRef, ctx: &egui::Context) {
         if matches!(f.stage, FeedbackStage::Done(_)) {
             f.stage = FeedbackStage::Edit;
         }
+        f.issues.page == 0 && !f.issues.loading
+    };
+    refresh_feedback_meta(this, ctx);
+    if first {
+        let filter = this.borrow().feedback.issues.filter;
+        load_issues(this, ctx, filter, 1);
     }
-    refresh_feedback_list(this, ctx);
 }
 
-pub fn refresh_feedback_list(this: &SharedRef, ctx: &egui::Context) {
+pub fn refresh_feedback_meta(this: &SharedRef, ctx: &egui::Context) {
     let this = this.clone();
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
         let result = crate::api::fetch_feedback().await;
         let mut s = this.borrow_mut();
         match result {
-            Ok(list) => s.feedback.list = Some(list),
-            Err(e) => log::warn!("フィードバックの一覧を取得できません: {e}"),
+            Ok(meta) => s.feedback.meta = Some(meta),
+            Err(e) => log::warn!("フィードバックの設定を取得できません: {e}"),
         }
         ctx.request_repaint();
     });
 }
 
-/// 書いたときの状況（添付する場合だけ保存する本文に載る）。
+/// Issue の一覧を読む。page が 1 なら読み直し（読み込み中でも最初から）、2 以降なら次のページを後ろに足す。
+/// 読み直す・絞り込みを変えると世代を進め、それより前の要求の応答は捨てる。
+pub fn load_issues(this: &SharedRef, ctx: &egui::Context, filter: IssueStateFilter, page: u32) {
+    let generation = {
+        let mut s = this.borrow_mut();
+        let list = &mut s.feedback.issues;
+        let restart = page <= 1 || list.filter != filter;
+        if restart {
+            *list = IssueList {
+                filter,
+                generation: list.generation.wrapping_add(1),
+                ..IssueList::default()
+            };
+        } else if list.loading || page != list.page + 1 {
+            // 次のページを読んでいる最中か、続きでないページ
+            return;
+        }
+        list.loading = true;
+        list.error = None;
+        list.generation
+    };
+    let page = page.max(1);
+    ctx.request_repaint();
+    let this = this.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = crate::api::fetch_issues(filter, page).await;
+        {
+            let mut s = this.borrow_mut();
+            let list = &mut s.feedback.issues;
+            if list.generation != generation {
+                return;
+            }
+            list.loading = false;
+            match result {
+                Ok(r) => {
+                    list.items.extend(r.items);
+                    list.page = page;
+                    list.has_next = r.has_next;
+                    list.authenticated = r.authenticated;
+                }
+                Err(e) => list.error = Some(e),
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
+/// 書いたときの状況（添付する場合だけ Issue の本文に載る）。
 fn feedback_context(s: &Shared) -> FeedbackContext {
     let (paper_id, paper_title) = match s.paper_ref() {
         Some((id, title)) => (Some(id), Some(title)),
@@ -2597,7 +2488,7 @@ pub fn preview_feedback(this: &SharedRef, ctx: &egui::Context) {
             Ok(p) => {
                 f.title = p.title.clone();
                 f.labels = p.labels.clone();
-                // 整えた文章を保存する内容にし、書いたままの文章は戻せるように残す
+                // 整えた文章を Issue にする内容にし、書いたままの文章は戻せるように残す
                 f.original_body = draft.body;
                 f.use_original = false;
                 if p.rewritten {
@@ -2614,20 +2505,17 @@ pub fn preview_feedback(this: &SharedRef, ctx: &egui::Context) {
     });
 }
 
-/// 確認した内容をサーバーに保存する。
+/// 確認した内容で、設定した送り先に Issue を作る（自分のアカウントで）。作れたら Issue の一覧を読み直す。
 pub fn submit_feedback(this: &SharedRef, ctx: &egui::Context) {
-    let shot_blob;
     let sub = {
         let mut s = this.borrow_mut();
         let context = feedback_context(&s);
         let f = &mut s.feedback;
+        if matches!(f.stage, FeedbackStage::Sending) {
+            return;
+        }
         f.error = None;
         f.stage = FeedbackStage::Sending;
-        shot_blob = f
-            .shot
-            .as_ref()
-            .filter(|_| f.attach_shot)
-            .and_then(|s| s.blob.clone());
         FeedbackSubmit {
             title: f.title.clone(),
             body: f.body.clone(),
@@ -2638,64 +2526,35 @@ pub fn submit_feedback(this: &SharedRef, ctx: &egui::Context) {
     };
     ctx.request_repaint();
     let this = this.clone();
-    let ctx2 = ctx.clone();
+    let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        let mut result = crate::api::submit_feedback(&sub).await;
-        // 本文を保存できたら、スクリーンショットを付ける（付けられなくても本文は残る）
-        let mut shot_error = None;
-        if let (Ok(item), Some(blob)) = (&result, &shot_blob) {
-            match crate::api::upload_feedback_screenshot(item.id, blob).await {
-                Ok(with_shot) => result = Ok(with_shot),
-                Err(e) => shot_error = Some(e),
-            }
-        }
-        {
+        let result = crate::api::submit_feedback(&sub).await;
+        let created = {
             let mut s = this.borrow_mut();
             let f = &mut s.feedback;
             match result {
-                Ok(item) => {
-                    // 保存できたら書いた内容は消す
+                Ok(created) => {
+                    // Issue にできたら書いた内容は消す（失敗したら残して、直して送り直せる）
                     f.title.clear();
                     f.body.clear();
                     f.original_body.clear();
                     f.labels.clear();
-                    f.shot = None;
-                    f.error = shot_error.map(|e| {
-                        format!(
-                            "本文は保存しましたが、スクリーンショットを保存できませんでした: {e}"
-                        )
-                    });
-                    f.stage = FeedbackStage::Done(item);
+                    f.stage = FeedbackStage::Done(created);
+                    true
                 }
                 Err(e) => {
                     f.error = Some(e);
+                    // 書く画面に戻す（書いた内容とラベルはそのまま）
                     f.stage = FeedbackStage::Edit;
+                    false
                 }
             }
+        };
+        if created {
+            let filter = this.borrow().feedback.issues.filter;
+            load_issues(&this, &ctx, filter, 1);
         }
-        refresh_feedback_list(&this, &ctx2);
-        ctx2.request_repaint();
-    });
-}
-
-/// 1 件消す（管理者だけ）。消したら一覧を読み直す。
-pub fn delete_feedback(this: &SharedRef, ctx: &egui::Context, id: i64) {
-    let this = this.clone();
-    let ctx = ctx.clone();
-    wasm_bindgen_futures::spawn_local(async move {
-        match crate::api::delete_feedback(id).await {
-            Ok(()) => {
-                {
-                    let mut s = this.borrow_mut();
-                    if let Some(list) = &mut s.feedback.list {
-                        list.items.retain(|i| i.id != id);
-                    }
-                }
-                toast(&this, &ctx, "フィードバックを消しました", false);
-            }
-            Err(e) => toast(&this, &ctx, format!("消せませんでした: {e}"), true),
-        }
-        refresh_feedback_list(&this, &ctx);
+        ctx.request_repaint();
     });
 }
 

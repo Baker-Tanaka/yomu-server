@@ -46,7 +46,7 @@ AI の解説や訳には、誤りが含まれることがあります。
 サーバー、辞書、AI、データベースは、すべて MacBook Air（M2 / 16GB）1 台で動かします。
 調べた単語や英文を、クラウドの AI に送ることはありません。
 論文は arXiv から取得して保存するので、2 回目からは保存したものを表示します。
-不具合や要望をアプリから書いて、サーバーに保存する機能もあります（外部には送りません）。保存する前に内容を確認できます。
+不具合や要望をアプリから書いて、GitHub・GitLab の Issue にする機能もあります（既定は無効。送る前に内容を確認できます）。
 
 Rust で書いていて、サーバーは axum、解説画面は egui（WebAssembly）です。
 
@@ -118,7 +118,7 @@ http://127.0.0.1:8080 を開き、`https://arxiv.org/abs/1706.03762` を貼っ�
 | [常時稼働](docs/operations.md) | 自動起動・自動更新、iPhone から使う |
 | [Docker](docs/docker.md) | Ubuntu などの Linux サーバーで動かす（任意） |
 | [文法タグ](docs/grammar.md) | 文法項目の定義と、判定の仕組み |
-| [不具合・要望](docs/feedback.md) | どの画面の 💬 からも、スクリーンショットつきで不具合・要望を書いてサーバーに保存し、GitHub・GitLab の Issue にする（既定は無効） |
+| [不具合・要望](docs/feedback.md) | どの画面の 💬 からも不具合・要望を書いて GitHub・GitLab の Issue にし、Issue の一覧を見る（既定は無効） |
 | [実験モード](docs/webllm.md) | iPhone などの GPU で LLM を動かす |
 | [API](docs/api.md) | サーバーの API |
 | [開発](docs/development.md) | 構成、テスト |

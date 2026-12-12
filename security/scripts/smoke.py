@@ -199,7 +199,6 @@ EXPECT: dict[tuple[str, str], str] = {
     ("GET", "/feedback"): "login",
     ("POST", "/feedback"): "login",
     ("POST", "/feedback/preview"): "login",
-    ("DELETE", "/feedback/{id}"): "admin",
     ("GET", "/paper"): "login",
     ("GET", "/papers"): "login",
     ("DELETE", "/papers"): "login",
@@ -245,9 +244,7 @@ EXPECT: dict[tuple[str, str], str] = {
     ("DELETE", "/pdfs/{id}"): "login",
     ("GET", "/pdfs/{id}/file"): "login",
     ("POST", "/pdfs/shared/{key}"): "login",
-    ("GET", "/feedback/{id}/screenshot"): "login",
-    ("PUT", "/feedback/{id}/screenshot"): "login",
-    ("POST", "/feedback/{id}/issue"): "login",
+    ("GET", "/issues"): "login",
     ("GET", "/issue-tracker"): "login",
     ("PUT", "/issue-tracker"): "admin",
     ("GET", "/issue-accounts"): "login",
@@ -289,7 +286,6 @@ SAMPLE: dict[tuple[str, str], dict] = {
     ("DELETE", "/history/{id}"): {"id": "999999"},
     ("POST", "/feedback"): {"body": {"title": "authz", "body": "認可の表のテスト", "labels": []}},
     ("POST", "/feedback/preview"): {"body": {"title": "", "body": "認可の表のテスト", "rewrite": False}},
-    ("DELETE", "/feedback/{id}"): {"id": "999999"},
     ("POST", "/pdfs"): {"query": "name=authz.pdf", "raw": b"%PDF-1.4\nauthz\n%%EOF\n"},
     ("POST", "/pdfs/{id}"): {"id": "999999", "body": {"title": "x"}},
     ("DELETE", "/pdfs/{id}"): {"id": "999999"},
@@ -301,9 +297,7 @@ SAMPLE: dict[tuple[str, str], dict] = {
     ("POST", "/users"): {"body": None},  # 下で使い捨ての利用者にする
     ("POST", "/users/{id}"): {"body": {"admin": False}},
     ("DELETE", "/users/{id}"): {},
-    ("POST", "/feedback/{id}/issue"): {"id": "999999"},
-    ("GET", "/feedback/{id}/screenshot"): {"id": "999999"},
-    ("PUT", "/feedback/{id}/screenshot"): {"id": "999999", "raw": b"\xff\xd8\xff\xe0authz"},
+    ("GET", "/issues"): {"query": "state=open&page=1"},
     # 送り先を「使わない」にするだけ（無害）
     ("PUT", "/issue-tracker"): {"body": {"provider": None, "repo": "", "gitlab_url": ""}},
     # Issue の API はプロキシを使わないので、外へ出ないよう、形の正しくないトークンで送って 400（ハンドラまでは届く）にする
@@ -487,9 +481,9 @@ def run_isolation(base: str, accounts: dict) -> None:
     if has_mark(alice.request("GET", "/api/ranking")):
         check("isolation", "ランキング: alice の検索が bob に出ない", not has_mark(bob.request("GET", "/api/ranking")))
 
-    # フィードバック
+    # フィードバック（サーバーには保存せず Issue にするだけ。送り先が無ければ作らない）
     alice.request("POST", "/api/feedback", {"title": MARK, "body": f"{MARK} の要望", "labels": []})
-    check("isolation", "フィードバック: bob の一覧に alice の分が出ない", not has_mark(bob.request("GET", "/api/feedback")))
+    check("isolation", "フィードバック: bob の応答に alice の分が出ない", not has_mark(bob.request("GET", "/api/feedback")))
 
     # PDF
     pdf = f"%PDF-1.4\n% {MARK}\n%%EOF\n".encode()
@@ -585,6 +579,10 @@ def run_regression(base: str, accounts: dict) -> None:
     check("regression", "送り先の GitLab に 127.0.0.1 は入れられない（400）", r.status == 400, f"HTTP {r.status}")
     check("regression", "/api/feedback/{id}/retry は 404",
           admin.request("POST", "/api/feedback/1/retry").status == 404)
+    # フィードバックは保存しなくなった（保存した報告・スクリーンショットの API は無い）
+    for method, path in [("GET", "/api/feedback/1/screenshot"), ("POST", "/api/feedback/1/issue"),
+                         ("DELETE", "/api/feedback/1")]:
+        check("regression", f"{method} {path} は無い", admin.request(method, path).status in (404, 405))
     # SSRF の入口と外への取得
     for url in ("http://127.0.0.1:8080/", "file:///etc/passwd", "https://127.0.0.1/abs/2401.00001",
                 "https://arxiv.org.evil.example/abs/2401.00001", "https://arxiv.org/abs/2401.00001"):

@@ -21,7 +21,7 @@
 - 利用者ごとに分けるデータ: 単語帳（検索回数・読み・訳）、付箋、後で読む、見た論文、履歴、学習ランキング、知識（RAG）、設定（機能のオン・オフと優先順）、Issue 用の GitHub・GitLab のアカウント
 - 全員で共有するデータ: 論文・図のキャッシュ、解説のキャッシュ、辞書、文法タグ、PDF の中身（`pdf_blobs`。同じファイルは 1 回だけ保存する。
   一覧・題名など利用者ごとの部分は `pdf_docs` で、見られるのは持っている人だけ）。サーバーが論文のサイトから取ってきた PDF は、ほかの利用者が同じ論文を開いたときにも使う
-- 管理者だけ: 利用者の管理（`/api/users`）、フィードバックの削除（`DELETE /api/feedback/<id>`）、Issue の送り先の設定（`PUT /api/issue-tracker`）。文法タグの読み直しは今までどおり Mac 上から直接の要求だけ
+- 管理者だけ: 利用者の管理（`/api/users`）、Issue の送り先の設定（`PUT /api/issue-tracker`）。文法タグの読み直しは今までどおり Mac 上から直接の要求だけ
 
 ログインせずに使える: `GET /api/health`、`GET /api/auth/me`、`POST /api/auth/login`、`POST /api/auth/logout`、`POST /api/auth/setup`、`POST /api/admin/reload-grammar`
 
@@ -200,26 +200,22 @@
   - arXiv API の利用規約に従って問い合わせは 3 秒に 1 回までにし、同じ検索は 10 分間メモリにキャッシュします
   - arXiv に制限（HTTP 429 / 503）や拒否（HTTP 403）をされたら、60 秒から倍々（最大 15 分）の間は問い合わせずに 503 を返します。
     メッセージには、論文の URL や arXiv ID なら検索を使わずに開けることを添えます（自動サーチでも、続くキーワードを送り続けません）
-- フィードバック（不具合・要望）はサーバーの DB に保存するだけで、外部には送らない（[feedback.md](feedback.md)）。ログインしていれば誰でも書ける。
-  既定では無効で、`FEEDBACK_ENABLED=true` のときだけ。それ以外なら `/api/feedback*` は 404
-- `GET /api/feedback` → `{ labels: [{ name, color, description, kind }], items: [{ id, created_at, title, labels, status, author, body, mine, has_screenshot, issue_number, issue_url }], all_users, tracker, can_issue }`
+- フィードバック（不具合・要望）はサーバーの DB に保存せず、管理者が設定した送り先（GitHub・GitLab）にそのまま Issue を作る（[feedback.md](feedback.md)）。
+  既定では無効で、`FEEDBACK_ENABLED=true` のときだけ。それ以外なら `/api/feedback*`・`/api/issue*` は 404
+- `GET /api/feedback` → `{ labels: [{ name, color, description, kind }], tracker, can_issue }`
   （`tracker` は Issue の送り先（未設定なら null）、`can_issue` は自分がその送り先のアカウントを登録しているか）
-  （管理者は全員分（`all_users: true`）、それ以外は自分の分だけ。新しい順に 200 件。`status` は `saved`、以前 GitHub に送っていたころの行は `created` / `pending` のまま。
-  書いた人が分からない以前の行の `author` は「（以前の記録）」）
 - `POST /api/feedback/preview` body: `{ title, body, include_context, context: { paper_id, paper_title, selection, tab, user_agent }, rewrite? }`
-  → `{ title, labels, saved_body, llm_labeled, body, rewritten, original_saved_body }`（LLM のラベル付けは同時実行 1 件の枠を使い、20 秒待っても空かなければラベル無し）
+  → `{ title, labels, saved_body, llm_labeled, body, rewritten, original_saved_body }`（`saved_body` は Issue の本文。LLM のラベル付けは同時実行 1 件の枠を使い、20 秒待っても空かなければラベル無し）
   - `rewrite: true`（web の既定）なら、同じ 1 回の問い合わせで本文の文章も整える（意味を変えず、書いていない内容は足さない）。
     整えたら `rewritten: true`、`body` と `saved_body` は整えた文章、`original_saved_body` は書いたままの文章で組んだ本文（確認画面で戻す用）
-- `POST /api/feedback` body: `{ title, body, labels, include_context, context }` → 保存した 1 件（`status` は `saved`。書いた利用者の user_id と一緒に保存する。
-  ラベルは固定の一覧に無いものを捨てる。同じ利用者は 5 秒あける（400）。管理者でない利用者は 1 人 500 件まで（409））
-- `DELETE /api/feedback/<id>` → `{ id }`（管理者だけ。無ければ 404）
-- `PUT /api/feedback/<id>/screenshot` 本文に画像（JPEG・PNG・WebP をそのまま。8 MB まで）→ その 1 件（`has_screenshot: true`）。
-  画面は保存した直後に、開く前に撮った画面を送る。書いた本人と管理者だけ（ほかは 404）。画像でなければ 400。もう一度送ると置き換える
-- `GET /api/feedback/<id>/screenshot` → 画像（書いた本人と管理者だけ。`Cache-Control: private, no-cache`、`CSP: sandbox`）
-- `POST /api/feedback/<id>/issue` → その 1 件（`issue_number`・`issue_url` が入る）。管理者が設定した送り先（GitHub・GitLab）の Issue にする。
-  書いた本人と管理者が使え（ほかは 404）、Issue は**押した利用者が登録した自分のアカウント**で作る。送り先が未設定・アカウントが未登録なら 409。
-  本文には保存した本文・ラベル・元のフィードバックの番号を書き、スクリーンショットは載せない（あることだけを書く）。もう Issue にしていれば 409。
-  GitLab の `issue_number` はプロジェクト内の番号（iid）
+- `POST /api/feedback` body: `{ title, body, labels, include_context, context }` → `{ number, url }`（作った Issue。GitLab の `number` はプロジェクト内の番号 iid）。
+  Issue は**送った利用者が登録した自分のアカウント**で作る。送り先が未設定・アカウントが未登録なら 409。ラベルは固定の一覧に無いものを捨て、
+  API の `labels` と本文の末尾の両方に書く（権限の無い利用者のラベルはサービスが捨てるため）。同じ利用者は 5 秒あけ（400）、作っている間の 2 つ目は 409。
+  Issue はできたのに応答を読めないときは 502 で「押し直すと 2 つになる」と知らせる
+- `GET /api/issues?state=open|closed&page=<1..100>` → `{ tracker, items: [{ number, title, open, url, author, labels, comments, created_at }], has_next, authenticated }`
+  - 送り先のリポジトリの Issue を新しい順に 30 件ずつ（GitHub の一覧に混ざるプルリクエストは除く）。送り先が無ければ `tracker: null`・空
+  - 自分のトークンがあればそれで、無ければ認証なしで取る（`authenticated: false`。非公開のリポジトリは 409 で登録を案内する）
+  - `url` は送り先のリポジトリの Issue の URL だけ（違えば番号から組み立てる）。`has_next` は GitHub の `Link: rel="next"`・GitLab の `X-Next-Page` から
 - `GET /api/issue-tracker` → `{ tracker: { provider: github|gitlab, repo, gitlab_url } | null, gitlab_url }`（ログインしていれば誰でも）
 - `PUT /api/issue-tracker` body: `{ provider: github|gitlab|null, repo, gitlab_url }` → 同上（管理者だけ）。`provider: null` で送り先を外す。
   `repo` は GitHub なら `owner/name`、GitLab なら `group/project`（サブグループも可）。`gitlab_url` は https のオリジンだけ（空なら https://gitlab.com）。

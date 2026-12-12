@@ -1,10 +1,10 @@
 //! サーバー API の呼び出し（fetch）。
 
 use paper_reader_shared::{
-    ChatRequest, DictResponse, ErrorResponse, ExplainRequest, FeedbackDraft, FeedbackItem,
-    FeedbackListResponse, FeedbackPreview, FeedbackSubmit, GrammarTagsResponse, HealthResponse,
-    HistoryRecord, HistoryResponse, PaperResponse, SearchResponse, SearchSort, SseEvent, SseParser,
-    WordDelete, WordDeleteResult, WordListResponse, WordNote, WordPrune, WordSort, WordUpsert,
+    ChatRequest, DictResponse, ErrorResponse, ExplainRequest, FeedbackDraft, FeedbackMeta,
+    FeedbackPreview, FeedbackSubmit, GrammarTagsResponse, HealthResponse, HistoryRecord,
+    HistoryResponse, PaperResponse, SearchResponse, SearchSort, SseEvent, SseParser, WordDelete,
+    WordDeleteResult, WordListResponse, WordNote, WordPrune, WordSort, WordUpsert,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -79,7 +79,7 @@ pub async fn fetch_search(
     .await
 }
 
-pub async fn fetch_feedback() -> Result<FeedbackListResponse, String> {
+pub async fn fetch_feedback() -> Result<FeedbackMeta, String> {
     get_json("/api/feedback").await
 }
 
@@ -87,57 +87,26 @@ pub async fn preview_feedback(draft: &FeedbackDraft) -> Result<FeedbackPreview, 
     post_json("/api/feedback/preview", Some(draft)).await
 }
 
-pub async fn submit_feedback(sub: &FeedbackSubmit) -> Result<FeedbackItem, String> {
+/// 確認した報告を、設定した送り先（GitHub・GitLab）の Issue にする（自分のアカウントで作る）。
+pub async fn submit_feedback(sub: &FeedbackSubmit) -> Result<IssueCreated, String> {
     post_json("/api/feedback", Some(sub)).await
-}
-
-/// 保存したフィードバックにスクリーンショット（JPEG）を付ける。
-pub async fn upload_feedback_screenshot(
-    id: i64,
-    blob: &web_sys::Blob,
-) -> Result<FeedbackItem, String> {
-    let window = web_sys::window().ok_or("window が取得できません")?;
-    let init = RequestInit::new();
-    init.set_method("PUT");
-    let headers = Headers::new().map_err(|e| js_error(&e))?;
-    headers
-        .set("Content-Type", "image/jpeg")
-        .map_err(|e| js_error(&e))?;
-    init.set_headers(&headers);
-    init.set_body(blob);
-    let request = Request::new_with_str_and_init(&format!("/api/feedback/{id}/screenshot"), &init)
-        .map_err(|e| js_error(&e))?;
-    let resp: Response = JsFuture::from(window.fetch_with_request(&request))
-        .await
-        .map_err(|e| format!("スクリーンショットを送れません（{}）", js_error(&e)))?
-        .dyn_into()
-        .map_err(|_| "不正な応答です".to_string())?;
-    note_status(&resp);
-    if !resp.ok() {
-        let fallback = format!(
-            "スクリーンショットを保存できません（HTTP {}）",
-            resp.status()
-        );
-        return Err(error_of(&resp, &fallback).await);
-    }
-    let text = JsFuture::from(resp.text().map_err(|e| js_error(&e))?)
-        .await
-        .map_err(|e| js_error(&e))?
-        .as_string()
-        .unwrap_or_default();
-    serde_json::from_str(&text).map_err(|e| format!("応答を解釈できません: {e}"))
-}
-
-/// フィードバックを、設定した送り先（GitHub・GitLab）の Issue にする（書いた本人と管理者。自分のアカウントで作る）。
-pub async fn feedback_to_issue(id: i64) -> Result<FeedbackItem, String> {
-    post_json::<FeedbackItem, ()>(&format!("/api/feedback/{id}/issue"), None).await
 }
 
 // ───────────── Issue（GitHub・GitLab） ─────────────
 
 use paper_reader_shared::issue::{
-    IssueAccountPut, IssueAccountsResponse, IssueProvider, IssueTrackerResponse,
+    IssueAccountPut, IssueAccountsResponse, IssueCreated, IssueListResponse, IssueProvider,
+    IssueStateFilter, IssueTrackerResponse,
 };
+
+/// 送り先のリポジトリの Issue の一覧（新しい順の 1 ページ）。
+pub async fn fetch_issues(state: IssueStateFilter, page: u32) -> Result<IssueListResponse, String> {
+    let state = match state {
+        IssueStateFilter::Open => "open",
+        IssueStateFilter::Closed => "closed",
+    };
+    get_json(&format!("/api/issues?state={state}&page={page}")).await
+}
 
 /// `PUT /api/issue-tracker` の body（管理者）。
 #[derive(Debug, Clone, Serialize)]
@@ -174,11 +143,6 @@ pub async fn delete_issue_account(
         None,
     )
     .await
-}
-
-/// 1 件消す（管理者だけ）。
-pub async fn delete_feedback(id: i64) -> Result<(), String> {
-    send_without_body("DELETE", &format!("/api/feedback/{id}"), None).await
 }
 
 pub async fn fetch_knowledge() -> Result<paper_reader_shared::KnowledgeListResponse, String> {

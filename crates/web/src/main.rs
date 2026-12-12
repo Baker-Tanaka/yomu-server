@@ -17,10 +17,11 @@ mod commands;
 #[cfg(target_arch = "wasm32")]
 mod dom;
 #[cfg(target_arch = "wasm32")]
-mod feedback_shot;
+mod feedback_fab;
 #[cfg(target_arch = "wasm32")]
 mod formula;
 #[cfg(target_arch = "wasm32")]
+mod issue_list_view;
 mod issue_view;
 #[cfg(target_arch = "wasm32")]
 mod library_view;

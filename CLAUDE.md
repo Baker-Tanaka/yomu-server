@@ -94,16 +94,15 @@ DELETE /api/knowledge?id=       … 知識を消す
                                    （解説・チャットでは意味の近い知識を添え、explain は knowledge イベントで知らせる。添えた知識は解説キャッシュのキーに含める）
 GET  /api/grammar-tags          … 文法タグ一覧・カテゴリ・履歴での出現回数
 POST /api/admin/reload-grammar  … 文法タグを読み直す（127.0.0.1 から直接の要求のみ。転送ヘッダー付きは拒否）
-GET  /api/feedback              … ラベル定義と、保存したフィードバックの一覧（管理者は全員分を書いた人・本文つきで、それ以外は自分の分だけ）
-POST /api/feedback/preview      … 不具合・要望の下書きに LLM がラベル（種類・機能の場所）とタイトルを付け、保存する本文を組み立てて返す（まだ保存しない）
+GET  /api/feedback              … ラベル定義と、Issue の送り先・自分が Issue を作れるか（報告はサーバーに保存しない）
+POST /api/feedback/preview      … 不具合・要望の下書きに LLM がラベル（種類・機能の場所）とタイトルを付け、Issue の本文を組み立てて返す（まだ送らない）
                                    rewrite なら本文の文章も整える（既定。確認画面で書いたままの文章にも戻せる）
-POST /api/feedback              … 確認した内容を、書いた利用者の user_id と一緒にサーバーの DB に保存する（外部には送らない。ログイン中なら誰でも）
-DELETE /api/feedback/{id}       … フィードバックを消す（管理者だけ）
-PUT  /api/feedback/{id}/screenshot / GET /api/feedback/{id}/screenshot
-                                 … 報告に添えるスクリーンショット（画面が 💬 を押したときに撮る。書いた本人と管理者だけ）
-POST /api/feedback/{id}/issue   … 報告を、管理者が設定した送り先（GitHub か GitLab）の Issue にする。書いた本人と管理者が使え、
-                                   押した利用者が登録した自分のアカウント（トークン）で作る。スクリーンショットは Issue に載せない
-                                   （既定では無効で、FEEDBACK_ENABLED=true のときだけ。無効なら /api/feedback* と /api/issue-* は 404。以前 GitHub に送っていたころの行も消さずに出す。docs/feedback.md）
+POST /api/feedback              … 確認した内容で、管理者が設定した送り先（GitHub か GitLab）に Issue を作る。送った利用者が登録した
+                                   自分のアカウント（トークン）で作り、{ number, url } を返す。サーバーの DB には保存しない
+GET  /api/issues?state=open|closed&page=
+                                 … 送り先のリポジトリの Issue の一覧（新しい順に 30 件ずつ。プルリクエストは除く）。自分のトークンがあればそれで、
+                                   無ければ認証なしで取る。画面では行を押すとその Issue の Web ページを新しいタブで開く
+                                   （既定では無効で、FEEDBACK_ENABLED=true のときだけ。無効なら /api/feedback* と /api/issue* は 404。docs/feedback.md）
 GET  /api/issue-tracker / PUT /api/issue-tracker
                                  … Issue の送り先（github・gitlab、リポジトリ、GitLab のサーバー）。読むのはログイン中なら誰でも、設定は管理者だけ
 GET  /api/issue-accounts / PUT /api/issue-accounts / DELETE /api/issue-accounts?provider=
@@ -134,7 +133,7 @@ WEBLLM_DIR=data/webllm                                  # 実験モードの Web
 ALLOWED_HOSTS=arxiv.org,www.arxiv.org,biorxiv.org,www.biorxiv.org,medrxiv.org,www.medrxiv.org,api.biorxiv.org,chemrxiv.org,www.chemrxiv.org
 GRAMMAR_TAGS_PATH=data/grammar_tags.yaml                # 文法タグのマスター（リポジトリで管理）
 WORD_STORE_MAX=20000                                    # 単語帳に残す語数の上限
-FEEDBACK_ENABLED=false                                  # 不具合・要望をサーバーの DB に保存する機能（既定は無効。true のときだけ、どの画面にも 💬 を出し、スクリーンショットを添えられる）
+FEEDBACK_ENABLED=false                                  # 不具合・要望を GitHub・GitLab の Issue にする機能と Issue の一覧（既定は無効。true のときだけ、どの画面にも 💬 を出す）
 EMBED_MODEL=embeddinggemma                              # 知識（RAG）の埋め込みモデル（空なら知識は使わない）
 EMBED_MIN_SCORE=0.33                                    # 知識を添える類似度（コサイン）の下限
 OLLAMA_API_KEY=<key>                                    # チャットの Web 検索（ollama.com）。未設定なら Web 検索は出さない
@@ -194,13 +193,13 @@ UI の反応と結果の表示をできるだけ速くする。ただし速さ�
   - Issue の発行: GitHub API の宛先は https://api.github.com に固定、GitLab は管理者が設定した https のオリジンだけ（ループバック・内部向けの IP・localhost は断る）。
     リダイレクトは追わない。Issue は押した利用者が登録した自分のトークンで作る（ほかの人のトークンは使わない）。
     利用者のトークンは ISSUE_TOKEN_KEY で暗号化して DB に置き（利用者・サービス・サーバーを関連データに入れる）、画面・ログ・LLM に出さない。
-    作った Issue の URL は送り先のサービスのものだけを受け取る
+    作った Issue・一覧の Issue の URL は送り先のリポジトリのものだけを受け取る（違えば番号から組み立てる）
   - アカウント: パスワードはソルト付きの PBKDF2 で保存し、平文をログに出さない。ログインの失敗は照合の前に数え（並列でも 5 件まで）、成功したら消す。
     覚える利用者名の数には上限を付ける。パスワードを再設定したら、他人ならその人のセッションを全部、自分なら今のセッション以外を消す。セッションは HttpOnly・SameSite=Strict の Cookie で、
     DB にはトークンのハッシュだけを置く。個人のデータの読み書きは必ずログイン中の利用者の user_id で絞る。
-    利用者の管理・フィードバックの一覧（全員分）と削除・Issue の送り先の設定は管理者だけ。フィードバックを書くのはログイン中なら誰でも
-  - フィードバックは既定で無効（FEEDBACK_ENABLED=true のときだけ）。サーバーの DB に保存し、Issue にすると選ぶまで外部には送らない。保存する前に本文をプレビューで見せる。
-    論文・選択テキスト・ブラウザ情報・スクリーンショットの添付は利用者が選ぶ。Issue にするのは書いた本人か管理者が選んだときだけで、スクリーンショットは Issue に載せない
+    利用者の管理・Issue の送り先の設定は管理者だけ。フィードバックを書くのはログイン中で、送り先のアカウントを登録した人なら誰でも
+  - フィードバックは既定で無効（FEEDBACK_ENABLED=true のときだけ）。サーバーの DB には保存せず、送信した利用者のアカウントでそのまま Issue にする。
+    送る前に本文をプレビューで見せ、送り先（公開リポジトリなら公開される）を明記する。論文・選択テキスト・ブラウザ情報の添付は利用者が選ぶ。スクリーンショットは扱わない
   - フィードバックのラベルは固定の一覧から選ぶ（LLM の出力は enum で縛り、サーバーでも検証する）
 - 信頼性
   - LLM への同時リクエストは tokio::sync::Semaphore で 1 件に制限し、待機中は SSE で「順番待ち」を送る

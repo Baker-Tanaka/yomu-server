@@ -941,7 +941,7 @@ pub fn is_arxiv_id(s: &str) -> bool {
     false
 }
 
-/// フィードバックに添える、アプリの状態（「状況を添付する」をオンにしたときだけ保存する本文に載る）。
+/// フィードバックに添える、アプリの状態（「状況を添付する」をオンにしたときだけIssue の本文に載る）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FeedbackContext {
     #[serde(default)]
@@ -975,17 +975,17 @@ pub struct FeedbackDraft {
     pub rewrite: bool,
 }
 
-/// `POST /api/feedback/preview` の応答。この内容でサーバーに保存する。
+/// `POST /api/feedback/preview` の応答。この内容で Issue を作る。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FeedbackPreview {
     pub title: String,
     /// LLM が選んだラベル（付けられなければ needs-triage）
     pub labels: Vec<String>,
-    /// 保存する本文（Markdown。添付した状況を含む）
+    /// Issue の本文（Markdown。添付した状況を含む）
     pub saved_body: String,
     /// ラベルを LLM が付けたか（失敗したら needs-triage だけ）
     pub llm_labeled: bool,
-    /// 保存する本文に使った内容（整えたなら整えた文章、そうでなければ書いたまま）
+    /// Issue の本文に使った内容（整えたなら整えた文章、そうでなければ書いたまま）
     #[serde(default)]
     pub body: String,
     /// 本文の文章を LLM が整えたか
@@ -996,7 +996,7 @@ pub struct FeedbackPreview {
     pub original_saved_body: String,
 }
 
-/// `POST /api/feedback` の body（プレビューを確認・修正したもの）。
+/// `POST /api/feedback` の body（プレビューを確認・修正したもの）。送り先に Issue を作る。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FeedbackSubmit {
     pub title: String,
@@ -1006,40 +1006,6 @@ pub struct FeedbackSubmit {
     pub include_context: bool,
     #[serde(default)]
     pub context: FeedbackContext,
-}
-
-/// 保存したフィードバック 1 件。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct FeedbackItem {
-    pub id: i64,
-    pub created_at: i64,
-    pub title: String,
-    pub labels: Vec<String>,
-    /// "saved"。以前 GitHub に送っていたころの行は "created" / "pending" のまま
-    pub status: String,
-    /// 書いた利用者の名前（以前の行は「（以前の記録）」）
-    #[serde(default)]
-    pub author: String,
-    /// 保存した本文（Markdown）
-    #[serde(default)]
-    pub body: String,
-    /// 自分が書いたものか
-    #[serde(default)]
-    pub mine: bool,
-    /// スクリーンショットがあるか（`GET /api/feedback/{id}/screenshot`）
-    #[serde(default)]
-    pub has_screenshot: bool,
-    /// Issue にしたときの番号（GitLab はプロジェクト内の番号 iid）と URL（以前 GitHub に送っていたころの行も）
-    #[serde(default)]
-    pub issue_number: Option<u32>,
-    #[serde(default)]
-    pub issue_url: Option<String>,
-}
-
-/// `DELETE /api/feedback/{id}` の応答。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct FeedbackDeleteResponse {
-    pub id: i64,
 }
 
 /// ラベルの定義（表示用）。
@@ -1053,15 +1019,10 @@ pub struct FeedbackLabel {
     pub kind: String,
 }
 
-/// `GET /api/feedback` の応答。
+/// `GET /api/feedback` の応答（ラベルの定義と、Issue を作れるか）。報告はサーバーに保存せず、そのまま Issue にする。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct FeedbackListResponse {
+pub struct FeedbackMeta {
     pub labels: Vec<FeedbackLabel>,
-    /// 新しい順（管理者は全員分、それ以外は自分の分だけ）
-    pub items: Vec<FeedbackItem>,
-    /// 全員分の一覧か（管理者）
-    #[serde(default)]
-    pub all_users: bool,
     /// Issue の送り先（管理者が設定したとき）
     #[serde(default)]
     pub tracker: Option<issue::IssueTracker>,
@@ -1074,8 +1035,6 @@ pub struct FeedbackListResponse {
 pub const MAX_FEEDBACK_BODY_CHARS: usize = 4_000;
 /// フィードバックのタイトルの上限（文字数）
 pub const MAX_FEEDBACK_TITLE_CHARS: usize = 120;
-/// フィードバックに添えるスクリーンショットの上限（バイト）
-pub const MAX_FEEDBACK_SCREENSHOT_BYTES: usize = 8 * 1024 * 1024;
 
 /// 解説した英文で検出した文法項目（SSE の tags イベント）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -25,7 +25,7 @@ hooks:
    - IDOR: id・paper_id・共有キーを他人のものに替える。一覧に出ない id（連番の前後）、版つきの paper_id（`2401.00001v2`）、大文字小文字・前後の空白・URL エンコード
    - 共有公開: 取り消した共有、listed=false の PDF、他人の PDF の共有キーを自分のものとして公開できるか、公開者の削除後
    - セッション: ログアウト・パスワード変更・利用者の削除・管理者を外したあとに古い Cookie が使えるか、Cookie の属性、トークンの形（短い・予測できる）
-   - 管理者操作: 一般の利用者が `/api/users*`・`DELETE /api/feedback/{id}` に届く道、最後の管理者を外す・自分を消す、`inherit_legacy` で他人のデータを奪う
+   - 管理者操作: 一般の利用者が `/api/users*`・`PUT /api/issue-tracker` に届く道、最後の管理者を外す・自分を消す、`inherit_legacy` で他人のデータを奪う
    - CSRF: `Origin`・`Sec-Fetch-Site` の組み合わせ、`Content-Type: text/plain` の POST、GET で状態が変わる API
    - ログイン: ロックの回避（大文字小文字・前後の空白・Unicode の正規化）、利用者名の有無が応答や時間で漏れるか
 3. 試すのは `curl` か `python3`（127.0.0.1:18080 だけ）。利用者を壊す操作（admin の削除・パスワード変更）は、試験用に自分で作った利用者で行う

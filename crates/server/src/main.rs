@@ -330,19 +330,7 @@ fn optional_routes(config: &Config) -> Router<AppState> {
                 get(feedback::get_feedback).post(feedback::post_submit),
             )
             .route("/feedback/preview", post(feedback::post_preview))
-            .route("/feedback/{id}", delete(feedback::delete_feedback))
-            .route(
-                "/feedback/{id}/screenshot",
-                get(feedback::get_screenshot)
-                    .put(feedback::put_screenshot)
-                    .layer(
-                        // 画像をそのまま受け取る（上限超えは feedback で 400 にする）
-                        axum::extract::DefaultBodyLimit::max(
-                            paper_reader_shared::MAX_FEEDBACK_SCREENSHOT_BYTES + 1024,
-                        ),
-                    ),
-            )
-            .route("/feedback/{id}/issue", post(feedback::post_issue))
+            .route("/issues", get(issues::get_issues))
             .route(
                 "/issue-tracker",
                 get(issues::get_tracker).put(issues::put_tracker),

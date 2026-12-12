@@ -263,6 +263,72 @@ pub fn validate_token(token: &str) -> Result<&str, String> {
     Ok(token)
 }
 
+/// 報告から作った Issue（`POST /api/feedback` の応答）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IssueCreated {
+    /// GitLab はプロジェクト内の番号（iid）
+    pub number: u32,
+    /// 送り先のサービスの Issue の画面
+    pub url: String,
+}
+
+/// Issue の一覧で絞る状態。
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum IssueStateFilter {
+    #[default]
+    Open,
+    Closed,
+}
+
+impl IssueStateFilter {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Open => "未解決",
+            Self::Closed => "解決済み",
+        }
+    }
+}
+
+/// Issue の一覧の 1 行。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IssueSummary {
+    /// GitLab はプロジェクト内の番号（iid）
+    pub number: u32,
+    pub title: String,
+    /// open か
+    pub open: bool,
+    /// Issue の画面の URL（送り先のリポジトリのものだけ）
+    pub url: String,
+    /// 作った人のユーザー名
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub comments: u32,
+    /// 作った日時（ISO 8601。サービスの返したまま）
+    #[serde(default)]
+    pub created_at: String,
+}
+
+/// `GET /api/issues?state=&page=` の応答。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IssueListResponse {
+    /// 送り先（未設定なら None で、items は空）
+    pub tracker: Option<IssueTracker>,
+    pub items: Vec<IssueSummary>,
+    /// 次のページがあるか
+    pub has_next: bool,
+    /// 自分のトークンで取得したか（false なら認証なし。非公開のリポジトリは見られない）
+    pub authenticated: bool,
+}
+
+/// Issue の一覧の 1 ページの件数
+pub const ISSUE_PAGE_SIZE: u32 = 30;
+/// Issue の一覧でたどれるページの上限
+pub const MAX_ISSUE_PAGE: u32 = 100;
+
 #[cfg(test)]
 mod tests {
     use super::*;

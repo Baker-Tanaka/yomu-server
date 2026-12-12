@@ -1,36 +1,27 @@
-//! フィードバック（不具合・要望）を、このサーバーの DB（SQLite）に保存する。Issue にすると選ぶまで外部には送らない。
+//! フィードバック（不具合・要望）を、管理者が設定した送り先（GitHub・GitLab）の Issue にする。サーバーの DB には保存しない。
 //!
 //! 流れ:
 //! 1. `POST /api/feedback/preview` … ローカル LLM が種類（bug / enhancement / question）と機能の場所（area:*）の
-//!    ラベルを選び、タイトルが空なら要約を付ける（頼まれれば本文の文章も整える）。保存する本文もここで組み立てて返す（利用者が確認する）
-//! 2. `POST /api/feedback` … 確認・修正した内容を、書いた利用者の user_id と一緒に保存する
+//!    ラベルを選び、タイトルが空なら要約を付ける（頼まれれば本文の文章も整える）。Issue の本文もここで組み立てて返す（利用者が確認する）
+//! 2. `POST /api/feedback` … 確認・修正した内容で、送信した利用者が登録した自分のアカウントで Issue を作る（issues.rs）
 //!
-//! - ログインしていれば誰でも書ける。一覧は管理者なら全員分（書いた人と本文つき）、それ以外は自分の分だけ
-//! - 消す（`DELETE /api/feedback/{id}`）のは管理者だけ
+//! - ログインしていて、送り先のアカウントを登録していれば誰でも送れる。Issue の一覧は `GET /api/issues`（issues.rs）
 //! - 既定では無効。FEEDBACK_ENABLED=true のときだけルートを作る（それ以外は /api/feedback* は 404）
-//! - 画面が撮ったスクリーンショットを `PUT /api/feedback/{id}/screenshot` で添えられる（書いた本人と管理者だけが読める）
-//! - 書いた本人と管理者は `POST /api/feedback/{id}/issue` で、管理者が設定した送り先（GitHub・GitLab）の Issue にできる。
-//!   Issue は押した人が登録した自分のアカウントで作る（issues.rs）。スクリーンショットは Issue に載せない
 //! - ラベルは下の固定の一覧からだけ選ぶ（LLM の出力は enum で縛り、サーバーでも検証する）
-//! - 以前 GitHub に送っていたころの行（status が 'created' / 'pending'、user_id は NULL）も消さずに一覧に出す
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use axum::Json;
-use axum::body::Bytes;
-use axum::extract::rejection::{JsonRejection, PathRejection};
-use axum::extract::{Path, State};
-use axum::http::{HeaderValue, header};
-use axum::response::{IntoResponse, Response};
+use axum::extract::State;
+use axum::extract::rejection::JsonRejection;
+use paper_reader_shared::issue::IssueCreated;
 use paper_reader_shared::{
-    FeedbackContext, FeedbackDeleteResponse, FeedbackDraft, FeedbackItem, FeedbackLabel,
-    FeedbackListResponse, FeedbackPreview, FeedbackSubmit, MAX_FEEDBACK_BODY_CHARS,
-    MAX_FEEDBACK_SCREENSHOT_BYTES, MAX_FEEDBACK_TITLE_CHARS,
+    FeedbackContext, FeedbackDraft, FeedbackLabel, FeedbackMeta, FeedbackPreview, FeedbackSubmit,
+    MAX_FEEDBACK_BODY_CHARS, MAX_FEEDBACK_TITLE_CHARS,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::SqlitePool;
 use tokio::sync::Mutex;
 
 use crate::AppState;
@@ -45,12 +36,8 @@ const LABEL_MAX_TOKENS: u32 = 200;
 /// 本文も整えるときの上限（本文は 4,000 文字まで）
 const REWRITE_TIMEOUT: Duration = Duration::from_secs(120);
 const REWRITE_MAX_TOKENS: u32 = 3_000;
-/// 同じ利用者が続けて保存する間隔
+/// 同じ利用者が続けて Issue を作る間隔
 const MIN_SUBMIT_INTERVAL: Duration = Duration::from_secs(5);
-/// 管理者でない利用者 1 人が残せる件数（DB を埋め尽くさないため）
-const MAX_PER_USER: i64 = 500;
-/// 一覧に返す件数
-const LIST_LIMIT: i64 = 200;
 const MAX_AREAS: usize = 3;
 /// 本文に添える選択テキスト・User-Agent の上限
 const MAX_SELECTION_CHARS: usize = 500;
@@ -192,7 +179,7 @@ pub fn label_infos() -> Vec<FeedbackLabel> {
 /// フィードバックの状態（AppState で共有する）。
 #[derive(Default)]
 pub struct FeedbackState {
-    /// 利用者ごとの、最後に保存した時刻
+    /// 利用者ごとの、最後に Issue を送った時刻
     last_submit: Mutex<HashMap<i64, Instant>>,
 }
 
@@ -387,9 +374,9 @@ fn clean_title(s: &str, max: usize) -> String {
     }
 }
 
-// ───────────── 保存する本文 ─────────────
+// ───────────── Issue の本文 ─────────────
 
-/// 保存する本文（Markdown）を組み立てる。プレビューと保存で同じものになる。
+/// Issue の本文（Markdown）を組み立てる。プレビューと送信で同じものになる。
 pub fn compose_body(
     body: &str,
     include_context: bool,
@@ -463,138 +450,16 @@ fn code_safe(s: &str) -> String {
     s.replace("```", "ˋˋˋ")
 }
 
-// ───────────── 保存 ─────────────
-
-/// id, created_at, title, body, labels, status, user_id, 書いた人の名前, スクリーンショットの有無, Issue の番号と URL
-type FeedbackRow = (
-    i64,
-    i64,
-    String,
-    String,
-    String,
-    String,
-    Option<i64>,
-    Option<String>,
-    bool,
-    Option<i64>,
-    Option<String>,
-);
-
-fn row_to_item(r: FeedbackRow, me: i64) -> FeedbackItem {
-    let (id, created_at, title, body, labels, status, user_id, name, shot, issue, url) = r;
-    let author = match (user_id, name) {
-        (_, Some(name)) => name,
-        (Some(_), None) => "（削除した利用者）".into(),
-        (None, None) => "（以前の記録）".into(),
-    };
-    FeedbackItem {
-        id,
-        created_at,
-        title,
-        labels: serde_json::from_str(&labels).unwrap_or_default(),
-        status,
-        author,
-        body,
-        mine: user_id == Some(me),
-        has_screenshot: shot,
-        issue_number: issue.and_then(|n| u32::try_from(n).ok()),
-        issue_url: url,
-    }
-}
-
-const SELECT: &str = "SELECT f.id, f.created_at, f.title, f.body, f.labels, f.status, f.user_id, u.name, \
-     f.screenshot IS NOT NULL, f.issue_number, f.issue_url \
-     FROM feedback f LEFT JOIN users u ON u.id = f.user_id";
-
-async fn load(pool: &SqlitePool, id: i64) -> sqlx::Result<Option<FeedbackRow>> {
-    sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE f.id = ?")))
-        .bind(id)
-        .fetch_optional(pool)
-        .await
-}
-
-/// 管理者なら全員分、それ以外は自分の分だけ（新しい順）。
-async fn list(pool: &SqlitePool, user: &CurrentUser, limit: i64) -> sqlx::Result<Vec<FeedbackRow>> {
-    if user.admin {
-        sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "{SELECT} ORDER BY f.id DESC LIMIT ?"
-        )))
-        .bind(limit)
-        .fetch_all(pool)
-        .await
-    } else {
-        sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "{SELECT} WHERE f.user_id = ? ORDER BY f.id DESC LIMIT ?"
-        )))
-        .bind(user.id)
-        .bind(limit)
-        .fetch_all(pool)
-        .await
-    }
-}
-
-async fn count_for(pool: &SqlitePool, user_id: i64) -> sqlx::Result<i64> {
-    let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM feedback WHERE user_id = ?")
-        .bind(user_id)
-        .fetch_one(pool)
-        .await?;
-    Ok(n)
-}
-
-async fn insert(
-    pool: &SqlitePool,
-    user_id: i64,
-    title: &str,
-    body: &str,
-    labels: &[String],
-) -> sqlx::Result<i64> {
-    let labels_json = serde_json::to_string(labels).unwrap_or_else(|_| "[]".into());
-    let (id,): (i64,) = sqlx::query_as(
-        "INSERT INTO feedback (created_at, title, body, labels, status, user_id) \
-         VALUES (?, ?, ?, ?, 'saved', ?) RETURNING id",
-    )
-    .bind(now_secs())
-    .bind(title)
-    .bind(body)
-    .bind(labels_json)
-    .bind(user_id)
-    .fetch_one(pool)
-    .await?;
-    Ok(id)
-}
-
-async fn remove(pool: &SqlitePool, id: i64) -> sqlx::Result<bool> {
-    let r = sqlx::query("DELETE FROM feedback WHERE id = ?")
-        .bind(id)
-        .execute(pool)
-        .await?;
-    Ok(r.rows_affected() > 0)
-}
-
-fn now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 // ───────────── ハンドラ ─────────────
 
+/// `GET /api/feedback` — ラベルの定義と、送り先・Issue を作れるか。
 pub async fn get_feedback(
     State(state): State<AppState>,
     user: CurrentUser,
-) -> AppResult<Json<FeedbackListResponse>> {
-    let items = list(&state.db, &user, LIST_LIMIT)
-        .await
-        .map_err(|e| AppError::Internal(e.into()))?
-        .into_iter()
-        .map(|r| row_to_item(r, user.id))
-        .collect();
+) -> AppResult<Json<FeedbackMeta>> {
     let (tracker, can_issue) = crate::issues::status_for(&state.db, user.id).await?;
-    Ok(Json(FeedbackListResponse {
+    Ok(Json(FeedbackMeta {
         labels: label_infos(),
-        items,
-        all_users: user.admin,
         tracker,
         can_issue,
     }))
@@ -712,301 +577,59 @@ async fn label_with_llm(
     }
 }
 
-/// 確認した内容を、書いた利用者と一緒にサーバーの DB に保存する。
+/// `POST /api/feedback` — 確認した内容で、送り先に Issue を作る（送信した利用者が登録した自分のアカウントで）。
 pub async fn post_submit(
     State(state): State<AppState>,
     user: CurrentUser,
     body: Result<Json<FeedbackSubmit>, JsonRejection>,
-) -> AppResult<Json<FeedbackItem>> {
+) -> AppResult<Json<IssueCreated>> {
     let Json(sub) =
         body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
     validate_text(&sub.title, &sub.body)?;
-    {
-        let mut last = state.feedback.last_submit.lock().await;
-        if last
-            .get(&user.id)
-            .is_some_and(|t| t.elapsed() < MIN_SUBMIT_INTERVAL)
-        {
-            return Err(AppError::BadRequest(
-                "続けて保存しています。少し待ってからもう一度保存してください".into(),
-            ));
-        }
-        last.retain(|_, t| t.elapsed() < MIN_SUBMIT_INTERVAL);
-        last.insert(user.id, Instant::now());
-    }
-    if !user.admin {
-        let n = count_for(&state.db, user.id)
-            .await
-            .map_err(|e| AppError::Internal(e.into()))?;
-        if n >= MAX_PER_USER {
-            return Err(AppError::Conflict(format!(
-                "保存できる件数（{MAX_PER_USER} 件）に達しました。管理者に整理を頼んでください"
-            )));
-        }
-    }
-
+    check_interval(&state.feedback, user.id).await?;
     let title = choose_title(&sub.title, None, &sub.body);
     let labels = sanitize_labels(&sub.labels);
-    let body = compose_body(
+    let mut body = compose_body(
         &sub.body,
         sub.include_context,
         &sub.context,
         &state.config.llm_model,
     );
-    let id = insert(&state.db, user.id, &title, &body, &labels)
+    if !labels.is_empty() {
+        // 権限の無い利用者のラベルはサービスが捨てるので、本文にも残す
+        body.push_str(&format!("\nラベル: {}\n", labels.join(", ")));
+    }
+    let issue = crate::issues::NewIssue {
+        title: &title,
+        body: &body,
+        labels: &labels,
+    };
+    let created = crate::issues::create_issue(&state, user.id, &issue).await?;
+    // 作れたときだけ数える（送り先・アカウントの不備で断られたら、直してすぐ送り直せる。同時の 2 つ目は create_issue が断る）
+    state
+        .feedback
+        .last_submit
+        .lock()
         .await
-        .map_err(|e| AppError::Internal(e.into()))?;
-    tracing::info!(id, user = user.id, "feedback saved");
-    let row = load(&state.db, id)
-        .await
-        .map_err(|e| AppError::Internal(e.into()))?
-        .ok_or_else(|| AppError::NotFound("フィードバックが見つかりません".into()))?;
-    Ok(Json(row_to_item(row, user.id)))
+        .insert(user.id, Instant::now());
+    Ok(Json(created))
 }
 
-/// 1 件消す（管理者だけ）。
-pub async fn delete_feedback(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    id: Result<Path<i64>, PathRejection>,
-) -> AppResult<Json<FeedbackDeleteResponse>> {
-    user.require_admin()?;
-    let Path(id) = id.map_err(|_| AppError::BadRequest("ID が不正です".into()))?;
-    if !remove(&state.db, id)
-        .await
-        .map_err(|e| AppError::Internal(e.into()))?
-    {
-        return Err(AppError::NotFound("フィードバックが見つかりません".into()));
-    }
-    tracing::info!(id, by = user.id, "feedback deleted");
-    Ok(Json(FeedbackDeleteResponse { id }))
-}
-
-// ───────────── スクリーンショット ─────────────
-
-/// 画像の種類を中身の先頭で見分ける（JPEG / PNG / WebP だけ受け付ける）。
-pub fn image_mime(data: &[u8]) -> Option<&'static str> {
-    if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some("image/jpeg")
-    } else if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("image/png")
-    } else if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
-        Some("image/webp")
-    } else {
-        None
-    }
-}
-
-/// 書いた本人か管理者だけが、そのフィードバックのスクリーンショットを読み書きできる。
-async fn check_access(pool: &SqlitePool, user: &CurrentUser, id: i64) -> AppResult<()> {
-    let owner: Option<Option<i64>> =
-        sqlx::query_scalar("SELECT user_id FROM feedback WHERE id = ?")
-            .bind(id)
-            .fetch_optional(pool)
-            .await?;
-    match owner {
-        Some(owner) if user.admin || owner == Some(user.id) => Ok(()),
-        _ => Err(AppError::NotFound("フィードバックが見つかりません".into())),
-    }
-}
-
-fn parse_id(id: Result<Path<i64>, PathRejection>) -> AppResult<i64> {
-    id.map(|Path(id)| id)
-        .map_err(|_| AppError::BadRequest("ID が不正です".into()))
-}
-
-/// `PUT /api/feedback/{id}/screenshot` — 本文に画像（JPEG / PNG / WebP）をそのまま。保存したあとに画面が送る。
-pub async fn put_screenshot(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    id: Result<Path<i64>, PathRejection>,
-    body: Bytes,
-) -> AppResult<Json<FeedbackItem>> {
-    let id = parse_id(id)?;
-    check_access(&state.db, &user, id).await?;
-    if body.len() > MAX_FEEDBACK_SCREENSHOT_BYTES {
-        return Err(AppError::BadRequest(format!(
-            "スクリーンショットが大きすぎます（上限 {} MB）",
-            MAX_FEEDBACK_SCREENSHOT_BYTES >> 20
-        )));
-    }
-    let Some(mime) = image_mime(&body) else {
+/// 同じ利用者が続けて送るのを断る（前に Issue を作ってから MIN_SUBMIT_INTERVAL あける）。
+async fn check_interval(feedback: &FeedbackState, user_id: i64) -> AppResult<()> {
+    let mut last = feedback.last_submit.lock().await;
+    last.retain(|_, t| t.elapsed() < MIN_SUBMIT_INTERVAL);
+    if last.contains_key(&user_id) {
         return Err(AppError::BadRequest(
-            "画像（JPEG・PNG・WebP）ではありません".into(),
+            "続けて送っています。少し待ってからもう一度送ってください".into(),
         ));
-    };
-    sqlx::query("UPDATE feedback SET screenshot = ?, screenshot_mime = ? WHERE id = ?")
-        .bind(body.as_ref())
-        .bind(mime)
-        .bind(id)
-        .execute(&state.db)
-        .await?;
-    tracing::info!(id, size = body.len(), "feedback screenshot saved");
-    let row = load(&state.db, id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("フィードバックが見つかりません".into()))?;
-    Ok(Json(row_to_item(row, user.id)))
-}
-
-/// `GET /api/feedback/{id}/screenshot` — 書いた本人か管理者だけ。
-pub async fn get_screenshot(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    id: Result<Path<i64>, PathRejection>,
-) -> AppResult<Response> {
-    let id = parse_id(id)?;
-    check_access(&state.db, &user, id).await?;
-    let row: Option<(Option<Vec<u8>>, Option<String>)> =
-        sqlx::query_as("SELECT screenshot, screenshot_mime FROM feedback WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&state.db)
-            .await?;
-    let Some((Some(data), mime)) = row else {
-        return Err(AppError::NotFound("スクリーンショットはありません".into()));
-    };
-    let mime = mime
-        .as_deref()
-        .and_then(|m| image_mime(&data).filter(|sniffed| *sniffed == m))
-        .unwrap_or("application/octet-stream");
-    let mut resp = data.into_response();
-    let h = resp.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
-    h.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    h.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("sandbox"),
-    );
-    // 撮り直すと中身が変わるので、使うたびに確かめさせる
-    h.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, no-cache"),
-    );
-    Ok(resp)
-}
-
-// ───────────── Issue にする（GitHub・GitLab。作る人が登録した自分のアカウントで） ─────────────
-
-/// Issue の本文の末尾に置く印（どのフィードバックから作ったか）。
-pub fn issue_marker(id: i64) -> String {
-    format!("<!-- paper-reader-feedback:{id} -->")
-}
-
-/// フィードバックから Issue の本文を組み立てる。スクリーンショットは公開リポジトリに載せず、あることだけを書く。
-pub fn issue_body(item: &FeedbackItem) -> String {
-    let mut out = item.body.trim().to_string();
-    out.push_str("\n\n---\n");
-    if !item.labels.is_empty() {
-        out.push_str(&format!("ラベル: {}\n", item.labels.join(", ")));
     }
-    out.push_str(&format!(
-        "アプリのフィードバック #{} から作りました（書いた人: {}）。\n",
-        item.id, item.author
-    ));
-    if item.has_screenshot {
-        out.push_str(
-            "スクリーンショットはアプリのサーバーにだけ保存しています（Issue には載せません）。\n",
-        );
-    }
-    out.push('\n');
-    out.push_str(&issue_marker(item.id));
-    out
-}
-
-/// `POST /api/feedback/{id}/issue` — 保存したフィードバックを、管理者が設定した送り先（GitHub・GitLab）の Issue にする。
-/// 書いた本人と管理者が使え、Issue は押した人が登録した自分のアカウントで作る。
-pub async fn post_issue(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    id: Result<Path<i64>, PathRejection>,
-) -> AppResult<Json<FeedbackItem>> {
-    let id = parse_id(id)?;
-    let item = load(&state.db, id)
-        .await?
-        .map(|row| row_to_item(row, user.id))
-        .filter(|item| user.admin || item.mine)
-        .ok_or_else(|| AppError::NotFound("フィードバックが見つかりません".into()))?;
-    if let Some(n) = item.issue_number {
-        return Err(AppError::Conflict(format!("もう Issue #{n} にしています")));
-    }
-    // 同じ報告を 2 回押しても Issue を 2 つ作らない（押さえるのはこの報告だけ。ほかの報告・利用者は待たせない）
-    let _claim = state
-        .issues
-        .claim(id)
-        .ok_or_else(|| AppError::Conflict("この報告は今 Issue にしています".into()))?;
-    let already: Option<i64> = sqlx::query_scalar("SELECT issue_number FROM feedback WHERE id = ?")
-        .bind(id)
-        .fetch_optional(&state.db)
-        .await?
-        .flatten();
-    if let Some(n) = already {
-        return Err(AppError::Conflict(format!("もう Issue #{n} にしています")));
-    }
-    let (number, url) =
-        crate::issues::create_issue(&state, user.id, &item.title, &issue_body(&item)).await?;
-    // Issue はもうできているので、保存に失敗しても番号はログに残す
-    if let Err(e) = sqlx::query("UPDATE feedback SET issue_number = ?, issue_url = ? WHERE id = ?")
-        .bind(i64::from(number))
-        .bind(&url)
-        .bind(id)
-        .execute(&state.db)
-        .await
-    {
-        tracing::warn!(id, number, %url, error = %e, "issue created but not recorded");
-        return Err(AppError::Conflict(format!(
-            "Issue #{number} はできましたが、この報告への記録に失敗しました（{url}）。押し直さないでください"
-        )));
-    }
-    tracing::info!(id, number, user = user.id, "feedback turned into an issue");
-    let row = load(&state.db, id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("フィードバックが見つかりません".into()))?;
-    Ok(Json(row_to_item(row, user.id)))
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sniffs_screenshot_images() {
-        assert_eq!(image_mime(&[0xFF, 0xD8, 0xFF, 0xE0, 0]), Some("image/jpeg"));
-        assert_eq!(image_mime(b"\x89PNG\r\n\x1a\n...."), Some("image/png"));
-        assert_eq!(image_mime(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
-        assert_eq!(image_mime(b"<svg xmlns="), None);
-        assert_eq!(image_mime(b"RIFF"), None);
-        assert_eq!(image_mime(b""), None);
-    }
-
-    #[test]
-    fn issue_body_keeps_screenshot_private() {
-        let item = FeedbackItem {
-            id: 7,
-            created_at: 0,
-            title: "t".into(),
-            labels: vec!["bug".into(), "area:mobile".into()],
-            status: "saved".into(),
-            author: "alice".into(),
-            body: "本文\n".into(),
-            mine: false,
-            has_screenshot: true,
-            issue_number: None,
-            issue_url: None,
-        };
-        let body = issue_body(&item);
-        assert!(body.starts_with("本文\n\n---\nラベル: bug, area:mobile\n"));
-        assert!(body.contains("フィードバック #7") && body.contains("Issue には載せません"));
-        assert!(body.ends_with(&issue_marker(7)));
-        assert!(
-            !issue_body(&FeedbackItem {
-                has_screenshot: false,
-                ..item
-            })
-            .contains("スクリーンショット")
-        );
-    }
 
     #[test]
     fn label_definitions() {
@@ -1154,82 +777,5 @@ mod tests {
         assert!(validate_text("t", "本文").is_ok());
         assert!(validate_text(&"t".repeat(MAX_FEEDBACK_TITLE_CHARS + 1), "本文").is_err());
         assert!(validate_text("", &"x".repeat(MAX_FEEDBACK_BODY_CHARS + 1)).is_err());
-    }
-
-    async fn pool() -> SqlitePool {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        for (id, name, admin) in [(1, "a", false), (2, "b", false), (3, "root", true)] {
-            sqlx::query("INSERT INTO users (id, name, password_hash, is_admin, created_at) VALUES (?, ?, 'x', ?, 0)")
-                .bind(id)
-                .bind(name)
-                .bind(admin)
-                .execute(&pool)
-                .await
-                .unwrap();
-        }
-        pool
-    }
-
-    fn user(id: i64, admin: bool) -> CurrentUser {
-        CurrentUser {
-            id,
-            name: format!("u{id}"),
-            admin,
-        }
-    }
-
-    #[tokio::test]
-    async fn list_is_scoped_and_keeps_old_rows() {
-        let pool = pool().await;
-        // GitHub に送っていたころの行（user_id は NULL）
-        for status in ["created", "pending"] {
-            sqlx::query("INSERT INTO feedback (created_at, title, body, labels, status, issue_number) VALUES (1, 'old', 'b', '[\"bug\",\"from-app\"]', ?, 7)")
-                .bind(status)
-                .execute(&pool)
-                .await
-                .unwrap();
-        }
-        let a = insert(&pool, 1, "A の要望", "本文 A", &["enhancement".into()])
-            .await
-            .unwrap();
-        insert(&pool, 2, "B の不具合", "本文 B", &[]).await.unwrap();
-        // 3 は削除した利用者
-        insert(&pool, 9, "消えた人", "本文", &[]).await.unwrap();
-
-        let mine: Vec<_> = list(&pool, &user(1, false), 50)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|r| row_to_item(r, 1))
-            .collect();
-        assert_eq!(mine.len(), 1);
-        assert_eq!(mine[0].id, a);
-        assert!(mine[0].mine && mine[0].author == "a" && mine[0].body == "本文 A");
-        assert_eq!(mine[0].status, "saved");
-
-        let all: Vec<_> = list(&pool, &user(3, true), 50)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|r| row_to_item(r, 3))
-            .collect();
-        assert_eq!(all.len(), 5);
-        assert_eq!(all[0].author, "（削除した利用者）");
-        assert_eq!(all[1].author, "b");
-        assert!(all.iter().all(|i| !i.mine));
-        let old: Vec<_> = all.iter().filter(|i| i.title == "old").collect();
-        assert_eq!(old.len(), 2);
-        assert!(old.iter().all(|i| i.author == "（以前の記録）"));
-        assert_eq!(old[0].labels, ["bug", "from-app"]);
-
-        assert_eq!(count_for(&pool, 1).await.unwrap(), 1);
-        assert!(remove(&pool, a).await.unwrap());
-        assert!(!remove(&pool, a).await.unwrap());
-        assert_eq!(count_for(&pool, 1).await.unwrap(), 0);
     }
 }

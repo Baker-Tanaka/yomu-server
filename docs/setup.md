@@ -106,7 +106,7 @@ cargo run -p paper-reader-server   # http://127.0.0.1:8080 で UI も配信
 | `ALLOWED_HOSTS` | `arxiv.org,www.arxiv.org,biorxiv.org,www.biorxiv.org,medrxiv.org,www.medrxiv.org,api.biorxiv.org,chemrxiv.org,www.chemrxiv.org` | 論文取得を許可するホスト（https のみ）。`.env` で arXiv だけにしている場合、bioRxiv・medRxiv・ChemRxiv を使うにはこれらのホストを足す |
 | `GRAMMAR_TAGS_PATH` | `data/grammar_tags.yaml` | 文法タグのマスター |
 | `SERVER_HOSTNAMES` | `localhost,127.0.0.1,[::1],*.ts.net` | 受け付ける Host（DNS リバインディング対策。ほかは 421）。`*.example.com` はそのサブドメイン、`*` はすべて。社内のホスト名・IP でつなぐなら足す |
-| `FEEDBACK_ENABLED` | `false` | 不具合・要望（フィードバック）をサーバーの DB に保存する機能（スクリーンショットつき）。`true` のときだけ有効で、どの画面にも 💬 のボタンを出す。それ以外なら `/api/feedback*` は 404・画面にも出さない（[feedback.md](feedback.md)） |
+| `FEEDBACK_ENABLED` | `false` | 不具合・要望（フィードバック）を GitHub・GitLab の Issue にする機能と Issue の一覧。`true` のときだけ有効で、どの画面にも 💬 のボタンを出す。それ以外なら `/api/feedback*`・`/api/issue*` は 404・画面にも出さない（[feedback.md](feedback.md)） |
 | `ISSUE_TOKEN_KEY` | （空） | 利用者が登録した GitHub・GitLab のトークン（Issue を作る）を DB に暗号化して置く鍵（64 桁の 16 進）。空なら登録できない。失うと登録し直し（[feedback.md](feedback.md#issue-にするgithubgitlab)） |
 | `OLLAMA_API_KEY` | （空） | チャットの Web 検索に使う ollama.com の API キー（[作成](https://ollama.com/settings/keys)）。未設定なら Web 検索は出さない。ブラウザ・LLM・ログには出さない |
 | `WORD_STORE_MAX` | `20000` | 単語帳に残す語数の上限（100〜1,000,000）。超えたら検索回数の少ない語から消す |

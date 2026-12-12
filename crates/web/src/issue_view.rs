@@ -14,6 +14,7 @@ use crate::theme::{self, Palette};
 
 #[derive(Default)]
 pub struct IssuePanel {
+    /// ⚙ のページで一度読み込んだか
     open: bool,
     loading: bool,
     busy: bool,
@@ -56,23 +57,31 @@ enum Action {
     SaveTracker,
 }
 
-/// ⚙ の「Issue（GitHub・GitLab）」の欄。フィードバックが有効なときだけ呼ぶ。
-pub fn settings_section(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette, admin: bool) {
-    let open = acct.borrow().issue.open;
-    let header = egui::CollapsingHeader::new("Issue のアカウント（GitHub・GitLab）")
-        .id_salt("issue_settings")
-        .open(Some(open))
-        .show(ui, |ui| body(acct, ui, p, admin));
-    if header.header_response.clicked() {
+/// ⚙ の「不具合・要望」のページ（開いたままの形）。初めて出したときに読み込む。
+pub fn settings_page(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette, admin: bool) {
+    // 初めて出したときだけ読む（失敗しても毎回読み直さない。登録・保存のあとは run が読み直す）
+    let need = {
         let mut a = acct.borrow_mut();
-        a.issue.open = !open;
-        let need = a.issue.open && a.issue.tracker.is_none() && !a.issue.loading;
-        drop(a);
-        if need {
-            load(acct, ui.ctx());
-        }
+        !std::mem::replace(&mut a.issue.open, true)
+    };
+    if need {
+        load(acct, ui.ctx());
     }
-    if let Some(Some(action)) = header.body_returned {
+    ui.label(
+        RichText::new("Issue のアカウント（GitHub・GitLab）")
+            .strong()
+            .color(p.strong),
+    );
+    // 読み込みに失敗したとき（送り先もアカウントも無い）は、押して読み直せるようにする
+    let failed = {
+        let a = acct.borrow();
+        !a.issue.loading && a.issue.tracker.is_none() && a.issue.message.is_some()
+    };
+    if failed && theme::subtle_button(ui, "↻ 読み込み直す").clicked() {
+        acct.borrow_mut().issue.message = None;
+        load(acct, ui.ctx());
+    }
+    if let Some(action) = body(acct, ui, p, admin) {
         run(acct, ui.ctx(), action);
     }
 }

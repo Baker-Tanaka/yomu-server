@@ -207,6 +207,23 @@ pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         .inner
 }
 
+/// 押せる角丸のカード（カード全体が押せる。指の位置が分かるよう、ポインタの形を変える）。
+pub fn card_button(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> egui::Response {
+    let p = palette(ui.ctx());
+    egui::Frame::new()
+        .fill(p.card)
+        .stroke(Stroke::new(1.0, p.card_stroke))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(Margin::symmetric(14, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui);
+        })
+        .response
+        .interact(egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// 小さな角丸のラベル（「単語」「cs.CL」など）。
 pub fn chip(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) -> egui::Response {
     // 折り返す並びで残りの幅に入らなければ、チップの中で折り返さず次の行に送る

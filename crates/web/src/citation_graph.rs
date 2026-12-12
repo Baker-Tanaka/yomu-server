@@ -2,7 +2,9 @@
 //!
 //! - 配置は力学モデル（つながった点は寄り、点どうしは離れる）で、動きながら落ち着く。
 //!   点の大きさはつながりの数で決め、触れた点とつながる点を浮かび上がらせ、ほかを薄くする
-//! - 点はつかんで動かせ、題名は拡大につれて浮かび上がる
+//! - 点はつかんで動かせ、題名は拡大につれて浮かび上がる。題名は大事な順（触れている点・選んだ点・中心・
+//!   広げた点・つながりの多い点）に置き、先に置いた題名と重なるものは出さない（読める分だけ出す）
+//! - ホイール・ピンチで指の位置を中心に拡大縮小し、空いた所のドラッグで動かす。右下の ＋ − ⛶ でも操作できる
 //! - 点をタップして選び、「🕸 引用を生成」でその論文を読み込み、参考文献をさらに外側へ広げる（`/api/library/citations`）
 //! - 同じ arXiv の論文は 1 つの点にまとめ、ほかの論文からも引用されていれば線を足す
 //! - arXiv ID の分からない参考文献は「arXiv で探す」で題名から探し、同じ題名の論文が見つかればつなぐ
@@ -34,6 +36,9 @@ const TICKS_PER_FRAME: usize = 3;
 const TICKS_MANY_NODES: usize = 400;
 /// 点の横に出す題名の長さ（文字数）
 const LABEL_CHARS: usize = 26;
+/// 右下の操作ボタン（＋ − ⤢）の 1 つの大きさと、ボタン 1 回の拡大率
+const CONTROL_SIZE: f32 = 28.0;
+const CONTROL_ZOOM_STEP: f32 = 1.3;
 
 #[derive(Default)]
 pub struct GraphState {
@@ -573,7 +578,8 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
         painter.line_segment([pa, pb], Stroke::new(1.6, p.accent.gamma_multiply(0.9)));
     }
 
-    // 点と題名（浮かび上がらせる点は最後に描いて上に出す）
+    // 点と題名（浮かび上がらせる点は最後に描いて上に出す。題名は点をすべて描いてから、重ならないように置く）
+    let mut labels: Vec<LabelCandidate> = Vec::new();
     let mut order: Vec<usize> = (0..graph.nodes.len()).collect();
     order.sort_by_key(|&i| (lit[i], Some(i) == focus));
     for i in order {
@@ -595,6 +601,15 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
             } else if !expanded && i != 0 {
                 color = p.accent.gamma_multiply(0.8);
             }
+        }
+        if i == 0 {
+            // 中心の論文: 外側に淡い輪を重ねて、どこから広がっているかを分かりやすくする
+            painter.circle_filled(at, r + 9.0, faded(p.accent.gamma_multiply(0.10), fade));
+            painter.circle_stroke(
+                at,
+                r + 4.0,
+                Stroke::new(1.2, faded(p.accent.gamma_multiply(0.55), fade)),
+            );
         }
         painter.circle_filled(at, r, faded(color, fade));
         if id.is_some_and(|id| tree_ids.contains(id)) {
@@ -628,15 +643,26 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
                 label.push_str("（読み込み中）");
             }
             let strong = i == 0 || Some(i) == focus || selected == Some(i);
-            painter.text(
-                at + Vec2::new(0.0, r + 4.0),
-                Align2::CENTER_TOP,
-                label,
-                FontId::proportional(if i == 0 { 13.0 } else { 11.0 }),
-                (if strong { p.strong } else { p.text }).gamma_multiply(alpha),
+            // 大事な順: 触れている点 > 選んだ点 > 中心 > 広げた点 > つながる点 > つながりの多い点
+            let priority = (
+                Some(i) == focus,
+                selected == Some(i),
+                i == 0,
+                expanded,
+                lit[i],
+                built.layout.degree(i),
             );
+            labels.push(LabelCandidate {
+                priority,
+                at: at + Vec2::new(0.0, r + 4.0),
+                text: label,
+                size: if i == 0 { 13.0 } else { 11.0 },
+                color: (if strong { p.strong } else { p.text }).gamma_multiply(alpha),
+                backdrop: alpha,
+            });
         }
     }
+    draw_labels(&painter, p, labels);
     if moving || easing || !g.loading.is_empty() {
         ui.ctx().request_repaint();
     }
@@ -658,10 +684,93 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
         p.weak,
     );
     let hover_title = hovered.map(|i| graph.nodes[i].title.clone());
+    if zoom_controls(ui, rect, p, g) {
+        g.reset_view();
+    }
     drop(s);
     if let Some(title) = hover_title {
         response.on_hover_text_at_pointer(title);
     }
+}
+
+/// 置こうとしている題名。
+struct LabelCandidate {
+    priority: (bool, bool, bool, bool, bool, usize),
+    /// 題名の上の真ん中（点の下）
+    at: Pos2,
+    text: String,
+    size: f32,
+    color: Color32,
+    /// 下地の濃さ（題名と一緒に薄くする）
+    backdrop: f32,
+}
+
+/// 題名を大事な順に置き、先に置いたものと重なるものは出さない。読みやすいよう、カードの色の下地を敷く。
+fn draw_labels(painter: &egui::Painter, p: &Palette, mut labels: Vec<LabelCandidate>) {
+    let clip = painter.clip_rect();
+    // 見えない題名は並べる前に除く（重なりを調べる数を抑える）
+    labels.retain(|l| clip.contains(l.at));
+    labels.sort_by_key(|a| std::cmp::Reverse(a.priority));
+    let mut placed: Vec<egui::Rect> = Vec::with_capacity(labels.len());
+    for l in labels {
+        let galley = painter.layout_no_wrap(l.text, FontId::proportional(l.size), l.color);
+        let rect = Align2::CENTER_TOP.anchor_size(l.at, galley.size());
+        let padded = rect.expand2(Vec2::new(3.0, 1.0));
+        if placed.iter().any(|r| r.intersects(padded)) {
+            continue;
+        }
+        painter.rect_filled(
+            padded,
+            egui::CornerRadius::same(4),
+            p.card.gamma_multiply(0.82 * l.backdrop),
+        );
+        painter.galley(rect.min, galley, l.color);
+        placed.push(padded);
+    }
+}
+
+/// 右下の操作ボタン（＋ 拡大・− 縮小・⛶ 全体を表示）。⛶ を押したら true。
+fn zoom_controls(ui: &mut egui::Ui, rect: egui::Rect, p: &Palette, g: &mut GraphState) -> bool {
+    let mut fit = false;
+    let size = Vec2::splat(CONTROL_SIZE);
+    let buttons: [(&str, &str); 3] = [
+        ("＋", "拡大（ホイール・ピンチでも）"),
+        ("−", "縮小"),
+        ("⛶", "全体を表示"),
+    ];
+    for (k, (label, tip)) in buttons.into_iter().enumerate() {
+        let min = rect.right_bottom()
+            - Vec2::new(
+                10.0 + CONTROL_SIZE,
+                10.0 + CONTROL_SIZE * (3 - k) as f32 + 4.0 * (2 - k) as f32,
+            );
+        let r = egui::Rect::from_min_size(min, size);
+        let resp = ui
+            .put(
+                r,
+                egui::Button::new(RichText::new(label).size(14.0).color(p.text))
+                    .fill(p.card)
+                    .stroke(Stroke::new(1.0, p.card_stroke))
+                    .corner_radius(egui::CornerRadius::same(7)),
+            )
+            .on_hover_text(tip);
+        if resp.clicked() {
+            match k {
+                0 => zoom_about_center(g, CONTROL_ZOOM_STEP),
+                1 => zoom_about_center(g, 1.0 / CONTROL_ZOOM_STEP),
+                _ => fit = true,
+            }
+        }
+    }
+    fit
+}
+
+/// 表示の真ん中を中心に拡大縮小する。
+fn zoom_about_center(g: &mut GraphState, factor: f32) {
+    let new_zoom = (g.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+    g.pan *= new_zoom / g.zoom.max(1e-6);
+    g.zoom = new_zoom;
+    g.fit = false;
 }
 
 /// 選んだ点（選んでいなければ中心）の詳しい情報と操作。

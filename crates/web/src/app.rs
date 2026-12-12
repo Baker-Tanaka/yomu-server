@@ -20,6 +20,8 @@ use paper_reader_shared::{
 
 use crate::dom;
 use crate::math_view;
+
+mod settings;
 use crate::search_input::Field;
 use crate::slash_view;
 use crate::state::{
@@ -76,6 +78,8 @@ pub struct PaperReaderApp {
     settings_open: bool,
     /// 設定の画面の大きさ
     settings_size: ModalSize,
+    /// 設定で開いているカテゴリ（スマホで None ならカテゴリの一覧）
+    settings_page: Option<settings::SettingsPage>,
     /// 設定を開く前のシートの高さ（スマホ。閉じたら戻す）
     settings_return: Option<dom::Sheet>,
     /// スマホ用レイアウトか（画面幅で決まる。変わったら文字の大きさなどを切り替える）
@@ -98,6 +102,8 @@ struct ModalSize {
     resize_frames: u8,
     /// 前の描画で測った中身の高さ
     content_h: f32,
+    /// 中身の幅の上限（設定はカテゴリの列を並べるので広い）
+    max_width: f32,
 }
 
 impl Default for ModalSize {
@@ -106,6 +112,7 @@ impl Default for ModalSize {
             layout: 0,
             resize_frames: 0,
             content_h: 300.0,
+            max_width: 520.0,
         }
     }
 }
@@ -261,7 +268,11 @@ impl PaperReaderApp {
             feedback_size: ModalSize::default(),
             knowledge_open: false,
             settings_open: false,
-            settings_size: ModalSize::default(),
+            settings_size: ModalSize {
+                max_width: settings::SETTINGS_WIDTH,
+                ..ModalSize::default()
+            },
+            settings_page: None,
             settings_return: None,
             mobile: None,
             focus_input: false,
@@ -451,6 +462,10 @@ impl PaperReaderApp {
             dom::set_sheet(dom::Sheet::Full);
         }
         self.settings_open = true;
+        // スマホは開くたびにカテゴリの一覧から（PC は前に見ていたカテゴリのまま）
+        if self.is_mobile() {
+            self.settings_page = None;
+        }
     }
 
     /// 設定を閉じる。`restore` ならシートを開く前の高さに戻す。
@@ -480,6 +495,7 @@ impl PaperReaderApp {
                 .hash(&mut h);
             s.knowledge.error.is_some().hash(&mut h);
             self.knowledge_open.hash(&mut h);
+            self.settings_page.hash(&mut h);
             h.finish()
         };
         let mut size = std::mem::take(&mut self.settings_size);
@@ -505,236 +521,6 @@ impl PaperReaderApp {
             ui.ctx().request_repaint();
         }
         ui.separator();
-    }
-
-    /// 機能（英語・数式・学術）のオン・オフと優先順。アカウントごとに保存する。
-    fn features_settings(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        let (mut features, error) = {
-            let s = self.shared.borrow();
-            (s.features.clone(), s.features_error.clone())
-        };
-        ui.label(
-            RichText::new("機能のオン・オフと優先順")
-                .strong()
-                .color(p.strong),
-        );
-        ui.label(
-            RichText::new(
-                "オフにした機能は、選択しても動きません（英語をオフにすると辞書も引かず、\
-                 文法項目・単語帳のタブと英語の表示の設定も隠します）。\
-                 1 つの選択に複数の機能が使えるとき（英文なら英語と学術、数式なら数式と学術）は、\
-                 上にあるものを最初の解説にします。アカウントに保存するので、どの端末でも同じです",
-            )
-            .small()
-            .color(p.weak),
-        );
-        let mut guided = features.guided;
-        if ui
-            .checkbox(&mut guided, "🔰 補助輪モード（英語が苦手な方・初めての方向け）")
-            .on_hover_text(
-                "操作の案内を多めに出します。オンにすると「選択したら自動で解説」とスラッシュリーディングもオンにします",
-            )
-            .changed()
-        {
-            features.guided = guided;
-            state::set_features(&self.shared, ui.ctx(), features.clone());
-            return;
-        }
-        ui.label(
-            RichText::new(if guided {
-                "案内を多めに出しています。慣れたらオフにすると画面がすっきりします"
-            } else {
-                "オンにすると、各画面に操作の案内を出し、選んだ英文をすぐ和訳します"
-            })
-            .small()
-            .color(p.text),
-        );
-        ui.add_space(6.0);
-        let hints = [
-            "単語の辞書・AI 訳と、語・英文の和訳・文構造・文法の解説",
-            "数式の記号の意味と式の読み解き",
-            "概念・背景・論文の中での位置づけの解説",
-        ];
-        let order = features.priority.clone();
-        let mut changed = false;
-        for (i, f) in order.iter().copied().enumerate() {
-            ui.horizontal(|ui| {
-                let mut on = features.enabled(f);
-                let hint = match f {
-                    paper_reader_shared::Feature::English => hints[0],
-                    paper_reader_shared::Feature::Formula => hints[1],
-                    paper_reader_shared::Feature::Academic => hints[2],
-                };
-                ui.label(RichText::new(format!("{}.", i + 1)).color(p.weak));
-                if ui
-                    .checkbox(&mut on, f.label())
-                    .on_hover_text(hint)
-                    .changed()
-                {
-                    features.set_enabled(f, on);
-                    changed = true;
-                }
-                if ui
-                    .add_enabled(i > 0, egui::Button::new("↑").small())
-                    .on_hover_text("優先順を上げる")
-                    .clicked()
-                {
-                    features.priority.swap(i, i - 1);
-                    changed = true;
-                }
-                if ui
-                    .add_enabled(i + 1 < order.len(), egui::Button::new("↓").small())
-                    .on_hover_text("優先順を下げる")
-                    .clicked()
-                {
-                    features.priority.swap(i, i + 1);
-                    changed = true;
-                }
-            });
-        }
-        if let Some(e) = error {
-            ui.label(RichText::new(e).small().color(p.error));
-        }
-        if changed {
-            state::set_features(&self.shared, ui.ctx(), features);
-        }
-    }
-
-    fn settings_body(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        crate::account_view::settings_section(&self.account, ui, p);
-        // Issue はフィードバックから作るので、フィードバックが有効なときだけ
-        if matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.feedback) {
-            let admin = self.account.borrow().is_admin();
-            crate::issue_view::settings_section(&self.account, ui, p, admin);
-        }
-        ui.separator();
-        self.features_settings(ui, p);
-        ui.separator();
-        let mut s = self.shared.borrow_mut();
-        let mut auto = s.auto_explain;
-        if ui.checkbox(&mut auto, "選択したら自動で解説").changed() {
-            s.auto_explain = auto;
-        }
-        // 英語の機能がオフなら、英語の表示の設定（スラッシュリーディング・読み・単語のメモ）は出さない
-        let english = s.features.english;
-        let mut slash = s.show_slash;
-        if english
-            && ui
-                .checkbox(&mut slash, "スラッシュリーディングを表示する")
-                .on_hover_text(
-                    "英文の解説に、意味のまとまりごとの区切り（/）と語順どおりの直訳を付けます",
-                )
-                .changed()
-        {
-            s.set_show_slash(slash);
-        }
-        let mut kana = s.show_kana;
-        if english
-            && ui
-                .checkbox(&mut kana, "単語の読みをカタカナで表示する")
-            .on_hover_text(
-                "ローカル LLM が発音をカタカナで推定します（一度推定した語は単語帳に保存され、次からはすぐ出ます）",
-            )
-            .changed()
-        {
-            s.set_show_kana(kana);
-        }
-        let mut recent = s.show_recent;
-        if english
-            && ui
-                .checkbox(&mut recent, "直近の単語のメモを表示する")
-                .on_hover_text(
-                    "本文の上の 1 行に、最近引いた 10 語と訳を出します（このブラウザにだけ保存）",
-                )
-                .changed()
-        {
-            s.set_show_recent(recent);
-        }
-        if english && !s.recent.is_empty() && ui.button("直近の単語のメモを消す").clicked()
-        {
-            s.recent.clear();
-        }
-        let local_on = s.local.enabled;
-        drop(s);
-        if crate::touch_select::is_touch_device() {
-            let mut app_select = crate::touch_select::setting();
-            if ui
-                .checkbox(&mut app_select, "長押しはアプリのメニューだけ出す")
-                .on_hover_text(
-                    "本文の長押しで単語を選び、ドラッグかつまみで範囲を広げます。端末標準の「コピー・調べる」のメニューは出ません。オフにすると端末標準の選択に戻ります",
-                )
-                .changed()
-            {
-                crate::touch_select::set_setting(app_select);
-            }
-        }
-        let mut start_library = crate::library_view::start_with_library();
-        if ui
-            .checkbox(&mut start_library, "起動時に論文ライブラリを開く")
-            .on_hover_text(
-                "アプリを開いたときに、リーダーではなく論文ライブラリ（📚）の画面から始めます（このブラウザにだけ保存）。共有リンクで開いたときは論文を開きます",
-            )
-            .changed()
-        {
-            crate::library_view::set_start_with_library(start_library);
-        }
-        ui.separator();
-        let mut on = local_on;
-        if ui
-            .checkbox(&mut on, "🧪 実験: 端末で LLM を動かす")
-            .on_hover_text(
-                "この端末の GPU（WebGPU）で小さな LLM を動かし、Mac の LLM と比べます。オンにするとモデル（数百 MB〜1.4 GB）を Mac からダウンロードします",
-            )
-            .changed()
-        {
-            crate::local_llm::set_enabled(&self.shared, ui.ctx(), on);
-        }
-        if on {
-            use crate::local_llm::LocalPhase;
-            let status = match &self.shared.borrow().local.phase {
-                LocalPhase::Off => String::new(),
-                LocalPhase::Unsupported => "この端末は WebGPU に未対応です".into(),
-                LocalPhase::Preparing => "準備しています…".into(),
-                LocalPhase::Loading { progress, .. } => {
-                    format!("モデルを読み込み中… {:.0}%", progress * 100.0)
-                }
-                LocalPhase::Ready { .. } => {
-                    "準備完了（解説タブで単語・英文を選んで「端末で訳す」）".into()
-                }
-                LocalPhase::Error(e) => format!("エラー: {e}"),
-            };
-            if !status.is_empty() {
-                ui.label(RichText::new(status).small().weak());
-            }
-        }
-        ui.separator();
-        if !self.is_mobile()
-            && self.open_palette.is_some()
-            && ui
-                .button("⌨ コマンドパレット（⌘K / Ctrl+K）")
-                .on_hover_text("操作・節・論文を文字で絞り込んで実行します")
-                .clicked()
-        {
-            self.close_settings(true);
-            if let Some(open) = &self.open_palette {
-                open();
-            }
-        }
-        self.knowledge_settings(ui, p);
-        ui.separator();
-        // 不具合・要望はログインしていれば誰でも書ける（サーバーで無効にできる）
-        let feedback = matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.feedback);
-        if feedback
-            && ui
-                .button("💬 不具合・要望を書く…")
-                .on_hover_text("このサーバーに保存します（保存する前に内容を確認できます）")
-                .clicked()
-        {
-            self.close_settings(false);
-            state::request_feedback(&self.shared, ui.ctx());
-        }
-        ui.separator();
-        self.version_info(ui);
     }
 
     /// 付箋（📌）。論文を開いているときだけ出す。
@@ -3196,7 +2982,7 @@ impl PaperReaderApp {
         // 枠の内側の幅（左右の余白 18 + 画面端からの 16 を引く）
         let mobile = self.is_mobile();
         let edge = if mobile { 8.0 } else { 16.0 };
-        let width = (ctx.content_rect().width() - edge * 2.0 - 36.0).clamp(200.0, 520.0);
+        let width = (ctx.content_rect().width() - edge * 2.0 - 36.0).clamp(200.0, size.max_width);
         let id = egui::Id::unique(name);
         // 中央に置くと下半分しか使えず切れるので、上寄せにする
         let top = if mobile { 8.0 } else { 24.0 };

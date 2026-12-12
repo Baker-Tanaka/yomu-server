@@ -1,0 +1,401 @@
+//! ⚙ 設定の画面。Obsidian のように、左にカテゴリの一覧、右にその中身を出す（PC）。
+//! スマホはカテゴリの一覧から選んで中に入り、「← 設定」で一覧に戻る。
+
+use eframe::egui::{self, RichText};
+
+use super::{HealthStatus, PaperReaderApp as App};
+use crate::state;
+use crate::theme::{self, Palette};
+
+/// 設定の画面の中身の幅の上限（カテゴリの列 + 中身）
+pub(super) const SETTINGS_WIDTH: f32 = 760.0;
+/// PC のカテゴリの列の幅
+const NAV_WIDTH: f32 = 168.0;
+
+/// 設定のカテゴリ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub(super) enum SettingsPage {
+    #[default]
+    Account,
+    Features,
+    Display,
+    Knowledge,
+    Issue,
+    Experimental,
+    About,
+}
+
+impl SettingsPage {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Account => "👤 アカウント",
+            Self::Features => "🔧 機能",
+            Self::Display => "🎨 表示と操作",
+            Self::Knowledge => "📚 知識（RAG）",
+            Self::Issue => "🐞 不具合・要望",
+            Self::Experimental => "🔬 実験",
+            Self::About => "ℹ このアプリについて",
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Account => "ログイン中の利用者・パスワード・利用者の管理",
+            Self::Features => "英語・数式・学術のオン・オフと優先順、自動で解説",
+            Self::Display => "スラッシュリーディング・読み・単語のメモ・起動時の画面",
+            Self::Knowledge => "解説から整理した用語と要点",
+            Self::Issue => "GitHub・GitLab のアカウントと Issue の送り先",
+            Self::Experimental => "端末の GPU で LLM を動かす",
+            Self::About => "版・コマンドパレット",
+        }
+    }
+}
+
+impl App {
+    /// このサーバーで出すカテゴリ（不具合・要望はサーバーで有効なときだけ）。
+    fn settings_pages(&self) -> Vec<SettingsPage> {
+        let feedback = matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.feedback);
+        [
+            SettingsPage::Account,
+            SettingsPage::Features,
+            SettingsPage::Display,
+            SettingsPage::Knowledge,
+            SettingsPage::Issue,
+            SettingsPage::Experimental,
+            SettingsPage::About,
+        ]
+        .into_iter()
+        .filter(|p| *p != SettingsPage::Issue || feedback)
+        .collect()
+    }
+
+    pub(super) fn settings_body(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let pages = self.settings_pages();
+        if self.is_mobile() {
+            self.settings_mobile(ui, p, &pages);
+            return;
+        }
+        let current = self
+            .settings_page
+            .filter(|c| pages.contains(c))
+            .unwrap_or_default();
+        ui.horizontal_top(|ui| {
+            // 左寄せの縦一列（メニューと同じく、幅いっぱいのボタンで文字は左に寄る）
+            ui.allocate_ui_with_layout(
+                egui::vec2(NAV_WIDTH, 0.0),
+                egui::Layout::top_down_justified(egui::Align::Min),
+                |ui| {
+                    ui.set_width(NAV_WIDTH);
+                    ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
+                    for page in &pages {
+                        let selected = *page == current;
+                        let text = RichText::new(page.title()).size(13.5).color(if selected {
+                            p.strong
+                        } else {
+                            p.text
+                        });
+                        if ui
+                            .add(egui::Button::selectable(selected, text))
+                            .on_hover_text(page.hint())
+                            .clicked()
+                        {
+                            self.settings_page = Some(*page);
+                        }
+                    }
+                },
+            );
+            ui.separator();
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width());
+                self.settings_page_body(ui, p, current);
+            });
+        });
+    }
+
+    /// スマホ: カテゴリの一覧か、選んだカテゴリの中身。
+    fn settings_mobile(&mut self, ui: &mut egui::Ui, p: &Palette, pages: &[SettingsPage]) {
+        if let Some(page) = self.settings_page.filter(|c| pages.contains(c)) {
+            if theme::subtle_button(ui, "← 設定").clicked() {
+                self.settings_page = None;
+                return;
+            }
+            ui.add_space(4.0);
+            self.settings_page_body(ui, p, page);
+            return;
+        }
+        for page in pages {
+            let resp = theme::card_button(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(page.title()).size(15.0).color(p.strong));
+                        ui.label(RichText::new(page.hint()).size(12.0).color(p.weak));
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new("›").size(18.0).color(p.weak));
+                    });
+                });
+            });
+            if resp.clicked() {
+                self.settings_page = Some(*page);
+            }
+            ui.add_space(6.0);
+        }
+    }
+
+    /// カテゴリの中身（見出しつき）。
+    fn settings_page_body(&mut self, ui: &mut egui::Ui, p: &Palette, page: SettingsPage) {
+        ui.label(
+            RichText::new(page.title())
+                .size(16.0)
+                .strong()
+                .color(p.strong),
+        );
+        ui.add_space(6.0);
+        match page {
+            SettingsPage::Account => crate::account_view::settings_section(&self.account, ui, p),
+            SettingsPage::Features => {
+                self.features_settings(ui, p);
+                ui.separator();
+                self.auto_explain_setting(ui);
+            }
+            SettingsPage::Display => self.display_settings(ui),
+            SettingsPage::Knowledge => self.knowledge_settings(ui, p),
+            SettingsPage::Issue => self.issue_settings(ui, p),
+            SettingsPage::Experimental => self.experimental_settings(ui),
+            SettingsPage::About => self.about_settings(ui),
+        }
+    }
+
+    fn auto_explain_setting(&mut self, ui: &mut egui::Ui) {
+        let mut s = self.shared.borrow_mut();
+        let mut auto = s.auto_explain;
+        if ui.checkbox(&mut auto, "選択したら自動で解説").changed() {
+            s.auto_explain = auto;
+        }
+    }
+
+    /// 表示と操作（英語の機能がオフなら、英語の表示の設定は出さない）。
+    fn display_settings(&mut self, ui: &mut egui::Ui) {
+        let mut s = self.shared.borrow_mut();
+        // 英語の機能がオフなら、英語の表示の設定（スラッシュリーディング・読み・単語のメモ）は出さない
+        let english = s.features.english;
+        let mut slash = s.show_slash;
+        if english
+            && ui
+                .checkbox(&mut slash, "スラッシュリーディングを表示する")
+                .on_hover_text(
+                    "英文の解説に、意味のまとまりごとの区切り（/）と語順どおりの直訳を付けます",
+                )
+                .changed()
+        {
+            s.set_show_slash(slash);
+        }
+        let mut kana = s.show_kana;
+        if english
+            && ui
+                .checkbox(&mut kana, "単語の読みをカタカナで表示する")
+            .on_hover_text(
+                "ローカル LLM が発音をカタカナで推定します（一度推定した語は単語帳に保存され、次からはすぐ出ます）",
+            )
+            .changed()
+        {
+            s.set_show_kana(kana);
+        }
+        let mut recent = s.show_recent;
+        if english
+            && ui
+                .checkbox(&mut recent, "直近の単語のメモを表示する")
+                .on_hover_text(
+                    "本文の上の 1 行に、最近引いた 10 語と訳を出します（このブラウザにだけ保存）",
+                )
+                .changed()
+        {
+            s.set_show_recent(recent);
+        }
+        if english && !s.recent.is_empty() && ui.button("直近の単語のメモを消す").clicked()
+        {
+            s.recent.clear();
+        }
+        drop(s);
+        if crate::touch_select::is_touch_device() {
+            let mut app_select = crate::touch_select::setting();
+            if ui
+                .checkbox(&mut app_select, "長押しはアプリのメニューだけ出す")
+                .on_hover_text(
+                    "本文の長押しで単語を選び、ドラッグかつまみで範囲を広げます。端末標準の「コピー・調べる」のメニューは出ません。オフにすると端末標準の選択に戻ります",
+                )
+                .changed()
+            {
+                crate::touch_select::set_setting(app_select);
+            }
+        }
+        let mut start_library = crate::library_view::start_with_library();
+        if ui
+            .checkbox(&mut start_library, "起動時に論文ライブラリを開く")
+            .on_hover_text(
+                "アプリを開いたときに、リーダーではなく論文ライブラリ（📚）の画面から始めます（このブラウザにだけ保存）。共有リンクで開いたときは論文を開きます",
+            )
+            .changed()
+        {
+            crate::library_view::set_start_with_library(start_library);
+        }
+    }
+
+    /// 不具合・要望: Issue のアカウント・送り先と、書く画面への入口。
+    fn issue_settings(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        if theme::primary_button(ui, "💬 不具合・要望を書く…", true)
+            .on_hover_text("自分のアカウントで、設定した送り先に Issue を作ります（送る前に内容を確認できます）")
+            .clicked()
+        {
+            self.close_settings(false);
+            state::request_feedback(&self.shared, ui.ctx());
+            return;
+        }
+        ui.add_space(8.0);
+        let admin = self.account.borrow().is_admin();
+        crate::issue_view::settings_page(&self.account, ui, p, admin);
+    }
+
+    /// 実験: 端末の LLM（WebGPU）。
+    fn experimental_settings(&mut self, ui: &mut egui::Ui) {
+        let local_on = self.shared.borrow().local.enabled;
+        let mut on = local_on;
+        if ui
+            .checkbox(&mut on, "🔬 実験: 端末で LLM を動かす")
+            .on_hover_text(
+                "この端末の GPU（WebGPU）で小さな LLM を動かし、Mac の LLM と比べます。オンにするとモデル（数百 MB〜1.4 GB）を Mac からダウンロードします",
+            )
+            .changed()
+        {
+            crate::local_llm::set_enabled(&self.shared, ui.ctx(), on);
+        }
+        if on {
+            use crate::local_llm::LocalPhase;
+            let status = match &self.shared.borrow().local.phase {
+                LocalPhase::Off => String::new(),
+                LocalPhase::Unsupported => "この端末は WebGPU に未対応です".into(),
+                LocalPhase::Preparing => "準備しています…".into(),
+                LocalPhase::Loading { progress, .. } => {
+                    format!("モデルを読み込み中… {:.0}%", progress * 100.0)
+                }
+                LocalPhase::Ready { .. } => {
+                    "準備完了（解説タブで単語・英文を選んで「端末で訳す」）".into()
+                }
+                LocalPhase::Error(e) => format!("エラー: {e}"),
+            };
+            if !status.is_empty() {
+                ui.label(RichText::new(status).small().weak());
+            }
+        }
+    }
+
+    /// このアプリについて: コマンドパレットと版。
+    fn about_settings(&mut self, ui: &mut egui::Ui) {
+        if !self.is_mobile()
+            && self.open_palette.is_some()
+            && ui
+                .button("⌨ コマンドパレット（⌘K / Ctrl+K）")
+                .on_hover_text("操作・節・論文を文字で絞り込んで実行します")
+                .clicked()
+        {
+            self.close_settings(true);
+            if let Some(open) = &self.open_palette {
+                open();
+            }
+        }
+        self.version_info(ui);
+    }
+
+    /// 機能（英語・数式・学術）のオン・オフと優先順。アカウントごとに保存する。
+    fn features_settings(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let (mut features, error) = {
+            let s = self.shared.borrow();
+            (s.features.clone(), s.features_error.clone())
+        };
+        ui.label(
+            RichText::new("機能のオン・オフと優先順")
+                .strong()
+                .color(p.strong),
+        );
+        ui.label(
+            RichText::new(
+                "オフにした機能は、選択しても動きません（英語をオフにすると辞書も引かず、\
+                 文法項目・単語帳のタブと英語の表示の設定も隠します）。\
+                 1 つの選択に複数の機能が使えるとき（英文なら英語と学術、数式なら数式と学術）は、\
+                 上にあるものを最初の解説にします。アカウントに保存するので、どの端末でも同じです",
+            )
+            .small()
+            .color(p.weak),
+        );
+        let mut guided = features.guided;
+        if ui
+            .checkbox(&mut guided, "🔰 補助輪モード（英語が苦手な方・初めての方向け）")
+            .on_hover_text(
+                "操作の案内を多めに出します。オンにすると「選択したら自動で解説」とスラッシュリーディングもオンにします",
+            )
+            .changed()
+        {
+            features.guided = guided;
+            state::set_features(&self.shared, ui.ctx(), features.clone());
+            return;
+        }
+        ui.label(
+            RichText::new(if guided {
+                "案内を多めに出しています。慣れたらオフにすると画面がすっきりします"
+            } else {
+                "オンにすると、各画面に操作の案内を出し、選んだ英文をすぐ和訳します"
+            })
+            .small()
+            .color(p.text),
+        );
+        ui.add_space(6.0);
+        let hints = [
+            "単語の辞書・AI 訳と、語・英文の和訳・文構造・文法の解説",
+            "数式の記号の意味と式の読み解き",
+            "概念・背景・論文の中での位置づけの解説",
+        ];
+        let order = features.priority.clone();
+        let mut changed = false;
+        for (i, f) in order.iter().copied().enumerate() {
+            ui.horizontal(|ui| {
+                let mut on = features.enabled(f);
+                let hint = match f {
+                    paper_reader_shared::Feature::English => hints[0],
+                    paper_reader_shared::Feature::Formula => hints[1],
+                    paper_reader_shared::Feature::Academic => hints[2],
+                };
+                ui.label(RichText::new(format!("{}.", i + 1)).color(p.weak));
+                if ui
+                    .checkbox(&mut on, f.label())
+                    .on_hover_text(hint)
+                    .changed()
+                {
+                    features.set_enabled(f, on);
+                    changed = true;
+                }
+                if ui
+                    .add_enabled(i > 0, egui::Button::new("↑").small())
+                    .on_hover_text("優先順を上げる")
+                    .clicked()
+                {
+                    features.priority.swap(i, i - 1);
+                    changed = true;
+                }
+                if ui
+                    .add_enabled(i + 1 < order.len(), egui::Button::new("↓").small())
+                    .on_hover_text("優先順を下げる")
+                    .clicked()
+                {
+                    features.priority.swap(i, i + 1);
+                    changed = true;
+                }
+            });
+        }
+        if let Some(e) = error {
+            ui.label(RichText::new(e).small().color(p.error));
+        }
+        if changed {
+            state::set_features(&self.shared, ui.ctx(), features);
+        }
+    }
+}

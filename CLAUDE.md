@@ -33,7 +33,7 @@ paper-reader/（このリポジトリのルート）
 │     └─ assets/         # 日本語フォント（Noto Sans JP サブセット）, paper.css
 ├─ data/                 # 辞書の元データ, SQLite ファイル（git 管理外）
 ├─ scripts/              # 辞書インポートなど。ui_*.py は UI レビュー用の撮影・差分・点検（docs/ui-review.md）
-├─ .claude/              # skills/（issue-dev・ui-review・pentest）と agents/（ui-capture・ui-code-reviewer・ui-visual-reviewer。/ui-review が使う。sec-* は /pentest が使う）
+├─ .claude/              # ECC（下の「開発の進め方」）と、このアプリ専用の skills/（issue-dev・ui-review・pentest）・agents/（ui-*: /ui-review、sec-*: /pentest）
 ├─ security/             # ペネトレーションテスト（標的の起動・smoke・静的検査・ZAP・範囲を守るフック。結果は security/out/（git 管理外）。docs/security-testing.md）
 ├─ claude-plugin/        # /api/dev/* の Claude Code に読ませるスキル（下調べ・検査・差分の確認を別のコンテキストに分けてトークンを節約。docs/dev-runner.md）
 └─ deploy/               # launchd plist, 起動スクリプト。docker/ は Linux サーバー向けの任意の Docker（docs/docker.md）
@@ -151,6 +151,19 @@ PDFJS_DIR=data/pdfjs                                    # PDF.js（scripts/fetch
 PDF_MAX_MB=50                                           # アップロードできる PDF 1 つの上限
 OPENALEX_SEARCH=true                                    # 論文ライブラリの全分野の検索（api.openalex.org）。false なら arXiv だけ
 PDF_STORE_MAX_MB=2048                                   # 保存する PDF 全体（全員の合計。中身は全員で 1 つにまとめ、同じファイルは 1 回だけ数える）の上限
+
+# 開発の進め方（ECC）
+Claude Code には ECC（github.com/affaan-m/ECC）から、このプロジェクトに要る部品だけを .claude/ に入れている（プラグインは常時のコンテキストが重いので使わない）。
+- 流れ: `/plan` → tdd-workflow（Rust は `/rust-test`）→ `/rust-review`（変更の確認。UI は `/ui-review`、安全は security-review）→ verification-loop
+- ビルドの失敗は `/rust-build`、長いセッションは strategic-compact・`/save-session`・`/resume-session`、Issue の確かめは issue-review
+- 規約: .claude/rules/ecc/（common と rust）。このファイルの内容と食い違ったらこのファイルを優先する。特に:
+  - コミットメッセージは conventional commits の型を付けず、これまでどおり日本語の 1 文（「〜する」）で書く
+  - カバレッジ 80% は目標にしない。テストは「守るべきルール」の品質の項目（純粋なロジックの単体テスト）に従う
+- skills・commands・agents・rules は ECC から選んだ Markdown だけをコミットしている。hooks は Mac ごとに `scripts/setup_ecc.sh` で入れる
+  （Node 18 以上が要る。版はスクリプトの ECC_REF で固定。生成物の .claude/scripts/・hooks/・ecc/・settings.local.json は git 管理外）
+- hooks のプロファイルは .claude/settings.json の `ECC_HOOK_PROFILE=minimal`（standard にすると編集・危ないコマンドの前に確認を求める）
+- 部品を足すときは target/ecc-src（setup_ecc.sh が clone する）から、そのディレクトリ・ファイルだけを .claude/ にコピーする。
+  インストーラの `--skills`・`--profile` は無関係な skills・全言語の rules まで入るので使わない
 
 # 開発方針: 速さを最優先し、品質は落とさない
 UI の反応と結果の表示をできるだけ速くする。ただし速さのために正確さ・安全性・解説の質を削らない。

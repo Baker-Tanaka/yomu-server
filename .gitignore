@@ -15,3 +15,10 @@ mydata/
 
 # エージェントの作業用 worktree
 /.claude/worktrees/
+
+# ECC の hooks（scripts/setup_ecc.sh が作る。この Mac の絶対パスを含む）
+/.claude/ecc/
+# 個人の Claude Code 設定
+/.claude/settings.local.json
+/.claude/scripts/
+/.claude/hooks/

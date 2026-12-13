@@ -358,6 +358,7 @@ impl PaperReaderApp {
                     self.cycle_theme(ui.ctx());
                 }
                 // スマホの ⚙ は、見出しを隠すときにも押せるように下のタブの右端に置く
+                self.trail_buttons(ui, &p);
                 self.bookmark_menu(ui, &p);
                 self.share_menu(ui, &p);
                 if theme::subtle_button(ui, "📚")
@@ -368,6 +369,42 @@ impl PaperReaderApp {
                 }
                 self.llm_status(ui, &p);
             });
+    }
+
+    /// スマホの見出しの、読み進めた道すじ（#72）の「←」（元の論文へ）と「🌿」（木）。
+    fn trail_buttons(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let (back, count) = {
+            let s = self.shared.borrow();
+            (
+                s.trail.parent().map(|n| n.title.clone()),
+                s.trail.nodes().len(),
+            )
+        };
+        if count >= 2 {
+            ui.menu_button(RichText::new("🌿").size(15.0), |ui| {
+                ui.set_min_width(280.0);
+                ui.label(RichText::new("🌿 読み進めた道すじ").strong());
+                crate::trail_view::legend(ui, p);
+                ui.separator();
+                let clicked = {
+                    let s = self.shared.borrow();
+                    crate::trail_view::tree(ui, p, &s.trail, |_, _| {})
+                };
+                if let Some(i) = clicked {
+                    state::trail_jump(&self.shared, ui.ctx(), i);
+                    ui.close();
+                }
+            })
+            .response
+            .on_hover_text("読み進めた道すじ");
+        }
+        if let Some(title) = back
+            && theme::subtle_button(ui, "←")
+                .on_hover_text(format!("元の論文に戻る: {title}"))
+                .clicked()
+        {
+            state::trail_back(&self.shared, ui.ctx());
+        }
     }
 
     /// テーマの切り替えボタンの記号と説明（押すと 自動 → ライト → ダーク → 自動）。
@@ -986,6 +1023,8 @@ impl PaperReaderApp {
             self.settings_open
                 || s.feedback.open
                 || s.store_warning.is_some()
+                // PC のヘッダーの 📌・🔗・🌿 のメニュー（解説ペインの右上に出る）
+                || self.header_menu.is_some()
                 || egui::Popup::is_any_open(ui.ctx())
         };
         if covered {

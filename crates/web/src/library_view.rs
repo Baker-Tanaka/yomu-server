@@ -808,6 +808,8 @@ pub(crate) enum Action {
     SetView(LibraryView),
     /// 例の文章で探す
     SearchExample(&'static str),
+    /// 読み進めた道すじの論文へ移る（#72）
+    TrailJump(usize),
 }
 
 /// 検索の例（ホームで押すとそのまま探す）
@@ -958,6 +960,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
             Action::Unpublish(id) => unpublish(this, &ctx, id),
             Action::OpenSharedPdf(key) => open_shared_pdf(this, &ctx, key),
             Action::SetView(v) => set_view(this, &ctx, v),
+            Action::TrailJump(i) => state::trail_jump(this, &ctx, i),
             Action::SearchExample(text) => {
                 crate::search_input::set_value(crate::search_input::Field::Library, text);
                 search(this, &ctx, text);
@@ -1779,6 +1782,7 @@ fn tree_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
         .color(p.weak),
     );
     ui.add_space(6.0);
+    trail_section(&s, ui, p, actions);
     if l.nodes.is_empty() {
         if l.loaded {
             ui.label(
@@ -1842,6 +1846,7 @@ fn tree_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
                     leaf,
                     collapsed,
                     !suggestions.is_empty(),
+                    s.trail.visited(&node.paper_id),
                     actions,
                 );
                 if !collapsed {
@@ -1853,6 +1858,68 @@ fn tree_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
     }
 }
 
+/// ツリー画面の上の「読み進めた道すじ」（#72。保存しない）。押すとその論文へ、arXiv の論文は「＋ ツリーへ」で保存できる。
+fn trail_section(s: &state::Shared, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<Action>) {
+    let trail = &s.trail;
+    if trail.is_empty() {
+        return;
+    }
+    let saved: HashSet<&str> = s
+        .library
+        .nodes
+        .iter()
+        .map(|n| n.paper_id.as_str())
+        .collect();
+    theme::card(ui, |ui| {
+        ui.label(
+            RichText::new(format!(
+                "👣 この作業で読み進めた道すじ（{} 本）",
+                trail.nodes().len()
+            ))
+            .strong()
+            .color(p.strong),
+        );
+        crate::trail_view::legend(ui, p);
+        ui.add_space(4.0);
+        let mut adds = Vec::new();
+        let clicked = crate::trail_view::tree(ui, p, trail, |ui, i| {
+            let node = &trail.nodes()[i];
+            let Some(id) = paper_reader_shared::library::arxiv_base_id(&node.id) else {
+                return;
+            };
+            if saved.contains(id) {
+                ui.label(RichText::new("🌳 ツリーにあり").size(11.5).color(p.ok));
+                return;
+            }
+            if ui
+                .small_button("＋ ツリーへ")
+                .on_hover_text("保存しているツリーに足します（元の論文がツリーにあれば、その下に）")
+                .clicked()
+            {
+                let parent = node
+                    .parent
+                    .and_then(|pi| {
+                        paper_reader_shared::library::arxiv_base_id(&trail.nodes()[pi].id)
+                    })
+                    .filter(|pid| saved.contains(pid))
+                    .map(str::to_string);
+                adds.push(LibraryPut {
+                    paper_id: id.to_string(),
+                    parent_id: parent,
+                    title: node.title.clone(),
+                    authors: Vec::new(),
+                    summary: String::new(),
+                });
+            }
+        });
+        if let Some(i) = clicked {
+            actions.push(Action::TrailJump(i));
+        }
+        actions.extend(adds.into_iter().map(Action::AddToTree));
+    });
+    ui.add_space(8.0);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn tree_row(
     ui: &mut egui::Ui,
@@ -1862,6 +1929,7 @@ fn tree_row(
     leaf: bool,
     collapsed: bool,
     has_suggestions: bool,
+    visited: Option<bool>,
     actions: &mut Vec<Action>,
 ) {
     theme::card(ui, |ui| {
@@ -1891,6 +1959,15 @@ fn tree_row(
                 .on_hover_text("この論文を開きます");
             if title.clicked() {
                 actions.push(Action::Open(node.paper_id.clone()));
+            }
+            // この作業で読み進めた論文には印（引用から読み進めたなら 📎 も）
+            if let Some(via_citation) = visited {
+                let (mark, tip) = if via_citation {
+                    ("👣📎", "この作業で、引用から読み進めた論文")
+                } else {
+                    ("👣", "この作業で読み進めた論文")
+                };
+                ui.label(RichText::new(mark).size(13.0)).on_hover_text(tip);
             }
         });
         ui.horizontal_wrapped(|ui| {

@@ -38,6 +38,8 @@ pub enum ChromeAction {
     Bookmark,
     Share,
     Llm,
+    Back,
+    Trail,
 }
 
 impl ChromeAction {
@@ -55,6 +57,8 @@ impl ChromeAction {
             "bookmark" => Self::Bookmark,
             "share" => Self::Share,
             "llm" => Self::Llm,
+            "back" => Self::Back,
+            "trail" => Self::Trail,
             _ => return None,
         })
     }
@@ -82,6 +86,9 @@ pub struct ChromeView {
     pub feedback: bool,
     pub theme_icon: &'static str,
     pub theme_tip: &'static str,
+    /// 読み進めた道すじ（#72）: 戻れる先の論文の題名と、木の論文の数
+    pub back_title: Option<String>,
+    pub trail_count: usize,
 }
 
 thread_local! {
@@ -92,6 +99,7 @@ thread_local! {
 
 const HEADER_HTML: &str = r#"
 <div class="chrome-brand"><span class="chrome-logo">読</span><b>論文リーダー</b><small>for arXiv</small></div>
+<button type="button" data-action="back" id="chrome-back" hidden>←</button>
 <div class="chrome-title" id="chrome-title"></div>
 <div class="chrome-tools">
   <span class="chrome-font" id="chrome-font" hidden>
@@ -99,6 +107,7 @@ const HEADER_HTML: &str = r#"
     <button type="button" data-action="font-reset" id="chrome-font-level" title="論文の文字の大きさ（押すと既定に戻す）">100%</button>
     <button type="button" data-action="font-up" title="論文の文字を大きく" aria-label="論文の文字を大きく">A＋</button>
   </span>
+  <button type="button" data-action="trail" id="chrome-trail" hidden title="読み進めた道すじ" aria-label="読み進めた道すじ">🌿</button>
   <button type="button" data-action="bookmark" id="chrome-bookmark" hidden>📌</button>
   <button type="button" data-action="share" id="chrome-share" hidden title="共有（リンクをコピー）" aria-label="共有（リンクをコピー）">🔗</button>
   <button type="button" data-action="llm" id="chrome-llm" class="chrome-llm"><i></i><span>確認中</span></button>
@@ -243,6 +252,19 @@ pub fn sync(view: &ChromeView) {
     }
     if let Some(s) = by_id("chrome-share") {
         set_hidden(&s, !view.model.share);
+    }
+    if let Some(b) = by_id("chrome-back") {
+        set_hidden(&b, view.back_title.is_none());
+        if let Some(t) = &view.back_title {
+            let tip = format!("元の論文に戻る: {t}");
+            b.set_title(&tip);
+            let _ = b.set_attribute("aria-label", &tip);
+        }
+    }
+    if let Some(t) = by_id("chrome-trail") {
+        // 2 本以上読み進めたら出す
+        set_hidden(&t, view.trail_count < 2);
+        t.set_text_content(Some(&format!("🌿 {}", view.trail_count)));
     }
     if let Some(llm) = by_id("chrome-llm") {
         let (level, text, detail) = &view.llm;

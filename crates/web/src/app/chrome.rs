@@ -14,6 +14,7 @@ use crate::theme;
 pub(super) enum HeaderMenu {
     Bookmark,
     Share,
+    Trail,
 }
 
 /// LLM の状態（色の段階・短い文言・詳しい説明）。スマホの見出しの表示と共通。
@@ -105,6 +106,8 @@ impl App {
             ChromeAction::Bookmark => self.toggle_header_menu(HeaderMenu::Bookmark),
             ChromeAction::Share => self.toggle_header_menu(HeaderMenu::Share),
             ChromeAction::Llm => state::refresh_health(&self.shared, ctx),
+            ChromeAction::Back => state::trail_back(&self.shared, ctx),
+            ChromeAction::Trail => self.toggle_header_menu(HeaderMenu::Trail),
         }
         ctx.request_repaint();
     }
@@ -154,6 +157,8 @@ impl App {
             feedback: matches!(&s.health, HealthStatus::Ok(h) if h.feedback),
             theme_icon,
             theme_tip,
+            back_title: s.trail.parent().map(|n| n.title.clone()),
+            trail_count: s.trail.nodes().len(),
         }
     }
 
@@ -179,6 +184,23 @@ impl App {
                                 (s.bookmark.clone(), s.bookmark_error.clone())
                             };
                             self.bookmark_body(ui, &p, &bookmark, &error)
+                        }
+                        HeaderMenu::Trail => {
+                            ui.set_min_width(320.0);
+                            ui.label(egui::RichText::new("🌿 読み進めた道すじ").strong());
+                            crate::trail_view::legend(ui, &p);
+                            ui.separator();
+                            let clicked = egui::ScrollArea::vertical()
+                                .max_height(360.0)
+                                .show(ui, |ui| {
+                                    let s = self.shared.borrow();
+                                    crate::trail_view::tree(ui, &p, &s.trail, |_, _| {})
+                                })
+                                .inner;
+                            if let Some(i) = clicked {
+                                state::trail_jump(&self.shared, ui.ctx(), i);
+                            }
+                            clicked.is_some()
                         }
                         HeaderMenu::Share => {
                             let (pdf, message) = {

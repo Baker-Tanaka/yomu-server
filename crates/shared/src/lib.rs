@@ -17,6 +17,7 @@ pub mod publish;
 pub mod reading;
 pub mod share;
 mod slash;
+pub mod trail;
 mod word;
 pub mod zoom;
 

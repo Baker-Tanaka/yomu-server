@@ -538,6 +538,10 @@ pub struct Shared {
     pub share_jump_error: Option<String>,
     /// 共有（リンクのコピー）の結果（成功か, 文言）
     pub share_message: Option<(bool, String)>,
+    /// 読み進めた道すじ（#72。保存しない）
+    pub trail: paper_reader_shared::trail::Trail,
+    /// 次に開く論文は引用（参考文献のカード）から開いた
+    pub trail_via_citation: bool,
     /// 見た論文の一覧を読み直す
     pub papers_stale: bool,
     /// 画面の下に数秒だけ出す知らせ（操作の失敗など）
@@ -1651,7 +1655,11 @@ pub fn show_tab(this: &SharedRef, tab: Tab) {
 pub fn on_cite_action(this: &SharedRef, ctx: &egui::Context, action: crate::cite_peek::CiteAction) {
     use crate::cite_peek::CiteAction;
     match action {
-        CiteAction::Open(id) => open_paper(this, ctx, format!("https://arxiv.org/abs/{id}")),
+        CiteAction::Open(id) => {
+            // 引用から開いたことを、読み進めた道すじに残す
+            this.borrow_mut().trail_via_citation = true;
+            open_paper(this, ctx, format!("https://arxiv.org/abs/{id}"));
+        }
         CiteAction::Search(title) => search(
             this,
             ctx,
@@ -1660,6 +1668,41 @@ pub fn on_cite_action(this: &SharedRef, ctx: &egui::Context, action: crate::cite
         ),
     }
     ctx.request_repaint();
+}
+
+/// 読み進めた道すじで、今の論文の親（元の論文）へ戻る（#72）。
+pub fn trail_back(this: &SharedRef, ctx: &egui::Context) {
+    let id = this.borrow_mut().trail.back().map(str::to_string);
+    if let Some(id) = id {
+        open_by_id(this, ctx, &id);
+    }
+}
+
+/// 読み進めた道すじの `idx` の論文へ移る（枝は増やさない）。
+pub fn trail_jump(this: &SharedRef, ctx: &egui::Context, idx: usize) {
+    let id = this.borrow_mut().trail.jump_to(idx).map(str::to_string);
+    if let Some(id) = id {
+        open_by_id(this, ctx, &id);
+    }
+}
+
+/// 論文の ID で開く。PDF（`pdf-<番号>`）は自分の PDF の一覧から探して開く。
+pub fn open_by_id(this: &SharedRef, ctx: &egui::Context, id: &str) {
+    let Some(pdf) = paper_reader_shared::pdf::pdf_id_of(id) else {
+        open_paper(this, ctx, paper_reader_shared::paper_open_url(id));
+        return;
+    };
+    let this = this.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        match crate::api::fetch_pdfs().await {
+            Ok(list) => match list.items.into_iter().find(|i| i.id == pdf) {
+                Some(item) => open_pdf(&this, &ctx, item),
+                None => toast(&this, &ctx, "この PDF はもう一覧にありません", true),
+            },
+            Err(e) => toast(&this, &ctx, format!("PDF を開けません: {e}"), true),
+        }
+    });
 }
 
 /// 論文を検索する（1 ページ目から）。
@@ -1890,6 +1933,8 @@ fn open_pdf_at(
                 if dom::is_mobile() {
                     dom::set_sheet(dom::Sheet::Peek);
                 }
+                let via = std::mem::take(&mut s.trail_via_citation);
+                s.trail.arrive(&item.paper_id(), &item.title, via);
                 s.paper = PaperStatus::Loaded {
                     id: item.paper_id(),
                     source_url: item.file_url(),
@@ -2166,6 +2211,8 @@ pub fn open_paper(this: &SharedRef, ctx: &egui::Context, url: String) {
                 if dom::is_mobile() {
                     dom::set_sheet(dom::Sheet::Peek);
                 }
+                let via = std::mem::take(&mut s.trail_via_citation);
+                s.trail.arrive(&paper.id, &paper.title, via);
                 s.paper = PaperStatus::Loaded {
                     id: paper.id,
                     title: paper.title,

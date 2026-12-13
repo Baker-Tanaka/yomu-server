@@ -29,6 +29,10 @@
   --figure-bg: transparent;
   --hl-bg: #dfe3ff;
   --pane-bg: #f4f2ee;
+  /* PC の共通ヘッダーとアイコンバー（app_chrome.rs） */
+  --chrome-bg: #ebe8e2;
+  --chrome-h: 44px;
+  --ribbon-w: 44px;
 }
 
 /* ダーク。egui の既定のダーク（背景 #1b1b1b 前後）となじむ色にする */
@@ -60,6 +64,7 @@
     --figure-bg: #fff;
     --hl-bg: #3a3f7a;
     --pane-bg: #1a1b1f;
+    --chrome-bg: #151619;
   }
 }
 :root[data-theme="dark"] {
@@ -89,6 +94,7 @@
   --figure-bg: #fff;
   --hl-bg: #3a3f7a;
   --pane-bg: #1a1b1f;
+  --chrome-bg: #151619;
 }
 
 html, body {
@@ -124,7 +130,7 @@ html, body {
   background: var(--paper-bg);
   color: var(--paper-fg);
   font-family: "Charter", "Georgia", "Times New Roman", "Hiragino Mincho ProN", serif;
-  font-size: 17px;
+  font-size: calc(17px * var(--paper-font-scale, 1));
   line-height: 1.75;
   -webkit-text-size-adjust: 100%;
   scrollbar-width: thin;
@@ -551,7 +557,7 @@ body.resizing #paper, body.resizing #explain-pane {
       calc(env(safe-area-inset-right) + 18px)
       96px
       calc(env(safe-area-inset-left) + 18px);
-    font-size: 17px;
+    font-size: calc(17px * var(--paper-font-scale, 1));
     line-height: 1.72;
     -webkit-overflow-scrolling: touch;
   }
@@ -1037,4 +1043,124 @@ body.library-open #explain-pane {
 @media (max-width: 800px) {
   /* スマホは解説のシートの上、本文の右端（目次のボタンより上） */
   #feedback-fab { top: calc(env(safe-area-inset-top) + 40%); bottom: auto; width: 40px; height: 40px; font-size: 18px; }
+}
+
+/* ───────────── PC の共通ヘッダーとアイコンバー（app_chrome.rs）─────────────
+   画面の上にヘッダー、左右どちらかの端にアイコンバーを固定し、本体（#layout）をその内側に置く。
+   ペインの境界を動かしても、読む画面と論文ライブラリを切り替えても、同じ場所にある。スマホでは出さない */
+#app-header, #app-ribbon { display: none; }
+body.chrome #app-header {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  height: var(--chrome-h);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  background: var(--chrome-bg);
+  border-bottom: 1px solid var(--rule);
+  color: var(--paper-fg);
+  font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif;
+  font-size: 14px;
+  -webkit-user-select: none;
+  user-select: none;
+}
+body.chrome #app-ribbon {
+  position: fixed;
+  top: var(--chrome-h);
+  bottom: 0;
+  left: 0;
+  z-index: 30;
+  width: var(--ribbon-w);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 0;
+  background: var(--chrome-bg);
+  border-right: 1px solid var(--rule);
+  font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif;
+  -webkit-user-select: none;
+  user-select: none;
+}
+body.chrome.ribbon-right #app-ribbon {
+  left: auto;
+  right: 0;
+  border-right: none;
+  border-left: 1px solid var(--rule);
+}
+body.chrome #layout {
+  height: calc(100dvh - var(--chrome-h));
+  margin-top: var(--chrome-h);
+  margin-left: var(--ribbon-w);
+}
+body.chrome.ribbon-right #layout {
+  margin-left: 0;
+  margin-right: var(--ribbon-w);
+}
+body.chrome.ribbon-right #feedback-fab { right: calc(var(--ribbon-w) + 12px); }
+.chrome-brand { display: flex; align-items: baseline; gap: 6px; flex: none; }
+.chrome-brand b { font-size: 15px; color: var(--heading); }
+.chrome-brand small { font-size: 11px; color: var(--muted); }
+.chrome-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  align-self: center;
+  border-radius: 7px;
+  background: var(--accent);
+  /* アクセント色の上の文字（ライトは白、ダークは暗い色で、どちらも十分な差にする） */
+  color: var(--paper-bg);
+  font-size: 14px;
+  font-weight: 700;
+}
+.chrome-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 13px;
+}
+.chrome-tools { display: flex; align-items: center; gap: 4px; flex: none; }
+.chrome-font { display: inline-flex; gap: 2px; margin-right: 6px; }
+.chrome-font[hidden] { display: none; }
+#app-header button, #app-ribbon button {
+  min-width: 32px;
+  height: 30px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--paper-fg);
+  font: inherit;
+  cursor: pointer;
+}
+#app-header button[hidden], #app-ribbon button[hidden] { display: none; }
+#app-header button:hover, #app-ribbon button:hover,
+#app-header button:focus-visible, #app-ribbon button:focus-visible { background: var(--accent-soft); }
+#chrome-font-level { min-width: 52px; font-variant-numeric: tabular-nums; color: var(--muted); }
+#chrome-bookmark { opacity: 0.55; }
+#chrome-bookmark.chrome-on { opacity: 1; }
+.chrome-llm { display: inline-flex; align-items: center; gap: 6px; font-size: 12px !important; }
+.chrome-llm i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.chrome-llm[data-level="ok"] i { background: #2f9e5a; }
+.chrome-llm[data-level="error"] i { background: var(--error); }
+.chrome-llm[data-level="error"] { color: var(--error); }
+#app-ribbon > div { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+#app-ribbon button { width: 34px; height: 34px; padding: 0; font-size: 17px; }
+#app-ribbon button[aria-pressed="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+body.ribbon-right #app-ribbon button[aria-pressed="true"] { box-shadow: inset -3px 0 0 var(--accent); }
+@media (max-width: 800px) {
+  /* スマホはシートの見出しと下のタブのまま（JS が出さないが、幅が変わった直後のために） */
+  body.chrome #app-header, body.chrome #app-ribbon { display: none; }
+  body.chrome #layout { height: var(--app-h, 100dvh); margin: 0; }
 }

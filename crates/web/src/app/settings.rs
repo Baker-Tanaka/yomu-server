@@ -176,6 +176,7 @@ impl App {
 
     /// 表示と操作（英語の機能がオフなら、英語の表示の設定は出さない）。
     fn display_settings(&mut self, ui: &mut egui::Ui) {
+        self.layout_settings(ui);
         let mut s = self.shared.borrow_mut();
         // 英語の機能がオフなら、英語の表示の設定（スラッシュリーディング・読み・単語のメモ）は出さない
         let english = s.features.english;
@@ -239,6 +240,53 @@ impl App {
         {
             crate::library_view::set_start_with_library(start_library);
         }
+    }
+
+    /// アイコンバーの位置（PC）と、論文の文字の大きさ（#70・#71）。
+    fn layout_settings(&mut self, ui: &mut egui::Ui) {
+        let p = crate::theme::palette(ui.ctx());
+        if !self.is_mobile() {
+            let mut side = crate::app_chrome::ribbon_side();
+            ui.horizontal_wrapped(|ui| {
+                ui.label("アイコンバーの位置");
+                theme::segmented(
+                    ui,
+                    &mut side,
+                    &[
+                        (paper_reader_shared::chrome::RibbonSide::Left, "左"),
+                        (paper_reader_shared::chrome::RibbonSide::Right, "右"),
+                    ],
+                );
+            });
+            if side != crate::app_chrome::ribbon_side() {
+                crate::app_chrome::set_ribbon_side(side);
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label("論文の文字の大きさ");
+            let scale = crate::app_chrome::font_scale();
+            if ui.button("A−").on_hover_text("小さく").clicked() {
+                crate::app_chrome::step_font(-1);
+            }
+            if ui
+                .button(format!("{}%", (scale * 100.0).round()))
+                .on_hover_text("既定に戻す")
+                .clicked()
+            {
+                crate::app_chrome::step_font(0);
+            }
+            if ui.button("A＋").on_hover_text("大きく").clicked() {
+                crate::app_chrome::step_font(1);
+            }
+        });
+        ui.label(
+            RichText::new(
+                "arXiv などの HTML の論文に効きます（PDF は PDF の上の道具の行で拡大します）。この端末に保存します",
+            )
+            .small()
+            .color(p.weak),
+        );
+        ui.separator();
     }
 
     /// 不具合・要望: Issue のアカウント・送り先と、書く画面への入口。

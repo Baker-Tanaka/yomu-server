@@ -7,6 +7,8 @@ mod api;
 #[cfg(target_arch = "wasm32")]
 mod app;
 #[cfg(target_arch = "wasm32")]
+mod app_chrome;
+#[cfg(target_arch = "wasm32")]
 mod citation_graph;
 #[cfg(target_arch = "wasm32")]
 mod cite_peek;

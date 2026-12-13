@@ -21,6 +21,7 @@ use paper_reader_shared::{
 use crate::dom;
 use crate::math_view;
 
+mod chrome;
 mod settings;
 use crate::search_input::Field;
 use crate::slash_view;
@@ -80,6 +81,8 @@ pub struct PaperReaderApp {
     settings_size: ModalSize,
     /// 設定で開いているカテゴリ（スマホで None ならカテゴリの一覧）
     settings_page: Option<settings::SettingsPage>,
+    /// PC のヘッダーの 📌・🔗 で開いたメニュー
+    header_menu: Option<chrome::HeaderMenu>,
     /// 設定を開く前のシートの高さ（スマホ。閉じたら戻す）
     settings_return: Option<dom::Sheet>,
     /// スマホ用レイアウトか（画面幅で決まる。変わったら文字の大きさなどを切り替える）
@@ -168,6 +171,10 @@ impl PaperReaderApp {
                     ctx2.request_repaint();
                 }),
             });
+        }
+        // PC の共通ヘッダーとアイコンバー（DOM）
+        if let Err(e) = crate::app_chrome::init(&cc.egui_ctx) {
+            log::error!("ヘッダーとアイコンバーを用意できません: {e}");
         }
         let ctx = cc.egui_ctx.clone();
         let shared_for_menu = shared.clone();
@@ -291,6 +298,7 @@ impl PaperReaderApp {
                 ..ModalSize::default()
             },
             settings_page: None,
+            header_menu: None,
             settings_return: None,
             mobile: None,
             focus_input: false,
@@ -376,91 +384,6 @@ impl PaperReaderApp {
         self.theme = next;
         dom::apply_theme(next);
         set_theme(ctx, next);
-    }
-
-    /// PC の右ペインの左端の細い列（Obsidian のリボンのように、アプリ全体の操作をアイコンで並べる）。
-    /// 上: 論文を探す・ライブラリ・コマンドパレット・不具合と要望、下: テーマ・設定。
-    fn ribbon(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        let (tab, library_open) = {
-            let s = self.shared.borrow();
-            (s.tab, s.library.open)
-        };
-        let feedback = matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.feedback);
-        ui.spacing_mut().item_spacing.y = 6.0;
-        ui.vertical_centered(|ui| {
-            ui.add_space(2.0);
-            if theme::ribbon_button(
-                ui,
-                "🔎",
-                "論文を探す・開く（URL・arXiv ID・キーワード、後で読む、PDF）",
-                !library_open && tab == Tab::Search,
-            )
-            .clicked()
-            {
-                if library_open {
-                    crate::library_view::close(&self.shared, &ctx);
-                }
-                state::show_tab(&self.shared, Tab::Search);
-                self.shared.borrow_mut().search_view = state::SearchView::Results;
-                self.focus_input = true;
-            }
-            if theme::ribbon_button(ui, "📚", LIBRARY_HINT, library_open).clicked() {
-                if library_open {
-                    crate::library_view::close(&self.shared, &ctx);
-                } else {
-                    crate::library_view::open(&self.shared, &ctx);
-                }
-            }
-            if self.open_palette.is_some()
-                && theme::ribbon_button(
-                    ui,
-                    "⌨",
-                    "コマンドパレット（⌘K / Ctrl+K）: 操作・節・論文を文字で絞り込んで実行",
-                    false,
-                )
-                .clicked()
-                && let Some(open) = &self.open_palette
-            {
-                open();
-            }
-            if feedback
-                && theme::ribbon_button(
-                    ui,
-                    "💬",
-                    "不具合・要望を書く（このサーバーに保存します。保存する前に内容を確認できます）",
-                    false,
-                )
-                .clicked()
-            {
-                state::request_feedback(&self.shared, &ctx);
-            }
-        });
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-            ui.add_space(2.0);
-            if theme::ribbon_button(ui, "⚙", "設定", self.settings_open).clicked() {
-                self.open_settings();
-            }
-            let (icon, tip) = self.theme_toggle_label();
-            if theme::ribbon_button(ui, icon, tip, false).clicked() {
-                self.cycle_theme(&ctx);
-            }
-        });
-    }
-
-    /// リボンを右ペインの左端に置く（PC だけ。読む画面でもライブラリでも同じ場所に出す）。
-    fn ribbon_panel(&mut self, ui: &mut egui::Ui) {
-        let fill = theme::ribbon_fill(ui.ctx());
-        egui::Panel::left("ribbon")
-            .resizable(false)
-            .exact_size(theme::RIBBON_WIDTH)
-            .show_separator_line(false)
-            .frame(egui::Frame::new().fill(fill).inner_margin(Margin {
-                top: 12,
-                bottom: 12,
-                ..Margin::ZERO
-            }))
-            .show(ui, |ui| self.ribbon(ui));
     }
 
     /// 論文ライブラリ（全画面のページ）。
@@ -563,42 +486,8 @@ impl PaperReaderApp {
             icon.color(p.weak)
         };
         ui.menu_button(icon, |ui| {
-            ui.set_min_width(250.0);
-            ui.label(RichText::new("付箋（どこまで読んだか）").strong());
-            ui.separator();
-            if let Some(b) = &bookmark {
-                ui.label(
-                    RichText::new(format!("{}  {}…", format_time(b.updated_at), b.snippet))
-                        .size(12.5)
-                        .color(p.weak),
-                );
-                if ui.button("↪ 付箋へ移動").clicked() {
-                    state::jump_to_bookmark(&self.shared);
-                    ui.close();
-                }
-            }
-            let label = if bookmark.is_some() {
-                "📌 ここに貼り直す"
-            } else {
-                "📌 ここまで読んだ（付箋を貼る）"
-            };
-            if ui
-                .button(label)
-                .on_hover_text(
-                    "本文で選択している段落、無ければ画面のいちばん上の段落に貼ります。次に開くとそこから表示します",
-                )
-                .clicked()
-            {
-                state::place_bookmark(&self.shared, ui.ctx());
+            if self.bookmark_body(ui, p, &bookmark, &error) {
                 ui.close();
-            }
-            if bookmark.is_some() && ui.button("付箋をはがす").clicked() {
-                state::remove_bookmark(&self.shared, ui.ctx());
-                ui.close();
-            }
-            if let Some(e) = &error {
-                ui.add_space(4.0);
-                ui.label(RichText::new(e).size(12.5).color(p.error));
             }
         })
         .response
@@ -607,6 +496,55 @@ impl PaperReaderApp {
         } else {
             "付箋を貼る"
         });
+    }
+
+    /// 付箋のメニューの中身（スマホの見出しの 📌 と、PC のヘッダーの 📌 で共通）。閉じてよければ true。
+    pub(crate) fn bookmark_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Palette,
+        bookmark: &Option<paper_reader_shared::Bookmark>,
+        error: &Option<String>,
+    ) -> bool {
+        let mut close = false;
+        ui.set_min_width(250.0);
+        ui.label(RichText::new("付箋（どこまで読んだか）").strong());
+        ui.separator();
+        if let Some(b) = &bookmark {
+            ui.label(
+                RichText::new(format!("{}  {}…", format_time(b.updated_at), b.snippet))
+                    .size(12.5)
+                    .color(p.weak),
+            );
+            if ui.button("↪ 付箋へ移動").clicked() {
+                state::jump_to_bookmark(&self.shared);
+                close = true;
+            }
+        }
+        let label = if bookmark.is_some() {
+            "📌 ここに貼り直す"
+        } else {
+            "📌 ここまで読んだ（付箋を貼る）"
+        };
+        if ui
+            .button(label)
+            .on_hover_text(
+                "本文で選択している段落、無ければ画面のいちばん上の段落に貼ります。次に開くとそこから表示します",
+            )
+            .clicked()
+        {
+            state::place_bookmark(&self.shared, ui.ctx());
+            close = true;
+        }
+        if bookmark.is_some() && ui.button("付箋をはがす").clicked() {
+            state::remove_bookmark(&self.shared, ui.ctx());
+            close = true;
+        }
+        if let Some(e) = &error {
+            ui.add_space(4.0);
+            ui.label(RichText::new(e).size(12.5).color(p.error));
+        }
+        close
     }
 
     /// 共有（🔗）。論文か PDF を開いているときだけ出す。リンクはクリップボードに入れる。
@@ -630,95 +568,111 @@ impl PaperReaderApp {
         }
         let icon = RichText::new("🔗").size(15.0).color(p.weak);
         ui.menu_button(icon, |ui| {
-            ui.set_min_width(260.0);
-            ui.label(RichText::new("共有（リンクをコピー）").strong());
-            ui.separator();
-            let items: &[(state::ShareKind, &str, &str)] = match pdf {
-                None => &[
-                    (
-                        state::ShareKind::Position,
-                        "📍 読んでいる位置のリンク",
-                        "本文で選択している段落、無ければ画面のいちばん上の段落を開くリンク。このサーバーにログインできる人が開けます",
-                    ),
-                    (
-                        state::ShareKind::Paper,
-                        "📄 この論文のリンク",
-                        "この論文をこのアプリで開くリンク。このサーバーにログインできる人が開けます",
-                    ),
-                    (
-                        state::ShareKind::Source,
-                        "🌐 元の論文の URL",
-                        "arXiv などの論文のページの URL。アプリを使わない人にも送れます",
-                    ),
-                ],
-                // 論文のサイトから取ってきた PDF（ChemRxiv など）
-                Some(true) => &[
-                    (
-                        state::ShareKind::Position,
-                        "📍 読んでいるページのリンク",
-                        "画面のいちばん上のページを開くリンク。このサーバーにログインできる人が開け、開いた人の「📄 PDF」にも加わります",
-                    ),
-                    (
-                        state::ShareKind::Paper,
-                        "📄 この論文のリンク",
-                        "この論文をこのアプリで開くリンク。このサーバーにログインできる人が開けます",
-                    ),
-                    (
-                        state::ShareKind::Source,
-                        "🌐 元の論文の URL",
-                        "論文のページの URL。アプリを使わない人にも送れます",
-                    ),
-                ],
-                // アップロードした PDF
-                Some(false) => &[
-                    (
-                        state::ShareKind::Position,
-                        "📍 読んでいるページのリンク",
-                        "画面のいちばん上のページを開くリンク。リンクを開いた人（このサーバーにログインできる人）の「📄 PDF」にこの PDF が加わります",
-                    ),
-                    (
-                        state::ShareKind::Paper,
-                        "📄 この PDF のリンク",
-                        "この PDF をこのアプリで開くリンク。リンクを開いた人（このサーバーにログインできる人）の「📄 PDF」にこの PDF が加わります",
-                    ),
-                ],
-            };
-            if pdf == Some(false) {
-                ui.label(
-                    RichText::new("リンクを渡した人は、この PDF を見られるようになります")
-                        .size(12.0)
-                        .color(p.weak),
-                );
-            }
-            for &(kind, label, hint) in items {
-                if ui.button(label).on_hover_text(hint).clicked() {
-                    state::copy_share_link(&self.shared, ui.ctx(), kind);
-                }
-            }
-            ui.separator();
-            if ui
-                .button("👥 全員に公開")
-                .on_hover_text(
-                    "論文ライブラリの「共有された論文」に、あなたの名前で並べます。このサーバーにログインできる人が開けます。あとで取り消せます",
-                )
-                .clicked()
-            {
-                if let Some(req) = state::publish_request(&self.shared.borrow()) {
-                    crate::library_view::publish(&self.shared, ui.ctx(), req);
-                }
+            if self.share_body(ui, p, pdf, &message) {
                 ui.close();
-            }
-            if let Some((ok, m)) = &message {
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(m)
-                        .size(12.5)
-                        .color(if *ok { p.ok } else { p.error }),
-                );
             }
         })
         .response
         .on_hover_text("共有（リンクをコピー）");
+    }
+
+    /// 共有のメニューの中身（スマホの見出しの 🔗 と、PC のヘッダーの 🔗 で共通）。閉じてよければ true。
+    /// `pdf` は PDF なら Some（論文のサイトから取ってきた PDF なら true）。
+    pub(crate) fn share_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Palette,
+        pdf: Option<bool>,
+        message: &Option<(bool, String)>,
+    ) -> bool {
+        let mut close = false;
+        ui.set_min_width(260.0);
+        ui.label(RichText::new("共有（リンクをコピー）").strong());
+        ui.separator();
+        let items: &[(state::ShareKind, &str, &str)] = match pdf {
+            None => &[
+                (
+                    state::ShareKind::Position,
+                    "📍 読んでいる位置のリンク",
+                    "本文で選択している段落、無ければ画面のいちばん上の段落を開くリンク。このサーバーにログインできる人が開けます",
+                ),
+                (
+                    state::ShareKind::Paper,
+                    "📄 この論文のリンク",
+                    "この論文をこのアプリで開くリンク。このサーバーにログインできる人が開けます",
+                ),
+                (
+                    state::ShareKind::Source,
+                    "🌐 元の論文の URL",
+                    "arXiv などの論文のページの URL。アプリを使わない人にも送れます",
+                ),
+            ],
+            // 論文のサイトから取ってきた PDF（ChemRxiv など）
+            Some(true) => &[
+                (
+                    state::ShareKind::Position,
+                    "📍 読んでいるページのリンク",
+                    "画面のいちばん上のページを開くリンク。このサーバーにログインできる人が開け、開いた人の「📄 PDF」にも加わります",
+                ),
+                (
+                    state::ShareKind::Paper,
+                    "📄 この論文のリンク",
+                    "この論文をこのアプリで開くリンク。このサーバーにログインできる人が開けます",
+                ),
+                (
+                    state::ShareKind::Source,
+                    "🌐 元の論文の URL",
+                    "論文のページの URL。アプリを使わない人にも送れます",
+                ),
+            ],
+            // アップロードした PDF
+            Some(false) => &[
+                (
+                    state::ShareKind::Position,
+                    "📍 読んでいるページのリンク",
+                    "画面のいちばん上のページを開くリンク。リンクを開いた人（このサーバーにログインできる人）の「📄 PDF」にこの PDF が加わります",
+                ),
+                (
+                    state::ShareKind::Paper,
+                    "📄 この PDF のリンク",
+                    "この PDF をこのアプリで開くリンク。リンクを開いた人（このサーバーにログインできる人）の「📄 PDF」にこの PDF が加わります",
+                ),
+            ],
+        };
+        if pdf == Some(false) {
+            ui.label(
+                RichText::new("リンクを渡した人は、この PDF を見られるようになります")
+                    .size(12.0)
+                    .color(p.weak),
+            );
+        }
+        for &(kind, label, hint) in items {
+            if ui.button(label).on_hover_text(hint).clicked() {
+                state::copy_share_link(&self.shared, ui.ctx(), kind);
+            }
+        }
+        ui.separator();
+        if ui
+            .button("👥 全員に公開")
+            .on_hover_text(
+                "論文ライブラリの「共有された論文」に、あなたの名前で並べます。このサーバーにログインできる人が開けます。あとで取り消せます",
+            )
+            .clicked()
+        {
+            if let Some(req) = state::publish_request(&self.shared.borrow()) {
+                crate::library_view::publish(&self.shared, ui.ctx(), req);
+            }
+            close = true;
+        }
+        if let Some((ok, m)) = &message {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(m)
+                    .size(12.5)
+                    .color(if *ok { p.ok } else { p.error }),
+            );
+        }
+        close
     }
 
     /// 画面（wasm）とサーバーのバージョン・Git ハッシュ。食い違っていたら再読み込みを促す。
@@ -755,36 +709,11 @@ impl PaperReaderApp {
 
     /// LLM の状態（丸と短い文言。詳しくはホバーで、クリックで再確認）。
     fn llm_status(&self, ui: &mut egui::Ui, p: &Palette) {
-        let (color, text, detail) = match &self.shared.borrow().health {
-            HealthStatus::Checking => (
-                p.weak,
-                "確認中".to_string(),
-                "LLM の状態を確認しています".to_string(),
-            ),
-            HealthStatus::Error(e) => (
-                p.error,
-                "接続エラー".into(),
-                format!("サーバーに接続できません: {e}"),
-            ),
-            HealthStatus::Ok(h) => match (h.llm, h.model_available) {
-                (Some(true), Some(true)) => {
-                    (p.ok, "LLM 準備完了".into(), format!("モデル: {}", h.model))
-                }
-                (Some(true), _) => (
-                    p.error,
-                    "モデルなし".into(),
-                    format!(
-                        "LLM は起動していますが、モデル「{}」がありません（ollama pull {}）",
-                        h.model, h.model
-                    ),
-                ),
-                _ => (
-                    p.error,
-                    "LLM 停止中".into(),
-                    "LLM ランタイムに接続できません（Ollama が起動しているか確認してください）"
-                        .into(),
-                ),
-            },
+        let (level, text, detail) = chrome::llm_summary(&self.shared.borrow().health);
+        let color = match level {
+            crate::app_chrome::LlmLevel::Checking => p.weak,
+            crate::app_chrome::LlmLevel::Ok => p.ok,
+            crate::app_chrome::LlmLevel::Error => p.error,
         };
         // スマホでは短く「LLM」だけ（詳しくは押すと再確認、色で状態が分かる）
         let text = if self.is_mobile() {
@@ -2757,10 +2686,8 @@ impl eframe::App for PaperReaderApp {
         }
         let library_open = self.shared.borrow().library.open;
 
-        // PC は左端にリボン（アプリ全体の操作）を置き、残りに読む画面かライブラリを出す
-        if !mobile {
-            self.ribbon_panel(ui);
-        }
+        // PC のアプリ全体の操作（リボン）と見出しは、画面の枠（DOM。app_chrome.rs）に出す
+        self.chrome_frame(&ctx);
         if library_open {
             if !feedback_open
                 && !self.settings_open
@@ -2833,9 +2760,10 @@ impl eframe::App for PaperReaderApp {
                     }
                     // 半分の高さで論文を読んでいる間は見出しを畳み、訳や解説を先に見せる
                     let compact = mobile && has_paper && dom::sheet() == dom::Sheet::Half;
-                    if !compact {
+                    // PC の見出しは画面の上の共通ヘッダー（DOM）にある
+                    if mobile && !compact {
                         self.header(ui);
-                        ui.add_space(if mobile { 8.0 } else { 12.0 });
+                        ui.add_space(8.0);
                     }
                     // 論文を読んでいる間は入力欄を隠す（読むモード）。「検索」タブで出す（検索モード）
                     if show_input_bar(has_paper, tab) {
@@ -2891,6 +2819,8 @@ impl eframe::App for PaperReaderApp {
             self.settings_modal(&ctx);
         } else if self.store_warning_shown() {
             crate::words_view::store_warning_modal(&self.shared, &ctx);
+        } else {
+            self.header_popup(&ctx);
         }
         toast(&self.shared, &ctx, &p);
     }

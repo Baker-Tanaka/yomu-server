@@ -423,47 +423,6 @@ pub fn segmented<T: PartialEq + Copy>(
     changed
 }
 
-/// リボン（右ペインの左端の細い列。Obsidian のリボンのように）の幅。
-pub const RIBBON_WIDTH: f32 = 44.0;
-/// リボンの下地の色（ペインの背景より一段沈める）。
-pub fn ribbon_fill(ctx: &egui::Context) -> Color32 {
-    match ctx.theme() {
-        Theme::Dark => hex(0x151619),
-        Theme::Light => hex(0xebe8e2),
-    }
-}
-
-/// リボンの四角いアイコンのボタン。`active` なら選んでいる色にする。説明はホバーで出す。
-pub fn ribbon_button(ui: &mut egui::Ui, icon: &str, tip: &str, active: bool) -> egui::Response {
-    let p = palette(ui.ctx());
-    let size = Vec2::splat(34.0);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let hovered = response.hovered();
-    if active || hovered {
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(8),
-            if active { p.accent_soft } else { p.card },
-        );
-    }
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        icon,
-        FontId::proportional(17.0),
-        if active {
-            p.accent
-        } else if hovered {
-            p.strong
-        } else {
-            p.weak
-        },
-    );
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(tip)
-}
-
 /// サイドバーの見出し（小さく弱い色の大文字の見出し。Teedy・Obsidian のサイドバーのように）。
 pub fn nav_heading(ui: &mut egui::Ui, text: &str) {
     let p = palette(ui.ctx());

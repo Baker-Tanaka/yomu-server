@@ -6,7 +6,7 @@ use eframe::egui::{self, RichText};
 use paper_reader_shared::issue::{
     IssueAccount, IssueAccountPut, IssueAccountsResponse, IssueProvider, IssueTracker,
     IssueTrackerResponse, MAX_GITLAB_URL_CHARS, MAX_ISSUE_TOKEN_CHARS, MAX_REPO_CHARS,
-    normalize_gitlab_url, normalize_repo,
+    normalize_gitlab_url, normalize_repo, token_create_url, validate_token,
 };
 
 use crate::account_view::AccountRef;
@@ -53,6 +53,8 @@ impl IssuePanel {
 
 enum Action {
     Register(IssueAccountPut),
+    /// クリップボードのトークンを読んで登録する（トークンを作るページでコピーしたもの）
+    RegisterFromClipboard(IssueProvider),
     Remove(IssueProvider),
     SaveTracker,
 }
@@ -229,6 +231,27 @@ fn account_row(
             .color(p.weak),
     );
     let busy = panel.busy;
+    // ① 必要な権限を埋めた作成ページを開く → ② コピーしたトークンをそのまま登録する
+    ui.horizontal_wrapped(|ui| {
+        let url = token_create_url(provider, &gitlab_url, tracker.as_ref());
+        if theme::subtle_button(ui, &format!("① {} でトークンを作る ↗", provider.label()))
+            .on_hover_text("名前・権限を入れた作成ページを新しいタブで開きます。作ったトークンをコピーして戻ってください")
+            .clicked()
+        {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        }
+        if theme::primary_button(ui, "② 📋 クリップボードから登録", !busy)
+            .on_hover_text("コピーしたトークンを読み取って、そのまま登録します（画面には出しません）")
+            .clicked()
+        {
+            action = Some(Action::RegisterFromClipboard(provider));
+        }
+    });
+    ui.label(
+        RichText::new("または、トークンを貼って登録:")
+            .size(11.5)
+            .color(p.weak),
+    );
     ui.horizontal(|ui| {
         let token = panel.token_mut(provider);
         ui.add(
@@ -257,13 +280,13 @@ fn account_row(
 fn token_help(provider: IssueProvider, gitlab_url: &str) -> String {
     match provider {
         IssueProvider::Github => {
-            "github.com の Settings → Developer settings → Fine-grained tokens で、\
-             送り先のリポジトリの Issues: Read and write だけを持つトークンを作って貼ってください"
+            "① で開くページは Issues: Read and write・90 日で埋めてあります。Repository access で\
+             送り先のリポジトリだけを選んで「Generate token」を押し、出たトークンをコピーして ② を押してください"
                 .into()
         }
         IssueProvider::Gitlab => format!(
-            "{gitlab_url} の Preferences → Access tokens で、api スコープのトークン\
-             （送り先のプロジェクトで Reporter 以上）を作って貼ってください"
+            "① で開く {gitlab_url} のページは api スコープで埋めてあります（送り先のプロジェクトで Reporter 以上が要ります）。\
+             「Create token」を押し、出たトークンをコピーして ② を押してください"
         ),
     }
 }
@@ -359,6 +382,12 @@ fn run(acct: &AccountRef, ctx: &egui::Context, action: Action) {
             Action::Register(req) => crate::api::put_issue_account(&req)
                 .await
                 .map(|list| Outcome::Accounts(list, "登録しました")),
+            Action::RegisterFromClipboard(provider) => match read_clipboard().await {
+                Ok(token) => crate::api::put_issue_account(&IssueAccountPut { provider, token })
+                    .await
+                    .map(|list| Outcome::Accounts(list, "登録しました")),
+                Err(e) => Err(e),
+            },
             Action::Remove(provider) => crate::api::delete_issue_account(provider)
                 .await
                 .map(|list| Outcome::Accounts(list, "登録を外しました")),
@@ -382,6 +411,24 @@ fn run(acct: &AccountRef, ctx: &egui::Context, action: Action) {
         }
         ctx.request_repaint();
     });
+}
+
+/// クリップボードの文字を読む（トークン）。読めない・空・トークンの形でなければ、その理由を返す。
+async fn read_clipboard() -> Result<String, String> {
+    let window = web_sys::window().ok_or("window が取得できません")?;
+    let text = wasm_bindgen_futures::JsFuture::from(window.navigator().clipboard().read_text())
+        .await
+        .map_err(|_| {
+            "クリップボードを読めません（ブラウザが許可しませんでした）。トークンを欄に貼って登録してください"
+                .to_string()
+        })?
+        .as_string()
+        .unwrap_or_default();
+    validate_token(&text).map(str::to_string).map_err(|e| {
+        format!(
+            "クリップボードの中身がトークンではありません（{e}）。トークンをコピーし直してください"
+        )
+    })
 }
 
 enum Outcome {

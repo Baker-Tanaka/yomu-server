@@ -263,6 +263,56 @@ pub fn validate_token(token: &str) -> Result<&str, String> {
     Ok(token)
 }
 
+/// 作るトークンの名前（GitHub は 40 文字まで）と説明、有効期限（日）
+const TOKEN_NAME: &str = "paper-reader";
+const TOKEN_DESCRIPTION: &str = "論文リーダーから不具合・要望の Issue を作る";
+const TOKEN_EXPIRES_DAYS: u32 = 90;
+
+/// URL の引数の値にする（英数字と - . _ ~ 以外は %XX）。
+pub fn encode_query_value(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// トークンを作るページの URL。必要な権限・名前・説明をあらかじめ埋めておく。
+/// - GitHub: fine-grained token。Issues の書き込みだけ。送り先が GitHub なら、そのリポジトリの持ち主を選んでおく
+/// - GitLab: 設定したサーバーの personal access token。api スコープ
+pub fn token_create_url(
+    provider: IssueProvider,
+    gitlab_url: &str,
+    tracker: Option<&IssueTracker>,
+) -> String {
+    let name = encode_query_value(TOKEN_NAME);
+    let description = encode_query_value(TOKEN_DESCRIPTION);
+    match provider {
+        IssueProvider::Github => {
+            let mut url = format!(
+                "{GITHUB_WEB}/settings/personal-access-tokens/new?name={name}&description={description}\
+                 &expires_in={TOKEN_EXPIRES_DAYS}&issues=write"
+            );
+            if let Some(owner) = tracker
+                .filter(|t| t.provider == IssueProvider::Github)
+                .and_then(|t| t.repo.split('/').next())
+                .filter(|o| !o.is_empty())
+            {
+                url.push_str(&format!("&target_name={}", encode_query_value(owner)));
+            }
+            url
+        }
+        IssueProvider::Gitlab => format!(
+            "{}/-/user_settings/personal_access_tokens?name={name}&description={description}&scopes=api",
+            gitlab_url.trim_end_matches('/')
+        ),
+    }
+}
+
 /// 報告から作った Issue（`POST /api/feedback` の応答）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct IssueCreated {
@@ -332,6 +382,59 @@ pub const MAX_ISSUE_PAGE: u32 = 100;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tracker(provider: IssueProvider, repo: &str) -> IssueTracker {
+        IssueTracker {
+            provider,
+            repo: repo.into(),
+            gitlab_url: "https://gitlab.example.com".into(),
+        }
+    }
+
+    #[test]
+    fn github_token_page_is_prefilled_for_the_tracker_owner() {
+        let t = tracker(IssueProvider::Github, "Baker-Tanaka/yomu-server");
+        let url = token_create_url(IssueProvider::Github, GITLAB_DEFAULT_URL, Some(&t));
+        assert!(
+            url.starts_with("https://github.com/settings/personal-access-tokens/new?"),
+            "{url}"
+        );
+        assert!(url.contains("name=paper-reader"), "{url}");
+        assert!(url.contains("&issues=write"), "{url}");
+        assert!(url.contains("&expires_in=90"), "{url}");
+        assert!(url.contains("&target_name=Baker-Tanaka"), "{url}");
+        // 説明は URL に使える形にする（日本語・空白をそのまま入れない）
+        assert!(url.is_ascii() && !url.contains(' '), "{url}");
+    }
+
+    #[test]
+    fn github_token_page_without_tracker_has_no_owner() {
+        let url = token_create_url(IssueProvider::Github, GITLAB_DEFAULT_URL, None);
+        assert!(!url.contains("target_name"), "{url}");
+        // 送り先が GitLab のときも、GitHub の持ち主は入れない
+        let t = tracker(IssueProvider::Gitlab, "group/proj");
+        let url = token_create_url(IssueProvider::Github, GITLAB_DEFAULT_URL, Some(&t));
+        assert!(!url.contains("target_name"), "{url}");
+    }
+
+    #[test]
+    fn gitlab_token_page_uses_the_configured_server() {
+        let url = token_create_url(IssueProvider::Gitlab, "https://gitlab.example.com", None);
+        assert!(
+            url.starts_with(
+                "https://gitlab.example.com/-/user_settings/personal_access_tokens?name=paper-reader&"
+            ),
+            "{url}"
+        );
+        assert!(url.ends_with("&scopes=api"), "{url}");
+        assert!(url.is_ascii() && !url.contains(' '), "{url}");
+    }
+
+    #[test]
+    fn query_values_are_percent_encoded() {
+        assert_eq!(encode_query_value("a b&c=d/é"), "a%20b%26c%3Dd%2F%C3%A9");
+        assert_eq!(encode_query_value("paper-reader_1.0~"), "paper-reader_1.0~");
+    }
 
     #[test]
     fn repo_paths() {

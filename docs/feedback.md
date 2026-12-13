@@ -46,10 +46,14 @@
 
 1. **送り先（管理者）**: ⚙ →「Issue のアカウント（GitHub・GitLab）」→「Issue の送り先（管理者）」で、GitHub か GitLab を選び、
    リポジトリ（GitHub は `owner/name`、GitLab は `group/project`）を入れて保存します。GitLab は自前のサーバー（https）も指定できます
-2. **自分のアカウント（各利用者）**: 同じ欄で、自分の GitHub・GitLab のトークンを貼って「登録」します。サーバーがそのトークンで
+2. **自分のアカウント（各利用者）**: ⚙ →「🐞 不具合・要望」で、サービスごとに次の 2 つを押します。サーバーがそのトークンで
    GitHub・GitLab に問い合わせ、ユーザー名を確かめてから保存します
-   - GitHub: [Fine-grained token](https://github.com/settings/personal-access-tokens/new) で、送り先のリポジトリだけ・**Issues: Read and write** だけ
-   - GitLab: Preferences → Access tokens で `api` スコープ（送り先のプロジェクトで Reporter 以上）
+   - **① トークンを作る ↗**: 名前・権限・有効期限を埋めた作成ページを新しいタブで開きます
+     - GitHub: Fine-grained token。**Issues: Read and write**・90 日で埋め、送り先が GitHub ならリポジトリの持ち主も選んでおきます。
+       Repository access で送り先のリポジトリだけを選んで「Generate token」を押します
+     - GitLab: 設定したサーバーの Personal access token。`api` スコープで埋めます（送り先のプロジェクトで Reporter 以上が要ります）
+   - **② 📋 クリップボードから登録**: 作ってコピーしたトークンを読み取り、そのまま登録します（画面には出しません）。
+     ブラウザがクリップボードの読み取りを許さないときは、下の欄にトークンを貼って「登録」します
 
 トークンについて:
 

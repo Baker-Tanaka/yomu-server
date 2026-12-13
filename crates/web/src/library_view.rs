@@ -27,9 +27,9 @@ use crate::state::{self, PapersStatus, SharedRef};
 use crate::theme::{self, Palette};
 
 /// 検索欄の案内
-pub const PROMPT_HINT: &str = "探したい研究を文章で（例: 拡散モデルで分子を生成する研究）";
+pub const PROMPT_HINT: &str = "探したい研究を文章で（例: 拡散モデルで分子を生成する研究）。論文の URL・arXiv ID も入れられます";
 /// スマホの検索欄の案内（幅が狭いので短く）
-pub const PROMPT_HINT_SHORT: &str = "探したい研究を文章で";
+pub const PROMPT_HINT_SHORT: &str = "探したい研究を文章で（URL も可）";
 /// 内容の幅の上限（広い画面で行が長くなりすぎないように）
 const MAX_CONTENT_WIDTH: f32 = 880.0;
 /// ツリーの 1 段の字下げ
@@ -92,7 +92,8 @@ impl LibraryView {
         match self {
             LibraryView::Home => "探す・続きを読む・共有された論文を見る、の入口です",
             LibraryView::Search => {
-                "探したい研究を文章で書くと、AI が英語の検索キーワードを作って探します（日本語で書けます）"
+                "探したい研究を文章で書くと、AI が英語の検索キーワードを作って探します（日本語で書けます）。\
+                 arXiv の URL・ID ならその論文を出します"
             }
             LibraryView::Later => "あとで読むために積んだ論文（後から積んだものが上）",
             LibraryView::Visited => "これまでに開いた論文（最後に開いた順）",
@@ -498,6 +499,14 @@ pub fn search(this: &SharedRef, ctx: &egui::Context, prompt: &str) {
     if prompt.is_empty() {
         return;
     }
+    // URL・arXiv ID: arXiv はその論文 1 本を結果に出し（AI のキーワード作りは飛ばす）、ほかの論文の URL はそのまま開く
+    let kind = paper_reader_shared::library::classify_prompt(&prompt);
+    if let paper_reader_shared::library::PromptKind::OpenUrl(url) = &kind {
+        close(this, ctx);
+        state::open_paper(this, ctx, url.clone());
+        return;
+    }
+    let direct = matches!(kind, paper_reader_shared::library::PromptKind::Arxiv(_));
     let (seq, source) = {
         let mut s = this.borrow_mut();
         let l = &mut s.library;
@@ -517,7 +526,13 @@ pub fn search(this: &SharedRef, ctx: &egui::Context, prompt: &str) {
     let this = this.clone();
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        let result = crate::api::library_queries(&QueriesRequest { prompt }).await;
+        let result = if direct {
+            Ok(paper_reader_shared::library::QueriesResponse {
+                queries: vec![prompt],
+            })
+        } else {
+            crate::api::library_queries(&QueriesRequest { prompt }).await
+        };
         let current = |this: &SharedRef| this.borrow().library.search_seq == seq;
         if !current(&this) {
             return;

@@ -198,6 +198,54 @@ pub fn arxiv_base_id(id: &str) -> Option<&str> {
     crate::is_arxiv_id(base).then_some(base)
 }
 
+/// 入力（arXiv の URL・`arXiv:` 付きの ID・ID だけ）から、版を除いた arXiv ID を取り出す。
+/// URL は arxiv.org（www. も）の abs・pdf・html だけを認める（ほかのホストや一覧のページは None）。
+pub fn arxiv_id_in_input(input: &str) -> Option<String> {
+    let s = input.trim();
+    let lower = s.to_ascii_lowercase();
+    let rest = ["https://", "http://", ""].iter().find_map(|scheme| {
+        let l = lower.strip_prefix(scheme)?;
+        ["www.arxiv.org/", "arxiv.org/"]
+            .iter()
+            .find_map(|host| l.strip_prefix(host))
+            .map(|r| &s[s.len() - r.len()..])
+    });
+    let id = match rest {
+        Some(path) => {
+            let path = path.split(['?', '#']).next().unwrap_or("");
+            let (kind, id) = path.split_once('/')?;
+            if !matches!(kind, "abs" | "pdf" | "html") {
+                return None;
+            }
+            id.trim_end_matches('/').trim_end_matches(".pdf")
+        }
+        None if lower.starts_with("arxiv:") => &s[6..],
+        None => s,
+    };
+    arxiv_base_id(id).map(str::to_string)
+}
+
+/// 論文ライブラリの「論文を探す」に入れたもの。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromptKind {
+    /// arXiv の URL・ID（その論文 1 本を結果に出す。版なしの ID）
+    Arxiv(String),
+    /// ほかの論文の URL（bioRxiv など。検索せずにそのまま開く）
+    OpenUrl(String),
+    /// 文章（AI が検索キーワードを作って探す）
+    Text,
+}
+
+pub fn classify_prompt(prompt: &str) -> PromptKind {
+    if let Some(id) = arxiv_id_in_input(prompt) {
+        return PromptKind::Arxiv(id);
+    }
+    match crate::paper_url_from_input(prompt) {
+        Some(url) => PromptKind::OpenUrl(url),
+        None => PromptKind::Text,
+    }
+}
+
 /// 子を持たない論文（自動サーチを出す末端）か。
 pub fn is_leaf(nodes: &[LibraryNode], id: &str) -> bool {
     !nodes.iter().any(|n| n.parent_id.as_deref() == Some(id))
@@ -237,6 +285,64 @@ mod tests {
             order,
             vec![("a", 0), ("c", 1), ("d", 2), ("e", 1), ("b", 0), ("f", 0)]
         );
+    }
+
+    #[test]
+    fn arxiv_ids_from_urls_and_ids() {
+        for (input, want) in [
+            ("https://arxiv.org/abs/2511.14148", "2511.14148"),
+            ("https://arxiv.org/abs/2511.14148v2", "2511.14148"),
+            (
+                "  https://www.arxiv.org/pdf/2511.14148v1.pdf ",
+                "2511.14148",
+            ),
+            ("https://arxiv.org/pdf/2511.14148", "2511.14148"),
+            ("https://arxiv.org/html/2511.14148v3", "2511.14148"),
+            ("http://arxiv.org/abs/1706.03762?context=cs", "1706.03762"),
+            ("arxiv.org/abs/1706.03762#S3", "1706.03762"),
+            ("arXiv:1706.03762v5", "1706.03762"),
+            ("1706.03762", "1706.03762"),
+            ("https://arxiv.org/abs/hep-th/9901001v1", "hep-th/9901001"),
+        ] {
+            assert_eq!(arxiv_id_in_input(input).as_deref(), Some(want), "{input}");
+        }
+    }
+
+    #[test]
+    fn prompts_are_classified() {
+        assert_eq!(
+            classify_prompt("https://arxiv.org/abs/2511.14148v2"),
+            PromptKind::Arxiv("2511.14148".into())
+        );
+        assert_eq!(
+            classify_prompt("2511.14148"),
+            PromptKind::Arxiv("2511.14148".into())
+        );
+        // bioRxiv などは検索せず、そのまま開く
+        assert_eq!(
+            classify_prompt("https://www.biorxiv.org/content/10.1101/2024.01.15.575123v1"),
+            PromptKind::OpenUrl(
+                "https://www.biorxiv.org/content/10.1101/2024.01.15.575123v1".into()
+            )
+        );
+        assert_eq!(
+            classify_prompt("拡散モデルで分子を生成する研究"),
+            PromptKind::Text
+        );
+    }
+
+    #[test]
+    fn non_arxiv_inputs_have_no_id() {
+        for input in [
+            "diffusion models for molecules",
+            "https://www.biorxiv.org/content/10.1101/2024.01.15.575123v1",
+            "https://evil.example/abs/1706.03762",
+            "https://arxiv.org.evil.example/abs/1706.03762",
+            "https://arxiv.org/list/cs.CL/recent",
+            "",
+        ] {
+            assert_eq!(arxiv_id_in_input(input), None, "{input}");
+        }
     }
 
     #[test]

@@ -230,11 +230,41 @@ fn id_list_url(id: &str) -> Result<Url, url::ParseError> {
 
 pub type SharedSearcher = Arc<Searcher>;
 
+/// arXiv ID で 1 本を引いて、検索結果の形にする（無ければ 0 件）。同じ ID はキャッシュから返す。
+async fn lookup_one(state: &AppState, id: &str) -> AppResult<SearchResponse> {
+    let searcher = &state.searcher;
+    let key = (format!("id:{id}"), 0, SearchSort::Relevance);
+    {
+        let cache = searcher.cache.lock().await;
+        if let Some((at, resp)) = cache.get(&key)
+            && at.elapsed() < CACHE_TTL
+        {
+            return Ok(resp.clone());
+        }
+    }
+    let item = searcher.lookup(&state.search_http, id).await?;
+    let resp = SearchResponse {
+        total: u64::from(item.is_some()),
+        items: item.into_iter().collect(),
+        ..SearchResponse::default()
+    };
+    let mut cache = searcher.cache.lock().await;
+    if cache.len() >= CACHE_MAX {
+        cache.retain(|_, (at, _)| at.elapsed() < CACHE_TTL);
+    }
+    cache.insert(key, (Instant::now(), resp.clone()));
+    Ok(resp)
+}
+
 pub async fn get_search(
     State(state): State<AppState>,
     query: Result<Query<SearchQuery>, QueryRejection>,
 ) -> AppResult<Json<SearchResponse>> {
     let Query(q) = query.map_err(|_| AppError::BadRequest("検索語を指定してください".into()))?;
+    // arXiv の URL・ID なら、キーワードではなくその論文 1 本を引く（どちらの取得元を選んでいても）
+    if let Some(id) = paper_reader_shared::library::arxiv_id_in_input(&q.q) {
+        return lookup_one(&state, &id).await.map(Json);
+    }
     let plan = plan_search(&q.q).map_err(AppError::BadRequest)?;
     if q.source == paper_reader_shared::SearchSource::Openalex {
         if !state.config.openalex_search {

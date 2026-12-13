@@ -87,6 +87,8 @@ pub struct PaperReaderApp {
     settings_return: Option<dom::Sheet>,
     /// スマホ用レイアウトか（画面幅で決まる。変わったら文字の大きさなどを切り替える）
     mobile: Option<bool>,
+    /// スマホで「少し」のシートの見出しからメニューを開き、シートを上げたところ（閉じるまで見出しだけを描く）
+    peek_menu: bool,
     /// 次の描画で入力欄にフォーカスを移す（「別の論文を開く」を押したとき）
     focus_input: bool,
     /// この描画で重ねた HTML の入力欄。重ねなかった欄は隠す
@@ -231,7 +233,7 @@ impl PaperReaderApp {
         if let Err(e) = crate::toc::init() {
             log::error!("目次を使えません: {e}");
         }
-        if let Err(e) = dom::init_splitter() {
+        if let Err(e) = dom::init_splitter(&cc.egui_ctx) {
             log::error!("ペイン境界のドラッグを有効にできません: {e}");
         }
         state::refresh_health(&shared, &cc.egui_ctx);
@@ -305,6 +307,7 @@ impl PaperReaderApp {
             header_menu: None,
             settings_return: None,
             mobile: None,
+            peek_menu: false,
             focus_input: false,
             placed_inputs: Vec::new(),
             open_palette,
@@ -318,11 +321,22 @@ impl PaperReaderApp {
         self.mobile.unwrap_or(false)
     }
 
+    /// 不具合・要望を書けるか（機能が有効で、ログインしている）。
+    fn feedback_enabled(&self) -> bool {
+        self.account.borrow().logged_in()
+            && matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.feedback)
+    }
+
     fn header(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui.ctx());
         let mobile = self.is_mobile();
+        // 道すじの「←」「🌿」まで並ぶと幅 393 の画面（iPhone 15）に収まらないので、スマホはロゴも省く（#75）
+        let crowded = mobile && self.shared.borrow().trail.nodes().len() >= 2;
         // 右の操作を先に置き、題名は残りの幅に収める（狭い画面で重ならないように）
         let title = |ui: &mut egui::Ui| {
+            if crowded {
+                return;
+            }
             logo(ui, &p);
             // スマホは右の操作で幅が足りず題名が途中で切れるので、ロゴだけにする
             if mobile {
@@ -358,6 +372,10 @@ impl PaperReaderApp {
                     self.cycle_theme(ui.ctx());
                 }
                 // スマホの ⚙ は、見出しを隠すときにも押せるように下のタブの右端に置く
+                // 💬 も浮かぶボタンにせず見出しに置く（解説のシートを上げると中身に重なるため）
+                if self.feedback_enabled() {
+                    feedback_button(ui, &self.shared);
+                }
                 self.trail_buttons(ui, &p);
                 self.bookmark_menu(ui, &p);
                 self.share_menu(ui, &p);
@@ -367,7 +385,8 @@ impl PaperReaderApp {
                 {
                     crate::library_view::open(&self.shared, ui.ctx());
                 }
-                self.llm_status(ui, &p);
+                // 同じ理由で、LLM は色の丸だけにする
+                self.llm_status_sized(ui, &p, crowded);
             });
     }
 
@@ -750,6 +769,11 @@ impl PaperReaderApp {
 
     /// LLM の状態（丸と短い文言。詳しくはホバーで、クリックで再確認）。
     fn llm_status(&self, ui: &mut egui::Ui, p: &Palette) {
+        self.llm_status_sized(ui, p, false);
+    }
+
+    /// `dot_only` なら色の丸だけにする（スマホの見出しにボタンが多くて幅が足りないとき）。
+    fn llm_status_sized(&self, ui: &mut egui::Ui, p: &Palette, dot_only: bool) {
         let (level, text, detail) = chrome::llm_summary(&self.shared.borrow().health);
         let color = match level {
             crate::app_chrome::LlmLevel::Checking => p.weak,
@@ -757,7 +781,9 @@ impl PaperReaderApp {
             crate::app_chrome::LlmLevel::Error => p.error,
         };
         // スマホでは短く「LLM」だけ（詳しくは押すと再確認、色で状態が分かる）
-        let text = if self.is_mobile() {
+        let text = if dot_only {
+            String::new()
+        } else if self.is_mobile() {
             "LLM".to_string()
         } else {
             text
@@ -766,7 +792,11 @@ impl PaperReaderApp {
         let galley = ui
             .painter()
             .layout_no_wrap(text, theme::body_font(12.0), p.text);
-        let size = egui::vec2(9.0 + 8.0 + 5.0 + galley.size().x + 10.0, 24.0);
+        let size = if dot_only {
+            egui::vec2(26.0, 24.0)
+        } else {
+            egui::vec2(9.0 + 8.0 + 5.0 + galley.size().x + 10.0, 24.0)
+        };
         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
         let painter = ui.painter();
         painter.rect_filled(rect, 12.0, color.gamma_multiply(0.14));
@@ -2667,6 +2697,18 @@ impl eframe::App for PaperReaderApp {
             self.mobile = Some(mobile);
             theme::set_mobile(&ctx, mobile);
         }
+        // スマホでシートを「少し」にしているとき、見出しのメニュー（共有・付箋・道すじ）を開くと
+        // canvas の高さが足りずに下が切れるので、シートを半分まで上げる（#75）
+        // メニューを閉じるまでは「少し」のときと同じ組み立て（見出しだけ）で描く。組み立てが変わると
+        // メニューのボタンの ID が変わり、開いたメニューが次の描画で閉じてしまうため
+        let any_popup = egui::Popup::is_any_open(&ctx);
+        if mobile && dom::sheet() == dom::Sheet::Peek && any_popup {
+            dom::raise_sheet(dom::Sheet::Half);
+            self.peek_menu = true;
+            ctx.request_repaint();
+        } else if !any_popup {
+            self.peek_menu = false;
+        }
         // スマホで文字を入力するときは、キーボードに隠れないようシートを全体まで上げる
         if mobile && ctx.egui_wants_keyboard_input() {
             dom::raise_sheet(dom::Sheet::Full);
@@ -2698,9 +2740,9 @@ impl eframe::App for PaperReaderApp {
         // ログインしていなければ、ログイン（初期設定）の画面だけを出す
         crate::account_view::watch_auth_lost(&self.account);
         // どの画面にも出す報告のボタン（機能が有効で、ログインしていて、報告・Issue 実装の画面を開いていないとき）
-        let feedback_on = self.account.borrow().logged_in()
-            && matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.feedback);
-        crate::feedback_fab::sync_fab(&ctx, feedback_on && !feedback_open);
+        let feedback_on = self.feedback_enabled();
+        // スマホは見出しの 💬 から開く（浮かぶボタンは解説のシートの中身に重なるので出さない）
+        crate::feedback_fab::sync_fab(&ctx, feedback_on && !feedback_open && !mobile);
         if feedback_on && crate::feedback_fab::take_tap() {
             // 設定などを開いていたら閉じてから報告の画面を開く
             self.close_settings(false);
@@ -2803,7 +2845,10 @@ impl eframe::App for PaperReaderApp {
                     // キーボードが出ているあいだは、下のタブを隠して入力欄と会話を広く見せる
                     // シートが「少し」のときは見出しの 1 段だけにする（本文を広く見せる。
                     // タブの中身は見えないので、タブはシートを上げたときに出す）
-                    if mobile && dom::sheet() == dom::Sheet::Peek && !dom::keyboard_open() {
+                    if mobile
+                        && (dom::sheet() == dom::Sheet::Peek || self.peek_menu)
+                        && !dom::keyboard_open()
+                    {
                         self.header(ui);
                         return;
                     }
@@ -2923,6 +2968,22 @@ impl crate::library_view::PageHost for LibraryHost<'_> {
 
     fn is_admin(&self) -> bool {
         self.app.account.borrow().is_admin()
+    }
+
+    fn feedback_button(&mut self, ui: &mut egui::Ui) {
+        if self.app.feedback_enabled() {
+            feedback_button(ui, &self.app.shared);
+        }
+    }
+}
+
+/// スマホの見出しの 💬（不具合・要望を書く）。
+fn feedback_button(ui: &mut egui::Ui, shared: &SharedRef) {
+    if theme::subtle_button(ui, "💬")
+        .on_hover_text("不具合・要望を書く（Issue にします）")
+        .clicked()
+    {
+        state::request_feedback(shared, ui.ctx());
     }
 }
 
@@ -3168,6 +3229,8 @@ impl PaperReaderApp {
     }
 
     fn feedback_edit(&mut self, ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
+        // スマホは高さが足りず、下の「確認 →」が隠れるので内容の欄を低くする（書くと伸びる）
+        let body_rows = if self.is_mobile() { 4 } else { 7 };
         let mut s = self.shared.borrow_mut();
         let f = &mut s.feedback;
         ui.label(
@@ -3191,7 +3254,7 @@ impl PaperReaderApp {
                      不具合なら「操作の手順」「期待した動き」「実際の動き」があると助かります。",
                 )
                 .char_limit(MAX_FEEDBACK_BODY_CHARS)
-                .desired_rows(7)
+                .desired_rows(body_rows)
                 .desired_width(f32::INFINITY)
                 .margin(Margin::symmetric(8, 6)),
         );

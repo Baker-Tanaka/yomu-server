@@ -632,6 +632,10 @@ body.resizing #paper, body.resizing #explain-pane {
   #paper h3 { font-size: 1.08em; }
   #paper .ltx_authors { font-size: 0.82em; }
   #paper .ltx_abstract { padding: 0.9em 1.05em 0.2em; margin: 1.2em 0 1.6em; }
+  /* 参考文献の長い URL・DOI は折り返す（横にはみ出して本文ごと横に動かないように。#75） */
+  #paper .ltx_bibblock, #paper .ltx_bibitem, #paper a.ltx_url { overflow-wrap: anywhere; }
+  /* シートを全体まで上げたら、上に少しだけ残る本文に目次のボタンを重ねない（#75） */
+  body[data-sheet="full"] #toc-button, body[data-sheet="full"] #toc-panel { display: none; }
   /* 脚注の吹き出しは画面幅に収める */
   #paper .ltx_note:hover .ltx_note_outer { width: 80vw; max-width: 80vw; left: -10vw; }
 
@@ -1041,8 +1045,8 @@ body.library-open #explain-pane {
 #feedback-fab.dragging { opacity: 1; cursor: grabbing; box-shadow: 0 8px 24px var(--shadow); }
 #feedback-fab[hidden] { display: none; }
 @media (max-width: 800px) {
-  /* スマホは解説のシートの上、本文の右端（目次のボタンより上） */
-  #feedback-fab { top: calc(env(safe-area-inset-top) + 40%); bottom: auto; width: 40px; height: 40px; font-size: 18px; }
+  /* スマホは見出しの 💬 から開く（浮かぶボタンは解説のシートの中身に重なる。#75） */
+  #feedback-fab { display: none; }
 }
 
 /* ───────────── PC の共通ヘッダーとアイコンバー（app_chrome.rs）─────────────

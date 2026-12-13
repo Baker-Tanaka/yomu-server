@@ -613,6 +613,8 @@ const TAP_SLOP_PX: f64 = 6.0;
 
 thread_local! {
     static SHEET: Cell<Sheet> = const { Cell::new(Sheet::Half) };
+    /// シートの状態が変わったら描き直してもらう egui（#75）
+    static SHEET_REPAINT: RefCell<Option<eframe::egui::Context>> = const { RefCell::new(None) };
 }
 
 /// スマホ用レイアウト（上下に並ぶ）か。paper.css の @media と同じ条件。
@@ -630,6 +632,13 @@ pub fn sheet() -> Sheet {
 pub fn set_sheet(state: Sheet) {
     SHEET.with(|c| c.set(state));
     apply_sheet_px(None);
+    // ドラッグ中に canvas はもう大きくなっているので、高さが変わらず描き直されないことがある。
+    // シートの状態で中身（見出しだけ・タブつき）が変わるので、必ず描き直す（#75: 全体に上げると空白のまま）
+    SHEET_REPAINT.with(|c| {
+        if let Some(ctx) = c.borrow().as_ref() {
+            ctx.request_repaint();
+        }
+    });
     if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
         let _ = storage.set_item(SHEET_STORAGE_KEY, state.as_str());
     }
@@ -787,7 +796,8 @@ fn nearest_sheet(h: f64, layout_h: f64) -> Sheet {
 ///   指を離すと「少し・半分・全体」の近い方にそろい、タップで「少し ⇄ 半分」を切り替える
 ///
 /// どちらの大きさも別々に保存する。egui の canvas は ResizeObserver で追従する。
-pub fn init_splitter() -> Result<(), String> {
+pub fn init_splitter(ctx: &eframe::egui::Context) -> Result<(), String> {
+    SHEET_REPAINT.with(|c| *c.borrow_mut() = Some(ctx.clone()));
     let window = web_sys::window().ok_or("window が取得できません")?;
     let doc = window.document().ok_or("document が取得できません")?;
     let layout: HtmlElement = doc

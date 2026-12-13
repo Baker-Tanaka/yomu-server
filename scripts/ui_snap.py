@@ -54,6 +54,8 @@ VIEWS = {
     "laptop": {"width": 1280, "height": 720, "mobile": False},
     # dsf=2 だと egui の canvas が崩れて描かれるので 1 にする
     "mobile": {"width": 390, "height": 844, "mobile": True},
+    # iPhone 15 の Safari（縦）。ツールバーとアドレスバーを除いた表示域
+    "iphone15": {"width": 393, "height": 659, "mobile": True},
 }
 BROWSERS = [
     "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",

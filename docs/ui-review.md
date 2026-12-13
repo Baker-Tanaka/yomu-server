@@ -23,6 +23,7 @@ Claude Code では `/ui-review`（[.claude/skills/ui-review](../.claude/skills/u
 | `ui_lint.py` | main からの差分で足した行だけを点検: 英語だけの文言、egui のフォントで描けない文字（□ になる）、theme.rs 以外での色の直書き、11 未満の文字、スマホではみ出す固定幅、wasm での unwrap | コードを広く読まずに、機械で分かることを先に拾う |
 
 シナリオの書き方は `scripts/ui_snap.py` の先頭にあります。既定は [scripts/ui_scenarios/basic.json](../scripts/ui_scenarios/basic.json)（ライブラリ・論文を開く・語の選択・文の選択を desktop と mobile で）。
+ビューは desktop（1440×900）・laptop（1280×720）・mobile（390×844）と、iPhone 15 の Safari の縦の表示域に合わせた iphone15（393×659。ツールバーとアドレスバーを除いた高さ）。
 
 ## 手で使う
 

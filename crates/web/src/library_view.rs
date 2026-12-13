@@ -149,6 +149,8 @@ pub trait PageHost {
     fn read_later(&mut self, ui: &mut egui::Ui);
     /// 管理者か（共有の取り消しを出す）
     fn is_admin(&self) -> bool;
+    /// スマホの見出しの 💬（使えるときだけ出す）
+    fn feedback_button(&mut self, ui: &mut egui::Ui);
 }
 
 /// PC のサイドバーの幅
@@ -234,28 +236,43 @@ pub fn set_view(this: &SharedRef, ctx: &egui::Context, v: LibraryView) {
 fn mobile_nav(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, view: LibraryView) {
     let ctx = ui.ctx().clone();
     let mut chosen = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-        for v in LibraryView::ALL {
-            let selected = v == view;
-            let label = match view_count(this, v).filter(|&n| n > 0) {
-                Some(n) => format!("{} {} {n}", v.icon(), v.label()),
-                None => format!("{} {}", v.icon(), v.label()),
-            };
-            let text =
-                RichText::new(label)
-                    .size(13.5)
-                    .color(if selected { p.on_accent } else { p.text });
-            let button = egui::Button::new(text)
-                .fill(if selected { p.accent } else { p.card })
-                .stroke(egui::Stroke::new(1.0, p.card_stroke))
-                .corner_radius(egui::CornerRadius::same(16))
-                .min_size(egui::vec2(0.0, 32.0));
-            if ui.add(button).clicked() && !selected {
-                chosen = Some(v);
-            }
-        }
-    });
+    // 1 行に並べて横にスクロールする（折り返すと 4 行になり、一覧が画面の半分しか使えないため）
+    let shown_id = egui::Id::unique("library-mobile-nav-shown");
+    let scroll_to_selected = ctx.data(|d| d.get_temp::<LibraryView>(shown_id)) != Some(view);
+    egui::ScrollArea::horizontal()
+        .id_salt("library-mobile-nav")
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                for v in LibraryView::ALL {
+                    let selected = v == view;
+                    let label = match view_count(this, v).filter(|&n| n > 0) {
+                        Some(n) => format!("{} {} {n}", v.icon(), v.label()),
+                        None => format!("{} {}", v.icon(), v.label()),
+                    };
+                    let text = RichText::new(label).size(13.5).color(if selected {
+                        p.on_accent
+                    } else {
+                        p.text
+                    });
+                    let button = egui::Button::new(text)
+                        .fill(if selected { p.accent } else { p.card })
+                        .stroke(egui::Stroke::new(1.0, p.card_stroke))
+                        .corner_radius(egui::CornerRadius::same(16))
+                        .min_size(egui::vec2(0.0, 36.0));
+                    let resp = ui.add(button);
+                    // 選んでいるものが見えるよう、切り替わったときだけ寄せる
+                    if selected && scroll_to_selected {
+                        resp.scroll_to_me(Some(egui::Align::Center));
+                    }
+                    if resp.clicked() && !selected {
+                        chosen = Some(v);
+                    }
+                }
+            });
+        });
+    ctx.data_mut(|d| d.insert_temp(shown_id, view));
     if let Some(v) = chosen {
         set_view(this, &ctx, v);
     }
@@ -873,6 +890,9 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
                     .strong()
                     .color(p.strong),
             );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                host.feedback_button(ui);
+            });
         });
         ui.add_space(6.0);
         mobile_nav(this, ui, &p, view);
@@ -890,21 +910,24 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
             .show(ui, |ui| sidebar(this, ui, &p, view));
     }
     let view = this.borrow().library.view;
-    // 見出し（現在地）と 1 行の説明
-    ui.add_space(2.0);
-    ui.horizontal_wrapped(|ui| {
-        if !mobile {
+    // 見出し（現在地）と 1 行の説明。スマホは上の切り替えで今の場所が分かるので、見出しは出さず説明だけにする
+    if mobile {
+        ui.label(RichText::new(view.description()).size(12.0).color(p.weak));
+        ui.add_space(6.0);
+    } else {
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("論文ライブラリ ›").size(13.0).color(p.weak));
-        }
-        ui.label(
-            RichText::new(format!("{} {}", view.icon(), view.label()))
-                .size(19.0)
-                .strong()
-                .color(p.strong),
-        );
-    });
-    ui.label(RichText::new(view.description()).size(12.5).color(p.weak));
-    ui.add_space(10.0);
+            ui.label(
+                RichText::new(format!("{} {}", view.icon(), view.label()))
+                    .size(19.0)
+                    .strong()
+                    .color(p.strong),
+            );
+        });
+        ui.label(RichText::new(view.description()).size(12.5).color(p.weak));
+        ui.add_space(10.0);
+    }
     let (error, notice) = {
         let s = this.borrow();
         (s.library.error.clone(), s.library.notice.clone())

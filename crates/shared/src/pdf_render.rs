@@ -49,6 +49,9 @@ pub enum WorkerResponse {
         page: u32,
         req: u64,
         glyphs: Vec<TextGlyph>,
+        /// ページの画像（ラスター）の枠。押すと拡大して見せる（#71）
+        #[serde(default)]
+        images: Vec<ImageBox>,
     },
     Error {
         doc: u32,
@@ -63,6 +66,15 @@ pub enum WorkerResponse {
 pub struct PageSize {
     pub width: f32,
     pub height: f32,
+}
+
+/// ページの画像の枠（点。左上が原点）。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct ImageBox {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
 }
 
 /// ページの 1 文字（合字などで複数の文字のこともある）と、その枠（点。左上が原点）。

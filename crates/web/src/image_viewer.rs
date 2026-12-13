@@ -1,0 +1,443 @@
+//! 図の拡大ビューア（#71）。論文（HTML）の図をクリックしたときと、PDF の画像を押したとき（pdf_app.rs）に、
+//! 画面いっぱいの重ねた表示で見せる。
+//!
+//! - ホイール・2 本指のピンチ・＋／−で、ポインタ（指）の位置を中心に拡大縮小する（計算は shared の zoom.rs）
+//! - ドラッグで動かす。ダブルクリック（ダブルタップ）で「画面に合わせる」と「2 倍」を切り替える
+//! - Esc・✕・図の外のクリックで閉じる
+//! - 中身は <img>（HTML の図）か <canvas>（PDF から切り出した画像）。CSS の transform で動かすだけで描き直さない
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use paper_reader_shared::zoom::{fit_scale, zoom_at};
+use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
+use web_sys::{
+    AddEventListenerOptions, Document, Element, Event, HtmlElement, HtmlImageElement,
+    KeyboardEvent, PointerEvent, WheelEvent,
+};
+
+const ROOT_ID: &str = "image-viewer";
+/// ホイール 1 目盛り（100px）あたりの拡大
+const WHEEL_SPEED: f32 = 0.0015;
+/// ボタンで変える倍率
+const STEP: f32 = 1.25;
+/// これ以上動いたらドラッグ（外のクリックで閉じない）
+const DRAG_SLOP: f32 = 4.0;
+
+#[derive(Default)]
+struct Viewer {
+    root: Option<HtmlElement>,
+    stage: Option<HtmlElement>,
+    content: Option<HtmlElement>,
+    level: Option<HtmlElement>,
+    /// 中身の大きさ（CSS の画素）
+    size: (f32, f32),
+    scale: f32,
+    tx: f32,
+    ty: f32,
+    /// 押している指・ポインタ（id → 位置）
+    pointers: HashMap<i32, (f32, f32)>,
+    /// ドラッグ・ピンチの前の位置と、2 本の指の距離
+    last: Option<(f32, f32)>,
+    last_distance: Option<f32>,
+    moved: f32,
+}
+
+thread_local! {
+    static VIEWER: RefCell<Viewer> = RefCell::new(Viewer { scale: 1.0, ..Default::default() });
+}
+
+fn document() -> Option<Document> {
+    web_sys::window()?.document()
+}
+
+fn with<R>(f: impl FnOnce(&mut Viewer) -> R) -> R {
+    VIEWER.with(|v| f(&mut v.borrow_mut()))
+}
+
+/// 論文（#paper）の図をクリックしたら開くようにする。
+pub fn init() -> Result<(), String> {
+    let doc = document().ok_or("document が取得できません")?;
+    let paper = doc
+        .get_element_by_id("paper")
+        .ok_or("#paper がありません")?;
+    let on_click = Closure::<dyn FnMut(Event)>::new(|ev: Event| {
+        let Some(img) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<HtmlImageElement>().ok())
+        else {
+            return;
+        };
+        // リンクの中の画像（数式の画像など）はリンクのまま
+        if img.closest("a").ok().flatten().is_some() || img.natural_width() < 24 {
+            return;
+        }
+        ev.prevent_default();
+        open_image(&img.current_src(), &img.alt());
+    });
+    paper
+        .add_event_listener_with_callback("click", on_click.as_ref().unchecked_ref())
+        .map_err(|_| "click を購読できません")?;
+    on_click.forget();
+    Ok(())
+}
+
+/// 画像（URL）を開く。
+pub fn open_image(src: &str, alt: &str) {
+    let Some(doc) = document() else { return };
+    let Ok(img) = doc
+        .create_element("img")
+        .map(|e| e.unchecked_into::<HtmlImageElement>())
+    else {
+        return;
+    };
+    img.set_alt(alt);
+    img.set_draggable(false);
+    // 読み込みが終わったときに、まだこの画像を見せていれば大きさを合わせる（閉じた・ほかを開いたなら何もしない）
+    let current = {
+        let img = img.clone();
+        move || {
+            with(|v| {
+                v.content
+                    .as_ref()
+                    .is_some_and(|c| c.is_same_node(Some(&img)))
+            })
+        }
+    };
+    let on_load = Closure::once_into_js({
+        let img = img.clone();
+        let current = current.clone();
+        move || {
+            if !current() {
+                return;
+            }
+            let size = (img.natural_width() as f32, img.natural_height() as f32);
+            with(|v| v.size = size);
+            fit();
+        }
+    });
+    img.set_onload(Some(on_load.unchecked_ref()));
+    let on_error = Closure::once_into_js(move || {
+        if current() {
+            show_message("図を読み込めませんでした");
+        }
+    });
+    img.set_onerror(Some(on_error.unchecked_ref()));
+    img.set_src(src);
+    show(img.unchecked_into(), (0.0, 0.0));
+}
+
+/// 描いたもの（PDF から切り出した画像）を開く。`size` は表示の大きさ（CSS の画素）。
+pub fn open_element(el: HtmlElement, size: (f32, f32)) {
+    show(el, size);
+    fit();
+}
+
+fn show(content: HtmlElement, size: (f32, f32)) {
+    if let Err(e) = ensure_root() {
+        log::warn!("図を拡大できません: {e}");
+        return;
+    }
+    let _ = content.class_list().add_1("image-viewer-content");
+    with(|v| {
+        if let Some(stage) = &v.stage {
+            stage.replace_children_with_node_1(&content);
+        }
+        v.content = Some(content);
+        v.size = size;
+        v.scale = 1.0;
+        v.tx = 0.0;
+        v.ty = 0.0;
+        v.pointers.clear();
+        if let Some(root) = &v.root {
+            root.set_hidden(false);
+            let _ = root.focus();
+        }
+    });
+}
+
+/// 文字だけを見せる（PDF の図を描いている間・描けなかったとき）。
+pub fn show_message(text: &str) {
+    let Some(doc) = document() else { return };
+    let Ok(el) = doc
+        .create_element("div")
+        .map(|e| e.unchecked_into::<HtmlElement>())
+    else {
+        return;
+    };
+    el.set_text_content(Some(text));
+    let _ = el.class_list().add_1("image-viewer-message");
+    show(el, (360.0, 80.0));
+    fit();
+}
+
+/// 開いているか。
+pub fn is_open() -> bool {
+    with(|v| v.root.as_ref().is_some_and(|r| !r.hidden()))
+}
+
+pub fn close() {
+    with(|v| {
+        if let Some(root) = &v.root {
+            root.set_hidden(true);
+        }
+        if let Some(stage) = &v.stage {
+            stage.replace_children_with_node_0();
+        }
+        v.content = None;
+        v.pointers.clear();
+    });
+}
+
+/// 表示の大きさ（CSS の画素）。
+fn stage_size(v: &Viewer) -> (f32, f32) {
+    v.stage.as_ref().map_or((0.0, 0.0), |s| {
+        (s.client_width() as f32, s.client_height() as f32)
+    })
+}
+
+/// 画面に合わせて真ん中に置く。
+fn fit() {
+    with(|v| {
+        let (vw, vh) = stage_size(v);
+        let (w, h) = v.size;
+        let s = fit_scale(w, h, vw * 0.94, vh * 0.94);
+        v.scale = s;
+        v.tx = (vw - w * s) / 2.0;
+        v.ty = (vh - h * s) / 2.0;
+        apply(v);
+    });
+}
+
+fn apply(v: &Viewer) {
+    if let Some(c) = &v.content {
+        let style = c.style();
+        let _ = style.set_property("width", &format!("{}px", v.size.0));
+        let _ = style.set_property("height", &format!("{}px", v.size.1));
+        let _ = style.set_property(
+            "transform",
+            &format!("translate({}px, {}px) scale({})", v.tx, v.ty, v.scale),
+        );
+    }
+    if let Some(level) = &v.level {
+        level.set_text_content(Some(&format!("{}%", (v.scale * 100.0).round())));
+    }
+}
+
+/// (px, py)（表示の中の位置）を中心に `factor` 倍する。
+fn zoom(factor: f32, at: Option<(f32, f32)>) {
+    with(|v| {
+        let (vw, vh) = stage_size(v);
+        let (px, py) = at.unwrap_or((vw / 2.0, vh / 2.0));
+        (v.scale, v.tx, v.ty) = zoom_at(v.scale, v.tx, v.ty, factor, px, py);
+        apply(v);
+    });
+}
+
+/// 表示の中の位置（ポインタの画面の座標から）。
+fn local(v: &Viewer, x: f32, y: f32) -> (f32, f32) {
+    v.stage.as_ref().map_or((x, y), |s| {
+        let r = s.get_bounding_client_rect();
+        (x - r.left() as f32, y - r.top() as f32)
+    })
+}
+
+const ROOT_HTML: &str = r#"
+<div class="image-viewer-bar">
+  <button type="button" data-viewer="out" title="縮小" aria-label="縮小">−</button>
+  <button type="button" data-viewer="fit" class="image-viewer-level" title="画面に合わせる">100%</button>
+  <button type="button" data-viewer="in" title="拡大" aria-label="拡大">＋</button>
+  <span class="image-viewer-hint">ホイール・ピンチで拡大、ドラッグで移動、ダブルクリックで切り替え</span>
+  <button type="button" data-viewer="close" title="閉じる（Esc）" aria-label="閉じる">✕</button>
+</div>
+<div class="image-viewer-stage"></div>
+"#;
+
+/// 重ねる表示を作る（1 度だけ）。
+fn ensure_root() -> Result<(), String> {
+    if with(|v| v.root.is_some()) {
+        return Ok(());
+    }
+    let doc = document().ok_or("document が取得できません")?;
+    let root: HtmlElement = doc
+        .create_element("div")
+        .map_err(|_| "作れません")?
+        .unchecked_into();
+    root.set_id(ROOT_ID);
+    root.set_inner_html(ROOT_HTML);
+    root.set_hidden(true);
+    root.set_tab_index(-1);
+    let _ = root.set_attribute("role", "dialog");
+    let _ = root.set_attribute("aria-label", "図の拡大");
+    let _ = root.set_attribute("lang", "ja");
+    doc.body()
+        .ok_or("body がありません")?
+        .append_child(&root)
+        .map_err(|_| "置けません")?;
+    let stage: HtmlElement = root
+        .query_selector(".image-viewer-stage")
+        .ok()
+        .flatten()
+        .ok_or("表示の場所がありません")?
+        .unchecked_into();
+    let level = root
+        .query_selector(".image-viewer-level")
+        .ok()
+        .flatten()
+        .map(|e| e.unchecked_into::<HtmlElement>());
+    listen(&root, "click", on_button)?;
+    listen(&root, "keydown", on_key)?;
+    listen(&stage, "wheel", on_wheel)?;
+    listen(&stage, "pointerdown", on_down)?;
+    listen(&stage, "pointermove", on_move)?;
+    listen(&stage, "pointerup", on_up)?;
+    listen(&stage, "pointercancel", on_up)?;
+    listen(&stage, "dblclick", on_dblclick)?;
+    with(|v| {
+        v.root = Some(root);
+        v.stage = Some(stage);
+        v.level = level;
+    });
+    Ok(())
+}
+
+/// preventDefault するので passive にしない。重ねる表示はページがあるあいだ使うので、関数は解放しない。
+fn listen(el: &Element, kind: &str, f: fn(&Event)) -> Result<(), String> {
+    let closure = Closure::<dyn FnMut(Event)>::new(move |ev: Event| f(&ev));
+    let options = AddEventListenerOptions::new();
+    options.set_passive(false);
+    el.add_event_listener_with_callback_and_add_event_listener_options(
+        kind,
+        closure.as_ref().unchecked_ref(),
+        &options,
+    )
+    .map_err(|_| format!("{kind} を購読できません"))?;
+    closure.forget();
+    Ok(())
+}
+
+fn on_button(ev: &Event) {
+    let target = ev.target().and_then(|t| t.dyn_into::<Element>().ok());
+    let action = target
+        .as_ref()
+        .and_then(|t| t.closest("[data-viewer]").ok().flatten())
+        .and_then(|b| b.get_attribute("data-viewer"));
+    match action.as_deref() {
+        Some("in") => zoom(STEP, None),
+        Some("out") => zoom(1.0 / STEP, None),
+        Some("fit") => fit(),
+        Some("close") => close(),
+        _ => {
+            // 図の外（表示の地）を押したら閉じる。動かしたあとの離しは閉じない
+            let on_stage = target.is_some_and(|t| t.class_list().contains("image-viewer-stage"));
+            if on_stage && with(|v| v.moved) <= DRAG_SLOP {
+                close();
+            }
+        }
+    }
+}
+
+fn on_key(ev: &Event) {
+    let Some(ev) = ev.dyn_ref::<KeyboardEvent>() else {
+        return;
+    };
+    match ev.key().as_str() {
+        "Escape" => close(),
+        "+" | "=" => zoom(STEP, None),
+        "-" => zoom(1.0 / STEP, None),
+        "0" => fit(),
+        _ => return,
+    }
+    ev.prevent_default();
+    ev.stop_propagation();
+}
+
+fn on_wheel(ev: &Event) {
+    let Some(ev) = ev.dyn_ref::<WheelEvent>() else {
+        return;
+    };
+    ev.prevent_default();
+    let dy = ev.delta_y() as f32 * if ev.delta_mode() == 1 { 16.0 } else { 1.0 };
+    let factor = (-dy * WHEEL_SPEED).exp();
+    let at = with(|v| local(v, ev.client_x() as f32, ev.client_y() as f32));
+    zoom(factor, Some(at));
+}
+
+fn on_down(ev: &Event) {
+    let Some(ev) = ev.dyn_ref::<PointerEvent>() else {
+        return;
+    };
+    if let Some(t) = ev.target().and_then(|t| t.dyn_into::<Element>().ok()) {
+        let _ = t.set_pointer_capture(ev.pointer_id());
+    }
+    with(|v| {
+        let p = local(v, ev.client_x() as f32, ev.client_y() as f32);
+        v.pointers.insert(ev.pointer_id(), p);
+        v.last = Some(p);
+        v.last_distance = None;
+        if v.pointers.len() == 1 {
+            v.moved = 0.0;
+        }
+    });
+}
+
+fn on_move(ev: &Event) {
+    let Some(ev) = ev.dyn_ref::<PointerEvent>() else {
+        return;
+    };
+    with(|v| {
+        if !v.pointers.contains_key(&ev.pointer_id()) {
+            return;
+        }
+        let p = local(v, ev.client_x() as f32, ev.client_y() as f32);
+        v.pointers.insert(ev.pointer_id(), p);
+        let pts: Vec<(f32, f32)> = v.pointers.values().copied().collect();
+        if let [a, b] = pts[..] {
+            // 2 本の指: 距離の変わり方で拡大し、中心を保つ
+            let d = ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
+            let c = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+            if let Some(prev) = v.last_distance.filter(|p| *p > 0.0) {
+                (v.scale, v.tx, v.ty) = zoom_at(v.scale, v.tx, v.ty, d / prev, c.0, c.1);
+            }
+            v.last_distance = Some(d);
+            v.moved += DRAG_SLOP + 1.0;
+        } else if let Some((lx, ly)) = v.last {
+            v.tx += p.0 - lx;
+            v.ty += p.1 - ly;
+            v.moved += (p.0 - lx).abs() + (p.1 - ly).abs();
+        }
+        v.last = Some(p);
+        apply(v);
+    });
+    ev.prevent_default();
+}
+
+fn on_up(ev: &Event) {
+    let Some(ev) = ev.dyn_ref::<PointerEvent>() else {
+        return;
+    };
+    with(|v| {
+        v.pointers.remove(&ev.pointer_id());
+        v.last = v.pointers.values().next().copied();
+        v.last_distance = None;
+    });
+}
+
+fn on_dblclick(ev: &Event) {
+    let Some(ev) = ev.dyn_ref::<web_sys::MouseEvent>() else {
+        return;
+    };
+    ev.prevent_default();
+    let (vw, vh, w, h, scale) = with(|v| {
+        let (vw, vh) = stage_size(v);
+        (vw, vh, v.size.0, v.size.1, v.scale)
+    });
+    let fitted = fit_scale(w, h, vw * 0.94, vh * 0.94);
+    if (scale - fitted).abs() < 0.01 {
+        let at = with(|v| local(v, ev.client_x() as f32, ev.client_y() as f32));
+        zoom(2.0 * fitted / scale, Some(at));
+    } else {
+        fit();
+    }
+}

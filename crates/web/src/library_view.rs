@@ -1354,14 +1354,20 @@ fn search_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
                     .color(p.text),
                 );
             } else if done == total {
-                ui.label(
-                    RichText::new(format!(
+                // URL・arXiv ID で探したときは、キーワードではなくその論文を引いた
+                let direct = matches!(
+                    paper_reader_shared::library::classify_prompt(&l.prompt),
+                    paper_reader_shared::library::PromptKind::Arxiv(_)
+                );
+                let text = if direct {
+                    "URL・arXiv ID の論文を arXiv で引きました".to_string()
+                } else {
+                    format!(
                         "{total} 個のキーワードで {} を検索しました",
                         l.source.label()
-                    ))
-                    .size(13.0)
-                    .color(p.text),
-                );
+                    )
+                };
+                ui.label(RichText::new(text).size(13.0).color(p.text));
             }
         });
         ui.horizontal_wrapped(|ui| {

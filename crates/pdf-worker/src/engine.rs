@@ -14,13 +14,23 @@ use hayro::hayro_syntax::page::Page;
 use hayro::hayro_syntax::{LoadPdfError, Pdf};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
-use paper_reader_shared::pdf_render::{PageSize, TextGlyph, capped_scale};
+use paper_reader_shared::pdf_render::{ImageBox, PageSize, TextGlyph, capped_scale};
 
 /// 文字の枠の、フォントの 1 em（1000）に対する上端・下端（はっきりした値が無いので、一般的な欧文の値）
 const ASCENT: f64 = 800.0;
 const DESCENT: f64 = -200.0;
 /// 送り幅が分からない文字の幅（1000 = 1 em）
 const FALLBACK_ADVANCE: f64 = 500.0;
+/// 拡大の対象にする画像の大きさの下限（点。線や小さな記号の画像は除く）
+const MIN_IMAGE_SIDE: f64 = 24.0;
+/// 図の領域: 近い図形をまとめる距離と、図とみなす大きさの下限（点）・図形の数の下限
+const FIGURE_GAP: f32 = 8.0;
+const FIGURE_MIN_SIDE: f32 = 40.0;
+const FIGURE_MIN_SHAPES: usize = 5;
+/// 図形がこれより多いページは、まとめる計算をせず画像だけにする（重くならないように）
+const MAX_FIGURE_SHAPES: usize = 3_000;
+/// ページのこの割合より広い図形は背景とみなし、図に混ぜない
+const BACKGROUND_AREA: f32 = 0.5;
 
 /// 開いている PDF（番号ごと）。
 #[derive(Default)]
@@ -98,8 +108,8 @@ impl Engine {
         ))
     }
 
-    /// 1 ページの文字と、その枠（点。左上が原点）を、PDF に書かれた順に返す。
-    pub fn text(&self, doc: u32, page: u32) -> Result<Vec<TextGlyph>, String> {
+    /// 1 ページの文字と、その枠（点。左上が原点）を PDF に書かれた順に、ページの画像の枠と一緒に返す。
+    pub fn text(&self, doc: u32, page: u32) -> Result<(Vec<TextGlyph>, Vec<ImageBox>), String> {
         let p = self.page(doc, page)?;
         let (w, h) = p.render_dimensions();
         let cache = InterpreterCache::new();
@@ -113,7 +123,44 @@ impl Engine {
         );
         let mut collector = TextCollector::default();
         interpret_page(p, &mut context, &mut collector);
-        Ok(collector.glyphs)
+        let page_area = w * h;
+        let shapes: Vec<(f32, f32, f32, f32)> = collector
+            .shapes
+            .iter()
+            .copied()
+            .filter(|b| (b.2 - b.0) * (b.3 - b.1) < page_area * BACKGROUND_AREA)
+            .collect();
+        let images: Vec<(f32, f32, f32, f32)> = collector
+            .images
+            .iter()
+            .map(|b| (b.x0, b.y0, b.x1, b.y1))
+            .collect();
+        // 画像と図形（線・塗り）をまとめて図の領域にする（ベクターで描いた図も押して拡大できるように）
+        // 図形の集まり（画像も含めて数える）。画像はそれだけでも図にする（まとめた領域に入っていなければ足す）
+        let mut figures = if shapes.len() <= MAX_FIGURE_SHAPES {
+            let all: Vec<_> = images.iter().chain(&shapes).copied().collect();
+            paper_reader_shared::pdf_text::figure_regions(
+                &all,
+                FIGURE_GAP,
+                FIGURE_MIN_SIDE,
+                FIGURE_MIN_SHAPES,
+            )
+        } else {
+            Vec::new()
+        };
+        for im in &images {
+            let inside = figures
+                .iter()
+                .any(|f| f.0 <= im.0 && f.1 <= im.1 && f.2 >= im.2 && f.3 >= im.3);
+            if !inside {
+                figures.push(*im);
+            }
+        }
+        let figures = figures
+            .into_iter()
+            .map(|(x0, y0, x1, y1)| ImageBox { x0, y0, x1, y1 })
+            .collect();
+        Ok((collector.glyphs, figures))
     }
 }
 
@@ -121,6 +168,9 @@ impl Engine {
 #[derive(Default)]
 struct TextCollector {
     glyphs: Vec<TextGlyph>,
+    images: Vec<ImageBox>,
+    /// 図形（線・塗り）の枠（点。左上が原点）
+    shapes: Vec<(f32, f32, f32, f32)>,
 }
 
 impl TextCollector {
@@ -160,7 +210,14 @@ fn unicode(s: BfString) -> String {
 }
 
 impl<'a> Device<'a> for TextCollector {
-    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
+    fn draw_path(&mut self, path: &BezPath, props: DrawProps<'a>, _: &DrawMode) {
+        use hayro::hayro_interpret::kurbo::Shape;
+        let b = props.transform.transform_rect_bbox(path.bounding_box());
+        if [b.x0, b.y0, b.x1, b.y1].iter().all(|v| v.is_finite()) {
+            self.shapes
+                .push((b.x0 as f32, b.y0 as f32, b.x1 as f32, b.y1 as f32));
+        }
+    }
     fn push_clip_path(&mut self, _: &ClipPath) {}
     fn push_transparency_group(
         &mut self,
@@ -189,7 +246,27 @@ impl<'a> Device<'a> for TextCollector {
             self.push(text, props.transform * g.transform(), advance);
         }
     }
-    fn draw_image(&mut self, _: Image<'a, '_>, _: ImageDrawProps<'a>) {}
+    fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
+        let local = Rect::new(
+            0.0,
+            0.0,
+            f64::from(image.width()),
+            f64::from(image.height()),
+        );
+        let b = props.transform.transform_rect_bbox(local);
+        if b.width() < MIN_IMAGE_SIDE && b.height() < MIN_IMAGE_SIDE {
+            return;
+        }
+        if ![b.x0, b.y0, b.x1, b.y1].iter().all(|v| v.is_finite()) {
+            return;
+        }
+        self.images.push(ImageBox {
+            x0: b.x0 as f32,
+            y0: b.y0 as f32,
+            x1: b.x1 as f32,
+            y1: b.y1 as f32,
+        });
+    }
     fn pop_clip(&mut self) {}
     fn pop_transparency_group(&mut self) {}
 }
@@ -269,7 +346,7 @@ mod tests {
     fn extracts_text_in_page_points_from_top_left() {
         let mut e = Engine::default();
         e.open(1, sample_pdf("Hi you")).unwrap();
-        let glyphs = e.text(1, 1).unwrap();
+        let (glyphs, _) = e.text(1, 1).unwrap();
         let text: String = glyphs.iter().map(|g| g.text.as_str()).collect();
         assert_eq!(text.replace(' ', ""), "Hiyou");
         let h = &glyphs[0];
@@ -280,6 +357,54 @@ mod tests {
         // 文字の並びから語をつなげる
         let all = paper_reader_shared::pdf_text::text_of(&glyphs, 0, glyphs.len() - 1);
         assert_eq!(all, "Hi you");
+    }
+
+    /// 72pt・上から 142pt の位置に 100×50pt の画像（インライン画像）を 1 つ置いた PDF。
+    fn image_pdf() -> Vec<u8> {
+        let content = "q 100 0 0 50 72 600 cm BI /W 1 /H 1 /CS /G /BPC 8 ID \u{0}x EI Q";
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>".to_string(),
+            format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            ),
+        ];
+        let mut out = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, body) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+        }
+        let xref = out.len();
+        out.extend_from_slice(
+            format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+        );
+        for o in offsets {
+            out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                objects.len() + 1
+            )
+            .as_bytes(),
+        );
+        out
+    }
+
+    #[test]
+    fn extracts_image_boxes_in_page_points() {
+        let mut e = Engine::default();
+        e.open(1, image_pdf()).unwrap();
+        let (glyphs, images) = e.text(1, 1).unwrap();
+        assert!(glyphs.is_empty());
+        assert_eq!(images.len(), 1, "{images:?}");
+        let b = images[0];
+        for (got, want) in [(b.x0, 72.0), (b.y0, 142.0), (b.x1, 172.0), (b.y1, 192.0)] {
+            assert!((got - want).abs() < 0.5, "{b:?}");
+        }
     }
 
     #[test]
@@ -306,12 +431,17 @@ mod sample {
         let t = std::time::Instant::now();
         let sizes = e.open(1, std::fs::read(path).unwrap()).unwrap();
         println!("open: {} pages in {:?}", sizes.len(), t.elapsed());
+        let counts: Vec<usize> = (1..=sizes.len() as u32)
+            .map(|p| e.text(1, p).map(|(_, im)| im.len()).unwrap_or(0))
+            .collect();
+        println!("images per page: {counts:?}");
         for page in [1, 2] {
             let t = std::time::Instant::now();
             let (w, h, _) = e.render(1, page, 2.0).unwrap();
             println!("render p{page} {w}x{h}: {:?}", t.elapsed());
             let t = std::time::Instant::now();
-            let g = e.text(1, page).unwrap();
+            let (g, images) = e.text(1, page).unwrap();
+            println!("images p{page}: {}", images.len());
             println!("text p{page}: {} glyphs in {:?}", g.len(), t.elapsed());
             let s = paper_reader_shared::pdf_text::text_of(&g, 0, g.len().min(400) - 1);
             println!("  {}", s.chars().take(300).collect::<String>());

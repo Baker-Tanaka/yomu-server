@@ -4,7 +4,7 @@
 //! 終わりの文字まで」の連続した範囲で表す（PDF.js の文字のレイヤーと同じ考え方）。
 //! 空白は文字の間のすき間から補い、行末のハイフンで分かれた語はつなぐ。
 
-use crate::pdf_render::TextGlyph;
+use crate::pdf_render::{ImageBox, TextGlyph};
 
 /// 同じ行とみなす、文字の高さに対する縦のずれ
 const SAME_LINE: f32 = 0.5;
@@ -75,6 +75,72 @@ fn horizontal_distance(g: &TextGlyph, x: f32) -> f32 {
     } else {
         0.0
     }
+}
+
+/// 点 (x, y) にあるページの画像・図（複数が重なっていればいちばん小さいもの）。
+pub fn image_at(images: &[ImageBox], x: f32, y: f32) -> Option<usize> {
+    images
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1)
+        .min_by(|a, b| {
+            let area = |r: &ImageBox| (r.x1 - r.x0) * (r.y1 - r.y0);
+            area(a.1).total_cmp(&area(b.1))
+        })
+        .map(|(i, _)| i)
+}
+
+/// 図の領域: 画像と図形（線・塗り）の枠のうち、近いもの（`gap` 点以内）をまとめた外枠。
+/// 縦・横のどちらかが `min_side` 点に満たないもの（罫線・下線など）と、まとめた数が `min_count` に満たないもの
+/// （枠で囲んだだけのアルゴリズム・コードの箱など）は図とみなさない。
+/// 数が多すぎるページ（`max_boxes` を超える）は、重くならないよう画像だけで済ませる（呼び出し側）。
+pub fn figure_regions(
+    boxes: &[(f32, f32, f32, f32)],
+    gap: f32,
+    min_side: f32,
+    min_count: usize,
+) -> Vec<(f32, f32, f32, f32)> {
+    let n = boxes.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    let near = |a: &(f32, f32, f32, f32), b: &(f32, f32, f32, f32)| {
+        a.0 - gap <= b.2 && b.0 - gap <= a.2 && a.1 - gap <= b.3 && b.1 - gap <= a.3
+    };
+    for i in 0..n {
+        for j in i + 1..n {
+            if near(&boxes[i], &boxes[j]) {
+                let (ri, rj) = (root(&mut parent, i), root(&mut parent, j));
+                if ri != rj {
+                    parent[rj] = ri;
+                }
+            }
+        }
+    }
+    // 根 → (外枠, まとめた数)
+    type Rect4 = (f32, f32, f32, f32);
+    let mut groups: std::collections::BTreeMap<usize, (Rect4, usize)> =
+        std::collections::BTreeMap::new();
+    for (i, b) in boxes.iter().enumerate() {
+        let r = root(&mut parent, i);
+        groups
+            .entry(r)
+            .and_modify(|(g, n)| {
+                *g = (g.0.min(b.0), g.1.min(b.1), g.2.max(b.2), g.3.max(b.3));
+                *n += 1;
+            })
+            .or_insert((*b, 1));
+    }
+    groups
+        .into_values()
+        .filter(|(g, n)| *n >= min_count && g.2 - g.0 >= min_side && g.3 - g.1 >= min_side)
+        .map(|(g, _)| g)
+        .collect()
 }
 
 /// `i` の文字を含む語の範囲（両端を含む）。語の文字でなければその文字だけ。
@@ -216,6 +282,82 @@ mod tests {
             .enumerate()
             .flat_map(|(i, l)| line(l, 20.0 + 14.0 * i as f32, 10.0))
             .collect()
+    }
+
+    #[test]
+    fn nearby_shapes_merge_into_one_figure() {
+        // 図 1: 箱と矢印と画像が近くに集まっている
+        let boxes = [
+            (100.0, 100.0, 180.0, 140.0),
+            (185.0, 115.0, 220.0, 125.0),
+            (225.0, 100.0, 300.0, 160.0),
+            // 離れた所の図 2
+            (100.0, 400.0, 200.0, 480.0),
+        ];
+        let mut got = figure_regions(&boxes, 8.0, 40.0, 1);
+        got.sort_by(|a, b| a.1.total_cmp(&b.1));
+        assert_eq!(
+            got,
+            vec![(100.0, 100.0, 300.0, 160.0), (100.0, 400.0, 200.0, 480.0)]
+        );
+    }
+
+    #[test]
+    fn thin_rules_are_not_figures() {
+        // 表の罫線・見出しの下線（細い横線）は、離れていれば図にしない
+        let boxes = [
+            (72.0, 50.0, 540.0, 50.5),
+            (72.0, 300.0, 540.0, 300.5),
+            (72.0, 330.0, 540.0, 330.5),
+        ];
+        assert!(figure_regions(&boxes, 8.0, 40.0, 1).is_empty());
+        assert!(figure_regions(&[], 8.0, 40.0, 1).is_empty());
+    }
+
+    #[test]
+    fn chained_shapes_merge_transitively() {
+        // A と C は離れていても、間の B でつながる
+        let boxes = [
+            (0.0, 0.0, 50.0, 50.0),
+            (55.0, 0.0, 105.0, 50.0),
+            (110.0, 0.0, 160.0, 50.0),
+        ];
+        assert_eq!(
+            figure_regions(&boxes, 8.0, 40.0, 1),
+            vec![(0.0, 0.0, 160.0, 50.0)]
+        );
+    }
+
+    #[test]
+    fn small_groups_of_shapes_are_not_figures() {
+        // 枠で囲んだだけのアルゴリズム・コードの箱（図形 1 つ）は図にしない
+        let boxed = [(72.0, 100.0, 540.0, 300.0)];
+        assert!(figure_regions(&boxed, 8.0, 40.0, 5).is_empty());
+        // 図形がたくさん集まったものは図
+        let many: Vec<_> = (0..6)
+            .map(|i| {
+                let x = 100.0 + 30.0 * i as f32;
+                (x, 100.0, x + 28.0, 160.0)
+            })
+            .collect();
+        assert_eq!(
+            figure_regions(&many, 8.0, 40.0, 5),
+            vec![(100.0, 100.0, 278.0, 160.0)]
+        );
+    }
+
+    #[test]
+    fn image_at_picks_the_smallest_containing_image() {
+        let b = |x0, y0, x1, y1| ImageBox { x0, y0, x1, y1 };
+        let images = [
+            b(0.0, 0.0, 500.0, 500.0),
+            b(100.0, 100.0, 200.0, 200.0),
+            b(300.0, 300.0, 400.0, 400.0),
+        ];
+        assert_eq!(image_at(&images, 150.0, 150.0), Some(1));
+        assert_eq!(image_at(&images, 50.0, 50.0), Some(0));
+        assert_eq!(image_at(&images, 600.0, 50.0), None);
+        assert_eq!(image_at(&[], 1.0, 1.0), None);
     }
 
     #[test]

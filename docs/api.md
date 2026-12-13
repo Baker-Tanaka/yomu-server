@@ -192,6 +192,7 @@
   - `/api/paper` が返す HTML の `<img src>` はこの経路に書き換えてある。初回だけ arXiv から取得して SQLite（paper_assets）に保存する
   - 取得先は ALLOWED_HOSTS の https で、arXiv は `/html/` 以下、bioRxiv・medRxiv は `/content/` 以下、画像（image/*）だけ、1 枚 15MB まで。`Content-Security-Policy: sandbox` と `nosniff` を付ける
 - `GET /api/search?q=<検索語>&start=<0〜>&sort=relevance|newest&source=arxiv|openalex` → `{ total, start, items: [{ id, title, authors, summary, published, primary_category, venue, link }] }`
+  - `q` が arXiv の論文の URL・ID（`https://arxiv.org/abs|pdf|html/<id>`・`arXiv:<id>`・`<id>`）なら、キーワードでは探さず、その論文 1 本を返す（無ければ 0 件。`source` に依らない。10 分キャッシュ）
   - `source=openalex`（全分野）: OpenAlex（`https://api.openalex.org/works`。宛先は固定、リダイレクトは追わない）で探します。
     arXiv・bioRxiv・medRxiv・ChemRxiv の論文は `id` にこの画面の論文 ID を入れ、開けない論文（学術誌など）は `id` を空にして `link`（DOI など）だけを返します。
     開くときは `/api/paper` が ALLOWED_HOSTS で確かめ直します。同じ検索は 10 分キャッシュ。`OPENALEX_SEARCH=false` なら 400（画面は選択肢を出さない）

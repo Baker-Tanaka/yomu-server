@@ -177,7 +177,8 @@ fn on_message(message: &JsValue) {
             page,
             req,
             glyphs,
-        } => crate::pdf_app::on_text(doc, page, req, glyphs),
+            images,
+        } => crate::pdf_app::on_text(doc, page, req, glyphs, images),
         WorkerResponse::Error {
             doc,
             req: Some(req),

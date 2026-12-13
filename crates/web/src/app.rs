@@ -176,6 +176,10 @@ impl PaperReaderApp {
         if let Err(e) = crate::app_chrome::init(&cc.egui_ctx) {
             log::error!("ヘッダーとアイコンバーを用意できません: {e}");
         }
+        // 論文の図をクリックしたら拡大して見せる
+        if let Err(e) = crate::image_viewer::init() {
+            log::error!("図の拡大を用意できません: {e}");
+        }
         let ctx = cc.egui_ctx.clone();
         let shared_for_menu = shared.clone();
         if let Err(e) = crate::selection_menu::init(move |action| {

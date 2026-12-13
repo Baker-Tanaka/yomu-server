@@ -13,7 +13,7 @@
 use std::cell::{Cell, RefCell};
 
 use eframe::egui;
-use paper_reader_shared::pdf_render::{PageSize, TextGlyph, WorkerRequest, capped_scale};
+use paper_reader_shared::pdf_render::{ImageBox, PageSize, TextGlyph, WorkerRequest, capped_scale};
 use paper_reader_shared::zoom::{clamp_zoom, parse_saved_zoom};
 use wasm_bindgen::JsCast;
 
@@ -33,6 +33,9 @@ pub(crate) const RERENDER_DELAY: f64 = 0.15;
 pub(crate) const MAX_PENDING: usize = 3;
 /// 描いてある絵の解像度と、欲しい解像度がこの割合以上ずれたら描き直す
 pub(crate) const RESCALE: f32 = 0.12;
+/// 画像を拡大して見せるときの、切り出す画像の幅の目安（画素）と倍率の範囲（点あたりの画素）
+const IMAGE_ZOOM_PX: f32 = 2400.0;
+const IMAGE_ZOOM_SCALE: (f32, f32) = (2.0, 8.0);
 
 /// 解説ペイン（app.rs）に渡す口。
 pub struct Hooks {
@@ -129,6 +132,10 @@ pub(crate) struct View {
     /// 描けなかったページ（その解像度・色で）。同じものを頼み直し続けない
     pub failed: Vec<Option<(f32, bool)>>,
     pub text: Vec<PageText>,
+    /// ページの画像の枠（文字と一緒に届く。押すと拡大して見せる）
+    pub images: Vec<Vec<ImageBox>>,
+    /// 拡大して見せるために描いている画像（要求, ページ, 枠）
+    pub image_zoom: Option<(u64, usize, ImageBox)>,
     /// 拡大率（1 = 幅に合わせる）
     pub zoom: f32,
     pub dark: Dark,
@@ -182,6 +189,8 @@ impl View {
             pending: (0..n).map(|_| None).collect(),
             failed: (0..n).map(|_| None).collect(),
             text: (0..n).map(|_| PageText::None).collect(),
+            images: (0..n).map(|_| Vec::new()).collect(),
+            image_zoom: None,
             pages,
             zoom: parse_saved_zoom(load_setting(ZOOM_KEY).as_deref()).unwrap_or(1.0) as f32,
             dark: Dark::parse(load_setting(DARK_KEY).as_deref()),
@@ -283,6 +292,30 @@ impl View {
                 doc: self.doc,
                 page: i as u32 + 1,
                 req,
+            },
+            None,
+        );
+    }
+
+    /// ページ `i` の画像 `b` を、拡大して見せるために高い解像度で描くよう頼む（描けたら on_rendered でビューアに出す）。
+    pub(crate) fn request_image_zoom(&mut self, i: usize, b: ImageBox) {
+        let width = (b.x1 - b.x0).max(1.0);
+        let scale = capped_scale(
+            self.pages[i],
+            (IMAGE_ZOOM_PX / width).clamp(IMAGE_ZOOM_SCALE.0, IMAGE_ZOOM_SCALE.1),
+        );
+        let req = self.take_req();
+        self.image_zoom = Some((req, i, b));
+        // すぐにビューアを開いて「描画中」を見せる（描けたら差し替える）
+        crate::image_viewer::show_message("図を高い解像度で描いています…");
+        crate::pdf_engine::send(
+            &WorkerRequest::Render {
+                doc: self.doc,
+                page: i as u32 + 1,
+                scale,
+                req,
+                // 図は元の色で見せる
+                dark: false,
             },
             None,
         );
@@ -472,6 +505,25 @@ pub fn on_rendered(doc: u32, page: u32, req: u64, width: u32, height: u32, pixel
     let Some(ctx) = CTX.with(|c| c.borrow().clone()) else {
         return;
     };
+    // 拡大して見せる画像
+    let zoom = VIEW.with(|v| {
+        let mut v = v.borrow_mut();
+        let view = v.as_mut().filter(|view| view.doc == doc)?;
+        view.image_zoom
+            .filter(|(r, _, _)| *r == req)
+            .and_then(|_| view.image_zoom.take())
+    });
+    if let Some((_, i, b)) = zoom {
+        let page_size = VIEW.with(|v| {
+            v.borrow()
+                .as_ref()
+                .and_then(|view| view.pages.get(i).copied())
+        });
+        if let Some(size) = page_size {
+            show_image_crop(&pixels, width, height, width as f32 / size.width, b);
+        }
+        return;
+    }
     VIEW.with(|v| {
         let mut v = v.borrow_mut();
         let Some(view) = v.as_mut().filter(|view| view.doc == doc) else {
@@ -509,15 +561,17 @@ pub fn on_rendered(doc: u32, page: u32, req: u64, width: u32, height: u32, pixel
     ctx.request_repaint();
 }
 
-pub fn on_text(doc: u32, page: u32, req: u64, glyphs: Vec<TextGlyph>) {
+pub fn on_text(doc: u32, page: u32, req: u64, glyphs: Vec<TextGlyph>, images: Vec<ImageBox>) {
     VIEW.with(|v| {
         if let Some(view) = v.borrow_mut().as_mut().filter(|view| view.doc == doc)
-            && let Some(t) = (page as usize)
-                .checked_sub(1)
-                .and_then(|i| view.text.get_mut(i))
+            && let Some(i) = (page as usize).checked_sub(1)
+            && let Some(t) = view.text.get_mut(i)
             && matches!(t, PageText::Pending(r) if *r == req)
         {
             *t = PageText::Ready(glyphs);
+            if let Some(slot) = view.images.get_mut(i) {
+                *slot = images;
+            }
         }
     });
     repaint();
@@ -540,6 +594,10 @@ pub fn on_error(doc: u32, req: u64, message: &str) {
             if matches!(t, PageText::Pending(r) if *r == req) {
                 *t = PageText::Failed;
             }
+        }
+        if view.image_zoom.is_some_and(|(r, _, _)| r == req) {
+            view.image_zoom = None;
+            crate::image_viewer::show_message("図を描けませんでした");
         }
     });
     repaint();
@@ -565,6 +623,56 @@ pub fn on_worker_dead() {
         view.error = Some("PDF の描画が止まりました。開き直してください".into());
     });
     repaint();
+}
+
+/// 描いたページから画像の範囲を切り出し、拡大ビューアに出す（canvas）。
+fn show_image_crop(pixels: &[u8], width: u32, height: u32, scale: f32, b: ImageBox) {
+    if pixels.len() < width as usize * height as usize * 4 {
+        crate::image_viewer::show_message("図を描けませんでした");
+        return;
+    }
+    // 描いている間に閉じていたら出さない
+    if !crate::image_viewer::is_open() {
+        return;
+    }
+    let Some((x, y, w, h)) =
+        paper_reader_shared::zoom::crop_pixels((b.x0, b.y0, b.x1, b.y1), scale, width, height)
+    else {
+        return;
+    };
+    let mut crop = Vec::with_capacity((w * h * 4) as usize);
+    for row in y..y + h {
+        let start = ((row * width + x) * 4) as usize;
+        crop.extend_from_slice(&pixels[start..start + (w * 4) as usize]);
+    }
+    let result = (|| -> Result<(), wasm_bindgen::JsValue> {
+        let doc = web_sys::window()
+            .and_then(|w| w.document())
+            .ok_or(wasm_bindgen::JsValue::NULL)?;
+        let canvas: web_sys::HtmlCanvasElement = doc.create_element("canvas")?.dyn_into()?;
+        canvas.set_width(w);
+        canvas.set_height(h);
+        let context: web_sys::CanvasRenderingContext2d = canvas
+            .get_context("2d")?
+            .ok_or(wasm_bindgen::JsValue::NULL)?
+            .dyn_into()?;
+        let image = web_sys::ImageData::new_with_u8_clamped_array_and_sh(
+            wasm_bindgen::Clamped(&crop),
+            w,
+            h,
+        )?;
+        context.put_image_data(&image, 0.0, 0.0)?;
+        // 表示の大きさは CSS の画素（画面の倍率で割る）
+        let dpr = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio()) as f32;
+        crate::image_viewer::open_element(
+            canvas.unchecked_into(),
+            (w as f32 / dpr, h as f32 / dpr),
+        );
+        Ok(())
+    })();
+    if result.is_err() {
+        log::warn!("PDF の画像を拡大できません");
+    }
 }
 
 // ───────────── eframe ─────────────

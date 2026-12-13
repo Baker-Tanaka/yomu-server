@@ -1164,3 +1164,72 @@ body.ribbon-right #app-ribbon button[aria-pressed="true"] { box-shadow: inset -3
   body.chrome #app-header, body.chrome #app-ribbon { display: none; }
   body.chrome #layout { height: var(--app-h, 100dvh); margin: 0; }
 }
+
+/* ───────────── 図の拡大ビューア（image_viewer.rs、#71）───────────── */
+#paper img:not(a img) { cursor: zoom-in; }
+#image-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  background: rgba(10, 11, 13, 0.88);
+  outline: none;
+  font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif;
+  -webkit-user-select: none;
+  user-select: none;
+}
+#image-viewer[hidden] { display: none; }
+.image-viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: calc(env(safe-area-inset-top) + 8px) 12px 8px;
+  color: #e8e9ec;
+}
+.image-viewer-bar button {
+  min-width: 40px;
+  height: 36px;
+  border: none;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+.image-viewer-bar button:hover, .image-viewer-bar button:focus-visible { background: rgba(255, 255, 255, 0.24); }
+.image-viewer-level { min-width: 64px !important; font-variant-numeric: tabular-nums; }
+.image-viewer-hint { flex: 1; font-size: 12px; opacity: 0.75; padding-left: 8px; }
+.image-viewer-bar button[data-viewer="close"] { margin-left: auto; }
+.image-viewer-stage {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+}
+.image-viewer-stage:active { cursor: grabbing; }
+.image-viewer-content {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  max-height: none;
+  transform-origin: 0 0;
+  background: #fff;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
+}
+.image-viewer-message {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16px;
+  border-radius: 10px;
+  color: #23262c;
+  font-size: 15px;
+  box-sizing: border-box;
+}
+@media (max-width: 800px) {
+  .image-viewer-hint { display: none; }
+}

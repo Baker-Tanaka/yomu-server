@@ -2,7 +2,9 @@
 
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use paper_reader_shared::Mode;
-use paper_reader_shared::pdf_text::{context_of, glyph_at, nearest_glyph, text_of, word_range};
+use paper_reader_shared::pdf_text::{
+    context_of, glyph_at, image_at, nearest_glyph, text_of, word_range,
+};
 use paper_reader_shared::zoom::{MAX_ZOOM, MIN_ZOOM, step_zoom, zoom_label};
 
 use crate::dom::{SelectionInfo, Shortcut};
@@ -420,6 +422,24 @@ fn select(
     }
     if resp.drag_stopped() && view.drag_anchor.take().is_some() {
         commit(view, rects, scale, events);
+        return;
+    }
+    // 画像を押したら拡大して見せる（#71）。画像の上ではポインタを虫眼鏡にする
+    let image_under = |view: &View, at: Pos2| {
+        let (page, x, y) = to_page(rects, at, scale)?;
+        let boxes = view.images.get(page)?;
+        image_at(boxes, x, y).map(|i| (page, boxes[i]))
+    };
+    if resp.hovered()
+        && let Some(at) = resp.hover_pos()
+        && image_under(view, at).is_some()
+    {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);
+    }
+    if resp.clicked()
+        && let Some((page, b)) = pos.and_then(|at| image_under(view, at))
+    {
+        view.request_image_zoom(page, b);
         return;
     }
     // 何もない所を押したら選択を外す

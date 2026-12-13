@@ -23,6 +23,8 @@ mod feedback_fab;
 #[cfg(target_arch = "wasm32")]
 mod formula;
 #[cfg(target_arch = "wasm32")]
+mod image_viewer;
+#[cfg(target_arch = "wasm32")]
 mod issue_list_view;
 mod issue_view;
 #[cfg(target_arch = "wasm32")]

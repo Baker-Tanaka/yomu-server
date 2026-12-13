@@ -113,12 +113,13 @@ fn handle(message: &JsValue) {
                 ),
             },
             WorkerRequest::Text { doc, page, req } => match engine.text(doc, page) {
-                Ok(glyphs) => post(
+                Ok((glyphs, images)) => post(
                     &WorkerResponse::Text {
                         doc,
                         page,
                         req,
                         glyphs,
+                        images,
                     },
                     None,
                 ),

@@ -17,6 +17,7 @@ mod issues;
 mod knowledge;
 mod library;
 mod llm;
+mod my_library;
 mod openalex;
 mod paper;
 mod papers;
@@ -218,6 +219,14 @@ fn router(state: AppState, config: &Config) -> Router {
                 .put(read_later::put_item)
                 .delete(read_later::delete_item),
         )
+        .route(
+            "/my-library",
+            get(my_library::get_list)
+                .put(my_library::put)
+                .delete(my_library::delete),
+        )
+        .route("/tags", put(my_library::put_tags))
+        .route("/tags/note", put(my_library::put_note))
         .route(
             "/shares",
             get(shares::get_shares)

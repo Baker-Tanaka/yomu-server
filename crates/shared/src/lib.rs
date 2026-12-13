@@ -8,6 +8,7 @@ mod formula;
 pub mod issue;
 pub mod library;
 mod mathtex;
+pub mod mylib;
 mod palette;
 pub mod pdf;
 pub mod pdf_render;

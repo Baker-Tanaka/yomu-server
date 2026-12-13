@@ -45,20 +45,26 @@ pub enum LibraryView {
     Visited,
     Pdf,
     Shared,
+    /// マイライブラリ（#73）
+    Mine,
     Tree,
     Graph,
+    /// タグで探す（#73）
+    Tags,
 }
 
 impl LibraryView {
-    const ALL: [LibraryView; 8] = [
+    const ALL: [LibraryView; 10] = [
         LibraryView::Home,
         LibraryView::Search,
+        LibraryView::Mine,
         LibraryView::Later,
         LibraryView::Visited,
         LibraryView::Pdf,
         LibraryView::Shared,
         LibraryView::Tree,
         LibraryView::Graph,
+        LibraryView::Tags,
     ];
 
     fn icon(self) -> &'static str {
@@ -71,6 +77,8 @@ impl LibraryView {
             LibraryView::Shared => "👥",
             LibraryView::Tree => "🌳",
             LibraryView::Graph => "🕸",
+            LibraryView::Mine => "⭐",
+            LibraryView::Tags => "🏷",
         }
     }
 
@@ -84,6 +92,8 @@ impl LibraryView {
             LibraryView::Shared => "共有された論文",
             LibraryView::Tree => "ツリー",
             LibraryView::Graph => "引用グラフ",
+            LibraryView::Mine => "マイライブラリ",
+            LibraryView::Tags => "タグで探す",
         }
     }
 
@@ -107,6 +117,12 @@ impl LibraryView {
                 "論文どうしを親子でつないで整理します。自動サーチで関連論文を探し、AI の調査で概要を読みます"
             }
             LibraryView::Graph => "論文が引用している論文を点と線で見て、たどって広げます",
+            LibraryView::Mine => {
+                "共有せずに自分だけの一覧に登録した論文。タグ（説明つき）を付けて整理し、タグで絞れます"
+            }
+            LibraryView::Tags => {
+                "自分のタグとその説明。タグを選ぶと、そのタグを付けた論文（マイライブラリと共有された論文）を出します"
+            }
         }
     }
 
@@ -115,10 +131,12 @@ impl LibraryView {
         match self {
             LibraryView::Home => "",
             LibraryView::Search => "探す",
-            LibraryView::Later | LibraryView::Visited | LibraryView::Pdf | LibraryView::Shared => {
-                "マイ論文"
-            }
-            LibraryView::Tree | LibraryView::Graph => "整理する",
+            LibraryView::Mine
+            | LibraryView::Later
+            | LibraryView::Visited
+            | LibraryView::Pdf
+            | LibraryView::Shared => "マイ論文",
+            LibraryView::Tree | LibraryView::Graph | LibraryView::Tags => "整理する",
         }
     }
 }
@@ -147,6 +165,7 @@ fn view_count(this: &SharedRef, v: LibraryView) -> Option<usize> {
         },
         LibraryView::Shared => Some(s.library.shares.iter().filter(|e| e.listed).count()),
         LibraryView::Tree => Some(s.library.nodes.len()),
+        LibraryView::Mine => crate::mylib_view::count(),
         _ => None,
     }
 }
@@ -196,10 +215,16 @@ pub fn set_view(this: &SharedRef, ctx: &egui::Context, v: LibraryView) {
         match v {
             LibraryView::Later => s.read_later.stale = true,
             LibraryView::Visited | LibraryView::Home => s.papers_stale = true,
+            LibraryView::Mine | LibraryView::Tags | LibraryView::Shared => {
+                crate::mylib_view::mark_stale();
+            }
             _ => {}
         }
     }
-    if matches!(v, LibraryView::Shared | LibraryView::Home) {
+    if matches!(
+        v,
+        LibraryView::Shared | LibraryView::Home | LibraryView::Tags
+    ) {
         refresh_shares(this, ctx);
     }
     ctx.request_repaint();
@@ -930,6 +955,8 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
                     LibraryView::Tree => tree_view(this, ui, &p, &mut actions),
                     LibraryView::Visited => visited_view(this, ui, &p, &mut actions),
                     LibraryView::Graph => {}
+                    LibraryView::Mine => crate::mylib_view::mine_view(this, ui, &p),
+                    LibraryView::Tags => crate::mylib_view::tags_view(this, ui, &p),
                 }
                 ui.add_space(24.0);
             });
@@ -1289,6 +1316,9 @@ fn shared_view(
                         authors: e.authors.clone(),
                     }));
                 }
+                if e.kind == PublishKind::Paper {
+                    crate::mylib_view::mine_button(ui, p, &e.ref_id, &e.title, &e.authors);
+                }
                 if (e.mine || admin)
                     && theme::confirm_delete_button(
                         ui,
@@ -1305,6 +1335,8 @@ fn shared_view(
                     actions.push(Action::Unpublish(e.id));
                 }
             });
+            // 自分のタグ（#73。共有しても自分にだけ見える）
+            crate::mylib_view::tag_row(ui, p, &crate::mylib_view::share_key(e));
         });
         ui.add_space(6.0);
     }
@@ -1638,6 +1670,9 @@ fn paper_card(
                 }));
             } else if c.later {
                 theme::chip(ui, "後で読むにあり", p.ok, p.ok.gamma_multiply(0.15));
+            }
+            if openable {
+                crate::mylib_view::mine_button(ui, p, &item.id, &item.title, &item.authors);
             }
             if openable {
                 if c.in_tree {

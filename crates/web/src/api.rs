@@ -709,3 +709,40 @@ fn js_error(e: &JsValue) -> String {
         })
         .unwrap_or_else(|| format!("{e:?}"))
 }
+
+// ───────────── マイライブラリとタグ（#73） ─────────────
+
+pub async fn fetch_my_library() -> Result<paper_reader_shared::mylib::MyLibraryResponse, String> {
+    get_json("/api/my-library").await
+}
+
+pub async fn put_my_library(
+    req: &paper_reader_shared::mylib::MyLibraryPut,
+) -> Result<paper_reader_shared::mylib::MyLibraryResponse, String> {
+    send_json("PUT", "/api/my-library", req).await
+}
+
+pub async fn delete_my_library(
+    paper_id: &str,
+) -> Result<paper_reader_shared::mylib::MyLibraryResponse, String> {
+    let id = String::from(js_sys::encode_uri_component(paper_id));
+    request_json::<_, ()>(
+        "DELETE",
+        &format!("/api/my-library?paper_id={id}"),
+        None,
+        None,
+    )
+    .await
+}
+
+pub async fn put_tags(
+    req: &paper_reader_shared::mylib::TagsPut,
+) -> Result<paper_reader_shared::mylib::MyLibraryResponse, String> {
+    send_json("PUT", "/api/tags", req).await
+}
+
+pub async fn put_tag_note(
+    req: &paper_reader_shared::mylib::TagNotePut,
+) -> Result<paper_reader_shared::mylib::MyLibraryResponse, String> {
+    send_json("PUT", "/api/tags/note", req).await
+}

@@ -67,6 +67,9 @@ POST /api/library/queries       … 1 つの文章から LLM が arXiv の検索
 POST /api/library/auto-search   … ツリーの論文の題名・概要から関連論文を探し、自動サーチ論文として保存する
 POST /api/library/investigate   … 論文の概要（abstract）だけを LLM が読み、関連度・要点・関連の理由をまとめる（自動調査。共有のキャッシュ）
                                    （自動サーチ・自動調査はボタンを押したときだけ。LLM の枠は解説と共通）
+GET /api/my-library / PUT /api/my-library / DELETE /api/my-library?paper_id=
+                                 … マイライブラリ（共有しなくても自分の一覧に論文を登録する。利用者ごと）
+PUT  /api/tags / PUT /api/tags/note … 論文（か共有された PDF の pdf:<共有キー>）の自分のタグと、タグの説明（利用者ごと）
 PUT  /api/bookmark              … 論文に付箋（どこまで読んだか）を貼る。body: { paper_id, block, offset, snippet }。版なしの ID で 1 論文 1 枚
 DELETE /api/bookmark?paper_id=  … 付箋をはがす（付箋は /api/paper の応答にも含める）
 GET  /api/paper-asset?url=      … 論文の図をサーバー経由で配信し SQLite に保存する（ALLOWED_HOSTS の https で、arXiv は /html/、bioRxiv・medRxiv は /content/ 以下の画像のみ）
@@ -121,7 +124,7 @@ GET  /api/pdfs / POST /api/pdfs?name= / GET /api/pdfs/{id}/file / POST /api/pdfs
 POST /api/pdfs/shared/{key}     … PDF の共有リンク（/?pdf=<共有キー = 中身の SHA-256>&p=<ページ>）を開いた人の PDF に、その PDF を加えて返す
 GET  /api/users / POST /api/users / POST /api/users/{id} / DELETE /api/users/{id}
                                  … 利用者の管理（管理者だけ）。追加のときに、アカウントを作る前のデータ（user_id = 0）を引き継がせられる
-                                   （/api は health と auth/* などを除きログインが要る。単語帳・付箋・後で読む・見た論文・履歴・ランキング・知識・設定・Issue のアカウントは
+                                   （/api は health と auth/* などを除きログインが要る。単語帳・付箋・後で読む・マイライブラリ・タグ・見た論文・履歴・ランキング・知識・設定・Issue のアカウントは
                                    利用者ごと、論文と解説のキャッシュは共有。docs/api.md）
 
 # 設定（環境変数, .env 可）

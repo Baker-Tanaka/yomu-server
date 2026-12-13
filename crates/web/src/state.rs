@@ -1698,9 +1698,15 @@ pub fn open_by_id(this: &SharedRef, ctx: &egui::Context, id: &str) {
         match crate::api::fetch_pdfs().await {
             Ok(list) => match list.items.into_iter().find(|i| i.id == pdf) {
                 Some(item) => open_pdf(&this, &ctx, item),
-                None => toast(&this, &ctx, "この PDF はもう一覧にありません", true),
+                None => {
+                    this.borrow_mut().trail.cancel_pending();
+                    toast(&this, &ctx, "この PDF はもう一覧にありません", true);
+                }
             },
-            Err(e) => toast(&this, &ctx, format!("PDF を開けません: {e}"), true),
+            Err(e) => {
+                this.borrow_mut().trail.cancel_pending();
+                toast(&this, &ctx, format!("PDF を開けません: {e}"), true);
+            }
         }
     });
 }
@@ -1941,7 +1947,12 @@ fn open_pdf_at(
                     title: item.title,
                 };
             }
-            Err(e) => s.paper = PaperStatus::Error(e),
+            Err(e) => {
+                // 開けなかった: 道すじで向かっていた先と「引用から」の印を捨てる（次に開く論文に持ち越さない）
+                s.trail.cancel_pending();
+                s.trail_via_citation = false;
+                s.paper = PaperStatus::Error(e);
+            }
         }
         ctx.request_repaint();
     });
@@ -2220,7 +2231,12 @@ pub fn open_paper(this: &SharedRef, ctx: &egui::Context, url: String) {
                 };
             }
             // 失敗しても表示中の論文と選択はそのまま残す
-            Err(e) => s.paper = PaperStatus::Error(e),
+            Err(e) => {
+                // 開けなかった: 道すじで向かっていた先と「引用から」の印を捨てる（次に開く論文に持ち越さない）
+                s.trail.cancel_pending();
+                s.trail_via_citation = false;
+                s.paper = PaperStatus::Error(e);
+            }
         }
         ctx.request_repaint();
     });

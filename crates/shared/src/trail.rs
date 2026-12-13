@@ -70,6 +70,11 @@ impl Trail {
         Some(node.id.as_str())
     }
 
+    /// 向かっていた先をやめる（開けなかったとき。あとで同じ論文を開いても、そこへは移らない）。
+    pub fn cancel_pending(&mut self) {
+        self.pending = None;
+    }
+
     /// 今の論文の親へ戻る準備をする（開く論文の ID を返す）。
     pub fn back(&mut self) -> Option<&str> {
         let parent = self.nodes.get(self.current?)?.parent?;
@@ -195,6 +200,20 @@ mod tests {
         let mut empty = Trail::default();
         assert_eq!(empty.back(), None);
         assert!(empty.parent().is_none());
+    }
+
+    #[test]
+    fn cancelled_jump_does_not_capture_a_later_open() {
+        let mut t = Trail::default();
+        let a = t.arrive("A", "A", false);
+        t.arrive("B", "B", false);
+        // A へ戻ろうとして開けなかった
+        assert_eq!(t.back(), Some("A"));
+        t.cancel_pending();
+        // あとで A を開いても、B の子として足す（向かっていた先へは移らない）
+        let a2 = t.arrive("A", "A", false);
+        assert_ne!(a2, a);
+        assert_eq!(t.nodes()[a2].parent, Some(1));
     }
 
     #[test]

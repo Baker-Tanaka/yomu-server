@@ -208,6 +208,11 @@ EXPECT: dict[tuple[str, str], str] = {
     ("GET", "/read-later"): "login",
     ("PUT", "/read-later"): "login",
     ("DELETE", "/read-later"): "login",
+    ("GET", "/my-library"): "login",
+    ("PUT", "/my-library"): "login",
+    ("DELETE", "/my-library"): "login",
+    ("PUT", "/tags"): "login",
+    ("PUT", "/tags/note"): "login",
     ("GET", "/shares"): "login",
     ("PUT", "/shares"): "login",
     ("DELETE", "/shares"): "login",
@@ -261,6 +266,10 @@ SAMPLE: dict[tuple[str, str], dict] = {
     ("DELETE", "/bookmark"): {"query": "paper_id=2401.99999"},
     ("PUT", "/read-later"): {"body": {"paper_id": "2401.99999", "title": "authz"}},
     ("DELETE", "/read-later"): {"query": "paper_id=2401.99999"},
+    ("PUT", "/my-library"): {"body": {"paper_id": "2401.99999", "title": "authz"}},
+    ("DELETE", "/my-library"): {"query": "paper_id=2401.99999"},
+    ("PUT", "/tags"): {"body": {"key": "2401.99999", "tags": ["authz"]}},
+    ("PUT", "/tags/note"): {"body": {"tag": "authz", "description": "認可の表のテスト"}},
     ("PUT", "/shares"): {"body": {"kind": "paper", "ref_id": "2401.99999", "title": "authz", "listed": False}},
     ("DELETE", "/shares"): {"query": "id=999999"},
     ("PUT", "/settings"): {"body": None},  # GET の結果をそのまま戻す（下で埋める）
@@ -484,6 +493,12 @@ def run_isolation(base: str, accounts: dict) -> None:
     # フィードバック（サーバーには保存せず Issue にするだけ。送り先が無ければ作らない）
     alice.request("POST", "/api/feedback", {"title": MARK, "body": f"{MARK} の要望", "labels": []})
     check("isolation", "フィードバック: bob の応答に alice の分が出ない", not has_mark(bob.request("GET", "/api/feedback")))
+
+    # マイライブラリとタグ（#73）
+    alice.request("PUT", "/api/my-library", {"paper_id": "2401.00001", "title": MARK})
+    alice.request("PUT", "/api/tags", {"key": "2401.00001", "tags": [MARK]})
+    alice.request("PUT", "/api/tags/note", {"tag": MARK, "description": MARK})
+    check("isolation", "マイライブラリ・タグ: bob に alice の分が出ない", not has_mark(bob.request("GET", "/api/my-library")))
 
     # PDF
     pdf = f"%PDF-1.4\n% {MARK}\n%%EOF\n".encode()

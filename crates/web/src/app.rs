@@ -1317,7 +1317,22 @@ impl PaperReaderApp {
                         });
                     });
                     ui.add_space(2.0);
-                    ui.label(RichText::new(title).size(15.5).strong().color(p.strong));
+                    ui.label(
+                        RichText::new(title.clone())
+                            .size(15.5)
+                            .strong()
+                            .color(p.strong),
+                    );
+                    // マイライブラリとタグ（#73。この画面で開ける論文だけ）
+                    if paper_reader_shared::is_openable_paper_id(
+                        paper_reader_shared::library::arxiv_base_id(&id).unwrap_or(&id),
+                    ) {
+                        ui.horizontal_wrapped(|ui| {
+                            crate::mylib_view::mine_button(ui, &p, &id, &title, &[]);
+                        });
+                        let key = paper_reader_shared::library::arxiv_base_id(&id).unwrap_or(&id);
+                        crate::mylib_view::tag_row(ui, &p, key);
+                    }
                 });
             }
             PaperStatus::Error(e) => {

@@ -1,0 +1,657 @@
+//! マイライブラリとタグ（#73）の画面。論文ライブラリの「⭐ マイライブラリ」「🏷 タグで探す」と、
+//! 検索結果・共有された論文・読んでいる論文の「⭐ マイライブラリ」ボタン、論文ごとのタグの欄。
+//!
+//! - データ（`GET /api/my-library`）はこの画面の中で持ち、書き換えたら応答で置き換える
+//! - タグを付けるときは、入力中の文字に合う自分のタグを候補に出す（押すとそのまま付く）
+//! - タグで探すと、選んだタグの説明をカードで上に出し、そのタグを持つ論文（マイライブラリと共有された論文）を並べる
+
+use std::cell::RefCell;
+
+use eframe::egui::{self, RichText};
+use paper_reader_shared::mylib::{
+    MAX_TAG_CHARS, MAX_TAG_NOTE_CHARS, MyLibraryPut, MyLibraryResponse, TagNotePut, TagsPut,
+    has_all_tags, normalize_tag, tag_suggestions,
+};
+
+use crate::state::{self, SharedRef};
+use crate::theme::{self, Palette};
+
+/// 候補に出すタグの数
+const SUGGESTIONS: usize = 8;
+/// 読み込みに失敗したら、この時間（ミリ秒）は読み直さない（毎フレーム要求を出し続けないように）
+const RETRY_MS: f64 = 10_000.0;
+
+#[derive(Default)]
+struct MyLib {
+    data: Option<MyLibraryResponse>,
+    loading: bool,
+    stale: bool,
+    error: Option<String>,
+    /// 選んでいるタグ（すべてを持つ論文を出す）
+    filter: Vec<String>,
+    /// タグを編集している論文（キー, 入力中の文字, 付けるタグ）
+    editing: Option<(String, String, Vec<String>)>,
+    /// 説明を編集しているタグ（名前, 入力中の説明）
+    note_edit: Option<(String, String)>,
+    /// 読み込みに失敗したとき、次に読み直してよい時刻（ミリ秒）
+    retry_at: f64,
+    /// 送った要求の番号と、反映した応答の番号（古い応答で新しい表示を上書きしない）
+    sent: u64,
+    applied: u64,
+    /// 保存中のタグの編集（成功したら閉じる。失敗したら開いたままにして入力を残す）
+    saving_tags: Option<String>,
+}
+
+thread_local! {
+    static MYLIB: RefCell<MyLib> = RefCell::new(MyLib { stale: true, ..Default::default() });
+}
+
+fn with<R>(f: impl FnOnce(&mut MyLib) -> R) -> R {
+    MYLIB.with(|m| f(&mut m.borrow_mut()))
+}
+
+/// 次に表示するときに読み直す（ほかの端末で変えたときのため。開くたびに呼ぶ）。失敗のあとの待ちもやめる。
+pub fn mark_stale() {
+    with(|m| {
+        m.stale = true;
+        m.retry_at = 0.0;
+    });
+}
+
+/// マイライブラリの件数（読んでいなければ None）。
+pub fn count() -> Option<usize> {
+    with(|m| m.data.as_ref().map(|d| d.items.len()))
+}
+
+fn now_ms() -> f64 {
+    js_sys::Date::now()
+}
+
+fn ensure_loaded(ctx: &egui::Context) {
+    let need = with(|m| {
+        let need = (m.stale || m.data.is_none()) && !m.loading && now_ms() >= m.retry_at;
+        if need {
+            m.loading = true;
+            m.stale = false;
+        }
+        need
+    });
+    if need {
+        let ctx = ctx.clone();
+        let seq = with(|m| {
+            m.sent += 1;
+            m.sent
+        });
+        let ctx = ctx.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let result = crate::api::fetch_my_library().await;
+            apply(seq, result);
+            ctx.request_repaint();
+        });
+    }
+}
+
+/// 応答を反映する（もっと新しい要求の応答をもう反映していたら捨てる）。
+fn apply(seq: u64, result: Result<MyLibraryResponse, String>) {
+    with(|m| {
+        if seq < m.applied {
+            return;
+        }
+        m.applied = seq;
+        m.loading = seq < m.sent;
+        match result {
+            Ok(d) => {
+                m.data = Some(d);
+                m.error = None;
+                m.retry_at = 0.0;
+                // 保存したタグの編集を閉じる
+                if let Some(key) = m.saving_tags.take()
+                    && m.editing.as_ref().is_some_and(|(k, _, _)| *k == key)
+                {
+                    m.editing = None;
+                }
+            }
+            Err(e) => {
+                m.error = Some(e);
+                m.retry_at = now_ms() + RETRY_MS;
+                m.saving_tags = None;
+            }
+        }
+    });
+}
+
+/// 書き換えを送り、応答で置き換える。
+fn send<F>(ctx: &egui::Context, request: F)
+where
+    F: std::future::Future<Output = Result<MyLibraryResponse, String>> + 'static,
+{
+    let seq = with(|m| {
+        m.loading = true;
+        m.sent += 1;
+        m.sent
+    });
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = request.await;
+        apply(seq, result);
+        ctx.request_repaint();
+    });
+}
+
+/// この論文（か `pdf:<共有キー>`）のタグ。
+fn tags_of(data: &MyLibraryResponse, key: &str) -> Vec<String> {
+    data.item_tags
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, t)| t.clone())
+        .unwrap_or_default()
+}
+
+// ───────────── ボタン・タグの欄（ほかの画面に置く部品） ─────────────
+
+/// 「⭐ マイライブラリ」（登録済みなら印）。論文 ID は版なし。
+pub fn mine_button(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    paper_id: &str,
+    title: &str,
+    authors: &[String],
+) {
+    ensure_loaded(ui.ctx());
+    let base = paper_reader_shared::library::arxiv_base_id(paper_id).unwrap_or(paper_id);
+    let saved = with(|m| {
+        m.data
+            .as_ref()
+            .is_some_and(|d| d.items.iter().any(|i| i.paper_id == base))
+    });
+    if saved {
+        theme::chip(
+            ui,
+            "⭐ マイライブラリにあり",
+            p.ok,
+            p.ok.gamma_multiply(0.15),
+        );
+        return;
+    }
+    if theme::subtle_button(ui, "⭐ マイライブラリ")
+        .on_hover_text("自分だけの一覧に登録します（共有はしません）。タグを付けて整理できます")
+        .clicked()
+    {
+        let req = MyLibraryPut {
+            paper_id: base.to_string(),
+            title: title.to_string(),
+            authors: authors.to_vec(),
+        };
+        send(
+            ui.ctx(),
+            async move { crate::api::put_my_library(&req).await },
+        );
+    }
+}
+
+/// 論文（か共有された PDF）のタグの欄: 付いているタグと「🏷 タグ」（押すと編集）。
+pub fn tag_row(ui: &mut egui::Ui, p: &Palette, key: &str) {
+    ensure_loaded(ui.ctx());
+    let (tags, editing) = with(|m| {
+        let tags = m.data.as_ref().map(|d| tags_of(d, key)).unwrap_or_default();
+        let editing = m.editing.as_ref().is_some_and(|(k, _, _)| k == key);
+        (tags, editing)
+    });
+    if editing {
+        tag_editor(ui, p, key);
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        for t in &tags {
+            if tag_chip(ui, p, t, false).clicked() {
+                with(|m| m.filter = vec![t.clone()]);
+            }
+        }
+        let label = if tags.is_empty() {
+            "🏷 タグを付ける"
+        } else {
+            "🏷 編集"
+        };
+        if theme::subtle_button(ui, label).clicked() {
+            with(|m| m.editing = Some((key.to_string(), String::new(), tags.clone())));
+        }
+    });
+}
+
+fn tag_chip(ui: &mut egui::Ui, p: &Palette, tag: &str, on: bool) -> egui::Response {
+    let (fg, bg) = if on {
+        (p.on_accent, p.accent)
+    } else {
+        (p.accent, p.accent_soft)
+    };
+    ui.add(
+        egui::Button::new(RichText::new(format!("#{tag}")).size(12.0).color(fg))
+            .fill(bg)
+            .corner_radius(egui::CornerRadius::same(10)),
+    )
+}
+
+/// タグの編集: 付けるタグ（× で外す）・入力欄・候補（押すと付く）・保存。
+fn tag_editor(ui: &mut egui::Ui, p: &Palette, key: &str) {
+    let ctx = ui.ctx().clone();
+    let Some((_, mut input, mut tags)) = with(|m| m.editing.clone()) else {
+        return;
+    };
+    let known = with(|m| m.data.as_ref().map(|d| d.tags.clone()).unwrap_or_default());
+    let mut save = false;
+    let mut cancel = false;
+    let mut error = None;
+    egui::Frame::new()
+        .fill(p.accent_soft.gamma_multiply(0.5))
+        .corner_radius(egui::CornerRadius::same(8))
+        .inner_margin(egui::Margin::same(8))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let mut remove = None;
+                for (i, t) in tags.iter().enumerate() {
+                    if tag_chip(ui, p, &format!("{t} ×"), true)
+                        .on_hover_text("外す")
+                        .clicked()
+                    {
+                        remove = Some(i);
+                    }
+                }
+                if let Some(i) = remove {
+                    tags.remove(i);
+                }
+            });
+            let mut add_clicked = false;
+            let resp = ui
+                .horizontal(|ui| {
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut input)
+                            .hint_text("タグを入れて Enter か「、」（例: VLA、強化学習）")
+                            .char_limit(MAX_TAG_CHARS * 2)
+                            .desired_width(260.0),
+                    );
+                    add_clicked = theme::subtle_button(ui, "＋ 追加").clicked();
+                    resp
+                })
+                .inner;
+            let mut add = |name: &str, tags: &mut Vec<String>| match normalize_tag(name) {
+                Ok(t) => {
+                    if !tags.iter().any(|x| x.to_lowercase() == t.to_lowercase()) {
+                        tags.push(t);
+                    }
+                }
+                Err(e) => error = Some(e),
+            };
+            // 「,」「、」で区切ったら、その前をタグにする（続けて入れられる）
+            if input.contains([',', '、', '，']) {
+                let parts: Vec<String> =
+                    input.split([',', '、', '，']).map(str::to_string).collect();
+                if let Some((last, done)) = parts.split_last() {
+                    for part in done.iter().filter(|p| !p.trim().is_empty()) {
+                        add(part, &mut tags);
+                    }
+                    input = last.clone();
+                }
+            }
+            if add_clicked && !input.trim().is_empty() {
+                add(&input, &mut tags);
+                input.clear();
+            }
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                if input.trim().is_empty() {
+                    save = true;
+                } else {
+                    add(&input, &mut tags);
+                    input.clear();
+                    resp.request_focus();
+                }
+            }
+            let hints = tag_suggestions(&known, &input, &tags, SUGGESTIONS);
+            if !hints.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("前に使ったタグ:").size(11.5).color(p.weak));
+                    for h in hints {
+                        if tag_chip(ui, p, h, false).clicked() {
+                            add(h, &mut tags);
+                            input.clear();
+                        }
+                    }
+                });
+            }
+            ui.horizontal(|ui| {
+                if theme::primary_button(ui, "保存", true).clicked() {
+                    if !input.trim().is_empty() {
+                        add(&input, &mut tags);
+                        input.clear();
+                    }
+                    save = true;
+                }
+                if theme::subtle_button(ui, "やめる").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+    if let Some(e) = &error {
+        ui.label(RichText::new(e).size(12.0).color(p.error));
+    }
+    // 保存に失敗したときのサーバーの理由
+    if let Some(e) = with(|m| m.error.clone()) {
+        ui.label(RichText::new(e).size(12.0).color(p.error));
+    }
+    if cancel {
+        with(|m| m.editing = None);
+        return;
+    }
+    if save && error.is_none() {
+        // 保存が終わるまで編集は開いたまま（失敗したら入力を残してエラーを出す）
+        with(|m| {
+            m.editing = Some((key.to_string(), String::new(), tags.clone()));
+            m.saving_tags = Some(key.to_string());
+        });
+        let req = TagsPut {
+            key: key.to_string(),
+            tags,
+        };
+        send(&ctx, async move { crate::api::put_tags(&req).await });
+        return;
+    }
+    with(|m| m.editing = Some((key.to_string(), input, tags)));
+}
+
+// ───────────── 画面 ─────────────
+
+/// タグの絞り込み（押すと付け外し）と、選んだタグの説明のカード。
+fn filter_bar(ui: &mut egui::Ui, p: &Palette, data: &MyLibraryResponse) {
+    let filter = with(|m| m.filter.clone());
+    if data.tags.is_empty() {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("🏷 タグで絞る:").size(12.5).color(p.weak));
+        for t in &data.tags {
+            let on = filter
+                .iter()
+                .any(|f| f.to_lowercase() == t.name.to_lowercase());
+            let resp = tag_chip(ui, p, &format!("{} {}", t.name, t.count), on);
+            let resp = if t.description.is_empty() {
+                resp
+            } else {
+                resp.on_hover_text(&t.description)
+            };
+            if resp.clicked() {
+                with(|m| {
+                    if on {
+                        m.filter
+                            .retain(|f| f.to_lowercase() != t.name.to_lowercase());
+                    } else {
+                        m.filter.push(t.name.clone());
+                    }
+                });
+            }
+        }
+        if !filter.is_empty() && theme::subtle_button(ui, "絞り込みを外す").clicked() {
+            with(|m| m.filter.clear());
+        }
+    });
+    // 選んだタグの説明（読みやすいカードで。説明を書けば次から出る）
+    for name in &filter {
+        let Some(t) = data
+            .tags
+            .iter()
+            .find(|t| t.name.to_lowercase() == name.to_lowercase())
+        else {
+            continue;
+        };
+        note_card(ui, p, &t.name, &t.description);
+    }
+}
+
+/// タグの説明のカード（✎ で編集）。
+fn note_card(ui: &mut egui::Ui, p: &Palette, name: &str, description: &str) {
+    let ctx = ui.ctx().clone();
+    let editing = with(|m| {
+        m.note_edit
+            .as_ref()
+            .filter(|(t, _)| t == name)
+            .map(|(_, d)| d.clone())
+    });
+    egui::Frame::new()
+        .fill(p.card)
+        .stroke(egui::Stroke::new(1.0, p.card_stroke))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("#{name}"))
+                        .size(15.0)
+                        .strong()
+                        .color(p.accent),
+                );
+                let label = if description.is_empty() {
+                    "📝 説明を書く"
+                } else {
+                    "📝 説明を直す"
+                };
+                if editing.is_none() && theme::subtle_button(ui, label).clicked() {
+                    with(|m| m.note_edit = Some((name.to_string(), description.to_string())));
+                }
+            });
+            match editing {
+                Some(mut text) => {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut text)
+                            .hint_text("このタグの意味・付ける基準など")
+                            .char_limit(MAX_TAG_NOTE_CHARS)
+                            .desired_rows(3)
+                            .desired_width(f32::INFINITY),
+                    );
+                    let mut done = None;
+                    ui.horizontal(|ui| {
+                        if theme::primary_button(ui, "保存", true).clicked() {
+                            done = Some(true);
+                        }
+                        if theme::subtle_button(ui, "やめる").clicked() {
+                            done = Some(false);
+                        }
+                    });
+                    match done {
+                        Some(true) => {
+                            with(|m| m.note_edit = None);
+                            let req = TagNotePut {
+                                tag: name.to_string(),
+                                description: text,
+                            };
+                            send(&ctx, async move { crate::api::put_tag_note(&req).await });
+                        }
+                        Some(false) => with(|m| m.note_edit = None),
+                        None => with(|m| m.note_edit = Some((name.to_string(), text))),
+                    }
+                }
+                None if description.is_empty() => {
+                    ui.label(
+                        RichText::new(
+                            "説明はまだありません。「📝 説明を書く」で、このタグの意味を残せます",
+                        )
+                        .size(12.5)
+                        .color(p.weak),
+                    );
+                }
+                None => {
+                    ui.label(RichText::new(description).size(14.0).color(p.text));
+                }
+            }
+        });
+    ui.add_space(4.0);
+}
+
+fn status(ui: &mut egui::Ui, p: &Palette) -> Option<MyLibraryResponse> {
+    let (data, loading, error) = with(|m| (m.data.clone(), m.loading, m.error.clone()));
+    if let Some(e) = error {
+        crate::app::notice(ui, p, &e);
+    }
+    if data.is_none() && loading {
+        ui.spinner();
+    }
+    data
+}
+
+/// 「⭐ マイライブラリ」: 登録した論文（タグで絞れる）。
+pub fn mine_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
+    ensure_loaded(ui.ctx());
+    let Some(data) = status(ui, p) else {
+        return;
+    };
+    if data.items.is_empty() {
+        ui.label(
+            RichText::new(
+                "まだ登録した論文はありません。検索結果・共有された論文・読んでいる論文の「⭐ マイライブラリ」で登録できます（共有はしません）。",
+            )
+            .color(p.text),
+        );
+        return;
+    }
+    filter_bar(ui, p, &data);
+    ui.add_space(6.0);
+    let filter = with(|m| m.filter.clone());
+    let items: Vec<_> = data
+        .items
+        .iter()
+        .filter(|i| has_all_tags(&tags_of(&data, &i.paper_id), &filter))
+        .collect();
+    ui.label(
+        RichText::new(format!("{} 件", items.len()))
+            .size(12.5)
+            .color(p.weak),
+    );
+    for item in items {
+        theme::card(ui, |ui| {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&item.title)
+                        .size(14.5)
+                        .strong()
+                        .color(p.strong),
+                )
+                .wrap(),
+            );
+            let mut meta = crate::app::format_time(item.added_at);
+            if !item.authors.is_empty() {
+                let mut a = item
+                    .authors
+                    .iter()
+                    .take(3)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if item.authors.len() > 3 {
+                    a.push_str(" ほか");
+                }
+                meta = format!("{a}・登録 {meta}");
+            }
+            ui.label(RichText::new(meta).size(12.0).color(p.weak));
+            tag_row(ui, p, &item.paper_id);
+            ui.horizontal_wrapped(|ui| {
+                if theme::primary_button(ui, "読む", true).clicked() {
+                    state::open_by_id(this, ui.ctx(), &item.paper_id);
+                }
+                if theme::confirm_delete_button(
+                    ui,
+                    ("mylib_remove", item.paper_id.as_str()),
+                    "外す",
+                    "マイライブラリから外します（付けたタグは残ります）",
+                    true,
+                ) {
+                    let id = item.paper_id.clone();
+                    send(
+                        ui.ctx(),
+                        async move { crate::api::delete_my_library(&id).await },
+                    );
+                }
+            });
+        });
+        ui.add_space(6.0);
+    }
+}
+
+/// 「🏷 タグで探す」: 自分のタグの一覧（説明つき）と、選んだタグを持つ論文（マイライブラリと共有された論文）。
+pub fn tags_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
+    ensure_loaded(ui.ctx());
+    let Some(data) = status(ui, p) else {
+        return;
+    };
+    if data.tags.is_empty() {
+        ui.label(
+            RichText::new(
+                "まだタグがありません。マイライブラリや共有された論文の「🏷 タグを付ける」で付けられます。",
+            )
+            .color(p.text),
+        );
+        return;
+    }
+    filter_bar(ui, p, &data);
+    let filter = with(|m| m.filter.clone());
+    if filter.is_empty() {
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new("タグの一覧")
+                .size(13.0)
+                .strong()
+                .color(p.strong),
+        );
+        for t in &data.tags {
+            note_card(ui, p, &t.name, &t.description);
+        }
+        return;
+    }
+    // 選んだタグをすべて持つ論文: マイライブラリの論文と、共有された論文（PDF も）
+    let shares = this.borrow().library.shares.clone();
+    let mut rows: Vec<(String, String, Option<String>)> = Vec::new();
+    for (key, tags) in &data.item_tags {
+        if !has_all_tags(tags, &filter) {
+            continue;
+        }
+        if let Some(item) = data.items.iter().find(|i| &i.paper_id == key) {
+            rows.push((key.clone(), item.title.clone(), Some(item.paper_id.clone())));
+        } else if let Some(e) = shares.iter().find(|e| share_key(e) == *key) {
+            let open = (e.kind == paper_reader_shared::publish::PublishKind::Paper)
+                .then(|| e.ref_id.clone());
+            rows.push((key.clone(), format!("👥 {}", e.title), open));
+        }
+    }
+    ui.add_space(6.0);
+    ui.label(
+        RichText::new(format!(
+            "{} 件（マイライブラリと共有された論文から）",
+            rows.len()
+        ))
+        .size(12.5)
+        .color(p.weak),
+    );
+    for (key, title, open) in rows {
+        theme::card(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(&title).size(14.0).color(p.strong)).wrap());
+            tag_row(ui, p, &key);
+            if let Some(id) = open
+                && theme::primary_button(ui, "読む", true).clicked()
+            {
+                state::open_by_id(this, ui.ctx(), &id);
+            }
+        });
+        ui.add_space(6.0);
+    }
+}
+
+/// 共有された論文のタグのキー（論文は版なしの ID、PDF は `pdf:<共有キー>`）。
+pub fn share_key(e: &paper_reader_shared::publish::SharedEntry) -> String {
+    match e.kind {
+        paper_reader_shared::publish::PublishKind::Paper => {
+            paper_reader_shared::library::arxiv_base_id(&e.ref_id)
+                .unwrap_or(&e.ref_id)
+                .to_string()
+        }
+        paper_reader_shared::publish::PublishKind::Pdf => {
+            paper_reader_shared::mylib::pdf_tag_key(&e.ref_id)
+        }
+    }
+}

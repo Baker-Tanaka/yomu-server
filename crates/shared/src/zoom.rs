@@ -86,6 +86,52 @@ pub fn crop_pixels(
     (x1 > x0 && y1 > y0).then(|| (x0, y0, x1 - x0, y1 - y0))
 }
 
+/// 拡大ビューアの出し方（#74）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ViewerLayout {
+    /// 画面の上に出し、下で論文を読める（既定）
+    #[default]
+    Docked,
+    /// 画面いっぱいに出す
+    Full,
+}
+
+impl ViewerLayout {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Docked => "docked",
+            Self::Full => "full",
+        }
+    }
+
+    pub fn parse(v: Option<&str>) -> Self {
+        match v {
+            Some("full") => Self::Full,
+            _ => Self::Docked,
+        }
+    }
+}
+
+/// 上に出すときの高さ（画面の高さに対する割合）の既定・下限・上限
+pub const DOCK_DEFAULT: f32 = 0.5;
+pub const DOCK_MIN: f32 = 0.25;
+pub const DOCK_MAX: f32 = 0.8;
+
+/// 上に出すときの高さを範囲に収める（数でなければ既定）。
+pub fn clamp_dock(fraction: f32) -> f32 {
+    if fraction.is_finite() {
+        fraction.clamp(DOCK_MIN, DOCK_MAX)
+    } else {
+        DOCK_DEFAULT
+    }
+}
+
+/// 保存した高さを読む。
+pub fn parse_dock(v: Option<&str>) -> f32 {
+    v.and_then(|v| v.trim().parse::<f32>().ok())
+        .map_or(DOCK_DEFAULT, clamp_dock)
+}
+
 /// 道具の行に出す拡大率（例: 135%）。
 pub fn zoom_label(zoom: f64) -> String {
     format!("{}%", (clamp_zoom(zoom) * 100.0).round())
@@ -168,6 +214,27 @@ mod tests {
             None
         );
         assert_eq!(crop_pixels((10.0, 10.0, 10.0, 50.0), 2.0, 1000, 1000), None);
+    }
+
+    #[test]
+    fn viewer_layout_defaults_to_docked() {
+        for l in [ViewerLayout::Docked, ViewerLayout::Full] {
+            assert_eq!(ViewerLayout::parse(Some(l.as_str())), l);
+        }
+        assert_eq!(ViewerLayout::parse(None), ViewerLayout::Docked);
+        assert_eq!(ViewerLayout::parse(Some("x")), ViewerLayout::Docked);
+    }
+
+    #[test]
+    fn dock_height_is_kept_in_range() {
+        assert_eq!(clamp_dock(0.6), 0.6);
+        assert_eq!(clamp_dock(0.05), DOCK_MIN);
+        assert_eq!(clamp_dock(0.99), DOCK_MAX);
+        assert_eq!(clamp_dock(f32::NAN), DOCK_DEFAULT);
+        assert_eq!(parse_dock(Some("0.4")), 0.4);
+        assert_eq!(parse_dock(Some("2")), DOCK_MAX);
+        assert_eq!(parse_dock(Some("abc")), DOCK_DEFAULT);
+        assert_eq!(parse_dock(None), DOCK_DEFAULT);
     }
 
     #[test]

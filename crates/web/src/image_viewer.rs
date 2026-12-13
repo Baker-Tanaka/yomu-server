@@ -5,11 +5,13 @@
 //! - ドラッグで動かす。ダブルクリック（ダブルタップ）で「画面に合わせる」と「2 倍」を切り替える
 //! - Esc・✕・図の外のクリックで閉じる
 //! - 中身は <img>（HTML の図）か <canvas>（PDF から切り出した画像）。CSS の transform で動かすだけで描き直さない
+//! - 出し方は「上に出す」（既定。下で論文を読みながら見られる。下の端のつまみで高さを変える）と「全画面」を
+//!   切り替えられ、どちらも高さと一緒にこの端末に保存する（#74）
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use paper_reader_shared::zoom::{fit_scale, zoom_at};
+use paper_reader_shared::zoom::{ViewerLayout, clamp_dock, fit_scale, parse_dock, zoom_at};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{
@@ -18,6 +20,8 @@ use web_sys::{
 };
 
 const ROOT_ID: &str = "image-viewer";
+const LAYOUT_KEY: &str = "paper-reader.viewer-layout";
+const DOCK_KEY: &str = "paper-reader.viewer-dock";
 /// ホイール 1 目盛り（100px）あたりの拡大
 const WHEEL_SPEED: f32 = 0.0015;
 /// ボタンで変える倍率
@@ -38,6 +42,9 @@ struct Viewer {
     ty: f32,
     /// 押している指・ポインタ（id → 位置）
     pointers: HashMap<i32, (f32, f32)>,
+    /// 上に出したときの高さを変えている途中か・変えた高さ（画面の高さに対する割合）
+    resizing: bool,
+    dock: f32,
     /// ドラッグ・ピンチの前の位置と、2 本の指の距離
     last: Option<(f32, f32)>,
     last_distance: Option<f32>,
@@ -155,6 +162,102 @@ fn show(content: HtmlElement, size: (f32, f32)) {
             let _ = root.focus();
         }
     });
+    apply_layout();
+}
+
+fn load(key: &str) -> Option<String> {
+    web_sys::window()?
+        .local_storage()
+        .ok()??
+        .get_item(key)
+        .ok()?
+}
+
+fn save(key: &str, value: &str) {
+    if let Some(s) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+        let _ = s.set_item(key, value);
+    }
+}
+
+fn layout() -> ViewerLayout {
+    ViewerLayout::parse(load(LAYOUT_KEY).as_deref())
+}
+
+/// 出し方と高さを当てる（上に出すときは高さを CSS 変数に。切り替えボタンの表示も合わせる）。
+fn apply_layout() {
+    let layout = layout();
+    let dock = parse_dock(load(DOCK_KEY).as_deref());
+    with(|v| {
+        let Some(root) = &v.root else { return };
+        let docked = layout == ViewerLayout::Docked;
+        let _ = root.class_list().toggle_with_force("docked", docked);
+        let _ = root
+            .style()
+            .set_property("--viewer-h", &format!("{}vh", dock * 100.0));
+        if let Ok(Some(b)) = root.query_selector(".image-viewer-layout") {
+            let (label, tip) = if docked {
+                ("全画面", "全画面にする")
+            } else {
+                ("上に表示", "上に出して、下で論文を読めるようにする")
+            };
+            b.set_text_content(Some(label));
+            let _ = b.set_attribute("title", tip);
+            let _ = b.set_attribute("aria-label", tip);
+        }
+    });
+}
+
+fn toggle_layout() {
+    let next = match layout() {
+        ViewerLayout::Docked => ViewerLayout::Full,
+        ViewerLayout::Full => ViewerLayout::Docked,
+    };
+    save(LAYOUT_KEY, next.as_str());
+    apply_layout();
+    fit();
+}
+
+// ───────────── 上に出したときの高さ（下の端のつまみ） ─────────────
+
+fn on_resize_down(ev: &Event) {
+    let Some(ev) = ev.dyn_ref::<PointerEvent>() else {
+        return;
+    };
+    if let Some(t) = ev.target().and_then(|t| t.dyn_into::<Element>().ok()) {
+        let _ = t.set_pointer_capture(ev.pointer_id());
+    }
+    ev.prevent_default();
+    with(|v| v.resizing = true);
+}
+
+fn on_resize_move(ev: &Event) {
+    let Some(ev) = ev.dyn_ref::<PointerEvent>() else {
+        return;
+    };
+    if !with(|v| v.resizing) {
+        return;
+    }
+    let Some(inner) = web_sys::window().and_then(|w| w.inner_height().ok()?.as_f64()) else {
+        return;
+    };
+    with(|v| {
+        if let Some(root) = &v.root {
+            let top = root.get_bounding_client_rect().top();
+            let fraction = clamp_dock(((f64::from(ev.client_y()) - top) / inner) as f32);
+            v.dock = fraction;
+            let _ = root
+                .style()
+                .set_property("--viewer-h", &format!("{}vh", fraction * 100.0));
+        }
+    });
+}
+
+fn on_resize_up(_: &Event) {
+    let (was, dock) = with(|v| (std::mem::replace(&mut v.resizing, false), v.dock));
+    if was {
+        save(DOCK_KEY, &dock.to_string());
+        fit();
+    }
 }
 
 /// 文字だけを見せる（PDF の図を描いている間・描けなかったとき）。
@@ -245,6 +348,7 @@ fn local(v: &Viewer, x: f32, y: f32) -> (f32, f32) {
 
 const ROOT_HTML: &str = r#"
 <div class="image-viewer-bar">
+  <button type="button" data-viewer="layout" class="image-viewer-layout"></button>
   <button type="button" data-viewer="out" title="縮小" aria-label="縮小">−</button>
   <button type="button" data-viewer="fit" class="image-viewer-level" title="画面に合わせる">100%</button>
   <button type="button" data-viewer="in" title="拡大" aria-label="拡大">＋</button>
@@ -252,6 +356,7 @@ const ROOT_HTML: &str = r#"
   <button type="button" data-viewer="close" title="閉じる（Esc）" aria-label="閉じる">✕</button>
 </div>
 <div class="image-viewer-stage"></div>
+<div class="image-viewer-resize" role="separator" aria-orientation="horizontal" title="ドラッグで高さを変える"></div>
 "#;
 
 /// 重ねる表示を作る（1 度だけ）。
@@ -294,6 +399,12 @@ fn ensure_root() -> Result<(), String> {
     listen(&stage, "pointerup", on_up)?;
     listen(&stage, "pointercancel", on_up)?;
     listen(&stage, "dblclick", on_dblclick)?;
+    if let Some(handle) = root.query_selector(".image-viewer-resize").ok().flatten() {
+        listen(&handle, "pointerdown", on_resize_down)?;
+        listen(&handle, "pointermove", on_resize_move)?;
+        listen(&handle, "pointerup", on_resize_up)?;
+        listen(&handle, "pointercancel", on_resize_up)?;
+    }
     with(|v| {
         v.root = Some(root);
         v.stage = Some(stage);
@@ -328,10 +439,12 @@ fn on_button(ev: &Event) {
         Some("out") => zoom(1.0 / STEP, None),
         Some("fit") => fit(),
         Some("close") => close(),
+        Some("layout") => toggle_layout(),
         _ => {
-            // 図の外（表示の地）を押したら閉じる。動かしたあとの離しは閉じない
+            // 全画面のときは、図の外（表示の地）を押したら閉じる。上に出しているときは閉じない（下の論文を読むため）。
+            // 動かしたあとの離しは閉じない
             let on_stage = target.is_some_and(|t| t.class_list().contains("image-viewer-stage"));
-            if on_stage && with(|v| v.moved) <= DRAG_SLOP {
+            if on_stage && layout() == ViewerLayout::Full && with(|v| v.moved) <= DRAG_SLOP {
                 close();
             }
         }

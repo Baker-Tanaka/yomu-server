@@ -1180,6 +1180,27 @@ body.ribbon-right #app-ribbon button[aria-pressed="true"] { box-shadow: inset -3
   user-select: none;
 }
 #image-viewer[hidden] { display: none; }
+/* 上に出す（#74）: 画面の上の帯に出し、下で論文を読める。高さは下の端のつまみで変える */
+#image-viewer.docked {
+  inset: 0 0 auto 0;
+  height: var(--viewer-h, 50vh);
+  background: rgba(10, 11, 13, 0.95);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+}
+body.chrome #image-viewer.docked { top: var(--chrome-h); left: var(--ribbon-w); }
+body.chrome.ribbon-right #image-viewer.docked { left: 0; right: var(--ribbon-w); }
+.image-viewer-resize { display: none; }
+#image-viewer.docked .image-viewer-resize {
+  display: block;
+  flex: none;
+  height: 12px;
+  cursor: row-resize;
+  touch-action: none;
+  background: linear-gradient(to bottom, transparent 4px, rgba(255, 255, 255, 0.35) 4px, rgba(255, 255, 255, 0.35) 7px, transparent 7px);
+  background-size: 48px 100%;
+  background-repeat: no-repeat;
+  background-position: center;
+}
 .image-viewer-bar {
   display: flex;
   align-items: center;

@@ -328,9 +328,9 @@ pub fn header(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                     ui.separator();
                 }
                 if s.library.nodes.is_empty() {
-                    ui.label(RichText::new("ツリーに論文がありません").size(12.0));
+                    ui.label(RichText::new("論文ツリーに論文がありません").size(12.0));
                 } else {
-                    ui.label(RichText::new("ツリーの論文:").size(12.0));
+                    ui.label(RichText::new("論文ツリーの論文:").size(12.0));
                 }
                 egui::ScrollArea::vertical()
                     .max_height(320.0)
@@ -888,10 +888,10 @@ pub fn details(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
                             op = Some(Op::Center(id.clone(), node.title.clone()));
                         }
                         if in_tree {
-                            theme::chip(ui, "ツリーにあり", p.ok, p.ok.gamma_multiply(0.15));
+                            theme::chip(ui, "論文ツリーにあり", p.ok, p.ok.gamma_multiply(0.15));
                         } else if let Some(parent) = add_menu(
                             ui,
-                            "＋ ツリーに追加 ▾",
+                            "＋ 論文ツリーに追加 ▾",
                             &s.library.nodes,
                             &HashSet::new(),
                         ) {

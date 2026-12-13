@@ -198,9 +198,19 @@ fn visuals(theme: Theme, p: &Palette) -> egui::Visuals {
 /// 角丸のカード。
 pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let p = palette(ui.ctx());
+    card_with_stroke(ui, Stroke::new(1.0, p.card_stroke), add)
+}
+
+/// 枠の色・太さを変えたカード（選んでいる論文など）。
+pub fn card_with_stroke<R>(
+    ui: &mut egui::Ui,
+    stroke: Stroke,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let p = palette(ui.ctx());
     egui::Frame::new()
         .fill(p.card)
-        .stroke(Stroke::new(1.0, p.card_stroke))
+        .stroke(stroke)
         .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin::symmetric(14, 12))
         .show(ui, |ui| {

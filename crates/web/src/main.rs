@@ -64,6 +64,8 @@ mod touch_select;
 #[cfg(target_arch = "wasm32")]
 mod trail_view;
 #[cfg(target_arch = "wasm32")]
+mod tree_png;
+#[cfg(target_arch = "wasm32")]
 mod words_view;
 
 #[cfg(target_arch = "wasm32")]

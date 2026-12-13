@@ -19,6 +19,7 @@ pub mod reading;
 pub mod share;
 mod slash;
 pub mod trail;
+pub mod tree_image;
 mod word;
 pub mod zoom;
 

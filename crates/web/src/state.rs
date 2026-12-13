@@ -540,6 +540,8 @@ pub struct Shared {
     pub share_message: Option<(bool, String)>,
     /// 読み進めた道すじ（#72。保存しない）
     pub trail: paper_reader_shared::trail::Trail,
+    /// 読み進めた道すじを PNG にできなかったとき（#78）
+    pub trail_save_error: Option<String>,
     /// 次に開く論文は引用（参考文献のカード）から開いた
     pub trail_via_citation: bool,
     /// 見た論文の一覧を読み直す
@@ -2130,7 +2132,7 @@ fn copy_pdf_share_link(
 pub fn copy_library_tree(this: &SharedRef, ctx: &egui::Context) {
     let text = paper_reader_shared::share::tree_markdown(&this.borrow().library.nodes);
     if text.is_empty() {
-        this.borrow_mut().share_message = Some((false, "ツリーに論文がありません".into()));
+        this.borrow_mut().share_message = Some((false, "論文ツリーに論文がありません".into()));
         return;
     }
     copy_to_clipboard(this, ctx, text);

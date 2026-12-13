@@ -39,7 +39,7 @@ const NARROW_TABS_WIDTH: f32 = 340.0;
 const GEAR_WIDTH: f32 = 36.0;
 const SUBTITLE_MIN_WIDTH: f32 = 56.0;
 const LIBRARY_HINT: &str =
-    "論文ライブラリ（AI 検索・論文のツリー・自動サーチ・引用グラフ・見た論文）を全画面で開きます";
+    "論文ライブラリ（AI 検索・論文ツリー・自動サーチ・引用グラフ・見た論文）を全画面で開きます";
 /// スマホ用の下端のタブの高さと、文字を小さくするタブの幅
 const BOTTOM_TAB_HEIGHT: f32 = 38.0;
 const NARROW_BOTTOM_TAB_WIDTH: f32 = 66.0;
@@ -387,7 +387,22 @@ impl PaperReaderApp {
             });
     }
 
-    /// スマホの見出しの、読み進めた道すじ（#72）の「←」（元の論文へ）と「🌿」（木）。
+    /// 道すじの「🖼 PNG で保存」と、保存できなかったときの文（#78）。
+    pub(crate) fn trail_save(&self, ui: &mut egui::Ui, p: &Palette) {
+        let result = {
+            let s = self.shared.borrow();
+            crate::trail_view::save_png_button(ui, &s.trail)
+        };
+        let mut s = self.shared.borrow_mut();
+        if let Some(r) = result {
+            s.trail_save_error = r.err();
+        }
+        if let Some(e) = &s.trail_save_error {
+            ui.label(RichText::new(e).size(12.0).color(p.error));
+        }
+    }
+
+    /// スマホの見出しの、読み進めた道すじ（#72）の「←」（元の論文へ）と「🌿」（道すじ）。
     fn trail_buttons(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let (back, count) = {
             let s = self.shared.borrow();
@@ -401,6 +416,7 @@ impl PaperReaderApp {
                 ui.set_min_width(280.0);
                 ui.label(RichText::new("🌿 読み進めた道すじ").strong());
                 crate::trail_view::legend(ui, p);
+                self.trail_save(ui, p);
                 ui.separator();
                 let clicked = {
                     let s = self.shared.borrow();

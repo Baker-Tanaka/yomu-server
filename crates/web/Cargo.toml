@@ -27,5 +27,5 @@ web-sys = { version = "0.3.107", features = [
   "Touch", "TouchEvent", "WheelEvent", "TouchList", "AddEventListenerOptions", "VisualViewport",
   "File", "FileList", "Blob", "IntersectionObserver", "IntersectionObserverEntry", "IntersectionObserverInit",
   "HtmlButtonElement",
-  "ClipboardEvent", "DataTransfer", "History", "Location", "Worker", "MessageEvent", "CanvasRenderingContext2d", "ImageData", "HtmlImageElement",
+  "ClipboardEvent", "DataTransfer", "History", "Location", "Worker", "MessageEvent", "CanvasRenderingContext2d", "ImageData", "HtmlImageElement", "TextMetrics",
 ] }

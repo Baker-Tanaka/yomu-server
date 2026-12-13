@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/shared", "crates/server", "crates/web", "scripts/import_dict"]
+members = ["crates/shared", "crates/server", "crates/web", "crates/pdf-worker", "scripts/import_dict"]
 default-members = ["crates/shared", "crates/server", "scripts/import_dict"]
 
 [workspace.package]

@@ -27,6 +27,7 @@ paper-reader/（このリポジトリのルート）
 ├─ crates/
 │  ├─ shared/            # API の型（serde）。server と web の両方から使う
 │  ├─ server/            # axum サーバー
+│  ├─ pdf-worker/        # PDF の描画と文字の取り出し（hayro）。Web Worker で動く wasm（PDF を開くまで読み込まない）
 │  └─ web/               # eframe アプリ（wasm32-unknown-unknown）
 │     ├─ index.html      # 2 ペインのレイアウト、#paper と #egui_canvas
 │     ├─ Trunk.toml      # 開発時 /api を 127.0.0.1:8080 へ proxy
@@ -115,7 +116,8 @@ GET  /api/auth/me / POST /api/auth/login / POST /api/auth/logout / POST /api/aut
                                    （tailnet の利用者と Mac 上からだけ）
 GET  /api/pdfs / POST /api/pdfs?name= / GET /api/pdfs/{id}/file / POST /api/pdfs/{id} / DELETE /api/pdfs/{id}
                                  … アップロードした PDF の一覧・アップロード（本文に PDF をそのまま）・中身・題名の変更・削除。
-                                   本人だけが見られる。画面は PDF.js（/pdfjs/ で配信）で描き、文字のレイヤーから選択を取る
+                                   本人だけが見られる。画面は Rust の hayro（crates/pdf-worker、Web Worker の wasm）で描き、
+                                   左ペインの 2 つ目の egui（#pdf_canvas）に出す。文字の位置も hayro で取り出し、選択は egui で行う
 POST /api/pdfs/shared/{key}     … PDF の共有リンク（/?pdf=<共有キー = 中身の SHA-256>&p=<ページ>）を開いた人の PDF に、その PDF を加えて返す
 GET  /api/users / POST /api/users / POST /api/users/{id} / DELETE /api/users/{id}
                                  … 利用者の管理（管理者だけ）。追加のときに、アカウントを作る前のデータ（user_id = 0）を引き継がせられる
@@ -138,7 +140,6 @@ EMBED_MODEL=embeddinggemma                              # 知識（RAG）の埋�
 EMBED_MIN_SCORE=0.33                                    # 知識を添える類似度（コサイン）の下限
 OLLAMA_API_KEY=<key>                                    # チャットの Web 検索（ollama.com）。未設定なら Web 検索は出さない
 ISSUE_TOKEN_KEY=<64 桁の 16 進>                         # 利用者の GitHub・GitLab のトークンを DB に暗号化して置く鍵（scripts/setup_env.sh が作る。空なら登録できない）
-PDFJS_DIR=data/pdfjs                                    # PDF.js（scripts/fetch_pdfjs.py が置く。/pdfjs/ で配信）
 PDF_MAX_MB=50                                           # アップロードできる PDF 1 つの上限
 OPENALEX_SEARCH=true                                    # 論文ライブラリの全分野の検索（api.openalex.org）。false なら arXiv だけ
 PDF_STORE_MAX_MB=2048                                   # 保存する PDF 全体（全員の合計。中身は全員で 1 つにまとめ、同じファイルは 1 回だけ数える）の上限

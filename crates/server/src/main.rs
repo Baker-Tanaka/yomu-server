@@ -297,10 +297,6 @@ fn router(state: AppState, config: &Config) -> Router {
     let webllm = Router::new()
         .fallback_service(tower_http::services::ServeDir::new(&config.webllm_dir))
         .layer(axum::middleware::from_fn(static_files::webllm_headers));
-    // PDF の表示に使う PDF.js（scripts/fetch_pdfjs.py が置く）。PDF を開いたときだけ読み込む
-    let pdfjs = Router::new()
-        .fallback_service(tower_http::services::ServeDir::new(&config.pdfjs_dir))
-        .layer(axum::middleware::from_fn(static_files::webllm_headers));
 
     Router::new()
         .nest("/api", api)
@@ -309,7 +305,6 @@ fn router(state: AppState, config: &Config) -> Router {
         // SSE（text/event-stream）は圧縮しない（tower-http の既定）。.br / .gz があるファイルはそのまま返す
         .layer(CompressionLayer::new())
         .nest("/webllm", webllm)
-        .nest("/pdfjs", pdfjs)
         // Host・送信元の確認と、防御用のヘッダー（ハンドラが付けていないときだけ。断った応答にも付ける）。すべての要求にかける
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),

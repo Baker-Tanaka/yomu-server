@@ -9,6 +9,8 @@ pub mod library;
 mod mathtex;
 mod palette;
 pub mod pdf;
+pub mod pdf_render;
+pub mod pdf_text;
 mod pos;
 pub mod publish;
 pub mod reading;

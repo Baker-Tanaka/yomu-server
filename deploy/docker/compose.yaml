@@ -25,9 +25,8 @@ services:
       GRAMMAR_TAGS_PATH: /app/grammar_tags.yaml
       DATABASE_URL: sqlite://data/app.db
       WEBLLM_DIR: data/webllm
-      PDFJS_DIR: data/pdfjs
       BIND_ADDR: 127.0.0.1:8080
-    # ホストの data/（SQLite・辞書の元データ・PDF.js・WebLLM）をつなぐ。コンテナは uid 1000 で動く
+    # ホストの data/（SQLite・辞書の元データ・WebLLM）をつなぐ。コンテナは uid 1000 で動く
     volumes:
       - ../../data:/app/data
 

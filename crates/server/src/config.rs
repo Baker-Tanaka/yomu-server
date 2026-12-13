@@ -50,8 +50,6 @@ pub struct Config {
     pub issue_token_key: Option<Secret>,
     /// 以前の Issue 自動実装の設定（DEV_RUNNER_ENABLED など）が残っているか（起動時に知らせるだけ）
     pub legacy_dev_settings: Vec<String>,
-    /// PDF.js（scripts/fetch_pdfjs.py が置く。/pdfjs/ で配信）
-    pub pdfjs_dir: PathBuf,
     /// アップロードできる PDF 1 つの上限（バイト）
     pub pdf_max_bytes: u64,
     /// 保存する PDF の合計の上限（バイト。全員の合計）
@@ -117,7 +115,6 @@ impl Config {
                 .filter(|k| std::env::var_os(k).is_some())
                 .map(|k| (*k).to_string())
                 .collect(),
-            pdfjs_dir: get("PDFJS_DIR", "data/pdfjs").into(),
             pdf_max_bytes: parse_mb("PDF_MAX_MB", &get("PDF_MAX_MB", "50"), 1..=500)?,
             pdf_store_max_bytes: parse_mb(
                 "PDF_STORE_MAX_MB",

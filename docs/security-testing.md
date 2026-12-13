@@ -29,8 +29,8 @@ flowchart TD
 | `security/target.sh start\|stop\|status` | 標的を立てる・止める。`.env` を読まない（`env -i` と `PAPER_READER_NO_DOTENV=1`）、DB は `security/out/target/`、Issue 実装機能は無効、外への取得は届かないプロキシ（127.0.0.1:9）と `ALLOWED_HOSTS=pentest.invalid` で止める |
 | `security/mock_llm.py` | OpenAI 互換の偽の LLM（標準ライブラリだけ）。受け取ったプロンプトを `security/out/target/mock_llm.log` に書く |
 | `security/scripts/smoke.py` | 全 API × 未ログイン・一般・管理者の認可の表、利用者の分離、既知の弱点の回帰（標準ライブラリだけ、127.0.0.1 だけ） |
-| `security/scripts/static.sh` | cargo audit・cargo deny・OSV・gitleaks・semgrep・PDF.js の確認。無い道具は飛ばして入れ方を出す（`--offline` でネットを使わない） |
-| `security/scripts/osv_check.py` | Cargo.lock と pdfjs-dist を OSV（api.osv.dev）に問い合わせる |
+| `security/scripts/static.sh` | cargo audit・cargo deny・OSV・gitleaks・semgrep の確認。無い道具は飛ばして入れ方を出す（`--offline` でネットを使わない） |
+| `security/scripts/osv_check.py` | Cargo.lock を OSV（api.osv.dev）に問い合わせる |
 | `security/zap/plan.yaml`・`security/scripts/zap.sh` | OWASP ZAP の Automation Framework（Docker）。画面が canvas なので、クロールでなく OpenAPI から要求を作る |
 | `security/hooks/scope_guard.py` | 範囲の外の操作を止める PreToolUse フック（テスト: `security/hooks/test_scope_guard.py`） |
 | `security/FINDINGS.md` | findings の書き方（frontmatter: id・title・severity・category・location・status） |

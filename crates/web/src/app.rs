@@ -151,6 +151,24 @@ impl PaperReaderApp {
         }) {
             log::error!("選択の監視を開始できません: {e}");
         }
+        // 左ペインの PDF（pdf_app.rs。別の egui）で選んだら、本文の選択と同じように解説ペインへ渡す
+        {
+            let ctx = cc.egui_ctx.clone();
+            let shared_for_pdf = shared.clone();
+            let ctx2 = ctx.clone();
+            let shared_for_keys = shared.clone();
+            crate::pdf_app::set_hooks(crate::pdf_app::Hooks {
+                main_ctx: ctx.clone(),
+                on_select: Box::new(move |info| {
+                    state::on_select(&shared_for_pdf, &ctx, info);
+                    ctx.request_repaint();
+                }),
+                on_shortcut: Box::new(move |key| {
+                    state::on_shortcut(&shared_for_keys, &ctx2, key);
+                    ctx2.request_repaint();
+                }),
+            });
+        }
         let ctx = cc.egui_ctx.clone();
         let shared_for_menu = shared.clone();
         if let Err(e) = crate::selection_menu::init(move |action| {
@@ -4245,7 +4263,7 @@ fn set_theme(ctx: &egui::Context, theme: dom::ThemeChoice) {
 }
 
 /// Noto Sans JP を追加して日本語を表示できるようにする。
-fn install_fonts(ctx: &egui::Context) {
+pub(crate) fn install_fonts(ctx: &egui::Context) {
     const NAME: &str = "noto_sans_jp";
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(

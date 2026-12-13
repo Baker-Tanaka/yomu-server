@@ -1,4 +1,4 @@
-//! すべての要求にかける防御（静的ファイル・/api・/webllm・/pdfjs のどれにも）。
+//! すべての要求にかける防御（静的ファイル・/api・/webllm のどれにも）。
 //!
 //! - Host ヘッダーの検証（DNS リバインディング対策）: `SERVER_HOSTNAMES` に無い Host は 421
 //! - 別サイトからの書き込みを断る（CSRF 対策）: GET・HEAD・OPTIONS 以外で、`Sec-Fetch-Site` が `same-origin` / `none` 以外か、
@@ -16,7 +16,7 @@ use crate::AppState;
 /// `SERVER_HOSTNAMES` の既定（Mac 上と tailscale serve の `*.ts.net`）
 pub const DEFAULT_SERVER_HOSTNAMES: &str = "localhost,127.0.0.1,[::1],*.ts.net";
 
-/// 付ける CSP。script-src は wasm・WebLLM・PDF.js の確認が要るので、今は絞らない
+/// 付ける CSP。script-src は wasm（画面と PDF の描画の Worker）・WebLLM の確認が要るので、今は絞らない
 const CSP: &str = "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'";
 
 /// `SERVER_HOSTNAMES` を読む（カンマ区切り。`*.example.com` はそのサブドメイン、`*` はすべて）。

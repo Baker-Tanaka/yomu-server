@@ -39,6 +39,9 @@ const fn hex(rgb: u32) -> Color32 {
     Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
+/// 暗くした PDF のページの地（shared の pdf_render::darken の地と同じ明るさ。描く前の空のページに使う）
+pub const PDF_DARK_PAGE: Color32 = Color32::from_rgb(28, 28, 28);
+
 pub const LIGHT: Palette = Palette {
     bg: hex(0xf4f2ee),
     card: hex(0xffffff),

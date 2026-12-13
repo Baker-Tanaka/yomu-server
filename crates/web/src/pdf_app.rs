@@ -1,0 +1,600 @@
+//! 左ペインの PDF ビューア。PDF.js の代わりに、描画と文字の取り出しは Rust（hayro）の Worker（pdf_engine.rs）、
+//! 表示と操作は 2 つ目の eframe（egui）で行う。キャンバス（#pdf_canvas）は PDF を初めて開くときに作る。
+//!
+//! - ページは見えている所から Worker に描かせ、egui のテクスチャにして並べる。離れたページの絵は捨てる
+//! - 画面の倍率どおりの解像度で描き（1 ページの画素数は上限まで）、拡大率を変えたら止まってから描き直す
+//!   （それまでは今の絵を引き伸ばして見せる）
+//! - 拡大縮小: Ctrl（⌘）＋ホイール・トラックパッドのピンチ・2 本指のピンチ（ポインタの位置を中心に）、
+//!   道具の行の − ＋ と %（幅に合わせる）、Ctrl（⌘）＋ ＋／−／0
+//! - 選択: マウスはドラッグで範囲、ダブルクリックで語。指は長押しで語を選び、そのままドラッグで広げる。
+//!   選んだら解説ペインに渡し（`Hooks::on_select`）、選択の近くに「解説する・コピー」を出す
+//! - 表示の部分は pdf_ui.rs
+
+use std::cell::{Cell, RefCell};
+
+use eframe::egui;
+use paper_reader_shared::pdf_render::{PageSize, TextGlyph, WorkerRequest, capped_scale};
+use paper_reader_shared::zoom::{clamp_zoom, parse_saved_zoom};
+use wasm_bindgen::JsCast;
+
+use crate::dom::{SelectionInfo, Shortcut};
+
+const CANVAS_ID: &str = "pdf_canvas";
+/// PDF を表示しているあいだ body に付ける（#paper を隠し、#pdf_canvas を出す。paper.css）
+const OPEN_CLASS: &str = "pdf-open";
+const ZOOM_KEY: &str = "pdf-zoom";
+const DARK_KEY: &str = "pdf-dark";
+/// ページの周りの余白と、ページの間（点）
+pub(crate) const PAD_PT: f32 = 16.0;
+pub(crate) const GAP_PT: f32 = 14.0;
+/// 拡大率を変えてから描き直すまで待つ時間（秒）
+pub(crate) const RERENDER_DELAY: f64 = 0.15;
+/// 同時に Worker に頼む描画の数（見えている所から順に）
+pub(crate) const MAX_PENDING: usize = 3;
+/// 描いてある絵の解像度と、欲しい解像度がこの割合以上ずれたら描き直す
+pub(crate) const RESCALE: f32 = 0.12;
+
+/// 解説ペイン（app.rs）に渡す口。
+pub struct Hooks {
+    /// 解説ペインの egui（配色を合わせる）
+    pub main_ctx: egui::Context,
+    pub on_select: Box<dyn Fn(SelectionInfo)>,
+    pub on_shortcut: Box<dyn Fn(Shortcut)>,
+}
+
+/// ページの色: アプリの配色に合わせる・いつも暗く・いつも白
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Dark {
+    Auto,
+    On,
+    Off,
+}
+
+impl Dark {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::On => "on",
+            Self::Off => "off",
+        }
+    }
+
+    fn parse(s: Option<&str>) -> Self {
+        match s {
+            Some("on") => Self::On,
+            Some("off") => Self::Off,
+            _ => Self::Auto,
+        }
+    }
+
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::On,
+            Self::On => Self::Off,
+            Self::Off => Self::Auto,
+        }
+    }
+
+    pub(crate) fn label(self) -> (&'static str, &'static str) {
+        match self {
+            Self::On => ("🌙 暗く", "ページの色: いつも暗くする（押すと「白」）"),
+            Self::Off => ("☀ 白", "ページの色: いつも白（押すと「自動」）"),
+            Self::Auto => (
+                "◐ 自動",
+                "ページの色: アプリの配色に合わせる（押すと「暗く」）",
+            ),
+        }
+    }
+}
+
+pub(crate) struct PageTex {
+    pub tex: egui::TextureHandle,
+    /// 描いた解像度（点あたりの画素）
+    pub scale: f32,
+    pub dark: bool,
+}
+
+pub(crate) struct Pending {
+    pub req: u64,
+    pub scale: f32,
+    pub dark: bool,
+}
+
+pub(crate) enum PageText {
+    None,
+    Pending(u64),
+    Ready(Vec<TextGlyph>),
+    Failed,
+}
+
+/// 選んでいる範囲（1 ページの中。文字の番号）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Sel {
+    pub page: usize,
+    pub a: usize,
+    pub b: usize,
+}
+
+/// 表示中の PDF。
+pub(crate) struct View {
+    pub doc: u32,
+    pub pages: Vec<PageSize>,
+    /// 各ページの上端（点。上の余白を含む）
+    pub tops: Vec<f32>,
+    /// 全体の高さ（点。下の余白を含む）
+    pub total_h: f32,
+    pub max_w: f32,
+    pub tex: Vec<Option<PageTex>>,
+    pub pending: Vec<Option<Pending>>,
+    /// 描けなかったページ（その解像度・色で）。同じものを頼み直し続けない
+    pub failed: Vec<Option<(f32, bool)>>,
+    pub text: Vec<PageText>,
+    /// 拡大率（1 = 幅に合わせる）
+    pub zoom: f32,
+    pub dark: Dark,
+    /// 拡大率を最後に変えた時刻（秒）
+    pub zoom_changed: f64,
+    pub next_req: u64,
+    pub sel: Option<Sel>,
+    /// 解説ペインに渡した選択（同じものを何度も渡さない）
+    pub committed: Option<Sel>,
+    /// 選択の近くに出すメニューの位置（画面の座標）
+    pub menu_at: Option<egui::Pos2>,
+    /// 指で長押しして選んでいる途中（ドラッグでスクロールせず、範囲を広げる）
+    pub touch_selecting: bool,
+    /// 次の描画で移るページ（1 から）
+    pub scroll_to_page: Option<u32>,
+    /// 次の描画で使うスクロールの位置（拡大の中心を保つため）
+    pub scroll_offset: Option<egui::Vec2>,
+    /// scroll_offset を当て続ける残りのフレーム
+    pub offset_frames: u8,
+    /// 長押しした指の位置（動いたら範囲を広げ始める）
+    pub touch_origin: Option<egui::Pos2>,
+    /// いちばん上に見えているページ（1 から）
+    pub current_page: u32,
+    pub error: Option<String>,
+    /// 前の描画の表示の範囲（画面の座標）・スクロールの位置・倍率（拡大の中心を求める）
+    pub last_inner: egui::Rect,
+    pub last_offset: egui::Vec2,
+    pub last_scale: f32,
+    pub last_avail_w: f32,
+    /// ドラッグで選んでいるときの始まり（ページ, 文字）
+    pub drag_anchor: Option<(usize, usize)>,
+}
+
+impl View {
+    fn new(doc: u32, pages: Vec<PageSize>) -> Self {
+        let mut tops = Vec::with_capacity(pages.len());
+        let mut y = PAD_PT;
+        for p in &pages {
+            tops.push(y);
+            y += p.height + GAP_PT;
+        }
+        let total_h = y - GAP_PT + PAD_PT;
+        let max_w = pages.iter().map(|p| p.width).fold(1.0, f32::max);
+        let n = pages.len();
+        Self {
+            doc,
+            tops,
+            total_h,
+            max_w,
+            tex: (0..n).map(|_| None).collect(),
+            pending: (0..n).map(|_| None).collect(),
+            failed: (0..n).map(|_| None).collect(),
+            text: (0..n).map(|_| PageText::None).collect(),
+            pages,
+            zoom: parse_saved_zoom(load_setting(ZOOM_KEY).as_deref()).unwrap_or(1.0) as f32,
+            dark: Dark::parse(load_setting(DARK_KEY).as_deref()),
+            zoom_changed: 0.0,
+            next_req: 1,
+            sel: None,
+            committed: None,
+            menu_at: None,
+            touch_selecting: false,
+            scroll_to_page: None,
+            scroll_offset: None,
+            offset_frames: 0,
+            touch_origin: None,
+            current_page: 1,
+            error: None,
+            last_inner: egui::Rect::NOTHING,
+            last_offset: egui::Vec2::ZERO,
+            last_scale: 0.0,
+            last_avail_w: 0.0,
+            drag_anchor: None,
+        }
+    }
+
+    pub(crate) fn set_zoom(&mut self, zoom: f32, now: f64) {
+        let zoom = clamp_zoom(f64::from(zoom)) as f32;
+        if (zoom - self.zoom).abs() < 1e-6 {
+            return;
+        }
+        self.zoom = zoom;
+        self.zoom_changed = now;
+        save_setting(ZOOM_KEY, &zoom.to_string());
+    }
+
+    pub(crate) fn set_dark(&mut self, dark: Dark) {
+        self.dark = dark;
+        save_setting(DARK_KEY, dark.key());
+    }
+
+    fn take_req(&mut self) -> u64 {
+        let req = self.next_req;
+        self.next_req += 1;
+        req
+    }
+
+    /// ページ `i` を、欲しい解像度で描くよう頼む（描いてある絵で足りていれば頼まない）。頼んだら true。
+    pub(crate) fn ensure_render(&mut self, i: usize, want: f32, dark: bool, settled: bool) -> bool {
+        let want = capped_scale(self.pages[i], want);
+        let close = |scale: f32| (scale - want).abs() / want < RESCALE;
+        if self.tex[i]
+            .as_ref()
+            .is_some_and(|t| t.dark == dark && close(t.scale))
+        {
+            return false;
+        }
+        if self.pending[i]
+            .as_ref()
+            .is_some_and(|p| p.dark == dark && close(p.scale))
+        {
+            return false;
+        }
+        if self.failed[i].is_some_and(|(scale, d)| d == dark && close(scale)) {
+            return false;
+        }
+        // 拡大率を変えている途中は、絵の無いページだけ描く（あるものは引き伸ばして見せておく）
+        if !settled && self.tex[i].is_some() {
+            return false;
+        }
+        if self.pending.iter().filter(|p| p.is_some()).count() >= MAX_PENDING {
+            return false;
+        }
+        let req = self.take_req();
+        self.pending[i] = Some(Pending {
+            req,
+            scale: want,
+            dark,
+        });
+        crate::pdf_engine::send(
+            &WorkerRequest::Render {
+                doc: self.doc,
+                page: i as u32 + 1,
+                scale: want,
+                req,
+                dark,
+            },
+            None,
+        );
+        true
+    }
+
+    /// ページ `i` の文字を、まだなら取り出すよう頼む。
+    pub(crate) fn ensure_text(&mut self, i: usize) {
+        if !matches!(self.text[i], PageText::None) {
+            return;
+        }
+        let req = self.take_req();
+        self.text[i] = PageText::Pending(req);
+        crate::pdf_engine::send(
+            &WorkerRequest::Text {
+                doc: self.doc,
+                page: i as u32 + 1,
+                req,
+            },
+            None,
+        );
+    }
+
+    /// 見えている範囲から離れたページの絵を捨てる（GPU のメモリを抑える）。
+    pub(crate) fn release_far(&mut self, keep: std::ops::Range<usize>) {
+        for (i, t) in self.tex.iter_mut().enumerate() {
+            if !keep.contains(&i) {
+                *t = None;
+            }
+        }
+    }
+
+    pub(crate) fn glyphs(&self, page: usize) -> Option<&[TextGlyph]> {
+        match self.text.get(page)? {
+            PageText::Ready(g) => Some(g),
+            _ => None,
+        }
+    }
+}
+
+/// 描画のあとに解説ペインへ渡すもの（VIEW を借りていないときに渡す）。
+pub(crate) enum Event {
+    Select(SelectionInfo),
+    Shortcut(Shortcut),
+}
+
+thread_local! {
+    pub(crate) static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
+    static CTX: RefCell<Option<egui::Context>> = const { RefCell::new(None) };
+    static RUNNER: RefCell<Option<eframe::WebRunner>> = const { RefCell::new(None) };
+    static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
+    static OPEN_SEQ: Cell<u32> = const { Cell::new(0) };
+}
+
+fn load_setting(key: &str) -> Option<String> {
+    web_sys::window()?
+        .local_storage()
+        .ok()??
+        .get_item(key)
+        .ok()?
+}
+
+fn save_setting(key: &str, value: &str) {
+    if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+        let _ = storage.set_item(key, value);
+    }
+}
+
+pub fn set_hooks(hooks: Hooks) {
+    HOOKS.with(|h| *h.borrow_mut() = Some(hooks));
+}
+
+fn repaint() {
+    CTX.with(|c| {
+        if let Some(ctx) = c.borrow().as_ref() {
+            ctx.request_repaint();
+        }
+    });
+}
+
+fn set_visible(visible: bool) {
+    if let Some(body) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.body())
+    {
+        let _ = body.class_list().toggle_with_force(OPEN_CLASS, visible);
+    }
+}
+
+/// PDF のキャンバスと eframe を用意する（1 度だけ）。
+async fn ensure_runner() -> Result<(), String> {
+    if CTX.with(|c| c.borrow().is_some()) {
+        return Ok(());
+    }
+    let document = web_sys::window()
+        .and_then(|w| w.document())
+        .ok_or("document が取得できません")?;
+    let canvas = match document.get_element_by_id(CANVAS_ID) {
+        Some(c) => c,
+        None => {
+            let c = document
+                .create_element("canvas")
+                .map_err(|_| "PDF の表示を用意できません")?;
+            c.set_id(CANVAS_ID);
+            let _ = c.set_attribute(
+                "aria-label",
+                "PDF の表示（語はダブルクリック・長押し、範囲はドラッグで選ぶ）",
+            );
+            let column = document
+                .get_element_by_id("paper-column")
+                .ok_or("#paper-column が見つかりません")?;
+            column
+                .append_child(&c)
+                .map_err(|_| "PDF の表示を用意できません")?;
+            c
+        }
+    }
+    .dyn_into::<web_sys::HtmlCanvasElement>()
+    .map_err(|_| "PDF の表示を用意できません")?;
+    // 大きさを測れるよう、起動の前に出しておく
+    set_visible(true);
+    let runner = eframe::WebRunner::new();
+    runner
+        .start(
+            canvas,
+            eframe::WebOptions::default(),
+            Box::new(|cc| {
+                crate::app::install_fonts(&cc.egui_ctx);
+                crate::theme::install(&cc.egui_ctx);
+                // Ctrl＋ ＋／− は画面の文字の大きさではなく PDF の拡大に使う
+                cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+                CTX.with(|c| *c.borrow_mut() = Some(cc.egui_ctx.clone()));
+                Ok(Box::new(PdfApp))
+            }),
+        )
+        .await
+        .map_err(|e| format!("PDF の表示を始められません（{e:?}）"))?;
+    RUNNER.with(|r| *r.borrow_mut() = Some(runner));
+    Ok(())
+}
+
+/// `url` の PDF を開いて左ペインに出す。ページ数を返す（途中でほかを開いたら 0）。
+pub async fn open(url: &str) -> Result<u32, String> {
+    close();
+    let seq = OPEN_SEQ.with(|s| s.get());
+    let bytes = crate::api::fetch_pdf_bytes(url).await?;
+    if seq != OPEN_SEQ.with(|s| s.get()) {
+        return Ok(0);
+    }
+    ensure_runner().await?;
+    let (doc, pages) = crate::pdf_engine::open(bytes).await?;
+    if seq != OPEN_SEQ.with(|s| s.get()) {
+        crate::pdf_engine::close(doc);
+        return Ok(0);
+    }
+    let n = pages.len() as u32;
+    VIEW.with(|v| *v.borrow_mut() = Some(View::new(doc, pages)));
+    set_visible(true);
+    repaint();
+    Ok(n)
+}
+
+/// 表示中の PDF を閉じる（開いている途中のものも止める）。
+pub fn close() {
+    OPEN_SEQ.with(|s| s.set(s.get().wrapping_add(1)));
+    let doc = VIEW.with(|v| v.borrow_mut().take().map(|view| view.doc));
+    if let Some(doc) = doc {
+        crate::pdf_engine::close(doc);
+    }
+    set_visible(false);
+}
+
+/// いちばん上に見えているページ（1 から）。PDF を表示していなければ None。
+pub fn current_page() -> Option<u32> {
+    VIEW.with(|v| v.borrow().as_ref().map(|view| view.current_page))
+}
+
+/// `page` ページ目（1 から）の頭まで移る。
+pub fn scroll_to_page(page: u32) {
+    VIEW.with(|v| {
+        if let Some(view) = v.borrow_mut().as_mut() {
+            view.scroll_to_page = Some(page.clamp(1, view.pages.len() as u32));
+        }
+    });
+    repaint();
+}
+
+/// 選択を外す（解説ペインの Esc・別の選択など）。描画の途中に呼ばれても借りられなければ何もしない。
+pub fn clear_selection() {
+    VIEW.with(|v| {
+        if let Ok(mut view) = v.try_borrow_mut()
+            && let Some(view) = view.as_mut()
+        {
+            view.sel = None;
+            view.committed = None;
+            view.menu_at = None;
+        }
+    });
+    repaint();
+}
+
+// ───────────── Worker から（pdf_engine.rs） ─────────────
+
+pub fn on_rendered(doc: u32, page: u32, req: u64, width: u32, height: u32, pixels: Vec<u8>) {
+    let Some(ctx) = CTX.with(|c| c.borrow().clone()) else {
+        return;
+    };
+    VIEW.with(|v| {
+        let mut v = v.borrow_mut();
+        let Some(view) = v.as_mut().filter(|view| view.doc == doc) else {
+            return;
+        };
+        let Some(i) = (page as usize).checked_sub(1) else {
+            return;
+        };
+        let Some(pending) = view.pending.get_mut(i).and_then(Option::take) else {
+            return;
+        };
+        if pending.req != req {
+            // もっと新しいものを頼んでいる（そちらを待つ）
+            view.pending[i] = Some(pending);
+            return;
+        }
+        if pixels.len() != width as usize * height as usize * 4 {
+            view.failed[i] = Some((pending.scale, pending.dark));
+            view.error = Some("描いた画像の大きさが合いません".into());
+            return;
+        }
+        let image =
+            egui::ColorImage::from_rgba_premultiplied([width as usize, height as usize], &pixels);
+        let tex = ctx.load_texture(
+            format!("pdf-{doc}-{page}"),
+            image,
+            egui::TextureOptions::LINEAR,
+        );
+        view.tex[i] = Some(PageTex {
+            tex,
+            scale: pending.scale,
+            dark: pending.dark,
+        });
+    });
+    ctx.request_repaint();
+}
+
+pub fn on_text(doc: u32, page: u32, req: u64, glyphs: Vec<TextGlyph>) {
+    VIEW.with(|v| {
+        if let Some(view) = v.borrow_mut().as_mut().filter(|view| view.doc == doc)
+            && let Some(t) = (page as usize)
+                .checked_sub(1)
+                .and_then(|i| view.text.get_mut(i))
+            && matches!(t, PageText::Pending(r) if *r == req)
+        {
+            *t = PageText::Ready(glyphs);
+        }
+    });
+    repaint();
+}
+
+pub fn on_error(doc: u32, req: u64, message: &str) {
+    log::warn!("PDF の描画: {message}");
+    VIEW.with(|v| {
+        let mut v = v.borrow_mut();
+        let Some(view) = v.as_mut().filter(|view| view.doc == doc) else {
+            return;
+        };
+        for (p, f) in view.pending.iter_mut().zip(view.failed.iter_mut()) {
+            if let Some(pending) = p.take_if(|p| p.req == req) {
+                *f = Some((pending.scale, pending.dark));
+                view.error = Some(message.to_string());
+            }
+        }
+        for t in &mut view.text {
+            if matches!(t, PageText::Pending(r) if *r == req) {
+                *t = PageText::Failed;
+            }
+        }
+    });
+    repaint();
+}
+
+/// Worker が止まった（読み込めない・落ちた）。待っている描画と文字を失敗にする（次に開くときは起動し直す）。
+pub fn on_worker_dead() {
+    VIEW.with(|v| {
+        let mut v = v.borrow_mut();
+        let Some(view) = v.as_mut() else {
+            return;
+        };
+        for (p, f) in view.pending.iter_mut().zip(view.failed.iter_mut()) {
+            if let Some(pending) = p.take() {
+                *f = Some((pending.scale, pending.dark));
+            }
+        }
+        for t in &mut view.text {
+            if matches!(t, PageText::Pending(_)) {
+                *t = PageText::Failed;
+            }
+        }
+        view.error = Some("PDF の描画が止まりました。開き直してください".into());
+    });
+    repaint();
+}
+
+// ───────────── eframe ─────────────
+
+struct PdfApp;
+
+impl eframe::App for PdfApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // 配色は解説ペインに合わせる
+        let theme = HOOKS.with(|h| h.borrow().as_ref().map(|h| h.main_ctx.theme()));
+        if let Some(theme) = theme
+            && ui.ctx().theme() != theme
+        {
+            ui.ctx().set_theme(theme);
+        }
+        let mut events = Vec::new();
+        VIEW.with(|v| match v.borrow_mut().as_mut() {
+            Some(view) => crate::pdf_ui::show(view, ui, &mut events),
+            None => crate::pdf_ui::blank(ui),
+        });
+        // 解説ペインへは、VIEW を返してから渡す（向こうから clear_selection などが呼ばれても借りられるように）
+        HOOKS.with(|h| {
+            if let Some(hooks) = h.borrow().as_ref() {
+                for e in events {
+                    match e {
+                        Event::Select(info) => (hooks.on_select)(info),
+                        Event::Shortcut(s) => (hooks.on_shortcut)(s),
+                    }
+                }
+            }
+        });
+    }
+}

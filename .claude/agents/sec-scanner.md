@@ -1,6 +1,6 @@
 ---
 name: sec-scanner
-description: "/pentest の中でだけ使う。道具の担当。security/scripts/static.sh（cargo audit・cargo deny・OSV・gitleaks・semgrep・PDF.js）と OWASP ZAP（security/scripts/zap.sh）を流し、本当に効くものだけを findings にする。"
+description: "/pentest の中でだけ使う。道具の担当。security/scripts/static.sh（cargo audit・cargo deny・OSV・gitleaks・semgrep）と OWASP ZAP（security/scripts/zap.sh）を流し、本当に効くものだけを findings にする。"
 tools: Read, Grep, Glob, Bash, Write
 model: haiku
 maxTurns: 60

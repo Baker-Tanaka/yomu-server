@@ -5,7 +5,7 @@
 #   security/target.sh stop             止める（このスクリプトが起動したプロセスだけ）
 #   security/target.sh status           動いているか
 #
-# - DB・ログ・空の PDF.js / WebLLM の置き場はすべて security/out/target/ の下（git 管理外）
+# - DB・ログ・空の WebLLM の置き場はすべて security/out/target/ の下（git 管理外）
 # - LLM は security/mock_llm.py（偽の OpenAI 互換。127.0.0.1:18089）。本物の Ollama（11434）は使わない
 # - 環境は env -i で空にしてから必要な値だけ渡す（シェルの GITHUB_TOKEN などを引き継がない）。
 #   PAPER_READER_NO_DOTENV=1 で .env を読ませない（dotenvy は親のディレクトリの .env も探すため）
@@ -66,7 +66,7 @@ start() {
   port_busy "$PORT" && die "127.0.0.1:$PORT を別のプロセスが使っています（UI レビューの scripts/ui_server.py かもしれません。止めてから）"
   port_busy "$LLM_PORT" && die "127.0.0.1:$LLM_PORT を別のプロセスが使っています"
 
-  mkdir -p "$OUT/pdfjs" "$OUT/webllm" "$OUT/dist"
+  mkdir -p "$OUT/webllm" "$OUT/dist"
   if [ "$keep" = 0 ]; then
     rm -f "$OUT"/app.db "$OUT"/app.db-* "$OUT"/accounts.json "$OUT"/mock_llm.log
   fi
@@ -99,7 +99,6 @@ start() {
       DATABASE_URL="sqlite://$OUT/app.db" \
       STATIC_DIR="$dist" \
       WEBLLM_DIR="$OUT/webllm" \
-      PDFJS_DIR="$OUT/pdfjs" \
       GRAMMAR_TAGS_PATH="$ROOT/data/grammar_tags.yaml" \
       ALLOWED_HOSTS="pentest.invalid" \
       OPENALEX_SEARCH=false \

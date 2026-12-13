@@ -107,7 +107,7 @@ cargo run -p paper-reader-server
 ```
 
 http://127.0.0.1:8080 を開き、`https://arxiv.org/abs/1706.03762` を貼って「開く」。
-例の "Attention Is All You Need" が開きます。arXiv から開けるのは HTML 版がある論文です。それ以外の論文は、PDF をアップロードすれば読めます（PDF の表示には `python3 scripts/fetch_pdfjs.py` で PDF.js を置きます）。
+例の "Attention Is All You Need" が開きます。arXiv から開けるのは HTML 版がある論文です。それ以外の論文は、PDF をアップロードすれば読めます（PDF は Rust の hayro で描くので、追加の準備は要りません）。
 
 ## ドキュメント
 

@@ -35,7 +35,7 @@ hooks:
 
 - SSRF: `/api/paper?url=`・`/api/paper-asset?url=` に、許可したホストの見た目をした別ホスト・IP の別表記（10 進・16 進・IPv6・`0`）・リダイレクトを前提にした URL・
   `file:`・`gopher:`。標的は外へ出られない（届かないプロキシ）ので、**通るかどうか（400 で止まるか）** だけを見る
-- パス: `/api/pdfs/{id}/file`・静的配信（`/../`・`%2e%2e`・`/pdfjs/..%2f`・`/webllm/`）で dist の外のファイルを読めないか
+- パス: `/api/pdfs/{id}/file`・静的配信（`/../`・`%2e%2e`・`/webllm/`）で dist の外のファイルを読めないか
 - アップロード: `POST /api/pdfs?name=` に、`%PDF-` を先頭 1KB に入れた HTML・SVG・巨大なファイル（PDF_MAX_MB=5 を超える）、`name` に `../`・制御文字・長い名前。
   返す Content-Type と `Content-Disposition`、`X-Content-Type-Options` を確かめる
 - DoS: 本文の上限（JSON の巨大な配列・深い入れ子）、LLM の枠を長く握る要求（順番待ちが他人を止めるか）、検索・辞書の重いクエリ。

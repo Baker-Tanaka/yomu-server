@@ -21,7 +21,6 @@ env:
         - ".*/api/auth/setup.*"
         - ".*/api/users.*"
         - ".*/webllm/.*"
-        - ".*/pdfjs/.*"
   parameters:
     failOnError: true
     failOnWarning: false

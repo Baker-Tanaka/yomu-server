@@ -142,6 +142,7 @@ fn native_selection_range() -> Option<Range> {
 /// ブラウザの選択を解除する。同じ箇所をもう一度選んだときも通知されるようにする。
 pub fn clear_selection() {
     crate::selection_menu::hide();
+    crate::pdf_app::clear_selection();
     LAST_SELECTION.with(|l| *l.borrow_mut() = None);
     LAST_RANGE.with(|r| *r.borrow_mut() = None);
     crate::touch_select::remove();

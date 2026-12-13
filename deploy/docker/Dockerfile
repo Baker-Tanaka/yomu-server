@@ -50,7 +50,7 @@ ENV STATIC_DIR=/app/dist \
     GRAMMAR_TAGS_PATH=/app/grammar_tags.yaml \
     DATABASE_URL=sqlite://data/app.db \
     BIND_ADDR=127.0.0.1:8080
-# SQLite・辞書の元データ・PDF.js などは /app/data（ホストの data/ をつなぐ）
+# SQLite・辞書の元データ・WebLLM などは /app/data（ホストの data/ をつなぐ）
 RUN mkdir -p /app/data && chown app:app /app/data
 USER app
 CMD ["paper-reader-server"]

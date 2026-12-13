@@ -30,7 +30,12 @@ mod local_llm;
 #[cfg(target_arch = "wasm32")]
 mod math_view;
 #[cfg(target_arch = "wasm32")]
-mod pdf_gesture;
+mod pdf_app;
+#[cfg(target_arch = "wasm32")]
+mod pdf_engine;
+#[cfg(target_arch = "wasm32")]
+mod pdf_ui;
+#[cfg(target_arch = "wasm32")]
 mod pdf_view;
 #[cfg(target_arch = "wasm32")]
 mod recent;

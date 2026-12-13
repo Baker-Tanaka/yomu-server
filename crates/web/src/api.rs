@@ -628,7 +628,7 @@ pub async fn delete_pdf(id: i64) -> Result<(), String> {
     send_without_body("DELETE", &format!("/api/pdfs/{id}"), None).await
 }
 
-/// PDF の中身を取得する（PDF.js に渡す）。
+/// PDF の中身を取得する（描画の Worker に渡す。pdf_engine.rs）。
 pub async fn fetch_pdf_bytes(url: &str) -> Result<js_sys::Uint8Array, String> {
     let window = web_sys::window().ok_or("window が取得できません")?;
     let resp: Response = JsFuture::from(window.fetch_with_str(url))

@@ -218,7 +218,6 @@ def launch(d: Path, port: int, info: dict, snap: Path) -> None:
         DATABASE_URL=f"sqlite://{d / 'app.db'}",
         STATIC_DIR=info["dist"],
         GRAMMAR_TAGS_PATH=str(src / "data" / "grammar_tags.yaml"),
-        PDFJS_DIR=str(data_path("pdfjs")),
         WEBLLM_DIR=str(data_path("webllm")),
         # 秘密は空に（.env より環境変数が優先される）。Web 検索を動かさない
         OLLAMA_API_KEY="",

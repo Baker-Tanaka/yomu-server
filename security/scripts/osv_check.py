@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Cargo.lock の crates と PDF.js を OSV（https://api.osv.dev）で照会する（cargo-audit / cargo-deny が無くても使える。標準ライブラリだけ）。
+"""Cargo.lock の crates を OSV（https://api.osv.dev）で照会する（cargo-audit / cargo-deny が無くても使える。標準ライブラリだけ）。
 
-- Cargo.lock の crates.io のパッケージ（名前と版）と、scripts/fetch_pdfjs.py が固定している pdfjs-dist（npm）を送る
+- Cargo.lock の crates.io のパッケージ（名前と版）を送る（PDF の描画も Rust の hayro なので、crates だけで足りる）
 - 送るのはパッケージ名と版だけ（コードやリポジトリの名前は送らない）
 - 結果: security/out/static/osv.json と osv.md。見つかれば終了コード 1、照会できなければ 3
 
@@ -27,9 +27,6 @@ def packages() -> list[dict]:
     lock = tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8"))
     out = [{"package": {"name": p["name"], "ecosystem": "crates.io"}, "version": p["version"]}
            for p in lock.get("package", []) if p.get("source") == CRATES_IO]
-    m = re.search(r'^VERSION\s*=\s*"([^"]+)"', (ROOT / "scripts/fetch_pdfjs.py").read_text(encoding="utf-8"), re.M)
-    if m:
-        out.append({"package": {"name": "pdfjs-dist", "ecosystem": "npm"}, "version": m.group(1)})
     return out
 
 
@@ -72,7 +69,7 @@ def main() -> None:
     found = [f for f in found if not f.get("withdrawn")]
     (OUT / "osv.json").write_text(json.dumps({"checked": len(pkgs), "vulns": found}, ensure_ascii=False, indent=1),
                                   encoding="utf-8")
-    lines = ["# OSV の照会結果", "", f"- 照会したパッケージ: {len(pkgs)}（Cargo.lock の crates.io と pdfjs-dist）",
+    lines = ["# OSV の照会結果", "", f"- 照会したパッケージ: {len(pkgs)}（Cargo.lock の crates.io）",
              f"- 見つかった脆弱性: {len(found)}", ""]
     if found:
         lines += ["| パッケージ | 版 | ID | 別名 | 概要 |", "|---|---|---|---|---|"]

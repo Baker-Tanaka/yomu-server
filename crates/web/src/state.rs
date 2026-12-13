@@ -1836,7 +1836,7 @@ fn restore_bookmark(this: &SharedRef, prev: Option<paper_reader_shared::Bookmark
     s.bookmark_error = Some(error);
 }
 
-/// アップロードした PDF を左ペインに表示する（PDF.js で描く）。
+/// アップロードした PDF を左ペインに表示する（pdf_app.rs。描画は Rust の hayro）。
 pub fn open_pdf(this: &SharedRef, ctx: &egui::Context, item: paper_reader_shared::pdf::PdfItem) {
     leave_library(this);
     open_pdf_at(this, ctx, item, None, None);
@@ -1870,12 +1870,12 @@ fn open_pdf_at(
     wasm_bindgen_futures::spawn_local(async move {
         // 前の論文の選択・付箋の印などを片付けてから描く
         dom::set_paper_html("", &item.title);
-        let result = crate::pdf_view::open(&item.file_url()).await;
+        let result = crate::pdf_app::open(&item.file_url()).await;
         let mut s = this.borrow_mut();
         match result {
             Ok(_) => {
                 if let Some(page) = page {
-                    crate::pdf_view::scroll_to_page(page);
+                    crate::pdf_app::scroll_to_page(page);
                 }
                 s.pdf_share = Some((item.id, item.share_key.clone(), paper_url));
                 s.bookmark = None;
@@ -2011,7 +2011,7 @@ fn copy_pdf_share_link(
 ) {
     use paper_reader_shared::share::{PdfShareTarget, ShareTarget, pdf_share_query, share_query};
     let page = if kind == ShareKind::Position {
-        match crate::pdf_view::current_page() {
+        match crate::pdf_app::current_page() {
             Some(p) => Some(p),
             None => {
                 this.borrow_mut().share_message =
@@ -2129,7 +2129,7 @@ pub fn open_paper(this: &SharedRef, ctx: &egui::Context, url: String) {
         match result {
             Ok(paper) => {
                 // PDF を表示していたら閉じる
-                crate::pdf_view::close();
+                crate::pdf_app::close();
                 dom::set_paper_html(&paper.html, &paper.title);
                 // 付箋があれば、続きから読めるようその位置まで移る（共有リンクの位置があればそちらへ移り、付箋は印だけ）
                 s.bookmark_error = None;

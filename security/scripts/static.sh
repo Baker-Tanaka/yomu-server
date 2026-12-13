@@ -1,6 +1,6 @@
 #!/bin/bash
 # 静的な確認をまとめて流す: 依存の脆弱性（cargo audit・cargo deny・OSV）、秘密の混入（gitleaks）、
-# 危ない書き方（semgrep）、PDF.js の版と設定。入っていない道具は飛ばして、入れ方を表示する。
+# 危ない書き方（semgrep）。入っていない道具は飛ばして、入れ方を表示する。
 # 結果は security/out/static/ の下（summary.md に要点）。本番のサーバー・DB・.env には触れない（リポジトリの中のコードと Cargo.lock だけを見る）。
 #
 # 外へ出る通信: OSV（api.osv.dev。パッケージ名と版だけ）、cargo audit の脆弱性 DB の取得（GitHub）、semgrep のルールの取得（semgrep.dev）
@@ -53,14 +53,14 @@ fi
 
 # 3. OSV（cargo-audit / cargo-deny が無くても依存の脆弱性を見られる）
 if [ "$offline" = 1 ]; then
-  row "OSV（Cargo.lock・pdfjs-dist）" "飛ばした" "--offline"
+  row "OSV（Cargo.lock）" "飛ばした" "--offline"
 else
   python3 security/scripts/osv_check.py >"$OUT/osv.txt" 2>&1
   rc=$?
   case $rc in
-    0) row "OSV（Cargo.lock・pdfjs-dist）" "問題なし" "osv.md" ;;
-    1) row "OSV（Cargo.lock・pdfjs-dist）" "要確認" "osv.md" ;;
-    *) row "OSV（Cargo.lock・pdfjs-dist）" "照会できない" "osv.txt" ;;
+    0) row "OSV（Cargo.lock）" "問題なし" "osv.md" ;;
+    1) row "OSV（Cargo.lock）" "要確認" "osv.md" ;;
+    *) row "OSV（Cargo.lock）" "照会できない" "osv.txt" ;;
   esac
 fi
 
@@ -88,23 +88,6 @@ elif have semgrep; then
   row "semgrep" "$([ "$n" = 0 ] && echo 問題なし || echo "要確認（$n 件）")" "semgrep.json"
 else
   row "semgrep" "未導入" "brew install semgrep（または pipx install semgrep）"
-fi
-
-# 6. PDF.js（CVE-2024-4367 は 4.2.67 で直った。isEvalSupported: false でも防げる）
-ver=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' scripts/fetch_pdfjs.py)
-served=""
-[ -f data/pdfjs/VERSION ] && served=$(tr -d '[:space:]' <data/pdfjs/VERSION)
-eval_off=$(grep -c '"isEvalSupported", JsValue::FALSE' crates/web/src/pdf_view.rs || true)
-newer=$(python3 -c "import sys;v=lambda s:tuple(int(x) for x in s.split('.'));print(int(v(sys.argv[1])>=v('4.2.67')))" "$ver" 2>/dev/null || echo 0)
-{
-  echo "pinned=$ver"
-  echo "repo_data_pdfjs=${served:-（無し）}"
-  echo "isEvalSupported_false=$eval_off"
-} >"$OUT/pdfjs.txt"
-if [ "$newer" = 1 ] && [ "$eval_off" -ge 1 ] && { [ -z "$served" ] || [ "$served" = "$ver" ]; }; then
-  row "PDF.js" "問題なし" "固定 ${ver}・isEvalSupported: false（pdfjs.txt）"
-else
-  row "PDF.js" "要確認" "固定 ${ver}・置いてある ${served:-?}・isEvalSupported: false の数 ${eval_off}（pdfjs.txt）"
 fi
 
 echo

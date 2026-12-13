@@ -11,7 +11,7 @@
   Cookie の要らない `POST /api/admin/reload-grammar` もこれで守る
 - **防御用のヘッダー**: ハンドラが付けていなければ `X-Content-Type-Options: nosniff`・`Referrer-Policy: same-origin`・`X-Frame-Options: DENY`・
   `Content-Security-Policy: frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'` を付ける（断った応答にも）。
-  script-src は wasm・WebLLM・PDF.js の確認が要るので、まだ絞っていない
+  script-src は wasm（画面と PDF の描画の Worker）・WebLLM の確認が要るので、まだ絞っていない
 
 ## アカウント
 
@@ -78,7 +78,8 @@
   - 取り消した PDF は新しく取り込めない。すでに取り込んだ人の手元の PDF・見た論文は消さない
   - 利用者を消すと、その人の公開は取り消す（記録は残す）
 
-画面は PDF.js（`scripts/fetch_pdfjs.py` が `PDFJS_DIR` に置き、サーバーが `/pdfjs/` で配信）で左ペインに描き、文字のレイヤーで語・文を選べます。
+画面は Rust の hayro（`crates/pdf-worker`。Web Worker で動く wasm で、PDF を開くまで読み込まない）でページを描き、
+左ペインの 2 つ目の egui（`#pdf_canvas`）に出します。文字と位置も hayro で取り出し、語・文の選択は egui で行います（選んだものは本文の選択と同じく解説ペインへ）。
 表示中の論文の ID は `pdf-<id>` で、履歴にもこの ID で残ります。付箋と目次は PDF では使えません。
 
 ## 論文・辞書・解説

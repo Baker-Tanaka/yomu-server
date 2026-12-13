@@ -12,7 +12,7 @@ Mac の手順・ファイルは何も変わりません。
   外からは、ホストの `tailscale serve` が転送します（[tailnet 内に HTTPS で公開](operations.md#4-tailnet-内に-https-で公開tailscale-serve)と同じ）
 - LLM は、ホストで動かす Ollama（127.0.0.1:11434）を使います。`--profile ollama` を付けると Ollama もコンテナで動かします（これも 127.0.0.1 だけ）。
   **LLM ランタイムを外部に公開しないでください**（`OLLAMA_HOST=0.0.0.0` にしない）
-- データ（SQLite・辞書の元データ・PDF.js・WebLLM）はリポジトリの `data/` をコンテナの `/app/data` につなぎます。コンテナは uid 1000 で動くので、
+- データ（SQLite・辞書の元データ・WebLLM）はリポジトリの `data/` をコンテナの `/app/data` につなぎます。コンテナは uid 1000 で動くので、
   `data/` はその利用者が書けるようにしておきます（`sudo chown -R 1000:1000 data`）
 - 設定は、リポジトリのルートに `.env` があれば読みます（[セットアップ](setup.md) と同じ項目）。秘密の値はイメージには入りません。
   イメージの中の配置に関わる `STATIC_DIR`・`GRAMMAR_TAGS_PATH`・`DATABASE_URL`・`BIND_ADDR` などは compose.yaml の値が優先します
@@ -37,13 +37,10 @@ docker compose -f deploy/docker/compose.yaml exec ollama ollama pull embeddingge
 git clone --depth 1 https://github.com/kujirahand/EJDict data/EJDict
 docker compose -f deploy/docker/compose.yaml run --rm server import-dict
 
-# 3. PDF の表示を使うなら PDF.js を置く（ホストの python3 で。data/pdfjs に入る）
-python3 scripts/fetch_pdfjs.py
-
-# 4. 確かめる
+# 3. 確かめる（PDF の表示は画面に組み込み済みなので、準備は要らない）
 curl -s http://127.0.0.1:8080/api/health
 
-# 5. tailnet に公開する（ホストで）
+# 4. tailnet に公開する（ホストで）
 sudo tailscale serve --bg 8080
 ```
 

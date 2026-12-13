@@ -24,6 +24,9 @@
      {"click": [120, 40], "in": "#egui_canvas"}, // 座標は CSS px（in の要素の左上から）。モバイルではタップ
      {"click": "#splitter"},                      // セレクター
      {"key": "e"}, {"type": "transformer"}, {"scroll": 600, "in": "#paper"},
+     {"drag": [100, 200], "to": [300, 200], "in": "#pdf_canvas"}, // 押したまま動かす（モバイルでは指）
+     {"wheel": -100, "at": [300, 300], "in": "#pdf_canvas", "ctrl": true}, // ホイール（ctrl で拡大縮小）
+     {"long_press": [120, 200], "in": "#pdf_canvas", "to": [260, 200]},   // 指で長押し（to まで広げる）
      {"eval": "document.title"}                   // 結果を報告に書く（300 字まで）
    ]}
 """
@@ -507,6 +510,49 @@ def do_step(c: CDP, step: dict, mobile: bool, out: Path, res: dict, view: str, t
         else:
             c.call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy})
         c.pump(step.get("after", 400) / 1000)
+    elif "drag" in step:
+        # {"drag": [x0, y0], "to": [x1, y1], "in": sel} マウスで押したまま動かす（モバイルでは指）
+        x0, y0 = point(c, {"click": step["drag"], "in": step.get("in")}, "click")
+        x1, y1 = point(c, {"click": step["to"], "in": step.get("in")}, "click")
+        steps = 12
+        if mobile:
+            c.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x0, "y": y0}]})
+            for i in range(1, steps + 1):
+                c.call("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [
+                    {"x": x0 + (x1 - x0) * i / steps, "y": y0 + (y1 - y0) * i / steps}]})
+                c.pump(0.02)
+            c.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        else:
+            c.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x0, "y": y0})
+            c.call("Input.dispatchMouseEvent",
+                   {"type": "mousePressed", "x": x0, "y": y0, "button": "left", "clickCount": 1})
+            for i in range(1, steps + 1):
+                c.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "button": "left", "buttons": 1,
+                       "x": x0 + (x1 - x0) * i / steps, "y": y0 + (y1 - y0) * i / steps})
+                c.pump(0.02)
+            c.call("Input.dispatchMouseEvent",
+                   {"type": "mouseReleased", "x": x1, "y": y1, "button": "left", "clickCount": 1})
+        c.pump(step.get("after", 400) / 1000)
+    elif "wheel" in step:
+        # {"wheel": -100, "at": [x, y], "in": sel, "ctrl": true} ホイール（ctrl なら拡大縮小）
+        x, y = point(c, {"click": step.get("at", step.get("in")), "in": step.get("in") if "at" in step else None}, "click")
+        c.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+        c.call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": x, "y": y, "deltaX": 0,
+               "deltaY": step["wheel"], "modifiers": 2 if step.get("ctrl") else 0})
+        c.pump(step.get("after", 400) / 1000)
+    elif "long_press" in step:
+        # {"long_press": [x, y], "in": sel, "to": [x, y]?} 指で長押し（to があればそのまま動かす）
+        x, y = point(c, {"click": step["long_press"], "in": step.get("in")}, "click")
+        c.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+        c.pump(step.get("hold", 900) / 1000)
+        if "to" in step:
+            x1, y1 = point(c, {"click": step["to"], "in": step.get("in")}, "click")
+            for i in range(1, 11):
+                c.call("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [
+                    {"x": x + (x1 - x) * i / 10, "y": y + (y1 - y) * i / 10}]})
+                c.pump(0.03)
+        c.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        c.pump(step.get("after", 500) / 1000)
     elif "eval" in step:
         val = c.eval(step["eval"])
         res["evals"].append(f"{step['eval'][:60]} → {json.dumps(val, ensure_ascii=False)[:300]}")

@@ -7,7 +7,7 @@
 //!   1 つの上限は PDF_MAX_MB、全員の合計の上限は PDF_STORE_MAX_MB
 //! - サーバーが論文のサイトから取ってきた PDF（fetched）は、ほかの利用者が同じ論文を開いたときにもそのまま使う
 //! - 中身が PDF（`%PDF-` で始まる）かを確かめる。同じファイルを二度上げたら、前のものを返す
-//! - 配信するときは `Content-Security-Policy: sandbox` と `nosniff` を付ける（画面は PDF.js で描く）
+//! - 配信するときは `Content-Security-Policy: sandbox` と `nosniff` を付ける（画面は Rust の hayro で描く。crates/pdf-worker）
 
 use axum::Json;
 use axum::body::Bytes;

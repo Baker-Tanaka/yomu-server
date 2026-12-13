@@ -194,7 +194,8 @@ pub fn login_screen(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
             .spacing([8.0, 8.0])
             .show(ui, |ui| {
                 ui.label("利用者名");
-                ui.add(
+                theme::add_text_edit(
+                    ui,
                     egui::TextEdit::singleline(&mut a.form.name)
                         .hint_text("ここに入力")
                         .desired_width(220.0)
@@ -202,7 +203,8 @@ pub fn login_screen(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
                 );
                 ui.end_row();
                 ui.label("パスワード");
-                let pw = ui.add(
+                let pw = theme::add_text_edit(
+                    ui,
                     egui::TextEdit::singleline(&mut a.form.password)
                         .password(true)
                         .hint_text("ここに入力")
@@ -211,7 +213,8 @@ pub fn login_screen(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
                 ui.end_row();
                 if setup {
                     ui.label("もう一度");
-                    ui.add(
+                    theme::add_text_edit(
+                        ui,
                         egui::TextEdit::singleline(&mut a.form.password2)
                             .password(true)
                             .hint_text("確認のためもう一度")
@@ -330,7 +333,8 @@ fn password_form(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
                 .spacing([8.0, 6.0])
                 .show(ui, |ui| {
                     ui.label("今のパスワード");
-                    ui.add(
+                    theme::add_text_edit(
+                        ui,
                         egui::TextEdit::singleline(&mut f.current)
                             .password(true)
                             .hint_text("ここに入力")
@@ -338,7 +342,8 @@ fn password_form(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
                     );
                     ui.end_row();
                     ui.label("新しいパスワード");
-                    ui.add(
+                    theme::add_text_edit(
+                        ui,
                         egui::TextEdit::singleline(&mut f.new)
                             .password(true)
                             .hint_text("ここに入力")
@@ -488,7 +493,8 @@ fn users_body(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette, me: i64) -> Opt
         if u.reset_for == Some(user.id) {
             ui.horizontal(|ui| {
                 ui.label("新しいパスワード");
-                ui.add(
+                theme::add_text_edit(
+                    ui,
                     egui::TextEdit::singleline(&mut u.reset_password)
                         .password(true)
                         .hint_text("ここに入力")
@@ -518,14 +524,16 @@ fn users_body(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette, me: i64) -> Opt
         .spacing([8.0, 6.0])
         .show(ui, |ui| {
             ui.label("利用者名");
-            ui.add(
+            theme::add_text_edit(
+                ui,
                 egui::TextEdit::singleline(&mut u.new_name)
                     .hint_text("ここに入力")
                     .desired_width(160.0),
             );
             ui.end_row();
             ui.label("パスワード");
-            ui.add(
+            theme::add_text_edit(
+                ui,
                 egui::TextEdit::singleline(&mut u.new_password)
                     .password(true)
                     .hint_text("ここに入力")

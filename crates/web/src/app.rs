@@ -87,8 +87,6 @@ pub struct PaperReaderApp {
     settings_return: Option<dom::Sheet>,
     /// スマホ用レイアウトか（画面幅で決まる。変わったら文字の大きさなどを切り替える）
     mobile: Option<bool>,
-    /// スマホで「少し」のシートの見出しからメニューを開き、シートを上げたところ（閉じるまで見出しだけを描く）
-    peek_menu: bool,
     /// 次の描画で入力欄にフォーカスを移す（「別の論文を開く」を押したとき）
     focus_input: bool,
     /// この描画で重ねた HTML の入力欄。重ねなかった欄は隠す
@@ -307,7 +305,6 @@ impl PaperReaderApp {
             header_menu: None,
             settings_return: None,
             mobile: None,
-            peek_menu: false,
             focus_input: false,
             placed_inputs: Vec::new(),
             open_palette,
@@ -2699,16 +2696,12 @@ impl eframe::App for PaperReaderApp {
         }
         // スマホでシートを「少し」にしているとき、見出しのメニュー（共有・付箋・道すじ）を開くと
         // canvas の高さが足りずに下が切れるので、シートを半分まで上げる（#75）
-        // メニューを閉じるまでは「少し」のときと同じ組み立て（見出しだけ）で描く。組み立てが変わると
-        // メニューのボタンの ID が変わり、開いたメニューが次の描画で閉じてしまうため
-        let any_popup = egui::Popup::is_any_open(&ctx);
-        if mobile && dom::sheet() == dom::Sheet::Peek && any_popup {
+        if mobile && dom::sheet() == dom::Sheet::Peek && egui::Popup::is_any_open(&ctx) {
             dom::raise_sheet(dom::Sheet::Half);
-            self.peek_menu = true;
             ctx.request_repaint();
-        } else if !any_popup {
-            self.peek_menu = false;
         }
+        // 選んでいるあいだは「少し」のシートを、見出しの下に和訳などの帯が入る高さにする（#77）
+        dom::set_peek_selected(mobile && self.shared.borrow().selection.is_some());
         // スマホで文字を入力するときは、キーボードに隠れないようシートを全体まで上げる
         if mobile && ctx.egui_wants_keyboard_input() {
             dom::raise_sheet(dom::Sheet::Full);
@@ -2827,31 +2820,27 @@ impl eframe::App for PaperReaderApp {
                             s.selection.as_ref().map(|sel| sel.mode),
                         )
                     };
-                    // スマホでシートを下げているときに選んだら、見出しの代わりに小さな表示を出す
-                    // （単語は和訳、英文は「解説する」）。
-                    // ほかは何も出さない（高さが足りず、下の部品が半分だけ見えるため）
-                    if mobile
-                        && dom::sheet() == dom::Sheet::Peek
-                        && let Some(mode) = selected
-                    {
-                        // 英語の機能がオフなら辞書は引かないので、単語も「解説する」の表示にする
-                        if mode == Mode::Word && self.shared.borrow().features.english {
-                            self.word_strip(ui, &p);
-                        } else {
-                            self.sentence_strip(ui, &p);
+                    // スマホの見出し（アイコンの行）は、シートの高さや選択に関係なくいつも一番上に出す（#77）。
+                    // いつも同じ順で最初に描くので、見出しのボタン（メニュー）の ID もシートの状態で変わらない
+                    if mobile {
+                        self.header(ui);
+                        ui.add_space(4.0);
+                    }
+                    // シートが「少し」のときは、見出しの下に選んだものの小さな表示だけを出す
+                    // （単語は和訳、英文は「解説する」。選んでいるあいだはシートを少し高くする）。
+                    // タブの中身は見えないので、タブはシートを上げたときに出す
+                    if mobile && dom::sheet() == dom::Sheet::Peek && !dom::keyboard_open() {
+                        if let Some(mode) = selected {
+                            // 英語の機能がオフなら辞書は引かないので、単語も「解説する」の表示にする
+                            if mode == Mode::Word && self.shared.borrow().features.english {
+                                self.word_strip(ui, &p);
+                            } else {
+                                self.sentence_strip(ui, &p);
+                            }
                         }
                         return;
                     }
                     // キーボードが出ているあいだは、下のタブを隠して入力欄と会話を広く見せる
-                    // シートが「少し」のときは見出しの 1 段だけにする（本文を広く見せる。
-                    // タブの中身は見えないので、タブはシートを上げたときに出す）
-                    if mobile
-                        && (dom::sheet() == dom::Sheet::Peek || self.peek_menu)
-                        && !dom::keyboard_open()
-                    {
-                        self.header(ui);
-                        return;
-                    }
                     if mobile && !dom::keyboard_open() {
                         egui::Panel::bottom("bottom-tabs")
                             .show_separator_line(false)
@@ -2860,13 +2849,7 @@ impl eframe::App for PaperReaderApp {
                                 ..Margin::ZERO
                             }))
                             .show(ui, |ui| self.bottom_tabs(ui));
-                    }
-                    // 半分の高さで論文を読んでいる間は見出しを畳み、訳や解説を先に見せる
-                    let compact = mobile && has_paper && dom::sheet() == dom::Sheet::Half;
-                    // PC の見出しは画面の上の共通ヘッダー（DOM）にある
-                    if mobile && !compact {
-                        self.header(ui);
-                        ui.add_space(8.0);
+                        ui.add_space(4.0);
                     }
                     // 論文を読んでいる間は入力欄を隠す（読むモード）。「検索」タブで出す（検索モード）
                     if show_input_bar(has_paper, tab) {

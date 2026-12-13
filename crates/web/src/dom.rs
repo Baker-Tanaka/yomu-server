@@ -587,16 +587,34 @@ impl Sheet {
     /// シートの高さ（px、ホームインジケーターの余白は含まない）。
     fn height(self, layout_h: f64) -> f64 {
         let h = match self {
-            Self::Peek => SHEET_PEEK_PX,
+            Self::Peek => peek_px(),
             Self::Half => layout_h * 0.5,
             Self::Full => sheet_max(layout_h),
         };
-        h.clamp(SHEET_PEEK_PX, sheet_max(layout_h))
+        h.clamp(peek_px(), sheet_max(layout_h))
     }
 }
 
-/// シートを閉じたときの高さ（解説ペインの見出し + 入力欄が見える）
+/// シートを「少し」にしたときの高さ（選んでいるあいだは見出しの下の帯のぶん高くする）。
+fn peek_px() -> f64 {
+    if PEEK_SELECTED.with(Cell::get) {
+        SHEET_PEEK_SELECTED_PX
+    } else {
+        SHEET_PEEK_PX
+    }
+}
+
+/// 選んでいるか（「少し」のシートに和訳などの帯を出すか）を伝える。変わったときだけ高さを直す。
+pub fn set_peek_selected(selected: bool) {
+    if PEEK_SELECTED.with(|c| c.replace(selected)) != selected {
+        apply_sheet_px(None);
+    }
+}
+
+/// シートを閉じたときの高さ（解説ペインの見出しが見える）
 const SHEET_PEEK_PX: f64 = 96.0;
+/// 選んでいるあいだの「少し」の高さ（見出し + 選んだ単語の和訳・英文の「解説する」の帯。#77）
+const SHEET_PEEK_SELECTED_PX: f64 = 156.0;
 /// シートを全体にしたときに上に残す本文の高さ
 const SHEET_FULL_GAP_PX: f64 = 64.0;
 /// シートのつまみの高さ（paper.css の #splitter と合わせる）
@@ -604,7 +622,7 @@ const SPLITTER_PX: f64 = 26.0;
 
 /// シートの高さの上限（つまみと、上に残す本文の分を引く）。
 fn sheet_max(layout_h: f64) -> f64 {
-    (layout_h - SPLITTER_PX - SHEET_FULL_GAP_PX).max(SHEET_PEEK_PX)
+    (layout_h - SPLITTER_PX - SHEET_FULL_GAP_PX).max(peek_px())
 }
 /// シートの状態を保存する localStorage のキー（PC の幅とは別に保存する）
 const SHEET_STORAGE_KEY: &str = "paper-reader.sheet";
@@ -613,6 +631,8 @@ const TAP_SLOP_PX: f64 = 6.0;
 
 thread_local! {
     static SHEET: Cell<Sheet> = const { Cell::new(Sheet::Half) };
+    /// 選んでいるか（「少し」のシートを高くする）
+    static PEEK_SELECTED: Cell<bool> = const { Cell::new(false) };
     /// シートの状態が変わったら描き直してもらう egui（#75）
     static SHEET_REPAINT: RefCell<Option<eframe::egui::Context>> = const { RefCell::new(None) };
 }
@@ -768,7 +788,7 @@ fn apply_sheet_px(px: Option<f64>) {
     }
     let h = px
         .unwrap_or_else(|| sheet().height(layout_h))
-        .clamp(SHEET_PEEK_PX, sheet_max(layout_h));
+        .clamp(peek_px(), sheet_max(layout_h));
     let _ = layout
         .style()
         .set_property("--sheet-h", &format!("{h:.0}px"));

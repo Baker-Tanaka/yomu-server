@@ -479,3 +479,20 @@ pub fn nav_item(
 pub fn body_font(size: f32) -> FontId {
     FontId::proportional(size)
 }
+
+/// 入力欄を置き、入力中にキーボードなどで見えなくなったら、見える位置までスクロールする（#76）。
+///
+/// スマホで入力欄を押すとキーボードが出て、画面が見えている高さに縮む。そのとき下の方の欄は
+/// キーボードに隠れたままになり、何を打っているか見えないので、欄がスクロールの範囲に入るよう送る。
+pub fn add_text_edit(ui: &mut egui::Ui, edit: egui::TextEdit<'_>) -> egui::Response {
+    let resp = ui.add(edit);
+    keep_visible(ui, &resp);
+    resp
+}
+
+/// 入力中の部品が見えている範囲の外にあれば、見える位置までスクロールする。
+pub fn keep_visible(ui: &egui::Ui, resp: &egui::Response) {
+    if resp.has_focus() && !ui.clip_rect().contains_rect(resp.rect) {
+        resp.scroll_to_me(Some(egui::Align::Center));
+    }
+}

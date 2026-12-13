@@ -263,7 +263,8 @@ fn tag_editor(ui: &mut egui::Ui, p: &Palette, key: &str) {
             let mut add_clicked = false;
             let resp = ui
                 .horizontal(|ui| {
-                    let resp = ui.add(
+                    let resp = theme::add_text_edit(
+                        ui,
                         egui::TextEdit::singleline(&mut input)
                             .hint_text("タグを入れて Enter か「、」（例: VLA、強化学習）")
                             .char_limit(MAX_TAG_CHARS * 2)
@@ -439,7 +440,8 @@ fn note_card(ui: &mut egui::Ui, p: &Palette, name: &str, description: &str) {
             });
             match editing {
                 Some(mut text) => {
-                    ui.add(
+                    theme::add_text_edit(
+                        ui,
                         egui::TextEdit::multiline(&mut text)
                             .hint_text("このタグの意味・付ける基準など")
                             .char_limit(MAX_TAG_NOTE_CHARS)

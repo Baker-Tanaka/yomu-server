@@ -56,6 +56,7 @@ pub fn words_tab(shared: &SharedRef, ui: &mut egui::Ui) {
                     .hint_text("単語を絞り込む（前方一致）")
                     .margin(Margin::symmetric(8, 6)),
             );
+            theme::keep_visible(ui, &edit);
             changed |= edit.changed();
             changed |= theme::segmented(
                 ui,
@@ -261,7 +262,8 @@ fn word_form(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, busy: bool) {
             let mut s = shared.borrow_mut();
             let w = &mut s.words;
             ui.label(RichText::new("英単語").size(12.5).color(p.weak));
-            ui.add(
+            theme::add_text_edit(
+                ui,
                 egui::TextEdit::singleline(&mut w.form_word)
                     .hint_text("例: modality")
                     .desired_width(f32::INFINITY),
@@ -271,7 +273,8 @@ fn word_form(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, busy: bool) {
                     .size(12.5)
                     .color(p.weak),
             );
-            ui.add(
+            theme::add_text_edit(
+                ui,
                 egui::TextEdit::singleline(&mut w.form_kana)
                     .hint_text("例: モダリティ")
                     .desired_width(f32::INFINITY),
@@ -281,7 +284,8 @@ fn word_form(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, busy: bool) {
                     .size(12.5)
                     .color(p.weak),
             );
-            ui.add(
+            theme::add_text_edit(
+                ui,
                 egui::TextEdit::multiline(&mut w.form_meanings)
                     .hint_text("例: 様式、様相")
                     .desired_rows(2)

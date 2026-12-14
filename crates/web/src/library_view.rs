@@ -32,10 +32,6 @@ pub const PROMPT_HINT: &str = "探したい研究を文章で（例: 拡散モ�
 pub const PROMPT_HINT_SHORT: &str = "探したい研究を文章で（URL も可）";
 /// 内容の幅の上限（広い画面で行が長くなりすぎないように）
 const MAX_CONTENT_WIDTH: f32 = 880.0;
-/// ツリーの 1 段の字下げ
-const INDENT: f32 = 18.0;
-/// 選んだ論文の枝の外を薄くするときの不透明度（#78）
-const DIMMED_OPACITY: f32 = 0.35;
 
 /// ページの中の切り替え。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -49,14 +45,14 @@ pub enum LibraryView {
     Shared,
     /// マイライブラリ（#73）
     Mine,
-    Tree,
+    /// 論文グラフ（#81。論文ツリーと引用グラフをまとめた）
     Graph,
     /// タグで探す（#73）
     Tags,
 }
 
 impl LibraryView {
-    const ALL: [LibraryView; 10] = [
+    const ALL: [LibraryView; 9] = [
         LibraryView::Home,
         LibraryView::Search,
         LibraryView::Mine,
@@ -64,7 +60,6 @@ impl LibraryView {
         LibraryView::Visited,
         LibraryView::Pdf,
         LibraryView::Shared,
-        LibraryView::Tree,
         LibraryView::Graph,
         LibraryView::Tags,
     ];
@@ -77,7 +72,6 @@ impl LibraryView {
             LibraryView::Visited => "🕘",
             LibraryView::Pdf => "📄",
             LibraryView::Shared => "👥",
-            LibraryView::Tree => "🌳",
             LibraryView::Graph => "🕸",
             LibraryView::Mine => "⭐",
             LibraryView::Tags => "🏷",
@@ -92,8 +86,7 @@ impl LibraryView {
             LibraryView::Visited => "見た論文",
             LibraryView::Pdf => "PDF",
             LibraryView::Shared => "共有された論文",
-            LibraryView::Tree => "論文ツリー",
-            LibraryView::Graph => "引用グラフ",
+            LibraryView::Graph => "論文グラフ",
             LibraryView::Mine => "マイライブラリ",
             LibraryView::Tags => "タグで探す",
         }
@@ -115,11 +108,10 @@ impl LibraryView {
             LibraryView::Shared => {
                 "このサーバーの利用者が「全員に公開」した論文。公開した人と日付つき"
             }
-            LibraryView::Tree => {
-                "論文どうしを親子でつないで保存し、整理します（🌿 読み進めた道すじは保存しない別のものです）。\
-                 自動サーチで関連論文を探し、AI の調査で概要を読みます"
+            LibraryView::Graph => {
+                "保存した論文の親子・引用・自動サーチ論文を 1 つのグラフで見て、たどって広げ、整理します\
+                 （🌿 読み進めた道すじは保存しない別のものです）"
             }
-            LibraryView::Graph => "論文が引用している論文を点と線で見て、たどって広げます",
             LibraryView::Mine => {
                 "共有せずに自分だけの一覧に登録した論文。タグ（説明つき）を付けて整理し、タグで絞れます"
             }
@@ -139,7 +131,7 @@ impl LibraryView {
             | LibraryView::Visited
             | LibraryView::Pdf
             | LibraryView::Shared => "マイ論文",
-            LibraryView::Tree | LibraryView::Graph | LibraryView::Tags => "整理する",
+            LibraryView::Graph | LibraryView::Tags => "整理する",
         }
     }
 }
@@ -169,7 +161,7 @@ fn view_count(this: &SharedRef, v: LibraryView) -> Option<usize> {
             _ => None,
         },
         LibraryView::Shared => Some(s.library.shares.iter().filter(|e| e.listed).count()),
-        LibraryView::Tree => Some(s.library.nodes.len()),
+        LibraryView::Graph => Some(s.library.nodes.len()),
         LibraryView::Mine => crate::mylib_view::count(),
         _ => None,
     }
@@ -334,14 +326,12 @@ pub struct LibraryState {
     /// 自動サーチ中の論文
     auto_running: HashSet<String>,
     auto_errors: HashMap<String, String>,
-    /// 畳んでいるツリーの論文
-    collapsed: HashSet<String>,
     /// 選んだ論文（その枝の外を薄くする。#78）
     pub focus: Option<String>,
     /// 開いたときに検索欄にフォーカスを移す
     pub focus_input: bool,
     /// 引用グラフ
-    pub graph: crate::citation_graph::GraphState,
+    pub graph: crate::paper_graph_view::GraphState,
     /// 検索先（arXiv か全分野）
     pub source: SearchSource,
     /// 共有された論文（全員に公開されているもの + 自分のリンクだけの共有）
@@ -427,11 +417,11 @@ pub fn refresh(this: &SharedRef, ctx: &egui::Context) {
     });
 }
 
-/// ライブラリを引用グラフで開き、`id` の論文を中心にする。
+/// ライブラリを論文グラフで開き、`id` の論文を出して選び、引用を広げる。
 pub fn open_graph(this: &SharedRef, ctx: &egui::Context, id: &str, title: &str) {
     this.borrow_mut().library.view = LibraryView::Graph;
     open(this, ctx);
-    crate::citation_graph::set_center(this, ctx, id, title);
+    crate::paper_graph_view::show_paper(this, ctx, id, title, true);
 }
 
 /// 論文を開いて、読む画面に戻る（arXiv・bioRxiv・medRxiv・ChemRxiv）。
@@ -762,10 +752,6 @@ fn put_node(this: &SharedRef, ctx: &egui::Context, req: LibraryPut) {
                 let mut s = this.borrow_mut();
                 let l = &mut s.library;
                 l.notice = None;
-                // 新しい親は開いておく（入れた論文が見えるように）
-                if let Some(p) = &req.parent_id {
-                    l.collapsed.remove(p);
-                }
             }
             Err(e) => this.borrow_mut().library.notice = Some(e),
         }
@@ -793,7 +779,6 @@ fn auto_search(this: &SharedRef, ctx: &egui::Context, id: String) {
             return;
         }
         l.auto_errors.remove(&id);
-        l.collapsed.remove(&id);
     }
     ctx.request_repaint();
     let this = this.clone();
@@ -840,13 +825,10 @@ pub(crate) enum Action {
     Remove(String),
     AutoSearch(String),
     InvestigateTop(String),
-    ToggleCollapse(String),
-    /// 引用グラフの中心にする（ID, 題名）
-    ShowGraph(String, String),
     /// ツリーを Markdown でクリップボードに入れる（共有）
     CopyTree,
-    /// 論文ツリーを PNG で保存する（#78）
-    SaveTreePng,
+    /// 論文グラフを PNG で保存する（#78・#81）
+    SaveGraphPng,
     /// 読み進めた道すじを PNG で保存する（#78）
     SaveTrailPng,
     /// 論文を選んで、その枝の外を薄くする（None でやめる。#78）
@@ -947,7 +929,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
         crate::app::notice(ui, &p, &msg);
         ui.add_space(6.0);
     }
-    if loading && tree_count == 0 && view == LibraryView::Tree {
+    if loading && tree_count == 0 && view == LibraryView::Graph {
         ui.spinner();
     }
 
@@ -960,17 +942,19 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
     let mut actions = Vec::new();
     if view == LibraryView::Graph {
         // グラフはドラッグで動かすので、スクロールの外に置き、詳しい情報だけ下でスクロールする
-        crate::citation_graph::header(this, ui, &p);
+        crate::paper_graph_view::header(this, ui, &p, &mut actions);
         ui.add_space(6.0);
         let height = (ui.available_height() * if mobile { 0.55 } else { 0.62 }).max(240.0);
-        crate::citation_graph::canvas(this, ui, &p, height);
+        crate::paper_graph_view::canvas(this, ui, &p, height);
         ui.add_space(8.0);
         egui::ScrollArea::vertical()
             .id_salt("library_graph_details")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.set_max_width(ui.available_width().min(MAX_CONTENT_WIDTH));
-                crate::citation_graph::details(this, ui, &p, &mut actions);
+                crate::paper_graph_view::details(this, ui, &p, &mut actions);
+                ui.add_space(8.0);
+                trail_section(&this.borrow(), ui, &p, &mut actions);
                 ui.add_space(24.0);
             });
     } else {
@@ -986,7 +970,6 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
                     LibraryView::Later => host.read_later(ui),
                     LibraryView::Pdf => crate::pdf_view::list_ui(this, ui, &p),
                     LibraryView::Shared => shared_view(this, ui, &p, host.is_admin(), &mut actions),
-                    LibraryView::Tree => tree_view(this, ui, &p, &mut actions),
                     LibraryView::Visited => visited_view(this, ui, &p, &mut actions),
                     LibraryView::Graph => {}
                     LibraryView::Mine => crate::mylib_view::mine_view(this, ui, &p),
@@ -1005,7 +988,10 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
             Action::Remove(id) => remove_node(this, &ctx, id),
             Action::AutoSearch(id) => auto_search(this, &ctx, id),
             Action::CopyTree => state::copy_library_tree(this, &ctx),
-            Action::SaveTreePng => save_tree_png(this),
+            Action::SaveGraphPng => {
+                let msg = crate::paper_graph_view::save_png(this);
+                this.borrow_mut().share_message = Some(msg);
+            }
             Action::SaveTrailPng => {
                 let mut s = this.borrow_mut();
                 let lines = paper_reader_shared::tree_image::trail_lines(&s.trail);
@@ -1013,17 +999,6 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
             }
             Action::Focus(id) => this.borrow_mut().library.focus = id,
             Action::InvestigateTop(scope) => investigate_top(this, &ctx, &scope),
-            Action::ShowGraph(id, title) => {
-                this.borrow_mut().library.view = LibraryView::Graph;
-                crate::citation_graph::set_center(this, &ctx, &id, &title);
-            }
-            Action::ToggleCollapse(id) => {
-                let mut s = this.borrow_mut();
-                let c = &mut s.library.collapsed;
-                if !c.remove(&id) {
-                    c.insert(id);
-                }
-            }
             Action::Publish(req) => publish(this, &ctx, req),
             Action::Unpublish(id) => unpublish(this, &ctx, id),
             Action::OpenSharedPdf(key) => open_shared_pdf(this, &ctx, key),
@@ -1142,7 +1117,7 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
                 ),
                 (
                     "③",
-                    "集める: 「＋ 後で読む」で積み、論文ツリーで論文どうしを整理",
+                    "集める: 「＋ 後で読む」で積み、論文グラフで論文どうしを整理",
                 ),
             ] {
                 ui.horizontal_wrapped(|ui| {
@@ -1393,7 +1368,7 @@ fn search_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
     if l.prompt.is_empty() {
         ui.label(
             RichText::new(
-                "見つけた論文は「読む」で開き、「＋ 後で読む」で積み、「論文ツリー」で論文どうしの親子に整理できます。\
+                "見つけた論文は「読む」で開き、「＋ 後で読む」で積み、「論文グラフ」で論文どうしの親子・引用を見て整理できます。\
                  「AI が上位を読む」を押すと、LLM が上位の論文の概要を読んで関連度と要点をまとめます。",
             )
             .color(p.text),
@@ -1717,7 +1692,7 @@ fn paper_card(
             }
             if openable {
                 if c.in_tree {
-                    theme::chip(ui, "論文ツリーにあり", p.ok, p.ok.gamma_multiply(0.15));
+                    theme::chip(ui, "論文グラフにあり", p.ok, p.ok.gamma_multiply(0.15));
                 } else {
                     if let Some(parent) = c.default_parent
                         && theme::subtle_button(ui, "＋ この論文の下に追加")
@@ -1729,8 +1704,7 @@ fn paper_card(
                             Some(&parent.paper_id),
                         )));
                     }
-                    if let Some(parent) =
-                        add_menu(ui, "🌳 論文ツリーへ ▾", c.nodes, &HashSet::new())
+                    if let Some(parent) = add_menu(ui, "🕸 論文グラフへ ▾", c.nodes, &HashSet::new())
                     {
                         actions.push(Action::AddToTree(put_from_item(item, parent.as_deref())));
                     }
@@ -1848,16 +1822,6 @@ pub(crate) fn add_menu(
     chosen
 }
 
-/// 論文ツリーを PNG で保存する（選んでいれば、その枝の外を薄くした図で）。
-fn save_tree_png(this: &SharedRef) {
-    let mut s = this.borrow_mut();
-    let lines = paper_reader_shared::tree_image::library_lines(
-        &s.library.nodes,
-        s.library.focus.as_deref(),
-    );
-    s.share_message = Some(save_png("🌳 論文ツリー", &lines, "paper-tree"));
-}
-
 /// 画像にして保存し、結果の文を返す（成功したか, 文）。
 fn save_png(
     heading: &str,
@@ -1871,137 +1835,13 @@ fn save_png(
     }
 }
 
-fn tree_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<Action>) {
-    let s = this.borrow();
-    let l = &s.library;
-    ui.label(
-        RichText::new(
-            "末端の論文の「🔍 自動サーチ」で関連論文を探し、自動サーチ論文として下に出します。「◎ 選ぶ」で、その論文の枝のほかを薄くできます。",
-        )
-        .size(12.5)
-        .color(p.weak),
-    );
-    ui.add_space(6.0);
-    trail_section(&s, ui, p, actions);
-    if l.nodes.is_empty() {
-        if l.loaded {
-            ui.label(
-                RichText::new(
-                    "まだ論文がありません。「見た論文」や「AI 検索」の結果の「論文ツリーに追加」から入れてください。",
-                )
-                .color(p.weak),
-            );
-        }
-        return;
-    }
-    ui.horizontal_wrapped(|ui| {
-        if ui
-            .button("🔗 論文ツリーをコピー（Markdown）")
-            .on_hover_text(
-                "論文ツリーを、題名に arXiv のリンクを付けた入れ子のリストにしてコピーします。メモやチャットに貼って共有できます",
-            )
-            .clicked()
-        {
-            actions.push(Action::CopyTree);
-        }
-        if ui
-            .button("🖼 PNG で保存")
-            .on_hover_text(
-                "論文ツリーを画像（PNG）にして保存します。論文を選んでいれば、ほかの論文を薄くした図になります",
-            )
-            .clicked()
-        {
-            actions.push(Action::SaveTreePng);
-        }
-        if let Some((ok, m)) = &s.share_message {
-            ui.label(
-                RichText::new(m)
-                    .size(12.5)
-                    .color(if *ok { p.ok } else { p.error }),
-            );
-        }
-    });
-    // 選んだ論文（ツリーから外した後なら選んでいないのと同じ）と、薄くしない枝（#78）
-    let focus = l
-        .focus
-        .as_deref()
-        .filter(|f| l.nodes.iter().any(|n| n.paper_id == *f));
-    let branch = focus.map(|f| paper_reader_shared::tree_image::branch_of(&l.nodes, f));
-    if let Some(f) = focus {
-        let title = l
-            .nodes
-            .iter()
-            .find(|n| n.paper_id == f)
-            .map_or("", |n| n.title.as_str());
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new(format!(
-                    "◎ 「{}」とその親・子の論文のほかを薄くしています",
-                    paper_reader_shared::tree_image::clip_title(title, 40)
-                ))
-                .size(12.5)
-                .color(p.accent),
-            );
-            if theme::subtle_button(ui, "✕ やめる").clicked() {
-                actions.push(Action::Focus(None));
-            }
-        });
-    }
-    ui.add_space(4.0);
-    let later: HashSet<&str> = s.read_later.items.iter().map(|i| i.id.as_str()).collect();
-    let order = tree_order(&l.nodes);
-    // 畳んだ論文の下は出さない
-    let mut hidden_below: Option<usize> = None;
-    for (i, depth) in order {
-        if let Some(d) = hidden_below {
-            if depth > d {
-                continue;
-            }
-            hidden_below = None;
-        }
-        let node = &l.nodes[i];
-        let leaf = is_leaf(&l.nodes, &node.paper_id);
-        let collapsed = l.collapsed.contains(&node.paper_id);
-        if collapsed {
-            hidden_below = Some(depth);
-        }
-        let suggestions: Vec<&AutoSuggestion> = l
-            .suggestions
-            .iter()
-            .filter(|sg| sg.parent_id == node.paper_id)
-            .collect();
-        let dimmed = branch.as_ref().is_some_and(|b| !b.contains(&node.paper_id));
-        ui.horizontal(|ui| {
-            if dimmed {
-                ui.set_opacity(DIMMED_OPACITY);
-            }
-            ui.add_space(INDENT * depth as f32);
-            ui.vertical(|ui| {
-                tree_row(
-                    ui,
-                    p,
-                    l,
-                    node,
-                    RowState {
-                        leaf,
-                        collapsed,
-                        has_suggestions: !suggestions.is_empty(),
-                        visited: s.trail.visited(&node.paper_id),
-                        focused: focus == Some(node.paper_id.as_str()),
-                    },
-                    actions,
-                );
-                if !collapsed {
-                    suggestions_view(ui, p, l, node, &suggestions, &later, actions);
-                }
-            });
-        });
-        ui.add_space(6.0);
-    }
-}
-
-/// ツリー画面の上の「読み進めた道すじ」（#72。保存しない）。押すとその論文へ、arXiv の論文は「＋ ツリーへ」で保存できる。
-fn trail_section(s: &state::Shared, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<Action>) {
+/// 論文グラフの下の「読み進めた道すじ」（#72。保存しない）。押すとその論文へ、arXiv の論文は「＋ 論文グラフへ」で保存できる。
+pub(crate) fn trail_section(
+    s: &state::Shared,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    actions: &mut Vec<Action>,
+) {
     let trail = &s.trail;
     if trail.is_empty() {
         return;
@@ -2037,14 +1877,12 @@ fn trail_section(s: &state::Shared, ui: &mut egui::Ui, p: &Palette, actions: &mu
                 return;
             };
             if saved.contains(id) {
-                ui.label(RichText::new("🌳 論文ツリーにあり").size(11.5).color(p.ok));
+                ui.label(RichText::new("🕸 論文グラフにあり").size(11.5).color(p.ok));
                 return;
             }
             if ui
-                .small_button("＋ 論文ツリーへ")
-                .on_hover_text(
-                    "保存している論文ツリーに足します（元の論文が論文ツリーにあれば、その下に）",
-                )
+                .small_button("＋ 論文グラフへ")
+                .on_hover_text("論文グラフに保存します（元の論文が保存してあれば、その下に）")
                 .clicked()
             {
                 let parent = node
@@ -2071,10 +1909,106 @@ fn trail_section(s: &state::Shared, ui: &mut egui::Ui, p: &Palette, actions: &mu
     ui.add_space(8.0);
 }
 
+/// 論文グラフで選んだ、保存した論文のカード（#81。読む・選ぶ・自動サーチ・親を変える・外す と、自動サーチ論文の調査）。
+pub(crate) fn tree_node_card(
+    s: &state::Shared,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    id: &str,
+    actions: &mut Vec<Action>,
+) {
+    let l = &s.library;
+    let Some(node) = l.nodes.iter().find(|n| n.paper_id == id) else {
+        return;
+    };
+    let suggestions = l.suggestions.iter().filter(|sg| sg.parent_id == id).count();
+    tree_row(
+        ui,
+        p,
+        l,
+        node,
+        RowState {
+            leaf: is_leaf(&l.nodes, id),
+            has_suggestions: suggestions > 0,
+            visited: s.trail.visited(id),
+            focused: l.focus.as_deref() == Some(id),
+        },
+        actions,
+    );
+    if suggestions == 0 {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new(format!(
+                "自動サーチ論文 {suggestions} 本（グラフの点線の先。点を選ぶと調査・追加できます）"
+            ))
+            .size(12.5)
+            .color(p.accent),
+        );
+        let pending = l
+            .suggestions
+            .iter()
+            .any(|sg| sg.parent_id == id && sg.investigation.is_none());
+        if pending && investigate_button(ui, l.investigating.contains(id)) {
+            actions.push(Action::InvestigateTop(id.to_string()));
+        }
+    });
+}
+
+/// 論文グラフで選んだ自動サーチ論文のカード（#81。`key` はグラフの点のキー）。
+pub(crate) fn suggestion_card(
+    s: &state::Shared,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    parent: &str,
+    key: &str,
+    actions: &mut Vec<Action>,
+) {
+    let l = &s.library;
+    let found = match key.strip_prefix("sugg:") {
+        Some(rest) => rest
+            .rsplit_once('#')
+            .and_then(|(_, k)| k.parse::<usize>().ok())
+            .and_then(|k| l.suggestions.get(k)),
+        None => l.suggestions.iter().find(|sg| {
+            sg.parent_id == parent
+                && paper_reader_shared::library::arxiv_base_id(&sg.item.id).unwrap_or(&sg.item.id)
+                    == key
+        }),
+    };
+    let Some(sg) = found else {
+        return;
+    };
+    let later: HashSet<&str> = s.read_later.items.iter().map(|i| i.id.as_str()).collect();
+    let local = l.investigations.get(&inv_key(parent, &sg.item.id));
+    let done = sg.investigation.clone().map(InvState::Done);
+    let inv = match (&done, local) {
+        (Some(d), _) => Some(d),
+        (None, Some(InvState::Done(_))) | (None, None) => None,
+        (None, Some(other)) => Some(other),
+    };
+    ui.label(RichText::new("自動サーチ論文").size(12.0).color(p.accent));
+    paper_card(
+        ui,
+        p,
+        &sg.item,
+        Some(&sg.query),
+        inv,
+        CardCtx {
+            scope: parent,
+            in_tree: false,
+            later: later.contains(sg.item.id.as_str()),
+            nodes: &l.nodes,
+            default_parent: l.nodes.iter().find(|n| n.paper_id == parent),
+        },
+        actions,
+    );
+}
+
 /// 論文ツリーの 1 行の状態。
 struct RowState {
     leaf: bool,
-    collapsed: bool,
     has_suggestions: bool,
     /// 読み進めた道すじにあるか（引用から読み進めたか）
     visited: Option<bool>,
@@ -2092,7 +2026,6 @@ fn tree_row(
 ) {
     let RowState {
         leaf,
-        collapsed,
         has_suggestions,
         visited,
         focused,
@@ -2103,17 +2036,8 @@ fn tree_row(
         egui::Stroke::new(1.0, p.card_stroke)
     };
     theme::card_with_stroke(ui, stroke, |ui| {
+        ui.label(RichText::new("保存した論文").size(12.0).color(p.ok));
         ui.horizontal(|ui| {
-            if !leaf || has_suggestions {
-                let arrow = if collapsed { "▸" } else { "▾" };
-                if ui
-                    .add(egui::Button::new(arrow).frame(false))
-                    .on_hover_text(if collapsed { "開く" } else { "畳む" })
-                    .clicked()
-                {
-                    actions.push(Action::ToggleCollapse(node.paper_id.clone()));
-                }
-            }
             let title = ui
                 .add(
                     egui::Label::new(
@@ -2167,12 +2091,6 @@ fn tree_row(
             if theme::subtle_button(ui, label).on_hover_text(tip).clicked() {
                 actions.push(Action::Focus(next));
             }
-            if theme::subtle_button(ui, "🕸 引用グラフ")
-                .on_hover_text("この論文を中心に、引用している論文をグラフで表示します")
-                .clicked()
-            {
-                actions.push(Action::ShowGraph(node.paper_id.clone(), node.title.clone()));
-            }
             if leaf {
                 if l.auto_running.contains(&node.paper_id) {
                     ui.spinner();
@@ -2197,7 +2115,7 @@ fn tree_row(
                 }));
             }
             if theme::subtle_button(ui, "外す")
-                .on_hover_text("論文ツリーから外します（下の論文はひとつ上に付け替えます）")
+                .on_hover_text("論文グラフから外します（下の論文はひとつ上に付け替えます）")
                 .clicked()
             {
                 actions.push(Action::Remove(node.paper_id.clone()));
@@ -2205,68 +2123,6 @@ fn tree_row(
         });
         if let Some(e) = l.auto_errors.get(&node.paper_id) {
             ui.label(RichText::new(e).size(12.5).color(p.error));
-        }
-    });
-}
-
-fn suggestions_view(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    l: &LibraryState,
-    node: &LibraryNode,
-    suggestions: &[&AutoSuggestion],
-    later: &HashSet<&str>,
-    actions: &mut Vec<Action>,
-) {
-    if suggestions.is_empty() {
-        return;
-    }
-    ui.add_space(4.0);
-    egui::CollapsingHeader::new(
-        RichText::new(format!("自動サーチ論文（{}）", suggestions.len()))
-            .size(13.0)
-            .color(p.accent),
-    )
-    .id_salt(("auto_suggestions", &node.paper_id))
-    .default_open(true)
-    .show(ui, |ui| {
-        let running = l.investigating.contains(&node.paper_id);
-        ui.horizontal_wrapped(|ui| {
-            if suggestions.iter().any(|sg| sg.investigation.is_none())
-                && investigate_button(ui, running)
-            {
-                actions.push(Action::InvestigateTop(node.paper_id.clone()));
-            }
-        });
-        // 調べたものは関連度の高い順に、まだのものは見つけた順に
-        let mut sorted: Vec<&&AutoSuggestion> = suggestions.iter().collect();
-        sorted.sort_by_key(|sg| {
-            std::cmp::Reverse(sg.investigation.as_ref().map_or(0, |r| r.relevance))
-        });
-        for sg in sorted {
-            let local = l.investigations.get(&inv_key(&node.paper_id, &sg.item.id));
-            let done = sg.investigation.clone().map(InvState::Done);
-            let inv = match (&done, local) {
-                (Some(d), _) => Some(d),
-                (None, Some(InvState::Done(_))) | (None, None) => None,
-                (None, Some(other)) => Some(other),
-            };
-            paper_card(
-                ui,
-                p,
-                &sg.item,
-                Some(&sg.query),
-                inv,
-                CardCtx {
-                    scope: &node.paper_id,
-                    in_tree: false,
-                    later: later.contains(sg.item.id.as_str()),
-                    nodes: &l.nodes,
-                    default_parent: Some(node),
-                },
-                actions,
-            );
-            ui.add_space(6.0);
         }
     });
 }
@@ -2282,7 +2138,7 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
     }
     let s = this.borrow();
     ui.label(
-        RichText::new("開いたことのある論文です。「論文ツリーに追加」で、ほかの論文の下などに入れて整理できます。")
+        RichText::new("開いたことのある論文です。「論文グラフに追加」で、ほかの論文の下などに入れて整理できます。")
             .size(12.5)
             .color(p.weak),
     );
@@ -2350,9 +2206,9 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
                     }));
                 }
                 if tree_ids.contains(base) {
-                    theme::chip(ui, "論文ツリーにあり", p.ok, p.ok.gamma_multiply(0.15));
+                    theme::chip(ui, "論文グラフにあり", p.ok, p.ok.gamma_multiply(0.15));
                 } else if let Some(parent) =
-                    add_menu(ui, "＋ 論文ツリーに追加 ▾", &l.nodes, &HashSet::new())
+                    add_menu(ui, "＋ 論文グラフに追加 ▾", &l.nodes, &HashSet::new())
                 {
                     actions.push(Action::AddToTree(LibraryPut {
                         paper_id: base.to_string(),

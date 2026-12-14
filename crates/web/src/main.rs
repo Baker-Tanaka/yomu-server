@@ -9,8 +9,6 @@ mod app;
 #[cfg(target_arch = "wasm32")]
 mod app_chrome;
 #[cfg(target_arch = "wasm32")]
-mod citation_graph;
-#[cfg(target_arch = "wasm32")]
 mod cite_peek;
 #[cfg(target_arch = "wasm32")]
 mod command_palette;
@@ -35,6 +33,8 @@ mod local_llm;
 mod math_view;
 #[cfg(target_arch = "wasm32")]
 mod mylib_view;
+#[cfg(target_arch = "wasm32")]
+mod paper_graph_view;
 #[cfg(target_arch = "wasm32")]
 mod pdf_app;
 #[cfg(target_arch = "wasm32")]

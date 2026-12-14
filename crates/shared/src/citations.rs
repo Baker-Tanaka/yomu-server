@@ -158,7 +158,7 @@ pub fn build_graph(
     g
 }
 
-fn node_title(c: &CitedPaper) -> String {
+pub(crate) fn node_title(c: &CitedPaper) -> String {
     let t = c
         .title
         .as_deref()

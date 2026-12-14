@@ -93,7 +93,7 @@
       `pdf: PdfItem` を返します（`html` は空。画面は PDF 表示で開く）。次からは保存済みの PDF を返し、サイトにはアクセスしません。
       ほかの利用者が取ってきた同じ論文の PDF があれば、それを開いた人の PDF に加えて返します（`pdf_docs.fetched = 1` のものだけ。アップロードした PDF は使わない）
   - arXiv で HTML 版が無い（404）論文は、`https://arxiv.org/pdf/<id>` を取って同じく `pdf` で返します（ファイル名 `arxiv-<id>.pdf`。
-    題名は abs ページの `citation_title`）。引用グラフ（参考文献）は HTML 版が無い論文では使えません
+    題名は abs ページの `citation_title`）。論文グラフの引用（参考文献）は HTML 版が無い論文では使えません
   - ChemRxiv（`https://chemrxiv.org/engage/chemrxiv/article-details/<記事 ID>`）: 本文は PDF だけなので、公開 API
     （`/engage/chemrxiv/public-api/v1/items/<記事 ID>`）で PDF の URL と題名を引き、PDF を取って同じく `pdf` で返します（ファイル名 `chemrxiv-<記事 ID>.pdf`）
   - 取得先・リダイレクト先・API が返した PDF の URL は、すべて ALLOWED_HOSTS の https に限ります。PDF は `PDF_MAX_MB`・`PDF_STORE_MAX_MB` の範囲で保存します
@@ -164,7 +164,7 @@
   - `PUT /api/library` body: `{ paper_id, parent_id?, title, authors, summary? }` → 204（ツリーに入れる。すでにあれば親を変える。
     版なしの arXiv ID。親がツリーに無い・自分やその下の論文を親にする・500 件を超えるときは 400）
   - `DELETE /api/library?paper_id=` → 204（ツリーから外す。子はひとつ上に付け替え、その論文の自動サーチ論文も消す）
-  - `GET /api/library/citations?paper_id=` → `{ paper_id, title, citations: [{ label, title?, arxiv_id?, text }] }`（引用グラフ。
+  - `GET /api/library/citations?paper_id=` → `{ paper_id, title, citations: [{ label, title?, arxiv_id?, text }] }`（論文グラフの引用。
     版なしの arXiv ID の論文の参考文献（LaTeXML の `ltx_bibitem`）を、最大 300 件、書かれた順に返す。本文は `/api/paper` と同じ
     `paper_cache` を使い、無ければ arXiv の HTML 版を取ってきてキャッシュする（見た論文には記録しない）。`arxiv_id` と `title` は
     書式から確かに分かるときだけ（`crates/shared/src/cite.rs`。論文自身を指す ID は除く）。LLM は使わない。HTML 版が無ければ 404）

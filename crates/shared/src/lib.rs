@@ -10,6 +10,7 @@ pub mod library;
 mod mathtex;
 pub mod mylib;
 mod palette;
+pub mod paper_graph;
 pub mod pdf;
 pub mod pdf_render;
 pub mod pdf_text;

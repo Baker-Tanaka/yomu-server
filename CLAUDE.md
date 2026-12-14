@@ -60,9 +60,9 @@ GET  /api/read-later            … 後で読む論文の一覧（後から積�
 PUT  /api/read-later            … 後で読むの一番上に積む。body: { paper_id, title, authors }。版なしの ID で 1 論文 1 件
 DELETE /api/read-later?paper_id= … 後で読むから外す
 GET /api/library / PUT /api/library / DELETE /api/library?paper_id=
-                                 … 論文ライブラリ（全画面の検索・管理ページ）の、論文どうしの親子ツリー（画面では「🌳 論文ツリー」。保存しない「🌿 読み進めた道すじ」とは別）と自動サーチ論文（利用者ごと）
+                                 … 論文ライブラリ（全画面の検索・管理ページ）の、論文どうしの親子ツリーと自動サーチ論文（利用者ごと）。画面では引用とまとめて「🕸 論文グラフ」（#81。保存しない「🌿 読み進めた道すじ」とは別）
 GET  /api/library/citations?paper_id= … arXiv の論文の参考文献（本文のキャッシュから取り出す。LLM は使わない）。
-                                   ライブラリの引用グラフで、中心の論文の周りに引用している論文を並べ、選んだ論文の引用をさらに広げる
+                                   論文グラフで、選んだ論文の引用を外側に広げる
 POST /api/library/queries       … 1 つの文章から LLM が arXiv の検索キーワードを複数作る（検索は画面が /api/search で順に行う）
 POST /api/library/auto-search   … ツリーの論文の題名・概要から関連論文を探し、自動サーチ論文として保存する
 POST /api/library/investigate   … 論文の概要（abstract）だけを LLM が読み、関連度・要点・関連の理由をまとめる（自動調査。共有のキャッシュ）

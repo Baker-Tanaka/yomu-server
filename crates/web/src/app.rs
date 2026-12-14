@@ -39,7 +39,7 @@ const NARROW_TABS_WIDTH: f32 = 340.0;
 const GEAR_WIDTH: f32 = 36.0;
 const SUBTITLE_MIN_WIDTH: f32 = 56.0;
 const LIBRARY_HINT: &str =
-    "論文ライブラリ（AI 検索・論文ツリー・自動サーチ・引用グラフ・見た論文）を全画面で開きます";
+    "論文ライブラリ（AI 検索・論文グラフ・自動サーチ・見た論文）を全画面で開きます";
 /// スマホ用の下端のタブの高さと、文字を小さくするタブの幅
 const BOTTOM_TAB_HEIGHT: f32 = 38.0;
 const NARROW_BOTTOM_TAB_WIDTH: f32 = 66.0;

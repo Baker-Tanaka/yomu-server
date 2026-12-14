@@ -58,7 +58,7 @@ pub fn items(shared: &SharedRef, query: &str) -> Vec<Item<Command>> {
     {
         all.push(item(
             "本文",
-            "この論文の引用グラフを開く",
+            "この論文を論文グラフで開く（引用を広げる）",
             Command::OpenGraph(id, title),
         ));
     }
@@ -78,7 +78,7 @@ pub fn items(shared: &SharedRef, query: &str) -> Vec<Item<Command>> {
     all.push(item("移動", "後で読むを表示", Command::ShowReadLater));
     all.push(item(
         "移動",
-        "論文ライブラリを開く（探す・後で読む・PDF・共有・論文ツリー）",
+        "論文ライブラリを開く（探す・後で読む・PDF・共有・論文グラフ）",
         Command::OpenLibrary,
     ));
     for (choice, label) in [

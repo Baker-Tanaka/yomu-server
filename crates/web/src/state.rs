@@ -2132,7 +2132,8 @@ fn copy_pdf_share_link(
 pub fn copy_library_tree(this: &SharedRef, ctx: &egui::Context) {
     let text = paper_reader_shared::share::tree_markdown(&this.borrow().library.nodes);
     if text.is_empty() {
-        this.borrow_mut().share_message = Some((false, "論文ツリーに論文がありません".into()));
+        this.borrow_mut().share_message =
+            Some((false, "論文グラフに保存した論文がありません".into()));
         return;
     }
     copy_to_clipboard(this, ctx, text);

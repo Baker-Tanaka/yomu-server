@@ -2606,6 +2606,8 @@ pub fn submit_feedback(this: &SharedRef, ctx: &egui::Context) {
                     f.original_body.clear();
                     f.labels.clear();
                     f.stage = FeedbackStage::Done(created);
+                    // DB に保存したなら、保存した Issue の一覧を読み直す（#80）
+                    crate::issue_qr_view::mark_stale();
                     true
                 }
                 Err(e) => {

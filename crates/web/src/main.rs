@@ -24,6 +24,8 @@ mod formula;
 mod image_viewer;
 #[cfg(target_arch = "wasm32")]
 mod issue_list_view;
+#[cfg(target_arch = "wasm32")]
+mod issue_qr_view;
 mod issue_view;
 #[cfg(target_arch = "wasm32")]
 mod library_view;
@@ -43,6 +45,8 @@ mod pdf_engine;
 mod pdf_ui;
 #[cfg(target_arch = "wasm32")]
 mod pdf_view;
+#[cfg(target_arch = "wasm32")]
+mod qr_scan;
 #[cfg(target_arch = "wasm32")]
 mod recent;
 #[cfg(target_arch = "wasm32")]

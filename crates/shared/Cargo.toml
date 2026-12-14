@@ -6,6 +6,11 @@ license.workspace = true
 
 [dependencies]
 serde.workspace = true
+# Issue を QR で運ぶときの JSON（issue_qr.rs）
+serde_json.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+# issue_qr のテストで、作った QR を画像にして読み戻す（web と同じ版）
+qrcode = { version = "0.15.0", default-features = false }
+rqrr = { version = "0.11.0", default-features = false }

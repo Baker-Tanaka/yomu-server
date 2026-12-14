@@ -114,6 +114,28 @@ pub struct IssueTrackerPut {
     pub provider: Option<IssueProvider>,
     pub repo: String,
     pub gitlab_url: String,
+    /// 送り先ではなく、このサーバーの DB に保存する（#80）
+    pub store_db: Option<bool>,
+}
+
+/// このサーバーの DB に保存した Issue（#80）。
+pub async fn fetch_stored_issues()
+-> Result<paper_reader_shared::issue::StoredIssuesResponse, String> {
+    get_json("/api/stored-issues").await
+}
+
+/// 保存した Issue を消す（書いた本人か管理者）。
+pub async fn delete_stored_issue(
+    id: i64,
+) -> Result<paper_reader_shared::issue::StoredIssuesResponse, String> {
+    request_json::<_, ()>("DELETE", &format!("/api/stored-issues?id={id}"), None, None).await
+}
+
+/// QR で運んできた Issue を、自分のアカウントで送り先に作る（#80）。
+pub async fn import_issue(
+    packet: &paper_reader_shared::issue_qr::IssuePacket,
+) -> Result<IssueCreated, String> {
+    post_json("/api/issues/import", Some(packet)).await
 }
 
 pub async fn fetch_issue_tracker() -> Result<IssueTrackerResponse, String> {

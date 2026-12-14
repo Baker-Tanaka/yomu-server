@@ -1322,3 +1322,39 @@ body.chrome.ribbon-right #image-viewer.docked { left: 0; right: var(--ribbon-w);
   #web-viewer .wv-icon { display: none; }
   #web-viewer .wv-ext, #web-viewer .wv-close { padding: 0 8px; font-size: 12px; }
 }
+
+/* ───────────── QR から Issue を取り込む（qr_scan.rs、#80）───────────── */
+#qr-scan {
+  position: fixed;
+  inset: 0;
+  z-index: 66;
+  display: flex;
+  flex-direction: column;
+  background: #000;
+  color: #fff;
+  font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+#qr-scan[hidden] { display: none; }
+#qr-scan .qs-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+#qr-scan .qs-title { flex: 1; font-weight: 600; font-size: 15px; }
+#qr-scan .qs-close {
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 14px;
+}
+#qr-scan .qs-video { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: #000; }
+#qr-scan .qs-foot { flex: none; padding: 10px 14px 14px; }
+#qr-scan .qs-progress { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.2); overflow: hidden; }
+#qr-scan .qs-fill { height: 100%; width: 0; background: #4ade80; transition: width 0.2s; }
+#qr-scan .qs-status { margin: 8px 0 0; font-size: 14px; line-height: 1.5; }

@@ -32,6 +32,7 @@ mod search;
 mod settings;
 mod shares;
 mod static_files;
+mod stored_issues;
 mod tagger;
 mod web_search;
 mod words;
@@ -335,6 +336,11 @@ fn optional_routes(config: &Config) -> Router<AppState> {
             )
             .route("/feedback/preview", post(feedback::post_preview))
             .route("/issues", get(issues::get_issues))
+            .route("/issues/import", post(stored_issues::post_import))
+            .route(
+                "/stored-issues",
+                get(stored_issues::get_list).delete(stored_issues::delete_one),
+            )
             .route(
                 "/issue-tracker",
                 get(issues::get_tracker).put(issues::put_tracker),

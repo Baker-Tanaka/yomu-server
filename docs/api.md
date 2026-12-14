@@ -204,7 +204,7 @@
     メッセージには、論文の URL や arXiv ID なら検索を使わずに開けることを添えます（自動サーチでも、続くキーワードを送り続けません）
 - フィードバック（不具合・要望）はサーバーの DB に保存せず、管理者が設定した送り先（GitHub・GitLab）にそのまま Issue を作る（[feedback.md](feedback.md)）。
   既定では無効で、`FEEDBACK_ENABLED=true` のときだけ。それ以外なら `/api/feedback*`・`/api/issue*` は 404
-- `GET /api/feedback` → `{ labels: [{ name, color, description, kind }], tracker, can_issue }`
+- `GET /api/feedback` → `{ labels: [{ name, color, description, kind }], tracker, can_issue, store_db }`（`store_db` なら DB に保存する設定で、`can_issue` はいつも true）
   （`tracker` は Issue の送り先（未設定なら null）、`can_issue` は自分がその送り先のアカウントを登録しているか）
 - `POST /api/feedback/preview` body: `{ title, body, include_context, context: { paper_id, paper_title, selection, tab, user_agent }, rewrite? }`
   → `{ title, labels, saved_body, llm_labeled, body, rewritten, original_saved_body }`（`saved_body` は Issue の本文。LLM のラベル付けは同時実行 1 件の枠を使い、20 秒待っても空かなければラベル無し）
@@ -213,13 +213,19 @@
 - `POST /api/feedback` body: `{ title, body, labels, include_context, context }` → `{ number, url }`（作った Issue。GitLab の `number` はプロジェクト内の番号 iid）。
   Issue は**送った利用者が登録した自分のアカウント**で作る。送り先が未設定・アカウントが未登録なら 409。ラベルは固定の一覧に無いものを捨て、
   API の `labels` と本文の末尾の両方に書く（権限の無い利用者のラベルはサービスが捨てるため）。同じ利用者は 5 秒あけ（400）、作っている間の 2 つ目は 409。
-  Issue はできたのに応答を読めないときは 502 で「押し直すと 2 つになる」と知らせる
+  Issue はできたのに応答を読めないときは 502 で「押し直すと 2 つになる」と知らせる。
+  DB に保存する設定（#80）なら送り先には送らず、このサーバーの `stored_issues` に保存して `{ number: 保存の番号, url: "" }` を返す（1,000 件を超えたら 409）
+- `GET /api/stored-issues` → `{ items: [{ id, title, body, labels, author, created_at, mine }], store_db }`（DB に保存した Issue。新しい順。ログインしていれば誰でも）
+- `DELETE /api/stored-issues?id=` → 同上（書いた本人と管理者だけ。ほかの人は 403）
+- `POST /api/issues/import` body: `{ title, body, labels }` → `{ number, url }`（#80。別のサーバーの QR から組み立てた Issue を、押した利用者のアカウントで送り先に作る。
+  題名 200 文字・本文 8,000 文字・ラベル 10 個まで、制御文字は 400。ラベルは固定の一覧に無いものを捨てる。本文の最後に QR で運んだことを書き添える）
 - `GET /api/issues?state=open|closed&page=<1..100>` → `{ tracker, items: [{ number, title, open, url, author, labels, comments, created_at }], has_next, authenticated }`
   - 送り先のリポジトリの Issue を新しい順に 30 件ずつ（GitHub の一覧に混ざるプルリクエストは除く）。送り先が無ければ `tracker: null`・空
   - 自分のトークンがあればそれで、無ければ認証なしで取る（`authenticated: false`。非公開のリポジトリは 409 で登録を案内する）
   - `url` は送り先のリポジトリの Issue の URL だけ（違えば番号から組み立てる）。`has_next` は GitHub の `Link: rel="next"`・GitLab の `X-Next-Page` から
-- `GET /api/issue-tracker` → `{ tracker: { provider: github|gitlab, repo, gitlab_url } | null, gitlab_url }`（ログインしていれば誰でも）
-- `PUT /api/issue-tracker` body: `{ provider: github|gitlab|null, repo, gitlab_url }` → 同上（管理者だけ）。`provider: null` で送り先を外す。
+- `GET /api/issue-tracker` → `{ tracker: { provider: github|gitlab, repo, gitlab_url } | null, gitlab_url, store_db }`（ログインしていれば誰でも）
+- `PUT /api/issue-tracker` body: `{ provider: github|gitlab|null, repo, gitlab_url, store_db? }` → 同上（管理者だけ）。`provider: null` で送り先を外す。
+  `store_db`（#80）を true にすると、Issue を送り先ではなくこのサーバーの DB に保存する（省けば変えない）。
   `repo` は GitHub なら `owner/name`、GitLab なら `group/project`（サブグループも可）。`gitlab_url` は https のオリジンだけ（空なら https://gitlab.com）。
   ループバック・内部向けの IP・`localhost`・`.local` は 400
 - `GET /api/issue-accounts` → `{ accounts: [{ provider, host_url, login, created_at }], can_register }`（自分の分だけ。トークンは返さない。

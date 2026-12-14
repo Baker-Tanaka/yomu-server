@@ -99,17 +99,23 @@ DELETE /api/knowledge?id=       … 知識を消す
                                    （解説・チャットでは意味の近い知識を添え、explain は knowledge イベントで知らせる。添えた知識は解説キャッシュのキーに含める）
 GET  /api/grammar-tags          … 文法タグ一覧・カテゴリ・履歴での出現回数
 POST /api/admin/reload-grammar  … 文法タグを読み直す（127.0.0.1 から直接の要求のみ。転送ヘッダー付きは拒否）
-GET  /api/feedback              … ラベル定義と、Issue の送り先・自分が Issue を作れるか（報告はサーバーに保存しない）
+GET  /api/feedback              … ラベル定義と、Issue の送り先・自分が Issue を作れるか・DB に保存する設定か（既定は報告をサーバーに保存しない）
 POST /api/feedback/preview      … 不具合・要望の下書きに LLM がラベル（種類・機能の場所）とタイトルを付け、Issue の本文を組み立てて返す（まだ送らない）
                                    rewrite なら本文の文章も整える（既定。確認画面で書いたままの文章にも戻せる）
 POST /api/feedback              … 確認した内容で、管理者が設定した送り先（GitHub か GitLab）に Issue を作る。送った利用者が登録した
-                                   自分のアカウント（トークン）で作り、{ number, url } を返す。サーバーの DB には保存しない
+                                   自分のアカウント（トークン）で作り、{ number, url } を返す。既定ではサーバーの DB には保存しない。
+                                   管理者が「DB に保存」を選んでいるときだけ、送り先には送らずこのサーバーの DB に保存し、{ number: 保存の番号, url: "" } を返す（#80）
+GET  /api/stored-issues / DELETE /api/stored-issues?id=
+                                 … DB に保存した Issue の一覧（ログイン中なら誰でも）と削除（書いた本人と管理者）。画面は 💬 の下に並べ、
+                                   「📤 QR で書き出す」で Issue を小分けにした QR（shared/issue_qr.rs）を順に見せる
+POST /api/issues/import         … 別の Yomu サーバーが書き出した QR を iPhone のカメラで読んで（端末の中で rqrr で読む。外へ送らない）組み立てた
+                                   Issue を、押した利用者のアカウントで送り先に作る（同じ QR は数えず、取り込んだ Issue はもう一度は取り込まない）
 GET  /api/issues?state=open|closed&page=
                                  … 送り先のリポジトリの Issue の一覧（新しい順に 30 件ずつ。プルリクエストは除く）。自分のトークンがあればそれで、
                                    無ければ認証なしで取る。画面では行を押すとその Issue の Web ページを新しいタブで開く
                                    （既定では無効で、FEEDBACK_ENABLED=true のときだけ。無効なら /api/feedback* と /api/issue* は 404。docs/feedback.md）
 GET  /api/issue-tracker / PUT /api/issue-tracker
-                                 … Issue の送り先（github・gitlab、リポジトリ、GitLab のサーバー）。読むのはログイン中なら誰でも、設定は管理者だけ
+                                 … Issue の送り先（github・gitlab、リポジトリ、GitLab のサーバー）と、DB に保存するか（store_db。#80）。読むのはログイン中なら誰でも、設定は管理者だけ
 GET  /api/issue-accounts / PUT /api/issue-accounts / DELETE /api/issue-accounts?provider=
                                  … 自分の GitHub・GitLab のアカウント。PUT はトークンでサービスに問い合わせてユーザー名を確かめ、ISSUE_TOKEN_KEY で暗号化して保存する。
                                    トークンは返さない
@@ -203,7 +209,9 @@ UI の反応と結果の表示をできるだけ速くする。ただし速さ�
     覚える利用者名の数には上限を付ける。パスワードを再設定したら、他人ならその人のセッションを全部、自分なら今のセッション以外を消す。セッションは HttpOnly・SameSite=Strict の Cookie で、
     DB にはトークンのハッシュだけを置く。個人のデータの読み書きは必ずログイン中の利用者の user_id で絞る。
     利用者の管理・Issue の送り先の設定は管理者だけ。フィードバックを書くのはログイン中で、送り先のアカウントを登録した人なら誰でも
-  - フィードバックは既定で無効（FEEDBACK_ENABLED=true のときだけ）。サーバーの DB には保存せず、送信した利用者のアカウントでそのまま Issue にする。
+  - フィードバックは既定で無効（FEEDBACK_ENABLED=true のときだけ）。既定ではサーバーの DB には保存せず、送信した利用者のアカウントでそのまま Issue にする。
+    管理者が ⚙ で「DB に保存」を選んだときだけ、送り先には送らずに stored_issues に保存する（上限 1,000 件。一覧はログイン中の全員、削除は本人と管理者）。
+    QR での書き出し・読み取りは端末の中だけで行い、QR の中身は組み立てたあとにハッシュと長さを確かめてから使う
     送る前に本文をプレビューで見せ、送り先（公開リポジトリなら公開される）を明記する。論文・選択テキスト・ブラウザ情報の添付は利用者が選ぶ。スクリーンショットは扱わない
   - フィードバックのラベルは固定の一覧から選ぶ（LLM の出力は enum で縛り、サーバーでも検証する）
 - 信頼性

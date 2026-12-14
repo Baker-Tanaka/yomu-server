@@ -6,6 +6,7 @@ pub mod citations;
 mod cite;
 mod formula;
 pub mod issue;
+pub mod issue_qr;
 pub mod library;
 mod mathtex;
 pub mod mylib;
@@ -1034,9 +1035,12 @@ pub struct FeedbackMeta {
     /// Issue の送り先（管理者が設定したとき）
     #[serde(default)]
     pub tracker: Option<issue::IssueTracker>,
-    /// 自分が送り先のアカウントを登録しているか（Issue を作れるか）
+    /// 自分が送り先のアカウントを登録しているか（Issue を作れるか）。DB に保存する設定なら、いつも true
     #[serde(default)]
     pub can_issue: bool,
+    /// 送り先ではなく、このサーバーの DB に保存する設定か（#80）
+    #[serde(default)]
+    pub store_db: bool,
 }
 
 /// フィードバック本文の上限（文字数）

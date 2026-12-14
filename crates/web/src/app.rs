@@ -3225,6 +3225,11 @@ impl PaperReaderApp {
             ui.separator();
             crate::issue_list_view::issue_list(&self.shared, ui, p, &ctx);
         }
+        // DB に保存した Issue と、QR での書き出し・取り込み（#80）
+        ui.add_space(10.0);
+        ui.separator();
+        let admin = self.account.borrow().is_admin();
+        crate::issue_qr_view::section(ui, p, meta.as_ref(), admin);
     }
 
     fn feedback_edit(&mut self, ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
@@ -3438,11 +3443,14 @@ impl PaperReaderApp {
         }
         ui.horizontal(|ui| {
             let title_ok = !self.shared.borrow().feedback.title.trim().is_empty();
-            let label = meta
-                .and_then(|m| m.tracker.as_ref())
-                .map_or("Issue を作る".to_string(), |t| {
-                    format!("{} に Issue を作る", t.provider.label())
-                });
+            let label = if meta.is_some_and(|m| m.store_db) {
+                "このサーバーに保存する".to_string()
+            } else {
+                meta.and_then(|m| m.tracker.as_ref())
+                    .map_or("Issue を作る".to_string(), |t| {
+                        format!("{} に Issue を作る", t.provider.label())
+                    })
+            };
             if theme::primary_button(ui, &label, title_ok && can_issue).clicked() {
                 state::submit_feedback(&self.shared, ctx);
             }
@@ -3455,16 +3463,25 @@ impl PaperReaderApp {
     fn feedback_done(&mut self, ui: &mut egui::Ui, p: &Palette, created: &IssueCreated) {
         ui.add_space(6.0);
         theme::card(ui, |ui| {
-            ui.label(
-                RichText::new(format!("Issue #{} を作りました", created.number))
-                    .size(16.0)
-                    .strong()
-                    .color(p.ok),
-            );
-            ui.hyperlink_to(
-                RichText::new(format!("Issue #{} を開く ↗", created.number)).size(13.0),
-                &created.url,
-            );
+            // URL が無いのは、このサーバーの DB に保存したとき（#80）
+            let head = if created.url.is_empty() {
+                format!("Issue #{} をこのサーバーに保存しました", created.number)
+            } else {
+                format!("Issue #{} を作りました", created.number)
+            };
+            ui.label(RichText::new(head).size(16.0).strong().color(p.ok));
+            if created.url.is_empty() {
+                ui.label(
+                    RichText::new("下の「このサーバーに保存した Issue」から QR で書き出せます")
+                        .size(12.5)
+                        .color(p.weak),
+                );
+            } else {
+                ui.hyperlink_to(
+                    RichText::new(format!("Issue #{} を開く ↗", created.number)).size(13.0),
+                    &created.url,
+                );
+            }
         });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -3482,6 +3499,11 @@ impl PaperReaderApp {
 
 /// 💬 の画面の頭に出す、送り先の説明。
 fn issue_destination(meta: Option<&FeedbackMeta>) -> String {
+    if meta.is_some_and(|m| m.store_db) {
+        return "このサーバーの DB に保存します（送り先には送りません）。保存した Issue は下の一覧から QR で書き出し、\
+                別の Yomu サーバーで取り込んで GitHub・GitLab に送れます。"
+            .into();
+    }
     match meta.and_then(|m| m.tracker.as_ref()) {
         Some(t) => format!(
             "{} の Issue にします（送り先: {}）。あなたが登録した {} のアカウントで作ります。\

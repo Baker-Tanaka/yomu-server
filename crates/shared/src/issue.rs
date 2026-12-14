@@ -81,6 +81,9 @@ pub struct IssueTrackerResponse {
     pub tracker: Option<IssueTracker>,
     /// GitLab のサーバー（未設定なら gitlab.com）。アカウントの登録先
     pub gitlab_url: String,
+    /// 送り先ではなく、このサーバーの DB に保存する設定か（#80）
+    #[serde(default)]
+    pub store_db: bool,
 }
 
 /// 登録した自分のアカウント（トークンは返さない）。
@@ -372,6 +375,37 @@ pub struct IssueListResponse {
     pub has_next: bool,
     /// 自分のトークンで取得したか（false なら認証なし。非公開のリポジトリは見られない）
     pub authenticated: bool,
+}
+
+/// このサーバーの DB に保存した Issue（#80）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StoredIssue {
+    pub id: i64,
+    pub title: String,
+    /// Issue の本文（書いたときの状況を含む Markdown）
+    pub body: String,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    /// 書いた利用者の名前
+    pub author: String,
+    pub created_at: i64,
+    /// 自分が書いたか（消せる）
+    #[serde(default)]
+    pub mine: bool,
+}
+
+/// `GET /api/stored-issues` の応答。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StoredIssuesResponse {
+    pub items: Vec<StoredIssue>,
+    /// DB に保存する設定か
+    pub store_db: bool,
+}
+
+/// `DELETE /api/stored-issues` のクエリ。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoredIssueQuery {
+    pub id: i64,
 }
 
 /// Issue の一覧の 1 ページの件数

@@ -180,7 +180,7 @@ pub fn label_infos() -> Vec<FeedbackLabel> {
 #[derive(Default)]
 pub struct FeedbackState {
     /// 利用者ごとの、最後に Issue を送った時刻
-    last_submit: Mutex<HashMap<i64, Instant>>,
+    pub(crate) last_submit: Mutex<HashMap<i64, Instant>>,
 }
 
 // ───────────── ラベル付け（LLM） ─────────────
@@ -458,10 +458,12 @@ pub async fn get_feedback(
     user: CurrentUser,
 ) -> AppResult<Json<FeedbackMeta>> {
     let (tracker, can_issue) = crate::issues::status_for(&state.db, user.id).await?;
+    let store_db = crate::stored_issues::store_db(&state.db).await?;
     Ok(Json(FeedbackMeta {
         labels: label_infos(),
         tracker,
-        can_issue,
+        can_issue: can_issue || store_db,
+        store_db,
     }))
 }
 
@@ -604,7 +606,31 @@ pub async fn post_submit(
         body: &body,
         labels: &labels,
     };
-    let created = crate::issues::create_issue(&state, user.id, &issue).await?;
+    let created = if crate::stored_issues::store_db(&state.db).await? {
+        // 管理者が「DB に保存」を選んでいる（#80）: 送り先には送らず、このサーバーに保存する
+        let id = crate::stored_issues::insert(
+            &state.db,
+            user.id,
+            &title,
+            &body,
+            &labels,
+            crate::stored_issues::MAX_STORED_ISSUES,
+        )
+        .await?
+        .ok_or_else(|| {
+            AppError::Conflict(format!(
+                "保存した Issue が上限（{} 件）に達しました。管理者が一覧から要らないものを消してください",
+                crate::stored_issues::MAX_STORED_ISSUES
+            ))
+        })?;
+        tracing::info!(user = user.id, id, "issue stored in db");
+        IssueCreated {
+            number: u32::try_from(id).unwrap_or(0),
+            url: String::new(),
+        }
+    } else {
+        crate::issues::create_issue(&state, user.id, &issue).await?
+    };
     // 作れたときだけ数える（送り先・アカウントの不備で断られたら、直してすぐ送り直せる。同時の 2 つ目は create_issue が断る）
     state
         .feedback
@@ -616,7 +642,7 @@ pub async fn post_submit(
 }
 
 /// 同じ利用者が続けて送るのを断る（前に Issue を作ってから MIN_SUBMIT_INTERVAL あける）。
-async fn check_interval(feedback: &FeedbackState, user_id: i64) -> AppResult<()> {
+pub(crate) async fn check_interval(feedback: &FeedbackState, user_id: i64) -> AppResult<()> {
     let mut last = feedback.last_submit.lock().await;
     last.retain(|_, t| t.elapsed() < MIN_SUBMIT_INTERVAL);
     if last.contains_key(&user_id) {

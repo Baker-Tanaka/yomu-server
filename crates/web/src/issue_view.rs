@@ -27,6 +27,8 @@ pub struct IssuePanel {
     edit_provider: Option<IssueProvider>,
     edit_repo: String,
     edit_gitlab_url: String,
+    /// このサーバーの DB に保存するか（#80）
+    edit_store_db: bool,
     /// (成功したか, 文言)
     message: Option<(bool, String)>,
 }
@@ -47,6 +49,7 @@ impl IssuePanel {
             .map(|t| t.repo.clone())
             .unwrap_or_default();
         self.edit_gitlab_url = t.gitlab_url.clone();
+        self.edit_store_db = t.store_db;
         self.tracker = Some(t);
     }
 }
@@ -340,6 +343,13 @@ fn tracker_form(ui: &mut egui::Ui, p: &Palette, panel: &mut IssuePanel) -> Optio
                 ui.end_row();
             }
         });
+    ui.checkbox(
+        &mut panel.edit_store_db,
+        "Issue をこのサーバーの DB に保存する（送り先には送らない）",
+    )
+    .on_hover_text(
+        "保存した Issue は 💬 の一覧で見られ、「📤 QR で書き出す」で別の Yomu サーバーへ運んで、そこから GitHub・GitLab に送れます",
+    );
     let problem = tracker_problem(panel);
     if let Some(e) = &problem {
         ui.label(RichText::new(e).size(11.5).color(p.weak));
@@ -349,6 +359,7 @@ fn tracker_form(ui: &mut egui::Ui, p: &Palette, panel: &mut IssuePanel) -> Optio
             || t.tracker.as_ref().map(|t| t.repo.as_str()).unwrap_or("") != panel.edit_repo.trim()
             || (panel.edit_provider == Some(IssueProvider::Gitlab)
                 && t.gitlab_url != panel.edit_gitlab_url.trim())
+            || t.store_db != panel.edit_store_db
     });
     let enabled = !panel.busy && changed && problem.is_none();
     theme::primary_button(ui, "送り先を保存", enabled)
@@ -376,6 +387,7 @@ fn run(acct: &AccountRef, ctx: &egui::Context, action: Action) {
             provider: a.issue.edit_provider,
             repo: a.issue.edit_repo.trim().to_string(),
             gitlab_url: a.issue.edit_gitlab_url.trim().to_string(),
+            store_db: Some(a.issue.edit_store_db),
         }
     };
     let acct = acct.clone();

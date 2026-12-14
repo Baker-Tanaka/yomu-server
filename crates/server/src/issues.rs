@@ -772,6 +772,7 @@ pub async fn get_tracker(
     Ok(Json(IssueTrackerResponse {
         tracker,
         gitlab_url,
+        store_db: crate::stored_issues::store_db(&state.db).await?,
     }))
 }
 
@@ -783,6 +784,9 @@ pub struct TrackerPut {
     pub repo: String,
     #[serde(default)]
     pub gitlab_url: String,
+    /// 送り先ではなく、このサーバーの DB に保存するか（#80。省けば変えない）
+    #[serde(default)]
+    pub store_db: Option<bool>,
 }
 
 /// 管理者の入力を確かめて、保存する値にする。
@@ -805,16 +809,21 @@ pub async fn put_tracker(
     let put = parse(body)?;
     let (provider, repo, gitlab_url) = validate_tracker(&put).map_err(AppError::BadRequest)?;
     save_tracker(&state.db, provider, &repo, &gitlab_url).await?;
+    if let Some(on) = put.store_db {
+        crate::stored_issues::set_store_db(&state.db, on).await?;
+    }
     tracing::info!(
         provider = provider.map(IssueProvider::as_str),
         %repo,
         %gitlab_url,
+        store_db = put.store_db,
         "issue tracker updated"
     );
     let (tracker, gitlab_url) = load_tracker(&state.db).await?;
     Ok(Json(IssueTrackerResponse {
         tracker,
         gitlab_url,
+        store_db: crate::stored_issues::store_db(&state.db).await?,
     }))
 }
 
@@ -1256,6 +1265,7 @@ mod tests {
             provider: Some(IssueProvider::Github),
             repo: " owner/name ".into(),
             gitlab_url: String::new(),
+            store_db: None,
         };
         assert_eq!(
             validate_tracker(&put).unwrap(),
@@ -1269,6 +1279,7 @@ mod tests {
             provider: None,
             repo: "ignored".into(),
             gitlab_url: "https://git.example.com".into(),
+            store_db: None,
         };
         assert_eq!(
             validate_tracker(&off).unwrap(),
@@ -1278,6 +1289,7 @@ mod tests {
             provider: Some(IssueProvider::Gitlab),
             repo: "g/p".into(),
             gitlab_url: "http://127.0.0.1".into(),
+            store_db: None,
         };
         assert!(validate_tracker(&bad).is_err());
     }

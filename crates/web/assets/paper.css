@@ -1258,3 +1258,67 @@ body.chrome.ribbon-right #image-viewer.docked { left: 0; right: var(--ribbon-w);
 @media (max-width: 800px) {
   .image-viewer-hint { display: none; }
 }
+
+/* ───────────── ネット記事をアプリの中で開く枠（web_viewer.rs、#79）───────────── */
+#web-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  display: flex;
+  flex-direction: column;
+  background: var(--pane-bg);
+  font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+#web-viewer[hidden] { display: none; }
+#web-viewer .wv-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--chrome-bg);
+  border-bottom: 1px solid var(--rule);
+  color: var(--heading);
+}
+#web-viewer .wv-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  font-size: 14px;
+}
+#web-viewer .wv-ext, #web-viewer .wv-close {
+  flex: none;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--rule);
+  background: var(--paper-bg);
+  color: var(--link);
+  font-size: 13px;
+  text-decoration: none;
+  cursor: pointer;
+}
+#web-viewer .wv-close { color: var(--heading); }
+#web-viewer .wv-hint {
+  flex: none;
+  margin: 0;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+#web-viewer .wv-frame {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: #fff;
+}
+@media (max-width: 600px) {
+  #web-viewer .wv-icon { display: none; }
+  #web-viewer .wv-ext, #web-viewer .wv-close { padding: 0 8px; font-size: 12px; }
+}

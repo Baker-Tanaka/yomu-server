@@ -25,11 +25,15 @@ pub const MAX_TAG_NOTES: usize = 1_000;
 /// マイライブラリの 1 件。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MyLibraryItem {
+    /// 論文は版なしの ID、ネット記事（#79）は [`article_key`]
     pub paper_id: String,
     pub title: String,
     #[serde(default)]
     pub authors: Vec<String>,
     pub added_at: i64,
+    /// ネット記事の URL（論文なら空）
+    #[serde(default)]
+    pub url: String,
 }
 
 /// タグ（名前・説明・付けた論文の数）。
@@ -55,10 +59,17 @@ pub struct MyLibraryResponse {
 /// `PUT /api/my-library` の body。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MyLibraryPut {
+    /// ネット記事を登録するときは空でよい（`url` から決める）
+    #[serde(default)]
     pub paper_id: String,
+    /// ネット記事は空なら URL から作る
+    #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub authors: Vec<String>,
+    /// ネット記事（#79）の URL。空なら論文
+    #[serde(default)]
+    pub url: String,
 }
 
 /// `DELETE /api/my-library` のクエリ。
@@ -161,9 +172,140 @@ pub fn has_all_tags(tags: &[String], selected: &[String]) -> bool {
     })
 }
 
+/// ネット記事の URL の長さの上限
+pub const MAX_ARTICLE_URL_CHARS: usize = 2_000;
+/// ネット記事の鍵の頭
+pub const ARTICLE_KEY_PREFIX: &str = "web:";
+
+/// ネット記事（#79）の URL を整える。https だけ（アプリの中の枠で開くため。http は混在コンテンツで出せない）。
+/// 利用者名・パスワード付き、空白・制御文字、ホストが無いもの、長すぎるものは理由を返す。
+/// サーバーはこの URL を取得しない（画面がブラウザーの枠で開くだけ）。
+pub fn normalize_article_url(input: &str) -> Result<String, String> {
+    let u = input.trim();
+    if u.is_empty() {
+        return Err("記事の URL を入れてください".into());
+    }
+    if u.chars().count() > MAX_ARTICLE_URL_CHARS {
+        return Err(format!("URL は {MAX_ARTICLE_URL_CHARS} 文字までです"));
+    }
+    if u.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("URL に空白や使えない文字があります".into());
+    }
+    let Some((scheme, rest)) = u.split_once("://") else {
+        return Err("https:// で始まる URL を入れてください".into());
+    };
+    if !scheme.eq_ignore_ascii_case("https") {
+        return Err("https:// の記事だけ登録できます".into());
+    }
+    let split = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(split);
+    if authority.contains('@') {
+        return Err("利用者名やパスワードを含む URL は登録できません".into());
+    }
+    let host = authority.rsplit_once(':').map_or(authority, |(h, port)| {
+        if port.bytes().all(|b| b.is_ascii_digit()) {
+            h
+        } else {
+            authority
+        }
+    });
+    if host.is_empty() || host.starts_with('.') || host.contains('\\') {
+        return Err("URL のホスト名がありません".into());
+    }
+    let tail = if tail.is_empty() || !tail.starts_with('/') {
+        format!("/{tail}")
+    } else {
+        tail.to_string()
+    };
+    Ok(format!(
+        "https://{}{}",
+        authority.to_ascii_lowercase(),
+        tail
+    ))
+}
+
+/// ネット記事の鍵（`web:` + URL の 64 ビットのハッシュ（FNV-1a）の 16 桁）。タグ・マイライブラリの ID に使う。
+pub fn article_key(url: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in url.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{ARTICLE_KEY_PREFIX}{h:016x}")
+}
+
+/// ネット記事の鍵か。
+pub fn is_article_key(key: &str) -> bool {
+    key.strip_prefix(ARTICLE_KEY_PREFIX)
+        .is_some_and(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// 題名を書かなかったネット記事の題名（ホスト + パス）。
+pub fn article_fallback_title(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let end = rest.find(['?', '#']).unwrap_or(rest.len());
+    rest[..end].trim_end_matches('/').to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn article_url_accepts_https_and_normalizes_scheme_and_host() {
+        assert_eq!(
+            normalize_article_url("  HTTPS://Example.COM/News/Item?id=1#top ").unwrap(),
+            "https://example.com/News/Item?id=1#top"
+        );
+        assert_eq!(
+            normalize_article_url("https://example.com").unwrap(),
+            "https://example.com/"
+        );
+    }
+
+    #[test]
+    fn article_url_rejects_unsafe_or_broken_input() {
+        for bad in [
+            "",
+            "http://example.com/a",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "https://user:pw@example.com/",
+            "https://example.com/a b",
+            "https://exa\u{0}mple.com/",
+            "https:///path",
+            "https://",
+            "example.com/a",
+        ] {
+            assert!(normalize_article_url(bad).is_err(), "{bad} は断る");
+        }
+        let long = format!("https://example.com/{}", "a".repeat(MAX_ARTICLE_URL_CHARS));
+        assert!(normalize_article_url(&long).is_err());
+    }
+
+    #[test]
+    fn article_key_is_stable_and_distinct() {
+        let a = article_key("https://example.com/a");
+        assert_eq!(a, article_key("https://example.com/a"));
+        assert_ne!(a, article_key("https://example.com/b"));
+        assert!(a.starts_with(ARTICLE_KEY_PREFIX));
+        assert_eq!(a.len(), ARTICLE_KEY_PREFIX.len() + 16);
+        assert!(is_article_key(&a));
+        assert!(!is_article_key("web:xyz"));
+        assert!(!is_article_key("2301.00001"));
+    }
+
+    #[test]
+    fn article_fallback_title_is_host_and_path() {
+        assert_eq!(
+            article_fallback_title("https://example.com/news/item?id=1"),
+            "example.com/news/item"
+        );
+        assert_eq!(
+            article_fallback_title("https://example.com/"),
+            "example.com"
+        );
+    }
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()

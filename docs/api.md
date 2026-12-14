@@ -229,11 +229,14 @@
   （ChaCha20-Poly1305。利用者・サービス・サーバーを関連データに入れる）。断られたら 400、鍵が無ければ 503。同じサービスは置き換える
 - `DELETE /api/issue-accounts?provider=github|gitlab` → 同上（登録を外し、トークンを消す）
 - マイライブラリとタグ（#73。すべて自分の分だけ）
-  - `GET /api/my-library` → `{ items: [{ paper_id, title, authors, added_at }], tags: [{ name, description, count }], item_tags: [[key, [tag]]] }`
+  - `GET /api/my-library` → `{ items: [{ paper_id, title, authors, added_at, url }], tags: [{ name, description, count }], item_tags: [[key, [tag]]] }`
     （items は後から登録したものが上。tags は付けた数の多い順で、説明だけあるタグは count 0。
-    item_tags は論文（版なしの ID）か共有された PDF（`pdf:<共有キー>`）ごとのタグで、マイライブラリに無い共有された論文の分も入る）
-  - `PUT /api/my-library` body: `{ paper_id, title, authors }` → 同上（同じ論文は一番上へ。上限 2,000 件、超えたら 400）
-  - `DELETE /api/my-library?paper_id=` → 同上（付けたタグは残す）
+    item_tags は論文（版なしの ID）か共有された PDF（`pdf:<共有キー>`）、ネット記事（`web:<URL のハッシュ 16 桁>`）ごとのタグで、
+    マイライブラリに無い共有された論文の分も入る。url はネット記事（#79）の URL で、論文は空）
+  - `PUT /api/my-library` body: `{ paper_id, title, authors }` → 同上（同じ論文は一番上へ。上限 2,000 件（記事と合わせて）、超えたら 400）
+  - `PUT /api/my-library` body: `{ url, title? }` → 同上（ネット記事。#79。https だけ・2,000 文字まで・利用者名入りや空白は 400。
+    paper_id はサーバーが `web:<URL のハッシュ>` にする。題名が空ならホスト + パス。サーバーは記事を取得も保存もしない）
+  - `DELETE /api/my-library?paper_id=` → 同上（付けたタグは残す。ネット記事は `web:…` の鍵）
   - `PUT /api/tags` body: `{ key, tags }` → 同上（`key` のタグを置き換える。空ならすべて外す。タグは前後の空白と先頭の `#` を落とし、
     30 文字まで・1 つの論文に 10 個まで。大文字・小文字だけ違うタグは、前に付けたものの書き方にそろえる）
   - `PUT /api/tags/note` body: `{ tag, description }` → 同上（タグの説明。500 文字まで、空なら消す）

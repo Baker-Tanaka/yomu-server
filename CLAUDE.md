@@ -68,7 +68,8 @@ POST /api/library/auto-search   … ツリーの論文の題名・概要から�
 POST /api/library/investigate   … 論文の概要（abstract）だけを LLM が読み、関連度・要点・関連の理由をまとめる（自動調査。共有のキャッシュ）
                                    （自動サーチ・自動調査はボタンを押したときだけ。LLM の枠は解説と共通）
 GET /api/my-library / PUT /api/my-library / DELETE /api/my-library?paper_id=
-                                 … マイライブラリ（共有しなくても自分の一覧に論文を登録する。利用者ごと）
+                                 … マイライブラリ（共有しなくても自分の一覧に論文を登録する。利用者ごと）。
+                                   ネット記事（#79）は https の URL だけを覚え、画面がアプリの中の枠（sandbox の iframe）で直接開く（サーバーは取得・保存しない）
 PUT  /api/tags / PUT /api/tags/note … 論文（か共有された PDF の pdf:<共有キー>）の自分のタグと、タグの説明（利用者ごと）
 PUT  /api/bookmark              … 論文に付箋（どこまで読んだか）を貼る。body: { paper_id, block, offset, snippet }。版なしの ID で 1 論文 1 枚
 DELETE /api/bookmark?paper_id=  … 付箋をはがす（付箋は /api/paper の応答にも含める）

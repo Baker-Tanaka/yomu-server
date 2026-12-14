@@ -9,8 +9,9 @@ use std::cell::RefCell;
 
 use eframe::egui::{self, RichText};
 use paper_reader_shared::mylib::{
-    MAX_TAG_CHARS, MAX_TAG_NOTE_CHARS, MyLibraryPut, MyLibraryResponse, TagNotePut, TagsPut,
-    has_all_tags, normalize_tag, tag_suggestions,
+    MAX_ARTICLE_URL_CHARS, MAX_TAG_CHARS, MAX_TAG_NOTE_CHARS, MyLibraryItem, MyLibraryPut,
+    MyLibraryResponse, TagNotePut, TagsPut, has_all_tags, normalize_article_url, normalize_tag,
+    tag_suggestions,
 };
 
 use crate::state::{self, SharedRef};
@@ -40,6 +41,10 @@ struct MyLib {
     applied: u64,
     /// 保存中のタグの編集（成功したら閉じる。失敗したら開いたままにして入力を残す）
     saving_tags: Option<String>,
+    /// ネット記事の登録（#79）: 入力中の URL と題名、入力の誤り
+    article_url: String,
+    article_title: String,
+    article_error: Option<String>,
 }
 
 thread_local! {
@@ -181,6 +186,7 @@ pub fn mine_button(
             paper_id: base.to_string(),
             title: title.to_string(),
             authors: authors.to_vec(),
+            url: String::new(),
         };
         send(
             ui.ctx(),
@@ -504,10 +510,12 @@ pub fn mine_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     let Some(data) = status(ui, p) else {
         return;
     };
+    article_form(ui, p);
+    ui.add_space(8.0);
     if data.items.is_empty() {
         ui.label(
             RichText::new(
-                "まだ登録した論文はありません。検索結果・共有された論文・読んでいる論文の「⭐ マイライブラリ」で登録できます（共有はしません）。",
+                "まだ登録した論文・記事はありません。検索結果・共有された論文・読んでいる論文の「⭐ マイライブラリ」か、上の欄でネット記事の URL から登録できます（共有はしません）。",
             )
             .color(p.text),
         );
@@ -538,7 +546,9 @@ pub fn mine_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                 .wrap(),
             );
             let mut meta = crate::app::format_time(item.added_at);
-            if !item.authors.is_empty() {
+            if !item.url.is_empty() {
+                meta = format!("🌐 {}・登録 {meta}", article_host(&item.url));
+            } else if !item.authors.is_empty() {
                 let mut a = item
                     .authors
                     .iter()
@@ -555,7 +565,10 @@ pub fn mine_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             tag_row(ui, p, &item.paper_id);
             ui.horizontal_wrapped(|ui| {
                 if theme::primary_button(ui, "読む", true).clicked() {
-                    state::open_by_id(this, ui.ctx(), &item.paper_id);
+                    open_item(this, ui.ctx(), item);
+                }
+                if !item.url.is_empty() {
+                    ui.hyperlink_to(RichText::new("↗ 新しいタブで開く").size(12.5), &item.url);
                 }
                 if theme::confirm_delete_button(
                     ui,
@@ -608,16 +621,21 @@ pub fn tags_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     }
     // 選んだタグをすべて持つ論文: マイライブラリの論文と、共有された論文（PDF も）
     let shares = this.borrow().library.shares.clone();
-    let mut rows: Vec<(String, String, Option<String>)> = Vec::new();
+    let mut rows: Vec<(String, String, Option<Open>)> = Vec::new();
     for (key, tags) in &data.item_tags {
         if !has_all_tags(tags, &filter) {
             continue;
         }
         if let Some(item) = data.items.iter().find(|i| &i.paper_id == key) {
-            rows.push((key.clone(), item.title.clone(), Some(item.paper_id.clone())));
+            let title = if item.url.is_empty() {
+                item.title.clone()
+            } else {
+                format!("🌐 {}", item.title)
+            };
+            rows.push((key.clone(), title, Some(Open::Item(item.clone()))));
         } else if let Some(e) = shares.iter().find(|e| share_key(e) == *key) {
             let open = (e.kind == paper_reader_shared::publish::PublishKind::Paper)
-                .then(|| e.ref_id.clone());
+                .then(|| Open::Paper(e.ref_id.clone()));
             rows.push((key.clone(), format!("👥 {}", e.title), open));
         }
     }
@@ -634,14 +652,112 @@ pub fn tags_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         theme::card(ui, |ui| {
             ui.add(egui::Label::new(RichText::new(&title).size(14.0).color(p.strong)).wrap());
             tag_row(ui, p, &key);
-            if let Some(id) = open
+            if let Some(open) = open
                 && theme::primary_button(ui, "読む", true).clicked()
             {
-                state::open_by_id(this, ui.ctx(), &id);
+                match open {
+                    Open::Item(item) => open_item(this, ui.ctx(), &item),
+                    Open::Paper(id) => state::open_by_id(this, ui.ctx(), &id),
+                }
             }
         });
         ui.add_space(6.0);
     }
+}
+
+/// タグで探した行の「読む」の先。
+enum Open {
+    /// マイライブラリの論文・記事
+    Item(MyLibraryItem),
+    /// 共有された論文
+    Paper(String),
+}
+
+/// マイライブラリの 1 件を開く（論文は読む画面、ネット記事はアプリの中の枠）。
+fn open_item(this: &SharedRef, ctx: &egui::Context, item: &MyLibraryItem) {
+    if item.url.is_empty() {
+        state::open_by_id(this, ctx, &item.paper_id);
+    } else if !crate::web_viewer::open(&item.url, &item.title) {
+        with(|m| m.article_error = Some("この記事の URL は開けません".into()));
+    }
+}
+
+/// 記事の URL のホスト名（一覧に出す）。
+fn article_host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
+}
+
+/// ネット記事の登録欄（#79）: URL（と題名）を入れて登録する。サーバーは記事を取得しない。
+fn article_form(ui: &mut egui::Ui, p: &Palette) {
+    let ctx = ui.ctx().clone();
+    let (mut url, mut title, error) = with(|m| {
+        (
+            m.article_url.clone(),
+            m.article_title.clone(),
+            m.article_error.clone(),
+        )
+    });
+    let mut submit = false;
+    theme::card(ui, |ui| {
+        ui.label(
+            RichText::new("🌐 ネット記事を登録")
+                .size(13.5)
+                .strong()
+                .color(p.strong),
+        );
+        ui.label(
+            RichText::new("https の記事の URL を入れると、マイライブラリから「読む」でアプリの中に開けます（サーバーは記事を保存しません）")
+                .size(12.0)
+                .color(p.weak),
+        );
+        let w = ui.available_width();
+        let r = theme::add_text_edit(
+            ui,
+            egui::TextEdit::singleline(&mut url)
+                .hint_text("https://…")
+                .char_limit(MAX_ARTICLE_URL_CHARS)
+                .desired_width(w),
+        );
+        submit |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let r = theme::add_text_edit(
+            ui,
+            egui::TextEdit::singleline(&mut title)
+                .hint_text("題名（空ならサイトの名前とパス）")
+                .char_limit(200)
+                .desired_width(w),
+        );
+        submit |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.horizontal_wrapped(|ui| {
+            submit |= theme::primary_button(ui, "＋ 登録", !url.trim().is_empty()).clicked();
+            if let Some(e) = &error {
+                ui.label(RichText::new(e).size(12.5).color(p.error));
+            }
+        });
+    });
+    let mut error = error;
+    if submit && !url.trim().is_empty() {
+        match normalize_article_url(&url) {
+            Ok(u) => {
+                let req = MyLibraryPut {
+                    paper_id: String::new(),
+                    title: title.trim().to_string(),
+                    authors: Vec::new(),
+                    url: u,
+                };
+                send(&ctx, async move { crate::api::put_my_library(&req).await });
+                url.clear();
+                title.clear();
+                error = None;
+            }
+            Err(e) => error = Some(e),
+        }
+    }
+    with(|m| {
+        m.article_url = url;
+        m.article_title = title;
+        m.article_error = error;
+    });
 }
 
 /// 共有された論文のタグのキー（論文は版なしの ID、PDF は `pdf:<共有キー>`）。

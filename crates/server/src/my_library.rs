@@ -10,7 +10,8 @@ use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Query, State};
 use paper_reader_shared::mylib::{
     MAX_MY_LIBRARY, MAX_TAG_NOTE_CHARS, MAX_TAG_NOTES, MAX_TAGGED_ITEMS, MyLibraryItem,
-    MyLibraryPut, MyLibraryQuery, MyLibraryResponse, TagInfo, TagNotePut, TagsPut, normalize_tag,
+    MyLibraryPut, MyLibraryQuery, MyLibraryResponse, TagInfo, TagNotePut, TagsPut,
+    article_fallback_title, article_key, is_article_key, normalize_article_url, normalize_tag,
     normalize_tags,
 };
 use sqlx::SqlitePool;
@@ -55,13 +56,32 @@ pub async fn put(
     body: Result<Json<MyLibraryPut>, JsonRejection>,
 ) -> AppResult<Json<MyLibraryResponse>> {
     let req = parse(body)?;
-    let id = valid_openable_base_id(&req.paper_id)?;
-    let title = clean_text(&req.title, MAX_TITLE_CHARS);
-    if title.is_empty() {
-        return Err(AppError::BadRequest("論文の題名がありません".into()));
-    }
-    let authors = clean_authors(&req.authors);
-    if !put_item(&state.db, user.id, id, &title, &authors, MAX_MY_LIBRARY).await? {
+    let added = if req.url.trim().is_empty() {
+        let id = valid_openable_base_id(&req.paper_id)?;
+        let title = clean_text(&req.title, MAX_TITLE_CHARS);
+        if title.is_empty() {
+            return Err(AppError::BadRequest("論文の題名がありません".into()));
+        }
+        let authors = clean_authors(&req.authors);
+        put_item(&state.db, user.id, id, &title, &authors, MAX_MY_LIBRARY).await?
+    } else {
+        // ネット記事（#79）: URL を確かめて覚えるだけ（取得はしない）
+        let url = normalize_article_url(&req.url).map_err(AppError::BadRequest)?;
+        let mut title = clean_text(&req.title, MAX_TITLE_CHARS);
+        if title.is_empty() {
+            title = clean_text(&article_fallback_title(&url), MAX_TITLE_CHARS);
+        }
+        put_article(
+            &state.db,
+            user.id,
+            &article_key(&url),
+            &title,
+            &url,
+            MAX_MY_LIBRARY,
+        )
+        .await?
+    };
+    if !added {
         return Err(AppError::BadRequest(format!(
             "マイライブラリがいっぱいです（上限 {MAX_MY_LIBRARY} 件）。要らないものを外してください"
         )));
@@ -76,7 +96,12 @@ pub async fn delete(
     query: Result<Query<MyLibraryQuery>, QueryRejection>,
 ) -> AppResult<Json<MyLibraryResponse>> {
     let Query(q) = query.map_err(|_| AppError::BadRequest("paper_id を指定してください".into()))?;
-    let id = valid_openable_base_id(&q.paper_id)?;
+    let key = q.paper_id.trim();
+    let id = if is_article_key(key) {
+        key
+    } else {
+        valid_openable_base_id(key)?
+    };
     delete_item(&state.db, user.id, id).await?;
     response(&state.db, user.id).await
 }
@@ -140,6 +165,30 @@ pub async fn put_item(
     authors: &[String],
     max: usize,
 ) -> sqlx::Result<bool> {
+    put_entry(pool, user_id, paper_id, title, authors, "", max).await
+}
+
+/// ネット記事（#79）を登録する（`key` は [`article_key`]、`url` は整えたもの）。上限は論文と合わせて数える。
+pub async fn put_article(
+    pool: &SqlitePool,
+    user_id: i64,
+    key: &str,
+    title: &str,
+    url: &str,
+    max: usize,
+) -> sqlx::Result<bool> {
+    put_entry(pool, user_id, key, title, &[], url, max).await
+}
+
+async fn put_entry(
+    pool: &SqlitePool,
+    user_id: i64,
+    paper_id: &str,
+    title: &str,
+    authors: &[String],
+    url: &str,
+    max: usize,
+) -> sqlx::Result<bool> {
     // 数の確かめ・時刻の決め・書き込みを 1 つのトランザクションで（同時の登録で上限を超えないように）
     let mut tx = pool.begin().await?;
     let exists: Option<i64> =
@@ -166,15 +215,16 @@ pub async fn put_item(
             .await?;
     let added_at = latest.map_or(now_secs(), |l| now_secs().max(l + 1));
     sqlx::query(
-        "INSERT INTO my_library (user_id, paper_id, title, authors, added_at) VALUES (?, ?, ?, ?, ?)
+        "INSERT INTO my_library (user_id, paper_id, title, authors, added_at, url) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id, paper_id) DO UPDATE SET title = excluded.title, authors = excluded.authors,
-           added_at = excluded.added_at",
+           added_at = excluded.added_at, url = excluded.url",
     )
     .bind(user_id)
     .bind(paper_id)
     .bind(title)
     .bind(authors)
     .bind(added_at)
+    .bind(url)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -192,8 +242,8 @@ pub async fn delete_item(pool: &SqlitePool, user_id: i64, paper_id: &str) -> sql
 
 /// 後から登録したものが上。
 pub async fn list_items(pool: &SqlitePool, user_id: i64) -> sqlx::Result<Vec<MyLibraryItem>> {
-    let rows: Vec<(String, String, String, i64)> = sqlx::query_as(
-        "SELECT paper_id, title, authors, added_at FROM my_library WHERE user_id = ?
+    let rows: Vec<(String, String, String, i64, String)> = sqlx::query_as(
+        "SELECT paper_id, title, authors, added_at, url FROM my_library WHERE user_id = ?
          ORDER BY added_at DESC, rowid DESC",
     )
     .bind(user_id)
@@ -201,11 +251,12 @@ pub async fn list_items(pool: &SqlitePool, user_id: i64) -> sqlx::Result<Vec<MyL
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(paper_id, title, authors, added_at)| MyLibraryItem {
+        .map(|(paper_id, title, authors, added_at, url)| MyLibraryItem {
             paper_id,
             title,
             authors: serde_json::from_str(&authors).unwrap_or_default(),
             added_at,
+            url,
         })
         .collect())
 }
@@ -392,6 +443,13 @@ pub async fn list_tags(
 /// タグを付けるもののキーを確かめる（論文の版なしの ID か `pdf:<64 桁の 16 進>`）。
 pub fn valid_tag_key(key: &str) -> Result<String, String> {
     let key = key.trim();
+    if key.starts_with(paper_reader_shared::mylib::ARTICLE_KEY_PREFIX) {
+        return if is_article_key(key) {
+            Ok(key.to_ascii_lowercase())
+        } else {
+            Err("ネット記事の鍵が不正です".into())
+        };
+    }
     if let Some(share) = key.strip_prefix("pdf:") {
         let ok = share.len() == 64 && share.bytes().all(|b| b.is_ascii_hexdigit());
         return if ok {
@@ -421,6 +479,29 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[tokio::test]
+    async fn articles_are_stored_with_their_url_next_to_papers() {
+        let pool = pool().await;
+        let url = "https://example.com/news/1";
+        let key = paper_reader_shared::mylib::article_key(url);
+        assert!(
+            put_item(&pool, 1, "1111.00001", "Paper", &[], 10)
+                .await
+                .unwrap()
+        );
+        assert!(put_article(&pool, 1, &key, "News", url, 10).await.unwrap());
+        let items = list_items(&pool, 1).await.unwrap();
+        assert_eq!(items[0].paper_id, key);
+        assert_eq!(items[0].url, url);
+        assert_eq!(items[1].url, "", "論文の URL は空");
+        // ネット記事にもタグを付けられる
+        assert_eq!(valid_tag_key(&key).unwrap(), key);
+        assert!(valid_tag_key("web:nothex").is_err());
+        // 外せる
+        delete_item(&pool, 1, &key).await.unwrap();
+        assert_eq!(list_items(&pool, 1).await.unwrap().len(), 1);
     }
 
     #[tokio::test]

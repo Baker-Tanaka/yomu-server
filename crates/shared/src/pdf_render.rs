@@ -22,6 +22,8 @@ pub enum WorkerRequest {
     },
     /// 1 ページの文字と位置を取り出す
     Text { doc: u32, page: u32, req: u64 },
+    /// 全ページの目次と語数を数える（#91。目次と残りの読書時間）
+    Outline { doc: u32, req: u64 },
     /// 閉じる（覚えている PDF を捨てる）
     Close { doc: u32 },
 }
@@ -52,6 +54,13 @@ pub enum WorkerResponse {
         /// ページの画像（ラスター）の枠。押すと拡大して見せる（#71）
         #[serde(default)]
         images: Vec<ImageBox>,
+    },
+    /// 目次と、ページごとの語数（数えたページの分だけ）
+    Outline {
+        doc: u32,
+        req: u64,
+        entries: Vec<crate::pdf_outline::OutlineEntry>,
+        words: Vec<u32>,
     },
     Error {
         doc: u32,
@@ -117,6 +126,70 @@ pub fn darken(rgba: &mut [u8]) {
         for (i, c) in [r, g, b].into_iter().enumerate() {
             let v = (c + shift).clamp(0.0, 255.0);
             px[i] = (DARK_FLOOR + v * range).round() as u8;
+        }
+    }
+}
+
+/// 画素の枠（左上を含み、右下を含まない）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PixelRect {
+    pub x0: u32,
+    pub y0: u32,
+    pub x1: u32,
+    pub y1: u32,
+}
+
+/// ページの画像の枠（点）を、`scale`（点あたりの画素）で描いた `width`×`height` の画素の枠にする（はみ出しは切る）。
+pub fn image_pixel_rects(
+    boxes: &[ImageBox],
+    scale: f32,
+    width: u32,
+    height: u32,
+) -> Vec<PixelRect> {
+    let to_px = |v: f32, max: u32| -> u32 {
+        if v.is_nan() || v <= 0.0 {
+            0
+        } else {
+            (v.round() as u32).min(max)
+        }
+    };
+    boxes
+        .iter()
+        .map(|b| PixelRect {
+            x0: to_px(b.x0 * scale, width),
+            y0: to_px(b.y0 * scale, height),
+            x1: to_px(b.x1 * scale, width),
+            y1: to_px(b.y1 * scale, height),
+        })
+        .filter(|r| r.x1 > r.x0 && r.y1 > r.y0)
+        .collect()
+}
+
+/// [`darken`] と同じく暗くするが、`keep` の枠（ページの中の写真・図の画像）はそのままの色で残す（#92）。
+pub fn darken_except(rgba: &mut [u8], width: u32, keep: &[PixelRect]) {
+    if keep.is_empty() || width == 0 {
+        darken(rgba);
+        return;
+    }
+    let row_bytes = width as usize * 4;
+    for (y, row) in rgba.chunks_mut(row_bytes).enumerate() {
+        let y = y as u32;
+        // この行で残す範囲（画素の x）。重なりはそのまま（同じ画素を 2 回残すだけ）
+        let mut spans: Vec<(usize, usize)> = keep
+            .iter()
+            .filter(|r| r.y0 <= y && y < r.y1)
+            .map(|r| (r.x0 as usize * 4, (r.x1 as usize * 4).min(row.len())))
+            .collect();
+        spans.sort_unstable();
+        let mut at = 0;
+        for (a, b) in spans {
+            if a > at {
+                darken(&mut row[at..a]);
+            }
+            at = at.max(b);
+        }
+        if at < row.len() {
+            darken(&mut row[at..]);
         }
     }
 }
@@ -214,5 +287,74 @@ mod tests {
         let s = capped_scale(tall, 4.0);
         assert!(tall.height * s <= MAX_RENDER_SIDE, "{s}");
         assert_eq!(capped_scale(a4, 0.0), 1.0);
+    }
+
+    #[test]
+    fn image_rects_are_scaled_and_clipped_to_the_pixmap() {
+        let boxes = [
+            ImageBox {
+                x0: 10.0,
+                y0: 20.0,
+                x1: 30.0,
+                y1: 40.0,
+            },
+            ImageBox {
+                x0: -5.0,
+                y0: 90.0,
+                x1: 200.0,
+                y1: 300.0,
+            },
+            // 全部はみ出したものは出さない
+            ImageBox {
+                x0: 500.0,
+                y0: 500.0,
+                x1: 600.0,
+                y1: 600.0,
+            },
+        ];
+        let r = image_pixel_rects(&boxes, 2.0, 100, 200);
+        assert_eq!(
+            r,
+            vec![
+                PixelRect {
+                    x0: 20,
+                    y0: 40,
+                    x1: 60,
+                    y1: 80
+                },
+                PixelRect {
+                    x0: 0,
+                    y0: 180,
+                    x1: 100,
+                    y1: 200
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn darken_except_leaves_images_untouched() {
+        // 2×2 の白いページ。右上の 1 画素が画像
+        let mut px = [255u8; 16];
+        let keep = [PixelRect {
+            x0: 1,
+            y0: 0,
+            x1: 2,
+            y1: 1,
+        }];
+        darken_except(&mut px, 2, &keep);
+        assert_eq!(&px[0..4], &[28, 28, 28, 255]);
+        assert_eq!(&px[4..8], &[255, 255, 255, 255]);
+        assert_eq!(&px[8..12], &[28, 28, 28, 255]);
+        assert_eq!(&px[12..16], &[28, 28, 28, 255]);
+    }
+
+    #[test]
+    fn darken_except_without_images_matches_darken() {
+        let mut a = [200u8, 40, 40, 255, 0, 0, 0, 255];
+        let mut b = a;
+        darken(&mut a);
+        darken_except(&mut b, 2, &[]);
+        assert_eq!(a, b);
     }
 }

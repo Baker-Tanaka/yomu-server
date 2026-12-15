@@ -159,6 +159,12 @@ pub(crate) struct View {
     pub touch_origin: Option<egui::Pos2>,
     /// いちばん上に見えているページ（1 から）
     pub current_page: u32,
+    /// いちばん上に見えているページの、画面の上端より上に出た割合（0〜1。読んだ位置に使う）
+    pub page_frac: f32,
+    /// 次の描画で移る位置（ページは 1 から, ページの中の点。目次から）
+    pub scroll_to_point: Option<(u32, f32)>,
+    /// 目次と残りの読書時間（#91）
+    pub reading: crate::pdf_toc::Reading,
     pub error: Option<String>,
     /// 前の描画の表示の範囲（画面の座標）・スクロールの位置・倍率（拡大の中心を求める）
     pub last_inner: egui::Rect,
@@ -205,6 +211,9 @@ impl View {
             offset_frames: 0,
             touch_origin: None,
             current_page: 1,
+            page_frac: 0.0,
+            scroll_to_point: None,
+            reading: crate::pdf_toc::Reading::default(),
             error: None,
             last_inner: egui::Rect::NOTHING,
             last_offset: egui::Vec2::ZERO,
@@ -229,7 +238,7 @@ impl View {
         save_setting(DARK_KEY, dark.key());
     }
 
-    fn take_req(&mut self) -> u64 {
+    pub(crate) fn take_req(&mut self) -> u64 {
         let req = self.next_req;
         self.next_req += 1;
         req
@@ -577,6 +586,21 @@ pub fn on_text(doc: u32, page: u32, req: u64, glyphs: Vec<TextGlyph>, images: Ve
     repaint();
 }
 
+/// Worker から目次と語数が届いた（#91）。
+pub fn on_outline(
+    doc: u32,
+    req: u64,
+    entries: Vec<paper_reader_shared::pdf_outline::OutlineEntry>,
+    words: Vec<u32>,
+) {
+    VIEW.with(|v| {
+        if let Some(view) = v.borrow_mut().as_mut().filter(|view| view.doc == doc) {
+            view.reading.on_outline(req, entries, words);
+        }
+    });
+    repaint();
+}
+
 pub fn on_error(doc: u32, req: u64, message: &str) {
     log::warn!("PDF の描画: {message}");
     VIEW.with(|v| {
@@ -595,6 +619,7 @@ pub fn on_error(doc: u32, req: u64, message: &str) {
                 *t = PageText::Failed;
             }
         }
+        view.reading.on_failed(Some(req));
         if view.image_zoom.is_some_and(|(r, _, _)| r == req) {
             view.image_zoom = None;
             crate::image_viewer::show_message("図を描けませんでした");
@@ -620,6 +645,7 @@ pub fn on_worker_dead() {
                 *t = PageText::Failed;
             }
         }
+        view.reading.on_failed(None);
         view.error = Some("PDF の描画が止まりました。開き直してください".into());
     });
     repaint();

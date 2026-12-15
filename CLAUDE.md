@@ -71,12 +71,14 @@ GET /api/my-library / PUT /api/my-library / DELETE /api/my-library?paper_id=
                                  … マイライブラリ（共有しなくても自分の一覧に論文を登録する。利用者ごと）。
                                    ネット記事（#79）は https の URL だけを覚え、画面がアプリの中の枠（sandbox の iframe）で直接開く（サーバーは取得・保存しない）
 PUT  /api/tags / PUT /api/tags/note … 論文（か共有された PDF の pdf:<共有キー>）の自分のタグと、タグの説明（利用者ごと）
-GET  /api/notes?key= / PUT /api/notes … 論文のメモ（#84。利用者ごとに論文 1 つにつき 1 つ）。共有したメモはログインしている全員が読める（直す・消すのは本人だけ）
+GET  /api/notes?key= / PUT /api/notes … 論文のメモ（#84。利用者ごとに論文 1 つにつき 1 つ。Markdown（#86）で、画面はリンクを http・https だけ開く）。
+                                   共有したメモはログインしている全員が読める（直す・消すのは本人だけ）
 GET  /api/dashboard             … 管理者のダッシュボード（#83。管理者だけ）: 利用者ごとのアクセス数（ログイン中の API の要求をためて user_access に日ごとに足す）と DB の使用量
 PUT  /api/bookmark              … 論文に付箋（どこまで読んだか）を貼る。body: { paper_id, block, offset, snippet }。版なしの ID で 1 論文 1 枚
 DELETE /api/bookmark?paper_id=  … 付箋をはがす（付箋は /api/paper の応答にも含める）
 GET  /api/paper-asset?url=      … 論文の図をサーバー経由で配信し SQLite に保存する（ALLOWED_HOSTS の https で、arXiv は /html/、bioRxiv・medRxiv は /content/ 以下の画像のみ）
-GET  /api/settings / PUT /api/settings … 利用者ごとの設定（機能: 英語・数式・学術のオン・オフと優先順、補助輪モード）。オフの機能は選択しても動かさず、
+GET  /api/settings / PUT /api/settings … 利用者ごとの設定（機能: 英語・数式・学術のオン・オフと優先順、補助輪モード、論文検索で LLM を使うか（#88。オフなら
+                                   /api/library/queries・investigate は 400、自動サーチは題名で探す））。オフの機能は選択しても動かさず、
                                    複数の機能が使える選択では優先順の先のものを最初の解説にする（画面で効かせる）
 GET  /api/dict?word=<word>      … ローカル辞書で引いた結果を返す（見出し語、訳のリスト、単語帳の情報）。引くたびに単語帳の検索回数を数える
 POST /api/dict/ai               … 辞書に無い語の訳とカタカナの読みを LLM に推定させ、単語帳に保存して返す（UI では「AI 訳」「AI 推定」と明記する）

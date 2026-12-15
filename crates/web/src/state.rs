@@ -10,9 +10,9 @@ use paper_reader_shared::{
     FeatureSettings, FeedbackContext, FeedbackDraft, FeedbackMeta, FeedbackPreview, FeedbackSubmit,
     GrammarTagsResponse, HealthResponse, HistoryEntry, HistoryRecord, KnowledgeAdd,
     KnowledgeListResponse, KnowledgeRef, MAX_CHAT_ANSWER_CHARS, MAX_CHAT_QUESTION_CHARS,
-    MAX_CONTEXT_CHARS, MAX_TEXT_CHARS, Mode, ReadLaterItem, SEARCH_PAGE_SIZE, SearchItem,
-    SearchSort, WebSource, WordListResponse, WordNote, WordSort, WordStoreStats, WordUpsert,
-    clip_context, paper_url_from_input, recent_chat_messages, sse_event,
+    MAX_CONTEXT_CHARS, MAX_TEXT_CHARS, Mode, ReadLaterItem, WebSource, WordListResponse, WordNote,
+    WordSort, WordStoreStats, WordUpsert, clip_context, paper_url_from_input, recent_chat_messages,
+    sse_event,
 };
 use web_sys::AbortController;
 
@@ -392,26 +392,6 @@ impl Tab {
     }
 }
 
-/// 論文検索の状態。
-#[derive(Debug, Clone, Default)]
-pub struct Search {
-    /// 検索した語（結果が表示されているもの）
-    pub query: String,
-    pub sort: SearchSort,
-    pub items: Vec<SearchItem>,
-    pub total: u64,
-    pub loading: bool,
-    pub error: Option<String>,
-    /// 検索ごとに増える番号（古い応答を捨てる）
-    seq: u64,
-}
-
-impl Search {
-    pub fn has_more(&self) -> bool {
-        (self.items.len() as u64) < self.total && self.items.len() < 1_000
-    }
-}
-
 /// 履歴タブで表示する範囲。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum HistoryScope {
@@ -434,13 +414,11 @@ pub enum PapersStatus {
     Error(String),
 }
 
-/// 検索タブの中の切り替え。
+/// 「論文」タブ（もとの検索タブ）の中の切り替え。キーワードの検索は論文ライブラリだけにした（#87）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SearchView {
-    /// 検索結果
-    #[default]
-    Results,
     /// 後で読む論文
+    #[default]
     Later,
     /// アップロードした PDF
     Pdf,
@@ -483,7 +461,6 @@ pub enum HealthStatus {
 #[derive(Default)]
 pub struct Shared {
     pub tab: Tab,
-    pub search: Search,
     pub paper: PaperStatus,
     pub selection: Option<SelectionInfo>,
     pub dict: DictStatus,
@@ -540,8 +517,6 @@ pub struct Shared {
     pub share_message: Option<(bool, String)>,
     /// 読み進めた道すじ（#72。保存しない）
     pub trail: paper_reader_shared::trail::Trail,
-    /// 読み進めた道すじを PNG にできなかったとき（#78）
-    pub trail_save_error: Option<String>,
     /// 次に開く論文は引用（参考文献のカード）から開いた
     pub trail_via_citation: bool,
     /// 見た論文の一覧を読み直す
@@ -1624,10 +1599,7 @@ pub fn submit_input(this: &SharedRef, ctx: &egui::Context, input: &str) {
     }
     match paper_url_from_input(input) {
         Some(url) => open_paper(this, ctx, url),
-        None => {
-            let sort = this.borrow().search.sort;
-            search(this, ctx, input.to_string(), sort);
-        }
+        None => search(this, ctx, input),
     }
 }
 
@@ -1662,11 +1634,10 @@ pub fn on_cite_action(this: &SharedRef, ctx: &egui::Context, action: crate::cite
             this.borrow_mut().trail_via_citation = true;
             open_paper(this, ctx, format!("https://arxiv.org/abs/{id}"));
         }
-        CiteAction::Search(title) => search(
+        CiteAction::Search(title) => crate::library_view::search_direct(
             this,
             ctx,
-            paper_reader_shared::title_search_query(&title),
-            SearchSort::Relevance,
+            &paper_reader_shared::title_search_query(&title),
         ),
     }
     ctx.request_repaint();
@@ -1713,84 +1684,12 @@ pub fn open_by_id(this: &SharedRef, ctx: &egui::Context, id: &str) {
     });
 }
 
-/// 論文を検索する（1 ページ目から）。
-pub fn search(this: &SharedRef, ctx: &egui::Context, query: String, sort: SearchSort) {
-    dom::raise_sheet(dom::Sheet::Full);
-    let seq = {
-        let mut s = this.borrow_mut();
-        s.tab = Tab::Search;
-        s.search_view = SearchView::Results;
-        let st = &mut s.search;
-        st.seq += 1;
-        st.query = query.clone();
-        st.sort = sort;
-        st.items.clear();
-        st.total = 0;
-        st.error = None;
-        st.loading = true;
-        st.seq
-    };
-    ctx.request_repaint();
-    fetch_search_page(this, ctx, seq, query, 0, sort);
-}
-
-/// 検索結果の続きを読み込む。
-pub fn search_more(this: &SharedRef, ctx: &egui::Context) {
-    let (seq, query, start, sort) = {
-        let mut s = this.borrow_mut();
-        let st = &mut s.search;
-        if st.loading || !st.has_more() {
-            return;
-        }
-        st.loading = true;
-        st.error = None;
-        (st.seq, st.query.clone(), st.items.len() as u32, st.sort)
-    };
-    fetch_search_page(this, ctx, seq, query, start, sort);
-}
-
-fn fetch_search_page(
-    this: &SharedRef,
-    ctx: &egui::Context,
-    seq: u64,
-    query: String,
-    start: u32,
-    sort: SearchSort,
-) {
-    let this = this.clone();
-    let ctx = ctx.clone();
-    wasm_bindgen_futures::spawn_local(async move {
-        let result = crate::api::fetch_search(
-            &query,
-            start,
-            sort,
-            paper_reader_shared::SearchSource::Arxiv,
-        )
-        .await;
-        let mut s = this.borrow_mut();
-        let st = &mut s.search;
-        if st.seq != seq {
-            return;
-        }
-        st.loading = false;
-        match result {
-            Ok(r) => {
-                st.total = r.total;
-                // ページの境目で同じ論文が重なることがあるので除く
-                for item in r.items {
-                    if !st.items.iter().any(|i| i.id == item.id) {
-                        st.items.push(item);
-                    }
-                }
-                // 件数が足りないページが返ったら打ち切る（API の total は概算のことがある）
-                if (st.items.len() as u32) < start + SEARCH_PAGE_SIZE / 2 {
-                    st.total = st.items.len() as u64;
-                }
-            }
-            Err(e) => st.error = Some(e),
-        }
-        ctx.request_repaint();
-    });
+/// キーワードを論文ライブラリで探す（#87。読む画面の検索はやめ、検索は論文ライブラリにまとめた）。
+pub fn search(this: &SharedRef, ctx: &egui::Context, query: &str) {
+    crate::search_input::set_value(crate::search_input::Field::Library, query);
+    crate::search_input::set_value(crate::search_input::Field::Search, "");
+    crate::library_view::open(this, ctx);
+    crate::library_view::search(this, ctx, query);
 }
 
 /// いま読んでいる段落（本文で選択中ならその段落、無ければ画面のいちばん上の段落）に付箋を貼る。

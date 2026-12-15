@@ -446,6 +446,27 @@ impl App {
                 }
             });
         }
+        ui.add_space(6.0);
+        let mut search_llm = features.search_llm;
+        if ui
+            .checkbox(&mut search_llm, "🔎 論文検索で LLM を使う")
+            .on_hover_text(
+                "論文ライブラリの AI 検索（検索キーワード作り）・自動サーチ・自動調査で LLM を使います",
+            )
+            .changed()
+        {
+            features.search_llm = search_llm;
+            changed = true;
+        }
+        ui.label(
+            RichText::new(if search_llm {
+                "論文ライブラリの検索で、LLM が検索キーワードを作り、自動調査で概要を読みます"
+            } else {
+                "LLM を使わずに検索します（入力した語でそのまま探し、自動サーチは題名で探します。自動調査は使えません）"
+            })
+            .small()
+            .color(p.text),
+        );
         if let Some(e) = error {
             ui.label(RichText::new(e).small().color(p.error));
         }

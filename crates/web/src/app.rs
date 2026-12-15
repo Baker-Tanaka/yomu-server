@@ -12,10 +12,9 @@ use paper_reader_shared::{
     APP_VERSION, ChatRole, DictEntry, DictResponse, ExplainStyle, ExplainTag, FeedbackLabel,
     FeedbackMeta, GIT_HASH, GrammarTagInfo, GrammarTagsResponse, HistoryEntry,
     MAX_CHAT_QUESTION_CHARS, MAX_FEEDBACK_BODY_CHARS, MAX_FEEDBACK_TITLE_CHARS, Mode,
-    ReadLaterItem, ReadLaterPut, SLASH_READING_HEADING, SearchItem, SearchSort, TagGuide,
-    WordSource, build_version_label, normalize_math_delimiters, paper_url_from_input,
-    parse_slash_reading, plain_arrows, pos_groups, pos_summary, readable_math, tex_to_text,
-    version_label, without_section,
+    ReadLaterItem, SLASH_READING_HEADING, TagGuide, WordSource, build_version_label,
+    normalize_math_delimiters, paper_url_from_input, parse_slash_reading, plain_arrows, pos_groups,
+    pos_summary, readable_math, tex_to_text, version_label, without_section,
 };
 
 use crate::dom;
@@ -46,7 +45,7 @@ const NARROW_BOTTOM_TAB_WIDTH: f32 = 66.0;
 /// スマホで選択中の英文を出す行数
 const SELECTION_PREVIEW_ROWS: usize = 3;
 /// 検索欄の案内文
-const SEARCH_HINT: &str = "論文の URL・arXiv ID、またはキーワードで検索";
+const SEARCH_HINT: &str = "論文の URL・arXiv ID（キーワードは論文ライブラリで探します）";
 /// チャットの質問欄の案内文
 const CHAT_HINT: &str = "続けて質問する（Enter で送信）";
 /// チャットを始めるときの質問の例
@@ -387,21 +386,6 @@ impl PaperReaderApp {
             });
     }
 
-    /// 道すじの「🖼 PNG で保存」と、保存できなかったときの文（#78）。
-    pub(crate) fn trail_save(&self, ui: &mut egui::Ui, p: &Palette) {
-        let result = {
-            let s = self.shared.borrow();
-            crate::trail_view::save_png_button(ui, &s.trail)
-        };
-        let mut s = self.shared.borrow_mut();
-        if let Some(r) = result {
-            s.trail_save_error = r.err();
-        }
-        if let Some(e) = &s.trail_save_error {
-            ui.label(RichText::new(e).size(12.0).color(p.error));
-        }
-    }
-
     /// スマホの見出しの、読み進めた道すじ（#72）の「←」（元の論文へ）と「🌿」（道すじ）。
     fn trail_buttons(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let (back, count) = {
@@ -416,7 +400,6 @@ impl PaperReaderApp {
                 ui.set_min_width(280.0);
                 ui.label(RichText::new("🌿 読み進めた道すじ").strong());
                 crate::trail_view::legend(ui, p);
-                self.trail_save(ui, p);
                 ui.separator();
                 let clicked = {
                     let s = self.shared.borrow();
@@ -1017,7 +1000,7 @@ impl PaperReaderApp {
         let loading = matches!(self.shared.borrow().paper, PaperStatus::Loading);
         self.input = crate::search_input::value(Field::Search);
         let is_paper = paper_url_from_input(&self.input).is_some();
-        let label = if is_paper { "開く" } else { "検索" };
+        let label = if is_paper { "開く" } else { "探す" };
         let mut submit =
             crate::search_input::take_submitted(Field::Search) && !self.input.trim().is_empty();
         ui.horizontal(|ui| {
@@ -1037,7 +1020,7 @@ impl PaperReaderApp {
                     .on_hover_text(if is_paper {
                         "この論文を開きます"
                     } else {
-                        "arXiv で論文を検索します"
+                        "論文ライブラリを開いて探します（読む画面では検索しません）"
                     })
                     .clicked()
                 {
@@ -1349,9 +1332,7 @@ impl PaperReaderApp {
                                 ui.hyperlink_to(RichText::new("原文 ↗").size(12.5), source_url);
                             }
                             if theme::subtle_button(ui, "別の論文を開く")
-                                .on_hover_text(
-                                    "「検索」タブに切り替えて、URL・ID・キーワードの欄を出します",
-                                )
+                                .on_hover_text("「論文」タブに切り替えて、URL・ID の欄を出します")
                                 .clicked()
                             {
                                 self.shared.borrow_mut().tab = Tab::Search;
@@ -1388,18 +1369,11 @@ impl PaperReaderApp {
 
     fn tabs(&mut self, ui: &mut egui::Ui) {
         let mut tab = self.shared.borrow().tab;
-        let search_label = {
-            let s = self.shared.borrow();
-            if s.search.items.is_empty() {
-                "検索".to_string()
-            } else {
-                format!("検索 {}", s.search.items.len())
-            }
-        };
+        let search_label = "論文";
         let english = self.shared.borrow().features.english;
         let tabs: Vec<(Tab, &str)> = [
             (Tab::Explain, "解説"),
-            (Tab::Search, search_label.as_str()),
+            (Tab::Search, search_label),
             (Tab::History, "履歴"),
             (Tab::Grammar, "文法項目"),
             (Tab::Words, "単語帳"),
@@ -1425,16 +1399,11 @@ impl PaperReaderApp {
     fn bottom_tabs(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui.ctx());
         let current = self.shared.borrow().tab;
-        let search_count = self.shared.borrow().search.items.len();
-        let search_label = if search_count > 0 {
-            format!("検索 {search_count}")
-        } else {
-            "検索".to_string()
-        };
+        let search_label = "論文";
         let english = self.shared.borrow().features.english;
         let tabs: Vec<(Tab, &str)> = [
             (Tab::Explain, "解説"),
-            (Tab::Search, search_label.as_str()),
+            (Tab::Search, search_label),
             (Tab::History, "履歴"),
             (Tab::Grammar, "文法項目"),
             (Tab::Words, "単語帳"),
@@ -2295,7 +2264,7 @@ impl PaperReaderApp {
         }
     }
 
-    // ───────────── 検索タブ ─────────────
+    // ───────────── 論文タブ（URL・ID で開く・後で読む・PDF。#87 でキーワード検索は論文ライブラリへ） ─────────────
 
     fn search_tab(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui.ctx());
@@ -2316,7 +2285,6 @@ impl PaperReaderApp {
             ui,
             &mut new_view,
             &[
-                (SearchView::Results, "検索結果"),
                 (SearchView::Later, later_label.as_str()),
                 (SearchView::Pdf, "📄 PDF"),
             ],
@@ -2334,124 +2302,7 @@ impl PaperReaderApp {
             notice(ui, &p, &e);
             ui.add_space(6.0);
         }
-        if new_view == SearchView::Later {
-            self.read_later_list(ui, &p, None);
-            return;
-        }
-        let search = self.shared.borrow().search.clone();
-
-        if search.query.is_empty() {
-            empty_search(ui, &p);
-            return;
-        }
-
-        let count = if search.loading && search.items.is_empty() {
-            "検索中…".to_string()
-        } else {
-            format!("約 {} 件", group_digits(search.total))
-        };
-        let mut sort = search.sort;
-        let sort_options = [
-            (SearchSort::Newest, "新着"),
-            (SearchSort::Relevance, "関連度"),
-        ];
-        let mut sort_changed = false;
-        if self.is_mobile() {
-            // スマホでは検索語と件数を 1 行目、並び順を 2 行目に分ける（横に並べると重なる）
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    RichText::new(format!("「{}」", search.query))
-                        .strong()
-                        .color(p.strong),
-                );
-                ui.label(RichText::new(&count).size(12.5).color(p.weak));
-            });
-            sort_changed = theme::segmented(ui, &mut sort, &sort_options);
-        } else {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!("「{}」", search.query))
-                        .strong()
-                        .color(p.strong),
-                );
-                ui.label(RichText::new(&count).size(12.5).color(p.weak));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    sort_changed = theme::segmented(ui, &mut sort, &sort_options);
-                });
-            });
-        }
-        if sort_changed {
-            state::search(&self.shared, &ctx, search.query.clone(), sort);
-        }
-        ui.add_space(6.0);
-
-        if let Some(e) = &search.error {
-            notice(ui, &p, e);
-            if theme::subtle_button(ui, "再試行").clicked() {
-                if search.items.is_empty() {
-                    state::search(&self.shared, &ctx, search.query.clone(), search.sort);
-                } else {
-                    state::search_more(&self.shared, &ctx);
-                }
-            }
-            ui.add_space(6.0);
-        }
-
-        if search.items.is_empty() {
-            if search.loading {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(RichText::new("arXiv を検索しています…").color(p.weak));
-                });
-            } else if search.error.is_none() {
-                ui.label(
-                    RichText::new(
-                        "見つかりませんでした。語を減らすか、英語で入力してみてください。",
-                    )
-                    .color(p.weak),
-                );
-            }
-            return;
-        }
-
-        let current = self.shared.borrow().paper_ref().map(|(id, _)| id);
-        let mut action = None;
-        for item in &search.items {
-            let later = self.shared.borrow().read_later.contains(&item.id);
-            let is_open = current.as_deref() == Some(&item.id);
-            if let Some(a) = search_result(ui, &p, item, is_open, later) {
-                action = Some((a, item));
-            }
-            ui.add_space(8.0);
-        }
-        if search.has_more() {
-            ui.vertical_centered(|ui| {
-                if search.loading {
-                    ui.spinner();
-                } else if theme::subtle_button(ui, "さらに表示").clicked() {
-                    state::search_more(&self.shared, &ctx);
-                }
-            });
-        }
-        match action {
-            Some((SearchAction::Open, item)) => {
-                let url = format!("https://arxiv.org/abs/{}", item.id);
-                state::open_paper(&self.shared, &ctx, url);
-            }
-            Some((SearchAction::AddLater, item)) => state::add_read_later(
-                &self.shared,
-                &ctx,
-                ReadLaterPut {
-                    paper_id: item.id.clone(),
-                    title: item.title.clone(),
-                    authors: item.authors.clone(),
-                },
-            ),
-            Some((SearchAction::RemoveLater, item)) => {
-                state::remove_read_later(&self.shared, &ctx, item.id.clone());
-            }
-            None => {}
-        }
+        self.read_later_list(ui, &p, None);
     }
 
     fn refresh_read_later_if_stale(&self, ctx: &egui::Context) {
@@ -2479,7 +2330,7 @@ impl PaperReaderApp {
             if later.loaded {
                 ui.label(
                     RichText::new(
-                        "後で読む論文はありません。検索結果の「＋ 後で読む」で、ここに積めます。",
+                        "後で読む論文はありません。論文ライブラリの検索結果の「＋ 後で読む」で、ここに積めます。",
                     )
                     .color(p.weak),
                 );
@@ -3796,39 +3647,6 @@ fn context_view(ui: &mut egui::Ui, p: &Palette, sel: &dom::SelectionInfo) {
         });
 }
 
-/// 検索前の案内。
-fn empty_search(ui: &mut egui::Ui, p: &Palette) {
-    theme::card(ui, |ui| {
-        ui.label(
-            RichText::new("arXiv の論文を検索")
-                .size(17.0)
-                .strong()
-                .color(p.strong),
-        );
-        ui.label(
-            RichText::new("上の欄にキーワードを入れて「検索」を押してください。").color(p.weak),
-        );
-        ui.add_space(8.0);
-        for (example, text) in [
-            ("attention is all you need", "題名で探す"),
-            ("\"in-context learning\"", "語句で探す"),
-            ("au:Hinton ti:capsule", "著者・題名を指定"),
-            ("cat:cs.CL retrieval", "分野を指定"),
-        ] {
-            ui.horizontal(|ui| {
-                theme::chip(ui, example, p.accent, p.accent_soft);
-                ui.label(RichText::new(text).size(13.0).color(p.weak));
-            });
-        }
-    });
-}
-
-enum SearchAction {
-    Open,
-    AddLater,
-    RemoveLater,
-}
-
 enum ReadLaterAction {
     Open,
     Remove,
@@ -3899,88 +3717,6 @@ fn read_later_row(
             });
         });
     });
-    action
-}
-
-/// 検索結果の 1 件。押された操作を返す（`later` は「後で読む」に積んであるか）。
-fn search_result(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    item: &SearchItem,
-    is_open: bool,
-    later: bool,
-) -> Option<SearchAction> {
-    let mut open = false;
-    let mut action = None;
-    theme::card(ui, |ui| {
-        let title = ui
-            .add(
-                egui::Label::new(
-                    RichText::new(&item.title)
-                        .size(15.0)
-                        .strong()
-                        .color(p.strong),
-                )
-                .sense(egui::Sense::click()),
-            )
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if title.hovered() {
-            ui.painter().line_segment(
-                [title.rect.left_bottom(), title.rect.right_bottom()],
-                egui::Stroke::new(1.0, p.accent),
-            );
-        }
-        open |= title.clicked();
-
-        ui.label(
-            RichText::new(authors_line(&item.authors))
-                .size(12.5)
-                .color(p.text),
-        );
-        ui.horizontal_wrapped(|ui| {
-            if !item.primary_category.is_empty() {
-                theme::chip(ui, &item.primary_category, p.accent, p.accent_soft);
-            }
-            ui.label(RichText::new(&item.published).size(12.0).color(p.weak));
-            ui.label(
-                RichText::new(format!("arXiv:{}", item.id))
-                    .size(12.0)
-                    .color(p.weak),
-            );
-        });
-
-        egui::CollapsingHeader::new(RichText::new("概要").size(12.5).color(p.weak))
-            .id_salt(("abstract", &item.id))
-            .default_open(false)
-            .show(ui, |ui| {
-                ui.label(RichText::new(&item.summary).size(13.5).color(p.text));
-            });
-
-        ui.horizontal_wrapped(|ui| {
-            if is_open {
-                theme::chip(ui, "表示中", p.ok, p.ok.gamma_multiply(0.15));
-            } else if theme::primary_button(ui, "読む", true).clicked() {
-                open = true;
-            }
-            if later {
-                if theme::subtle_button(ui, "✓ 後で読むに追加済み")
-                    .on_hover_text("もう一度押すと外します")
-                    .clicked()
-                {
-                    action = Some(SearchAction::RemoveLater);
-                }
-            } else if theme::subtle_button(ui, "＋ 後で読む").clicked() {
-                action = Some(SearchAction::AddLater);
-            }
-            ui.hyperlink_to(
-                RichText::new("arXiv ↗").size(12.5),
-                format!("https://arxiv.org/abs/{}", item.id),
-            );
-        });
-    });
-    if open && !is_open {
-        action = Some(SearchAction::Open);
-    }
     action
 }
 

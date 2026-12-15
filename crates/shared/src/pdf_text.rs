@@ -17,7 +17,7 @@ pub const MAX_CONTEXT_CHARS: usize = 2_000;
 /// 文脈を探す範囲（選択の前後の文字の数）
 const CONTEXT_WINDOW: usize = 1_500;
 
-fn same_line(a: &TextGlyph, b: &TextGlyph) -> bool {
+pub(crate) fn same_line(a: &TextGlyph, b: &TextGlyph) -> bool {
     let h = a.height().max(b.height()).max(0.1);
     (a.center_y() - b.center_y()).abs() < SAME_LINE * h
 }

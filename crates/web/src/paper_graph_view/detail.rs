@@ -1,11 +1,11 @@
-//! 論文グラフ（#81）の下のカード（選んだ点の論文の操作）と、グラフの PNG の保存（#78）。
+//! 論文グラフ（#81）の下のカード（選んだ点の論文の操作）と、グラフの PNG の保存（#78・#90）。
 
 use std::collections::HashSet;
 
 use eframe::egui::{self, RichText};
 use paper_reader_shared::ReadLaterPut;
 use paper_reader_shared::library::LibraryPut;
-use paper_reader_shared::paper_graph::{EdgeKind, NodeKind, PNode, PaperGraph};
+use paper_reader_shared::paper_graph::{EdgeKind, NodeKind, PNode, PaperGraph, picked_edges};
 
 use super::{GraphState, LABEL_CHARS, collapse, expand, focus_set, remove_seed, resolve};
 use crate::library_view::{Action, add_menu};
@@ -236,8 +236,9 @@ fn citation_card(
     }
 }
 
-/// 今のグラフを PNG で保存する（#78。「◎ 選ぶ」で選んでいれば、枝の外を薄く）。結果の文を返す。
-pub fn save_png(this: &SharedRef) -> (bool, String) {
+/// 今のグラフを PNG で保存する（#78。「◎ 選ぶ」・点の選択（#90）があれば、その外を薄く）。結果の文を返す。
+/// `only_picked` なら選んだ点とそのあいだの線だけを描く（#90）。
+pub fn save_png(this: &SharedRef, only_picked: bool) -> (bool, String) {
     use crate::tree_png::{PicEdge, PicNode};
     let s = this.borrow();
     let l = &s.library;
@@ -248,7 +249,20 @@ pub fn save_png(this: &SharedRef) -> (bool, String) {
         return (false, "グラフに論文がありません".into());
     }
     let focus = focus_set(&l.nodes, l.focus.as_deref(), built);
-    let dimmed = |i: usize| focus.as_ref().is_some_and(|f| !f.contains(&i));
+    let picked: Vec<usize> = l
+        .graph
+        .picks
+        .iter()
+        .filter_map(|k| built.graph.index_of(k))
+        .collect();
+    if only_picked && picked.is_empty() {
+        return (false, "論文を選んでいません".into());
+    }
+    let dimmed = |i: usize| {
+        focus.as_ref().is_some_and(|f| !f.contains(&i))
+            || (!only_picked && !picked.is_empty() && !picked.contains(&i))
+    };
+    let hidden = |i: usize| only_picked && !picked.contains(&i);
     let nodes: Vec<PicNode> = built
         .graph
         .nodes
@@ -276,16 +290,19 @@ pub fn save_png(this: &SharedRef) -> (bool, String) {
                 label: paper_reader_shared::tree_image::clip_title(&n.title, LABEL_CHARS),
                 strong: matches!(n.kind, NodeKind::Tree | NodeKind::Seed),
                 dimmed: dimmed(i),
-                hidden: n.kind == NodeKind::Hub,
+                hidden: n.kind == NodeKind::Hub || hidden(i),
             }
         })
         .collect();
-    let edges: Vec<PicEdge> = built
-        .graph
-        .edges
-        .iter()
+    let edges: Vec<(usize, usize, EdgeKind)> = if only_picked {
+        picked_edges(&built.graph, &picked)
+    } else {
+        built.graph.edges.clone()
+    };
+    let edges: Vec<PicEdge> = edges
+        .into_iter()
         .filter(|e| e.2 != EdgeKind::Hub)
-        .map(|&(a, b, kind)| {
+        .map(|(a, b, kind)| {
             let (color, width, dashed) = match kind {
                 EdgeKind::Tree => ("#2f8f5b", 2.2, false),
                 EdgeKind::Suggest => ("#8790e2", 1.2, true),
@@ -301,7 +318,12 @@ pub fn save_png(this: &SharedRef) -> (bool, String) {
             }
         })
         .collect();
-    let name = paper_reader_shared::tree_image::file_name("paper-graph", &crate::tree_png::today());
+    let kind = if only_picked {
+        "paper-graph-selected"
+    } else {
+        "paper-graph"
+    };
+    let name = paper_reader_shared::tree_image::file_name(kind, &crate::tree_png::today());
     match crate::tree_png::save_graph("🕸 論文グラフ", &nodes, &edges, &name) {
         Ok(()) => (true, format!("画像を保存しました（{name}）")),
         Err(e) => (false, e),

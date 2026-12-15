@@ -116,7 +116,7 @@ const HEADER_HTML: &str = r#"
 
 const RIBBON_HTML: &str = r#"
 <div class="chrome-ribbon-top">
-  <button type="button" data-action="search" id="ribbon-search" title="論文を探す・開く（URL・arXiv ID・キーワード、後で読む、PDF）" aria-label="論文を探す">🔎</button>
+  <button type="button" data-action="search" id="ribbon-search" title="論文を開く（URL・arXiv ID。キーワードは論文ライブラリで探します）・後で読む・PDF" aria-label="論文を開く">🔎</button>
   <button type="button" data-action="library" id="ribbon-library" title="論文ライブラリ（探す・後で読む・論文グラフ）" aria-label="論文ライブラリ">📚</button>
   <button type="button" data-action="palette" id="ribbon-palette" title="コマンドパレット（⌘K / Ctrl+K）: 操作・節・論文を文字で絞り込んで実行" aria-label="コマンドパレット">⌨</button>
   <button type="button" data-action="feedback" id="ribbon-feedback" hidden title="不具合・要望を書く（自分のアカウントで Issue にします）" aria-label="不具合・要望を書く">💬</button>

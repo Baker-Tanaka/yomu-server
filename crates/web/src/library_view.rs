@@ -532,6 +532,17 @@ fn clip(s: &str, max: usize) -> String {
 
 /// AI 検索: LLM に検索キーワードを作らせ、arXiv で 1 つずつ探して結果を足していく。
 pub fn search(this: &SharedRef, ctx: &egui::Context, prompt: &str) {
+    search_with(this, ctx, prompt, false);
+}
+
+/// 入力をそのまま検索語にして探す（引用の題名で探すときなど。LLM は使わない）。
+pub fn search_direct(this: &SharedRef, ctx: &egui::Context, query: &str) {
+    crate::search_input::set_value(crate::search_input::Field::Library, query);
+    open(this, ctx);
+    search_with(this, ctx, query, true);
+}
+
+fn search_with(this: &SharedRef, ctx: &egui::Context, prompt: &str, force_direct: bool) {
     let prompt = paper_reader_shared::normalize_whitespace(prompt);
     if prompt.is_empty() {
         return;
@@ -543,7 +554,10 @@ pub fn search(this: &SharedRef, ctx: &egui::Context, prompt: &str) {
         state::open_paper(this, ctx, url.clone());
         return;
     }
-    let direct = matches!(kind, paper_reader_shared::library::PromptKind::Arxiv(_));
+    // LLM をオフにしていれば（#88）、入力した語でそのまま探す
+    let direct = force_direct
+        || matches!(kind, paper_reader_shared::library::PromptKind::Arxiv(_))
+        || !this.borrow().features.search_llm;
     let (seq, source) = {
         let mut s = this.borrow_mut();
         let l = &mut s.library;
@@ -829,8 +843,8 @@ pub(crate) enum Action {
     CopyTree,
     /// 論文グラフを PNG で保存する（#78・#81）
     SaveGraphPng,
-    /// 読み進めた道すじを PNG で保存する（#78）
-    SaveTrailPng,
+    /// 論文グラフの選んだ点だけを PNG で保存する（#90）
+    SavePickedPng,
     /// 論文を選んで、その枝の外を薄くする（None でやめる。#78）
     Focus(Option<String>),
     /// 全員に公開する
@@ -854,11 +868,21 @@ const EXAMPLES: [&str; 3] = [
     "拡散モデルで動作計画",
 ];
 
+thread_local! {
+    /// 論文検索で LLM を使うか（#88。描くたびに設定から写す。自動調査のボタンを出すかに使う）
+    static SEARCH_LLM: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+fn search_llm_on() -> bool {
+    SEARCH_LLM.with(std::cell::Cell::get)
+}
+
 /// 全画面のページ。
 pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
     let p = theme::palette(ui.ctx());
     let ctx = ui.ctx().clone();
     let mobile = dom::is_mobile();
+    SEARCH_LLM.with(|c| c.set(this.borrow().features.search_llm));
 
     let (view, tree_count, loading) = {
         let s = this.borrow();
@@ -982,6 +1006,13 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
     for action in actions {
         match action {
             Action::Open(id) => open_paper(this, &ctx, &id),
+            Action::Investigate(_) | Action::InvestigateTop(_) if !search_llm_on() => {
+                this.borrow_mut().share_message = Some((
+                    false,
+                    "論文検索の LLM がオフなので、自動調査は使えません（⚙ でオンにできます）"
+                        .into(),
+                ));
+            }
             Action::Investigate(job) => run_investigations(this, &ctx, vec![job]),
             Action::AddLater(req) => state::add_read_later(this, &ctx, req),
             Action::AddToTree(req) => put_node(this, &ctx, req),
@@ -989,13 +1020,12 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
             Action::AutoSearch(id) => auto_search(this, &ctx, id),
             Action::CopyTree => state::copy_library_tree(this, &ctx),
             Action::SaveGraphPng => {
-                let msg = crate::paper_graph_view::save_png(this);
+                let msg = crate::paper_graph_view::save_png(this, false);
                 this.borrow_mut().share_message = Some(msg);
             }
-            Action::SaveTrailPng => {
-                let mut s = this.borrow_mut();
-                let lines = paper_reader_shared::tree_image::trail_lines(&s.trail);
-                s.share_message = Some(save_png("🌿 読み進めた道すじ", &lines, "reading-trail"));
+            Action::SavePickedPng => {
+                let msg = crate::paper_graph_view::save_png(this, true);
+                this.borrow_mut().share_message = Some(msg);
             }
             Action::Focus(id) => this.borrow_mut().library.focus = id,
             Action::InvestigateTop(scope) => investigate_top(this, &ctx, &scope),
@@ -1038,8 +1068,10 @@ fn prompt_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, host: &mut dyn P
             ui.set_min_size(egui::vec2(button_width, 36.0));
             let hint = if text.trim().is_empty() {
                 "文章を入れると押せます"
-            } else {
+            } else if search_llm_on() {
                 "LLM が文章から検索キーワードを作って探します"
+            } else {
+                "入力した語でそのまま探します（論文検索の LLM はオフ）"
             };
             if theme::primary_button(ui, "🔎 探す", !text.trim().is_empty() && !busy)
                 .on_hover_text(hint)
@@ -1532,6 +1564,10 @@ fn search_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
 }
 
 fn investigate_button(ui: &mut egui::Ui, running: bool) -> bool {
+    // LLM をオフにしていれば（#88）出さない
+    if !search_llm_on() {
+        return false;
+    }
     if running {
         ui.spinner();
         ui.label(RichText::new("AI が読んでいます…").size(13.0));
@@ -1717,6 +1753,7 @@ fn paper_card(
                 ui.set_min_width(220.0);
                 if openable
                     && inv.is_none()
+                    && search_llm_on()
                     && ui
                         .button("🔬 AI がこの論文を読む")
                         .on_hover_text("LLM が概要を読んで関連度と要点をまとめます")
@@ -1824,19 +1861,6 @@ pub(crate) fn add_menu(
     chosen
 }
 
-/// 画像にして保存し、結果の文を返す（成功したか, 文）。
-fn save_png(
-    heading: &str,
-    lines: &[paper_reader_shared::tree_image::Line],
-    kind: &str,
-) -> (bool, String) {
-    let name = paper_reader_shared::tree_image::file_name(kind, &crate::tree_png::today());
-    match crate::tree_png::save(heading, lines, &name) {
-        Ok(()) => (true, format!("画像を保存しました（{name}）")),
-        Err(e) => (false, e),
-    }
-}
-
 /// 論文グラフの下の「読み進めた道すじ」（#72。保存しない）。押すとその論文へ、arXiv の論文は「＋ 論文グラフへ」で保存できる。
 pub(crate) fn trail_section(
     s: &state::Shared,
@@ -1864,13 +1888,6 @@ pub(crate) fn trail_section(
             .color(p.strong),
         );
         crate::trail_view::legend(ui, p);
-        if ui
-            .small_button("🖼 PNG で保存")
-            .on_hover_text("読み進めた道すじを画像（PNG）にして保存します")
-            .clicked()
-        {
-            actions.push(Action::SaveTrailPng);
-        }
         ui.add_space(4.0);
         let mut adds = Vec::new();
         let clicked = crate::trail_view::tree(ui, p, trail, |ui, i| {

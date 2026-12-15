@@ -1,10 +1,9 @@
-//! 論文ツリー・読み進めた道すじを 1 枚の画像（PNG）にする・選んだ論文の枝だけを目立たせるための、
+//! 論文ツリーを 1 枚の画像（PNG）にする・選んだ論文の枝だけを目立たせるための、
 //! 行の組み立て（#78）。描くのは画面側（Canvas 2D）。
 
 use std::collections::HashSet;
 
 use crate::library::{LibraryNode, descendants, tree_order};
-use crate::trail::Trail;
 
 /// 画像の 1 行（1 論文）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,35 +59,6 @@ pub fn library_lines(nodes: &[LibraryNode], focus: Option<&str>) -> Vec<Line> {
                 note: format!("arXiv:{}", n.paper_id),
                 strong: focus == Some(n.paper_id.as_str()),
                 dimmed: branch.as_ref().is_some_and(|b| !b.contains(&n.paper_id)),
-            }
-        })
-        .collect()
-}
-
-/// 読み進めた道すじの行（いま読んでいる論文を強調する）。
-pub fn trail_lines(trail: &Trail) -> Vec<Line> {
-    let current = trail.current();
-    trail
-        .order()
-        .into_iter()
-        .map(|(i, depth)| {
-            let n = &trail.nodes()[i];
-            let mark = if Some(i) == current {
-                "●"
-            } else if n.via_citation {
-                "📎"
-            } else if n.parent.is_some() {
-                "↳"
-            } else {
-                "○"
-            };
-            Line {
-                depth,
-                mark,
-                title: clip_title(&n.title, TITLE_CHARS),
-                note: n.id.clone(),
-                strong: Some(i) == current,
-                dimmed: false,
             }
         })
         .collect()
@@ -196,26 +166,6 @@ mod tests {
         // 選んでいた論文をツリーから外した後
         let lines = library_lines(&sample(), Some("gone"));
         assert!(lines.iter().all(|l| !l.dimmed && !l.strong));
-    }
-
-    #[test]
-    fn trail_lines_marks_current_and_citation_branches() {
-        let mut t = Trail::default();
-        t.arrive("1", "Root", false);
-        t.arrive("2", "Cited", true);
-        t.back();
-        t.arrive("1", "Root", false);
-        let lines = trail_lines(&t);
-        assert_eq!(lines.len(), 2);
-        assert_eq!(
-            (lines[0].mark, lines[0].depth, lines[0].strong),
-            ("●", 0, true)
-        );
-        assert_eq!(
-            (lines[1].mark, lines[1].depth, lines[1].strong),
-            ("📎", 1, false)
-        );
-        assert!(lines.iter().all(|l| !l.dimmed));
     }
 
     #[test]

@@ -76,7 +76,6 @@ impl App {
                     crate::library_view::close(&self.shared, ctx);
                 }
                 state::show_tab(&self.shared, Tab::Search);
-                self.shared.borrow_mut().search_view = state::SearchView::Results;
                 self.focus_input = true;
             }
             ChromeAction::Library => {
@@ -189,7 +188,6 @@ impl App {
                             ui.set_min_width(320.0);
                             ui.label(egui::RichText::new("🌿 読み進めた道すじ").strong());
                             crate::trail_view::legend(ui, &p);
-                            self.trail_save(ui, &p);
                             ui.separator();
                             let clicked = egui::ScrollArea::vertical()
                                 .max_height(360.0)

@@ -201,18 +201,3 @@ pub fn legend(ui: &mut egui::Ui, p: &Palette) {
             .color(p.weak),
     );
 }
-
-/// 道すじを PNG で保存するボタン（#78）。押したときだけ結果（失敗なら画面に出す文）を返す。
-pub fn save_png_button(ui: &mut egui::Ui, trail: &Trail) -> Option<Result<(), String>> {
-    if !ui
-        .small_button("🖼 PNG で保存")
-        .on_hover_text("読み進めた道すじを画像（PNG）にして保存します")
-        .clicked()
-    {
-        return None;
-    }
-    let lines = paper_reader_shared::tree_image::trail_lines(trail);
-    let name =
-        paper_reader_shared::tree_image::file_name("reading-trail", &crate::tree_png::today());
-    Some(crate::tree_png::save("🌿 読み進めた道すじ", &lines, &name))
-}

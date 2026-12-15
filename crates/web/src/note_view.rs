@@ -4,12 +4,20 @@
 //!   同じ論文のメモの欄で読める（書いた人の名前と日時つき）
 //! - ほかの人が共有したメモは、自分のメモの下に新しい順で並べる（読むだけ）
 //! - データは鍵（版なしの論文 ID など）ごとに画面の中で持ち、開いたときに読む。書いたら応答で置き換える
+//! - メモは Markdown（#86）。書く欄の上の簡易エディタ（太字・見出し・箇条書き・引用・コード・リンク）で記号を入れ、
+//!   「👁 プレビュー」で見た目を確かめられる。表示は egui_commonmark（画像は読み込まない。リンクは http・https だけ開く）
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 use eframe::egui::{self, RichText};
-use paper_reader_shared::note::{MAX_NOTE_CHARS, NotePut, NotesResponse, PaperNote};
+use egui::text::CCursor;
+use egui::text_selection::CCursorRange;
+use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
+use paper_reader_shared::note::{
+    MAX_NOTE_CHARS, MdAction, NotePut, NotesResponse, PaperNote, apply_markdown, is_safe_link,
+    note_preview,
+};
 
 use crate::theme::{self, Palette};
 
@@ -24,10 +32,30 @@ struct Entry {
     open: bool,
     /// 編集中の本文と「共有する」（None なら編集していない）
     draft: Option<(String, bool)>,
+    /// 編集中にプレビューを見ている
+    preview: bool,
 }
 
 thread_local! {
     static NOTES: RefCell<HashMap<String, Entry>> = RefCell::new(HashMap::new());
+    /// Markdown の表示のキャッシュ（メモの欄すべてで共有）
+    static MARKDOWN: RefCell<CommonMarkCache> = RefCell::new(CommonMarkCache::default());
+}
+
+/// メモの Markdown を描く。メモはほかの人も書くので、押されたリンクは http・https のものだけを開く
+/// （`javascript:` などは開かない）。
+fn markdown(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, body: &str) {
+    ui.push_id(id, |ui| {
+        MARKDOWN.with(|c| {
+            CommonMarkViewer::new().show(ui, &mut c.borrow_mut(), body);
+        });
+    });
+    ui.ctx().output_mut(|o| {
+        o.commands.retain(|c| match c {
+            egui::OutputCommand::OpenUrl(u) => is_safe_link(&u.url),
+            _ => true,
+        });
+    });
 }
 
 fn with<R>(key: &str, f: impl FnOnce(&mut Entry) -> R) -> R {
@@ -112,17 +140,7 @@ pub fn note_box(ui: &mut egui::Ui, p: &Palette, key: &str, eager: bool) {
             with(key, |e| e.open = !open);
         }
         if !open && let Some(m) = &mine {
-            let mut head: String = m
-                .body
-                .lines()
-                .next()
-                .unwrap_or("")
-                .chars()
-                .take(PREVIEW_CHARS)
-                .collect();
-            if m.body.chars().count() > head.chars().count() {
-                head.push('…');
-            }
+            let head = note_preview(&m.body, PREVIEW_CHARS);
             ui.label(RichText::new(head).size(12.0).color(p.weak));
         }
     });
@@ -133,8 +151,14 @@ pub fn note_box(ui: &mut egui::Ui, p: &Palette, key: &str, eager: bool) {
 
 fn body(ui: &mut egui::Ui, p: &Palette, key: &str) {
     let ctx = ui.ctx().clone();
-    let (data, loading, error, mut draft) = with(key, |e| {
-        (e.data.clone(), e.loading, e.error.clone(), e.draft.clone())
+    let (data, loading, error, mut draft, preview) = with(key, |e| {
+        (
+            e.data.clone(),
+            e.loading,
+            e.error.clone(),
+            e.draft.clone(),
+            e.preview,
+        )
     });
     theme::card(ui, |ui| {
         if let Some(err) = &error {
@@ -149,7 +173,7 @@ fn body(ui: &mut egui::Ui, p: &Palette, key: &str) {
         };
         match draft.as_mut() {
             Some((text, shared)) => {
-                editor(ui, p, key, text, shared, loading, &ctx);
+                editor(ui, p, key, text, shared, loading, preview, &ctx);
                 with(key, |e| {
                     if e.draft.is_some() {
                         e.draft = Some((text.clone(), *shared));
@@ -183,7 +207,10 @@ fn mine_view(
 ) {
     let Some(m) = mine else {
         if theme::subtle_button(ui, "✏ メモを書く").clicked() {
-            with(key, |e| e.draft = Some((String::new(), false)));
+            with(key, |e| {
+                e.draft = Some((String::new(), false));
+                e.preview = false;
+            });
         }
         return;
     };
@@ -205,10 +232,13 @@ fn mine_view(
                 .color(p.weak),
         );
     });
-    ui.label(RichText::new(&m.body).color(p.text));
+    markdown(ui, ("note_mine", key), &m.body);
     ui.horizontal(|ui| {
         if theme::subtle_button(ui, "✏ 直す").clicked() {
-            with(key, |e| e.draft = Some((m.body.clone(), m.shared)));
+            with(key, |e| {
+                e.draft = Some((m.body.clone(), m.shared));
+                e.preview = false;
+            });
         }
         let share_label = if m.shared {
             "共有をやめる"
@@ -237,6 +267,7 @@ fn mine_view(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn editor(
     ui: &mut egui::Ui,
     p: &Palette,
@@ -244,17 +275,47 @@ fn editor(
     text: &mut String,
     shared: &mut bool,
     loading: bool,
+    preview: bool,
     ctx: &egui::Context,
 ) {
-    theme::add_text_edit(
-        ui,
-        egui::TextEdit::multiline(text)
-            .id_salt(("note_edit", key))
-            .hint_text("この論文についてのメモ（要点・疑問・関係する論文など）")
-            .desired_rows(4)
-            .desired_width(f32::INFINITY)
-            .char_limit(MAX_NOTE_CHARS),
-    );
+    let edit_id = egui::Id::unique(("note_edit", key));
+    ui.horizontal_wrapped(|ui| {
+        let mut show = preview;
+        if theme::segmented(ui, &mut show, &[(false, "✏ 書く"), (true, "👁 プレビュー")])
+        {
+            with(key, |e| e.preview = show);
+        }
+        if !preview {
+            ui.separator();
+            toolbar(ui, edit_id, text);
+        }
+    });
+    if preview {
+        egui::Frame::new()
+            .stroke(egui::Stroke::new(1.0, p.card_stroke))
+            .corner_radius(6.0)
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                if text.trim().is_empty() {
+                    ui.label(RichText::new("（まだ何も書いていません）").color(p.weak));
+                } else {
+                    markdown(ui, ("note_preview", key), text);
+                }
+            });
+    } else {
+        theme::add_text_edit(
+            ui,
+            egui::TextEdit::multiline(text)
+                .id(edit_id)
+                .hint_text(
+                    "この論文についてのメモ（Markdown が使えます: **太字**、## 見出し、- 箇条書き など）",
+                )
+                .desired_rows(5)
+                .desired_width(f32::INFINITY)
+                .char_limit(MAX_NOTE_CHARS),
+        );
+    }
     ui.checkbox(shared, "👥 共有する（ログインしている全員が読めます）");
     ui.horizontal(|ui| {
         let blank = text.trim().is_empty();
@@ -262,7 +323,10 @@ fn editor(
             save(ctx, key, text.clone(), *shared);
         }
         if theme::subtle_button(ui, "やめる").clicked() {
-            with(key, |e| e.draft = None);
+            with(key, |e| {
+                e.draft = None;
+                e.preview = false;
+            });
         }
         if loading {
             ui.spinner();
@@ -273,6 +337,54 @@ fn editor(
                 .color(p.weak),
         );
     });
+}
+
+/// 簡易 Markdown エディタのボタン。押したら、書く欄の選択（無ければカーソルの位置）に記号を付けて選び直す。
+fn toolbar(ui: &mut egui::Ui, edit_id: egui::Id, text: &mut String) {
+    let mut chosen = None;
+    for action in MdAction::ALL {
+        let (label, tip) = md_button(action);
+        if ui
+            .add(egui::Button::new(RichText::new(label).size(12.5)).small())
+            .on_hover_text(tip)
+            .clicked()
+        {
+            chosen = Some(action);
+        }
+    }
+    let Some(action) = chosen else {
+        return;
+    };
+    let ctx = ui.ctx().clone();
+    let mut state = egui::TextEdit::load_state(&ctx, edit_id).unwrap_or_default();
+    let end = text.chars().count();
+    let sel = state
+        .cursor
+        .char_range()
+        .map_or((end, end), |r| (r.secondary.index.0, r.primary.index.0));
+    let (new_text, (a, b)) = apply_markdown(text, sel, action);
+    if new_text.chars().count() > MAX_NOTE_CHARS {
+        return;
+    }
+    *text = new_text;
+    state
+        .cursor
+        .set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));
+    state.store(&ctx, edit_id);
+    ctx.memory_mut(|m| m.request_focus(edit_id));
+}
+
+fn md_button(action: MdAction) -> (&'static str, &'static str) {
+    match action {
+        MdAction::Bold => ("B", "太字（**文字**）"),
+        MdAction::Italic => ("I", "斜体（*文字*）"),
+        MdAction::Heading => ("H", "見出し（## ）"),
+        MdAction::Bullet => ("•", "箇条書き（- ）"),
+        MdAction::Numbered => ("1.", "番号付きの箇条書き（1. ）"),
+        MdAction::Quote => ("引用", "引用（> ）"),
+        MdAction::Code => ("</>", "コード（`文字`）"),
+        MdAction::Link => ("🔗", "リンク（[文字](https://…)）"),
+    }
 }
 
 fn shared_note(ui: &mut egui::Ui, p: &Palette, n: &PaperNote) {
@@ -295,6 +407,6 @@ fn shared_note(ui: &mut egui::Ui, p: &Palette, n: &PaperNote) {
                         .color(p.weak),
                 );
             });
-            ui.label(RichText::new(&n.body).color(p.text));
+            markdown(ui, ("note_shared", &n.author, n.updated_at), &n.body);
         });
 }

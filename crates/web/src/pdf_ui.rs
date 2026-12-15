@@ -11,6 +11,8 @@ use crate::dom::{SelectionInfo, Shortcut};
 use crate::pdf_app::{Dark, Event, PAD_PT, RERENDER_DELAY, Sel, View};
 use crate::theme::{self, Palette};
 
+/// 道具の行に残り時間を出すのに要る、右側の空き（px）
+const ETA_MIN_ROOM: f32 = 150.0;
 /// 縦のスクロールバーの分（幅に合わせるときに引く）
 const SCROLLBAR: f32 = 12.0;
 /// ホイール・ピンチの拡大の効き（egui の zoom_delta をこの乗にする。マウスの 1 目盛りで約 1.3 倍）
@@ -37,6 +39,16 @@ pub fn show(view: &mut View, ui: &mut egui::Ui, events: &mut Vec<Event>) {
         Dark::On => true,
         Dark::Off => false,
     };
+    // 目次は最初のページを描いてから頼む（Worker が全ページを読むあいだ、最初の表示を待たせない）
+    if view.reading.needs_request() && view.tex.iter().any(Option::is_some) {
+        let req = view.take_req();
+        view.reading.request(view.doc, req);
+    }
+    view.reading.sample(
+        now * 1000.0,
+        view.current_page.saturating_sub(1) as usize,
+        view.page_frac,
+    );
     toolbar(view, ui, &p, now);
     keys(view, &ctx, now, events);
     egui::CentralPanel::default_margins()
@@ -83,11 +95,21 @@ fn toolbar(view: &mut View, ui: &mut egui::Ui, p: &Palette, now: f64) {
                 if ui.button(label).on_hover_text(tip).clicked() {
                     view.set_dark(view.dark.next());
                 }
+                if let Some(at) = view.reading.menu(ui, p, now * 1000.0) {
+                    view.scroll_to_point = Some(at);
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         RichText::new(format!("{} / {}", view.current_page, view.pages.len()))
                             .color(p.weak),
                     );
+                    // 狭い画面（スマホ）では出さない（「☰ 目次」の中に出す）
+                    if let Some((eta, tip)) = view.reading.eta(now * 1000.0)
+                        && ui.available_width() > ETA_MIN_ROOM
+                    {
+                        ui.label(RichText::new(eta).size(12.5).color(p.weak))
+                            .on_hover_text(tip);
+                    }
                     if let Some(e) = &view.error {
                         ui.label(RichText::new(e).small().color(p.error));
                     }
@@ -206,6 +228,16 @@ fn pages(
         view.scroll_offset = Some(Vec2::new(0.0, (view.tops[i] - PAD_PT / 2.0) * scale));
         view.offset_frames = OFFSET_FRAMES;
     }
+    // 目次から: 見出しが上端の少し下に来るように
+    if let Some((page, y)) = view.scroll_to_point.take()
+        && let Some(top) = (page as usize)
+            .checked_sub(1)
+            .and_then(|i| view.tops.get(i))
+    {
+        let at = (top + y - PAD_PT).max(0.0) * scale;
+        view.scroll_offset = Some(Vec2::new(view.last_offset.x, at));
+        view.offset_frames = OFFSET_FRAMES;
+    }
     if let Some(offset) = view.scroll_offset {
         area = area.scroll_offset(offset);
         view.offset_frames = view.offset_frames.saturating_sub(1);
@@ -274,6 +306,7 @@ fn draw_pages(
         }
         if current.is_none() && r.bottom() > visible.top() + 1.0 {
             current = Some(i as u32 + 1);
+            view.page_frac = ((visible.top() - r.top()) / r.height().max(1.0)).clamp(0.0, 1.0);
         }
         if !r.intersects(ahead) {
             continue;

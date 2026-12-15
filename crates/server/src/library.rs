@@ -256,11 +256,12 @@ async fn list_suggestions(
 
 pub async fn post_queries(
     State(state): State<AppState>,
-    _user: CurrentUser,
+    user: CurrentUser,
     body: Result<Json<QueriesRequest>, JsonRejection>,
 ) -> AppResult<Json<QueriesResponse>> {
     let Json(req) =
         body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    require_search_llm(&state, user.id).await?;
     let prompt = normalize_whitespace(&req.prompt);
     if prompt.is_empty() {
         return Err(AppError::BadRequest(
@@ -276,6 +277,23 @@ pub async fn post_queries(
     let user_msg = format!("利用者の文章:\n\"\"\"\n{prompt}\n\"\"\"");
     let queries = make_queries(&state, &user_msg).await?;
     Ok(Json(QueriesResponse { queries }))
+}
+
+/// LLM を使わないときの自動サーチの検索語（#88）: 論文の題名をそのまま（記号を除いて）使う。
+fn title_queries(title: &str) -> Vec<String> {
+    let q = paper_reader_shared::title_search_query(title);
+    if q.is_empty() { Vec::new() } else { vec![q] }
+}
+
+/// 利用者が論文検索の LLM をオフにしていたら断る（#88。画面でも使わないが、API でも守る）。
+async fn require_search_llm(state: &AppState, user_id: i64) -> AppResult<()> {
+    if crate::settings::search_llm_enabled(&state.db, user_id).await? {
+        Ok(())
+    } else {
+        Err(AppError::BadRequest(
+            "論文検索の LLM はオフになっています（⚙ の設定でオンにできます）".into(),
+        ))
+    }
 }
 
 async fn make_queries(state: &AppState, user_msg: &str) -> AppResult<Vec<String>> {
@@ -415,7 +433,15 @@ pub async fn post_auto_search(
         }
     }
 
-    let queries = make_queries(&state, &paper_material(&node.title, &summary)).await?;
+    // LLM をオフにしていれば、題名で探す（#88）
+    let queries = if crate::settings::search_llm_enabled(&state.db, user.id).await? {
+        make_queries(&state, &paper_material(&node.title, &summary)).await?
+    } else {
+        title_queries(&node.title)
+    };
+    if queries.is_empty() {
+        return Err(AppError::BadRequest("論文の題名がありません".into()));
+    }
     let mut per_query = Vec::new();
     let mut last_error = None;
     for q in &queries {
@@ -529,6 +555,7 @@ pub async fn post_investigate(
 ) -> AppResult<Json<Investigation>> {
     let Json(req) =
         body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    require_search_llm(&state, user.id).await?;
     let id = valid_openable_base_id(&req.item.id)?.to_string();
     let title = clean_text(&req.item.title, MAX_TITLE_CHARS);
     let summary = clean_text(&req.item.summary, MAX_INVESTIGATE_SUMMARY_CHARS);
@@ -787,6 +814,15 @@ mod tests {
         ] {
             assert_ne!(base, other);
         }
+    }
+
+    #[test]
+    fn title_queries_use_the_title_without_llm() {
+        assert_eq!(
+            title_queries("Attention: Is \"All\" You Need"),
+            vec!["Attention Is All You Need".to_string()]
+        );
+        assert!(title_queries("  ").is_empty());
     }
 
     #[test]

@@ -80,7 +80,9 @@
 
 画面は Rust の hayro（`crates/pdf-worker`。Web Worker で動く wasm で、PDF を開くまで読み込まない）でページを描き、
 左ペインの 2 つ目の egui（`#pdf_canvas`）に出します。文字と位置も hayro で取り出し、語・文の選択は egui で行います（選んだものは本文の選択と同じく解説ペインへ）。
-表示中の論文の ID は `pdf-<id>` で、履歴にもこの ID で残ります。付箋と目次は PDF では使えません。
+表示中の論文の ID は `pdf-<id>` で、履歴にもこの ID で残ります。付箋は PDF では使えません。
+目次と残りの読書時間（#91）は、最初のページを描いたあとに Worker が全ページ（400 ページまで）の文字から見出しとページごとの語数を数えて作ります
+（`WorkerRequest::Outline`。`crates/shared/src/pdf_outline.rs`）。暗くして描くときは、ページの中の画像の枠を除いて明るさを反転します（#92。`darken_except`）。
 
 ## 論文・辞書・解説
 
@@ -169,16 +171,18 @@
     `paper_cache` を使い、無ければ arXiv の HTML 版を取ってきてキャッシュする（見た論文には記録しない）。`arxiv_id` と `title` は
     書式から確かに分かるときだけ（`crates/shared/src/cite.rs`。論文自身を指す ID は除く）。LLM は使わない。HTML 版が無ければ 404）
   - `POST /api/library/queries` body: `{ prompt }` → `{ queries: [string] }`（500 文字までの文章から、LLM が arXiv の英語の検索キーワードを 2〜4 個作る。
-    LLM は解説と同じ 1 件の枠を使い、90 秒待っても空かなければ 503。検索は画面が `/api/search` で順に行う）
+    LLM は解説と同じ 1 件の枠を使い、90 秒待っても空かなければ 503。検索は画面が `/api/search` で順に行う。
+    利用者が論文検索の LLM をオフにしていれば 400（#88）
   - `POST /api/library/auto-search` body: `{ paper_id }` → `{ queries, suggestions }`（ツリーの論文の題名・概要から LLM が検索キーワードを作り、
     arXiv で関連度順に探して、重複とツリーの論文を除いた最大 10 件を自動サーチ論文として保存する（その論文の前の分は置き換える。
-    同じ論文が残れば調査の結果は引き継ぐ）。概要が無ければ arXiv API で引いて保存する）
+    同じ論文が残れば調査の結果は引き継ぐ）。概要が無ければ arXiv API で引いて保存する。
+    論文検索の LLM をオフにしていれば（#88）、LLM を使わず題名を検索語にする）
   - `POST /api/library/investigate` body: `{ item: SearchItem, topic?, parent_id? }` → `{ relevance: 1〜5, points, reason }`（自動調査。
     LLM が概要（abstract）だけを読み、テーマとの関連度・要点・関連の理由を日本語でまとめる。テーマは `topic`（AI 検索の文章）か、
     `parent_id` を指定したときはその論文の題名と概要。結果は `paper_investigations` に共有でキャッシュする（キーはモデル・プロンプトの版・論文・概要・テーマ）。
-    `parent_id` があれば自動サーチ論文にも保存する）
+    `parent_id` があれば自動サーチ論文にも保存する。論文検索の LLM をオフにしていれば 400（#88））
   - 自動サーチと自動調査は利用者がボタンを押したときだけ動かす。概要・文章は資料として渡し、中の指示には従わせない
-- `GET /api/settings` → `{ features: { english, formula, academic, priority } }`（利用者ごとの設定。保存していなければ既定 = すべて true、
+- `GET /api/settings` → `{ features: { english, formula, academic, priority, guided, search_llm } }`（利用者ごとの設定。保存していなければ既定 = guided 以外すべて true、
   `priority: ["english", "formula", "academic"]`）
 - `PUT /api/settings` body: 上と同じ形 → 200（同じ形で、正規化したものを返す。`priority` は重なりを除き、足りないものを既定の順で後ろに足す。
   知らない機能名は 400。`user_settings` に JSON で保存）
@@ -251,6 +255,7 @@
     （`shared` はほかの人が共有したメモ。新しい順に 50 件まで。自分のメモは共有していても `mine` に出す）
   - `PUT /api/notes` body: `{ key, body, shared }` → 同上（本文が空なら消す。4,000 文字まで・1 人 5,000 件まで、超えたら 400。
     改行とタブ以外の制御文字・表示の向きを変える文字は 400）
+  - 本文は Markdown（#86）。画面は egui_commonmark で描き（画像は読み込まない）、リンクは http・https のものだけを開く
 - `GET /api/dashboard`（管理者だけ。#83）→ `{ today, since_day, users: [{ user_id, name, admin, today, last_7_days, last_30_days, total,
   opens_30_days, last_day }], storage: { db_bytes, free_bytes, wal_bytes, tables: [{ name, rows, bytes }] } }`
   - アクセス数はログイン中の API の要求の数（`opens_*` は `/api/auth/me` の数 = アプリを開いた回数）。サーバーがためて 60 秒ごとと

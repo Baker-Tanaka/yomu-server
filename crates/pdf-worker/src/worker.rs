@@ -87,22 +87,40 @@ fn handle(message: &JsValue) {
                 scale,
                 req,
                 dark,
-            } => match engine.render(doc, page, scale) {
-                Ok((width, height, mut pixels)) => {
-                    if dark {
-                        paper_reader_shared::pdf_render::darken(&mut pixels);
-                    }
-                    post(
-                        &WorkerResponse::Rendered {
-                            doc,
-                            page,
-                            req,
-                            width,
-                            height,
-                        },
-                        Some(pixels),
-                    )
-                }
+            } => match if dark {
+                engine.render_dark(doc, page, scale)
+            } else {
+                engine.render(doc, page, scale)
+            } {
+                Ok((width, height, pixels)) => post(
+                    &WorkerResponse::Rendered {
+                        doc,
+                        page,
+                        req,
+                        width,
+                        height,
+                    },
+                    Some(pixels),
+                ),
+                Err(message) => post(
+                    &WorkerResponse::Error {
+                        doc,
+                        req: Some(req),
+                        message,
+                    },
+                    None,
+                ),
+            },
+            WorkerRequest::Outline { doc, req } => match engine.outline(doc) {
+                Ok((entries, words)) => post(
+                    &WorkerResponse::Outline {
+                        doc,
+                        req,
+                        entries,
+                        words,
+                    },
+                    None,
+                ),
                 Err(message) => post(
                     &WorkerResponse::Error {
                         doc,

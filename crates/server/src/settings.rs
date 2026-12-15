@@ -49,6 +49,11 @@ async fn load(pool: &SqlitePool, user_id: i64) -> sqlx::Result<UserSettings> {
     Ok(parse_stored(stored.as_deref()))
 }
 
+/// 論文検索で LLM を使ってよいか（#88。利用者が ⚙ でオフにしていれば false）。
+pub(crate) async fn search_llm_enabled(pool: &SqlitePool, user_id: i64) -> sqlx::Result<bool> {
+    Ok(load(pool, user_id).await?.features.search_llm)
+}
+
 /// 保存した JSON を読む。無い・読めないときは既定にする（古い形でも画面が使えなくならないように）。
 fn parse_stored(stored: Option<&str>) -> UserSettings {
     let parsed = stored
@@ -89,5 +94,23 @@ mod tests {
                 ..Default::default()
             }
         );
+    }
+
+    #[tokio::test]
+    async fn search_llm_follows_each_users_setting() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO user_settings (user_id, settings, updated_at) VALUES (1, ?, 0)")
+            .bind(r#"{"features":{"search_llm":false}}"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!search_llm_enabled(&pool, 1).await.unwrap());
+        // 保存していない利用者は既定（オン）
+        assert!(search_llm_enabled(&pool, 2).await.unwrap());
     }
 }

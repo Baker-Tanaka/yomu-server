@@ -14,7 +14,12 @@ use hayro::hayro_syntax::page::Page;
 use hayro::hayro_syntax::{LoadPdfError, Pdf};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
-use paper_reader_shared::pdf_render::{ImageBox, PageSize, TextGlyph, capped_scale};
+use paper_reader_shared::pdf_outline::{
+    MAX_OUTLINE_PAGES, OutlineEntry, build_outline, page_headings, page_words,
+};
+use paper_reader_shared::pdf_render::{
+    ImageBox, PageSize, TextGlyph, capped_scale, darken_except, image_pixel_rects,
+};
 
 /// 文字の枠の、フォントの 1 em（1000）に対する上端・下端（はっきりした値が無いので、一般的な欧文の値）
 const ASCENT: f64 = 800.0;
@@ -108,8 +113,39 @@ impl Engine {
         ))
     }
 
-    /// 1 ページの文字と、その枠（点。左上が原点）を PDF に書かれた順に、ページの画像の枠と一緒に返す。
-    pub fn text(&self, doc: u32, page: u32) -> Result<(Vec<TextGlyph>, Vec<ImageBox>), String> {
+    /// 暗い地で描く（#92）。ページの中の写真・図の画像は反転させず、そのままの色で残す。
+    pub fn render_dark(
+        &self,
+        doc: u32,
+        page: u32,
+        scale: f32,
+    ) -> Result<(u32, u32, Vec<u8>), String> {
+        let (width, height, mut pixels) = self.render(doc, page, scale)?;
+        let (w, _) = self.page(doc, page)?.render_dimensions();
+        // 実際に描いた倍率（上限で小さくしていることがある）
+        let actual = width as f32 / w.max(1.0);
+        let collector = self.collect(doc, page)?;
+        let keep = image_pixel_rects(&collector.all_images, actual, width, height);
+        darken_except(&mut pixels, width, &keep);
+        Ok((width, height, pixels))
+    }
+
+    /// 全ページ（[`MAX_OUTLINE_PAGES`] まで）の目次と、ページごとの語数（#91）。
+    pub fn outline(&self, doc: u32) -> Result<(Vec<OutlineEntry>, Vec<u32>), String> {
+        let pdf = self.docs.get(&doc).ok_or("PDF を開いていません")?;
+        let count = pdf.pages().len().min(MAX_OUTLINE_PAGES);
+        let mut words = Vec::with_capacity(count);
+        let mut cands = Vec::with_capacity(count);
+        for page in 1..=count as u32 {
+            let glyphs = self.collect(doc, page)?.glyphs;
+            words.push(page_words(&glyphs));
+            cands.push((page, page_headings(&glyphs)));
+        }
+        Ok((build_outline(&cands), words))
+    }
+
+    /// 1 ページを読み、文字・画像・図形を集める（描かない）。
+    fn collect(&self, doc: u32, page: u32) -> Result<TextCollector, String> {
         let p = self.page(doc, page)?;
         let (w, h) = p.render_dimensions();
         let cache = InterpreterCache::new();
@@ -123,6 +159,13 @@ impl Engine {
         );
         let mut collector = TextCollector::default();
         interpret_page(p, &mut context, &mut collector);
+        Ok(collector)
+    }
+
+    /// 1 ページの文字と、その枠（点。左上が原点）を PDF に書かれた順に、ページの画像の枠と一緒に返す。
+    pub fn text(&self, doc: u32, page: u32) -> Result<(Vec<TextGlyph>, Vec<ImageBox>), String> {
+        let (w, h) = self.page(doc, page)?.render_dimensions();
+        let collector = self.collect(doc, page)?;
         let page_area = w * h;
         let shapes: Vec<(f32, f32, f32, f32)> = collector
             .shapes
@@ -169,6 +212,8 @@ impl Engine {
 struct TextCollector {
     glyphs: Vec<TextGlyph>,
     images: Vec<ImageBox>,
+    /// 小さなものも含めた、すべての画像の枠（暗くするときに残す所）
+    all_images: Vec<ImageBox>,
     /// 図形（線・塗り）の枠（点。左上が原点）
     shapes: Vec<(f32, f32, f32, f32)>,
 }
@@ -254,18 +299,20 @@ impl<'a> Device<'a> for TextCollector {
             f64::from(image.height()),
         );
         let b = props.transform.transform_rect_bbox(local);
-        if b.width() < MIN_IMAGE_SIDE && b.height() < MIN_IMAGE_SIDE {
-            return;
-        }
         if ![b.x0, b.y0, b.x1, b.y1].iter().all(|v| v.is_finite()) {
             return;
         }
-        self.images.push(ImageBox {
+        let image_box = ImageBox {
             x0: b.x0 as f32,
             y0: b.y0 as f32,
             x1: b.x1 as f32,
             y1: b.y1 as f32,
-        });
+        };
+        self.all_images.push(image_box);
+        if b.width() < MIN_IMAGE_SIDE && b.height() < MIN_IMAGE_SIDE {
+            return;
+        }
+        self.images.push(image_box);
     }
     fn pop_clip(&mut self) {}
     fn pop_transparency_group(&mut self) {}
@@ -408,6 +455,33 @@ mod tests {
     }
 
     #[test]
+    fn dark_render_keeps_image_colors() {
+        let mut e = Engine::default();
+        e.open(1, image_pdf()).unwrap();
+        let (w, _, px) = e.render_dark(1, 1, 1.0).unwrap();
+        let at = |x: u32, y: u32| {
+            let i = ((y * w + x) * 4) as usize;
+            [px[i], px[i + 1], px[i + 2]]
+        };
+        // 紙は暗い地に
+        assert_eq!(at(10, 10), [28, 28, 28]);
+        // 画像（黒い 1 画素を 100×50pt に広げたもの）は黒のまま（反転して明るくならない）
+        assert_eq!(at(120, 165), [0, 0, 0]);
+    }
+
+    #[test]
+    fn outline_counts_words_and_finds_headings() {
+        let mut e = Engine::default();
+        e.open(1, sample_pdf("1 Introduction")).unwrap();
+        let (entries, words) = e.outline(1).unwrap();
+        assert_eq!(words, vec![2]);
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries[0].title, "1 Introduction");
+        assert_eq!(entries[0].page, 1);
+        assert!(e.outline(9).is_err());
+    }
+
+    #[test]
     fn close_forgets_the_document() {
         let mut e = Engine::default();
         e.open(3, sample_pdf("x")).unwrap();
@@ -431,6 +505,22 @@ mod sample {
         let t = std::time::Instant::now();
         let sizes = e.open(1, std::fs::read(path).unwrap()).unwrap();
         println!("open: {} pages in {:?}", sizes.len(), t.elapsed());
+        let t = std::time::Instant::now();
+        let (entries, words) = e.outline(1).unwrap();
+        println!(
+            "outline: {} entries, {} words in {:?}",
+            entries.len(),
+            words.iter().sum::<u32>(),
+            t.elapsed()
+        );
+        for en in &entries {
+            println!(
+                "  {}{} (p.{})",
+                "  ".repeat(usize::from(en.level) - 1),
+                en.title,
+                en.page
+            );
+        }
         let counts: Vec<usize> = (1..=sizes.len() as u32)
             .map(|p| e.text(1, p).map(|(_, im)| im.len()).unwrap_or(0))
             .collect();

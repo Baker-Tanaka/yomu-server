@@ -15,6 +15,7 @@ pub mod note;
 mod palette;
 pub mod paper_graph;
 pub mod pdf;
+pub mod pdf_outline;
 pub mod pdf_render;
 pub mod pdf_text;
 mod pos;
@@ -626,6 +627,9 @@ pub struct FeatureSettings {
     /// 補助輪モード（英語が苦手な人・初めての人向け）。操作の案内を多めに出し、
     /// オンにしたときに「選択したら自動で解説」とスラッシュリーディングをオンにする
     pub guided: bool,
+    /// 論文検索（論文ライブラリ）で LLM を使う（#88）。オフなら検索キーワードを LLM に作らせず入力のまま探し、
+    /// 自動サーチは題名で探し、自動調査は使わない
+    pub search_llm: bool,
 }
 
 impl Default for FeatureSettings {
@@ -637,6 +641,7 @@ impl Default for FeatureSettings {
             academic: true,
             priority: Feature::ALL.to_vec(),
             guided: false,
+            search_llm: true,
         }
     }
 }
@@ -1473,6 +1478,18 @@ mod tests {
                 mode: Mode::Sentence
             })
         );
+    }
+
+    #[test]
+    fn search_llm_is_on_by_default_and_for_old_settings() {
+        assert!(FeatureSettings::default().search_llm);
+        let old: UserSettings =
+            serde_json::from_str(r#"{"features":{"english":true,"formula":false}}"#).unwrap();
+        assert!(old.features.search_llm);
+        assert!(!old.features.formula);
+        let off: UserSettings =
+            serde_json::from_str(r#"{"features":{"search_llm":false}}"#).unwrap();
+        assert!(!off.features.search_llm);
     }
 
     #[test]

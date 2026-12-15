@@ -1,11 +1,11 @@
 //! コマンドパレットに出す項目と、選ばれた項目の実行。
 
 use eframe::egui;
-use paper_reader_shared::{SearchSort, palette_matches, paper_url_from_input};
+use paper_reader_shared::{palette_matches, paper_url_from_input};
 
 use crate::command_palette::Item;
 use crate::dom::{self, ThemeChoice};
-use crate::state::{self, PapersStatus, SearchView, SharedRef, Tab};
+use crate::state::{self, PapersStatus, SharedRef, Tab};
 use crate::toc;
 
 /// 見た論文・後で読むから出す件数
@@ -123,7 +123,7 @@ pub fn items(shared: &SharedRef, query: &str) -> Vec<Item<Command>> {
         }
         all.push(item(
             "検索",
-            format!("「{query}」を arXiv で検索"),
+            format!("「{query}」を論文ライブラリで探す"),
             Command::Search(query.to_string()),
         ));
     }
@@ -136,9 +136,6 @@ pub fn run(shared: &SharedRef, ctx: &egui::Context, command: Command) {
     match command {
         Command::ShowTab(tab) => {
             state::show_tab(shared, tab);
-            if tab == Tab::Search {
-                shared.borrow_mut().search_view = SearchView::Results;
-            }
             reveal();
         }
         Command::ShowReadLater => {
@@ -155,7 +152,7 @@ pub fn run(shared: &SharedRef, ctx: &egui::Context, command: Command) {
         Command::OpenLibrary => crate::library_view::open(shared, ctx),
         Command::OpenGraph(id, title) => crate::library_view::open_graph(shared, ctx, &id, &title),
         Command::OpenUrl(url) => state::open_paper(shared, ctx, url),
-        Command::Search(query) => state::search(shared, ctx, query, SearchSort::Relevance),
+        Command::Search(query) => state::search(shared, ctx, &query),
     }
     ctx.request_repaint();
 }

@@ -259,6 +259,26 @@ pub fn build_paper_graph(
     b.g
 }
 
+/// 複数選び（#90）: `key` を選んでいなければ足し、選んでいれば外した新しい並び（選んだ順を保つ）。
+pub fn toggle_pick(picks: &[String], key: &str) -> Vec<String> {
+    if picks.iter().any(|k| k == key) {
+        picks.iter().filter(|k| *k != key).cloned().collect()
+    } else {
+        picks.iter().cloned().chain([key.to_string()]).collect()
+    }
+}
+
+/// 選んだ点（番号）どうしを結ぶ線（ハブとの線は除く）。選んだ点だけを画像にするときに使う。
+pub fn picked_edges(graph: &PaperGraph, picked: &[usize]) -> Vec<(usize, usize, EdgeKind)> {
+    let set: HashSet<usize> = picked.iter().copied().collect();
+    graph
+        .edges
+        .iter()
+        .copied()
+        .filter(|&(a, b, kind)| kind != EdgeKind::Hub && set.contains(&a) && set.contains(&b))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,5 +481,40 @@ mod tests {
         assert_eq!(nb[one], vec![two]);
         assert!(nb[0].is_empty());
         assert!(g.index_of("nope").is_none());
+    }
+
+    #[test]
+    fn toggle_pick_adds_and_removes_keeping_order() {
+        let a = toggle_pick(&[], "1");
+        assert_eq!(a, vec!["1"]);
+        let b = toggle_pick(&a, "2");
+        assert_eq!(b, vec!["1", "2"]);
+        let c = toggle_pick(&b, "1");
+        assert_eq!(c, vec!["2"]);
+        // もとの並びは変えない
+        assert_eq!(b, vec!["1", "2"]);
+    }
+
+    #[test]
+    fn picked_edges_keep_only_lines_between_picked_nodes() {
+        let tree = vec![
+            node("1", None, 1),
+            node("2", Some("1"), 2),
+            node("3", Some("2"), 3),
+        ];
+        let g = build_paper_graph(&tree, &[], &[], &HashMap::new());
+        let (i1, i2, i3) = (
+            g.index_of("1").unwrap(),
+            g.index_of("2").unwrap(),
+            g.index_of("3").unwrap(),
+        );
+        let e = picked_edges(&g, &[i1, i2]);
+        assert_eq!(e, vec![(i1, i2, EdgeKind::Tree)]);
+        assert!(picked_edges(&g, &[i1, i3]).is_empty());
+        // ハブ（0 番）を選んでもハブとの線は出さない
+        assert_eq!(
+            picked_edges(&g, &[0, i1, i2]),
+            vec![(i1, i2, EdgeKind::Tree)]
+        );
     }
 }

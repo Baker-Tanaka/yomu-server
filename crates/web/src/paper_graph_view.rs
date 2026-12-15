@@ -7,6 +7,8 @@
 //! - 点をタップして選ぶと、下にその論文のカード（読む・選ぶ・自動サーチ・親を変える・外す・調査・引用を広げる）を出す
 //! - ホイール・ピンチで指の位置を中心に拡大縮小し、空いた所のドラッグで動かす。右下の ＋ − ⛶ でも操作できる
 //! - 「🖼 PNG で保存」で今の配置を画像にする（#78）
+//! - 点を押すとその点を選び、ほかを灰色にする。Shift／⌘＋クリックか「☑ 複数選ぶ」で何本でも選べ、
+//!   「🖼 選んだ論文を PNG」で選んだ点とそのあいだの線だけを画像にする（#90）
 //!
 //! 参考文献は本文の HTML から取り出すだけで、LLM は使わない。引用の広がりと加えた論文はこの画面の中だけで持ち、保存しない。
 
@@ -18,7 +20,9 @@ use paper_reader_shared::citations::{
     CitationsResponse, ForceLayout, radial_layout, same_title, seed_layout,
 };
 use paper_reader_shared::library::{AutoSuggestion, LibraryNode, arxiv_base_id};
-use paper_reader_shared::paper_graph::{EdgeKind, NodeKind, PaperGraph, build_paper_graph};
+use paper_reader_shared::paper_graph::{
+    EdgeKind, NodeKind, PaperGraph, build_paper_graph, toggle_pick,
+};
 use paper_reader_shared::{SearchSort, title_search_query};
 
 use crate::library_view::Action;
@@ -47,6 +51,8 @@ const CONTROL_SIZE: f32 = 28.0;
 const CONTROL_ZOOM_STEP: f32 = 1.3;
 /// 「◎ 選ぶ」で枝の外を薄くする強さ（0〜1）
 const FOCUS_DIM: f32 = 0.8;
+/// 選んだ点（#90）のほかを灰色にするときの薄さ（0〜1）
+const PICK_DIM: f32 = 0.7;
 
 #[derive(Default)]
 pub struct GraphState {
@@ -59,8 +65,12 @@ pub struct GraphState {
     errors: HashMap<String, String>,
     /// 題名で arXiv を探している点
     resolving: HashSet<String>,
-    /// 選んでいる点のキー
+    /// 選んでいる点のキー（下のカードに出す。いちばん最後に押した点）
     selected: Option<String>,
+    /// 選んだ点のキー（#90。ほかを灰色にし、PNG にできる）。押した順
+    picks: Vec<String>,
+    /// 押すたびに選ぶ点を足す（Shift／⌘ を押さなくても複数選べる。スマホ向け）
+    multi: bool,
     /// 組み立てたグラフと配置（`rev` か論文ツリーが変わったら作り直す）
     built: Option<Built>,
     rev: u64,
@@ -154,6 +164,7 @@ pub fn show_paper(
             g.changed();
         }
         g.selected = Some(id.clone());
+        g.picks = vec![id.clone()];
         g.fit = true;
     }
     if expand_citations {
@@ -189,6 +200,7 @@ fn remove_seed(this: &SharedRef, id: &str) {
     if g.selected.as_deref() == Some(id) {
         g.selected = None;
     }
+    g.picks.retain(|k| k != id);
     g.changed();
 }
 
@@ -341,6 +353,8 @@ pub fn header(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Ve
     init(this, &ctx);
     let mut add_current: Option<(String, String)> = None;
     let mut fit = false;
+    let mut multi = this.borrow().library.graph.multi;
+    let mut clear_picks = false;
     {
         let s = this.borrow();
         let l = &s.library;
@@ -373,11 +387,23 @@ pub fn header(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Ve
             }
             if theme::subtle_button(ui, "🖼 PNG で保存")
                 .on_hover_text(
-                    "今のグラフを画像（PNG）にして保存します。「◎ 選ぶ」で選んでいれば、ほかを薄くした図になります",
+                    "今のグラフを画像（PNG）にして保存します。点を選んでいれば、ほかを薄くした図になります",
                 )
                 .clicked()
             {
                 actions.push(Action::SaveGraphPng);
+            }
+            let picks = l
+                .graph
+                .built
+                .as_ref()
+                .map_or(0, |b| l.graph.picks.iter().filter(|k| b.graph.index_of(k).is_some()).count());
+            if picks > 0
+                && theme::subtle_button(ui, &format!("🖼 選んだ {picks} 本を PNG"))
+                    .on_hover_text("選んだ論文と、そのあいだの線だけを画像（PNG）にして保存します")
+                    .clicked()
+            {
+                actions.push(Action::SavePickedPng);
             }
             if let Some((ok, m)) = &s.share_message {
                 ui.label(
@@ -406,14 +432,51 @@ pub fn header(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Ve
                 }
             });
         }
+        pick_bar(ui, p, &l.graph, &mut multi, &mut clear_picks);
         legend(ui, p);
     }
     if let Some((id, title)) = add_current {
         show_paper(this, &ctx, &id, &title, false);
     }
-    if fit {
-        this.borrow_mut().library.graph.fit = true;
+    {
+        let mut s = this.borrow_mut();
+        let g = &mut s.library.graph;
+        if fit {
+            g.fit = true;
+        }
+        g.multi = multi;
+        if clear_picks {
+            g.picks.clear();
+            g.selected = None;
+        }
     }
+}
+
+/// 複数選び（#90）の切り替えと、選んでいる数・やめる。
+fn pick_bar(ui: &mut egui::Ui, p: &Palette, g: &GraphState, multi: &mut bool, clear: &mut bool) {
+    let count = g.built.as_ref().map_or(0, |b| {
+        g.picks
+            .iter()
+            .filter(|k| b.graph.index_of(k).is_some())
+            .count()
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.toggle_value(multi, RichText::new("☑ 複数選ぶ").size(12.5))
+            .on_hover_text(
+                "オンにすると、点を押すたびに選ぶ論文を足します（もう一度押すと外します）。\
+                 オフでも Shift／⌘＋クリックで足せます",
+            );
+        if count > 0 {
+            ui.label(
+                RichText::new(format!("{count} 本を選んでいます（ほかは灰色）"))
+                    .size(12.5)
+                    .color(p.accent),
+            );
+            if theme::subtle_button(ui, "✕ 選ぶのをやめる").clicked() {
+                *clear = true;
+            }
+        }
+    });
 }
 
 /// 線と点の見方（凡例）。
@@ -580,13 +643,27 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
         response.hover_pos().and_then(nearest)
     };
     if response.clicked() {
-        // 何もないところを押したら選ぶのをやめる
-        g.selected = response
-            .interact_pointer_pos()
-            .and_then(nearest)
-            .map(|i| graph.nodes[i].key.clone());
+        // Shift／⌘＋クリックか「☑ 複数選ぶ」なら足す・外す。ふつうは選び直す（何もないところなら選ぶのをやめる）
+        let additive = g.multi || ui.input(|i| i.modifiers.shift || i.modifiers.command);
+        match response.interact_pointer_pos().and_then(nearest) {
+            Some(i) => {
+                let key = graph.nodes[i].key.clone();
+                g.picks = if additive {
+                    toggle_pick(&g.picks, &key)
+                } else {
+                    vec![key.clone()]
+                };
+                g.selected = Some(key);
+            }
+            None if !additive => {
+                g.selected = None;
+                g.picks.clear();
+            }
+            None => {}
+        }
     }
     let selected = g.selected.as_ref().and_then(|k| graph.index_of(k));
+    let picked: HashSet<usize> = g.picks.iter().filter_map(|k| graph.index_of(k)).collect();
 
     // ホバー（無ければ選んだ点）とつながる点を浮かび上がらせる。
     // ほかを薄くするのは触れている（ホバー・ドラッグ）あいだと、「◎ 選ぶ」で選んでいるとき
@@ -603,6 +680,10 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
         if hovered.is_some() { 1.0 } else { 0.0 },
         0.18,
     );
+    // 選んだ点のほか（触れている点のまわりは除く）を灰色にする（#90）
+    let grayed = |i: usize| -> bool {
+        !picked.is_empty() && !picked.contains(&i) && !(lit[i] && hovered.is_some())
+    };
     let dim_of = |i: usize| -> f32 {
         if lit[i] && hovered.is_some() {
             return 0.0;
@@ -611,8 +692,9 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
             Some(set) if !set.contains(&i) => FOCUS_DIM,
             _ => 0.0,
         };
+        let pick = if grayed(i) { PICK_DIM } else { 0.0 };
         let hover = if lit[i] { 0.0 } else { hover_dim };
-        branch.max(hover)
+        branch.max(pick).max(hover)
     };
     let label_fade = ((zoom - LABEL_FADE_FROM) / (LABEL_ZOOM - LABEL_FADE_FROM)).clamp(0.0, 1.0);
 
@@ -626,11 +708,21 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
         if !visible.contains(pa) && !visible.contains(pb) {
             continue;
         }
-        if focus.is_some_and(|f| f == a || f == b) {
+        let gray = grayed(a) || grayed(b);
+        if !gray && focus.is_some_and(|f| f == a || f == b) {
             hot.push((pa, pb, kind));
             continue;
         }
         let fade = dim_of(a).max(dim_of(b));
+        if gray {
+            let stroke = Stroke::new(1.0, faded(p.weak.gamma_multiply(0.5), fade));
+            if kind == EdgeKind::Suggest {
+                dashed(&painter, pa, pb, stroke);
+            } else {
+                painter.line_segment([pa, pb], stroke);
+            }
+            continue;
+        }
         match kind {
             EdgeKind::Tree => {
                 painter.line_segment(
@@ -688,6 +780,9 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
             built.layout.degree(i),
         );
         let fade = dim_of(i);
+        if grayed(i) {
+            color = p.weak;
+        }
         if lit[i] && focus.is_some() && Some(i) == focus {
             color = p.accent;
             painter.circle_filled(at, r + 6.0, p.accent.gamma_multiply(0.18));
@@ -710,7 +805,11 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
             }
         }
         if node.kind == NodeKind::Tree {
-            painter.circle_stroke(at, r + 2.0, Stroke::new(1.8, faded(p.ok, fade)));
+            let ring = if grayed(i) { p.weak } else { p.ok };
+            painter.circle_stroke(at, r + 2.0, Stroke::new(1.8, faded(ring, fade)));
+        }
+        if picked.contains(&i) && selected != Some(i) {
+            painter.circle_stroke(at, r + 4.5, Stroke::new(1.6, p.accent));
         }
         if loading {
             let t = ui.input(|inp| inp.time) as f32;
@@ -726,7 +825,7 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
         }
         // 題名: 保存した論文・加えた論文・広げた点・浮かび上がらせた点はいつも、ほかは拡大につれて浮かび上がる
         let main = matches!(node.kind, NodeKind::Tree | NodeKind::Seed);
-        let always = main || expanded || lit[i] || selected == Some(i);
+        let always = main || expanded || lit[i] || picked.contains(&i);
         let alpha = if always {
             1.0 - fade
         } else {

@@ -3,6 +3,8 @@
 #[cfg(target_arch = "wasm32")]
 mod account_view;
 #[cfg(target_arch = "wasm32")]
+mod ai_import_view;
+#[cfg(target_arch = "wasm32")]
 mod api;
 #[cfg(target_arch = "wasm32")]
 mod app;

@@ -769,6 +769,69 @@ pub async fn put_tag_note(
     send_json("PUT", "/api/tags/note", req).await
 }
 
+// ───────────── 生成 AI 連携（#97） ─────────────
+
+/// 選んだ JSON・ZIP を取り込む（本文にファイルをそのまま送る）。
+pub async fn post_import(
+    file: &web_sys::File,
+) -> Result<paper_reader_shared::ai_import::ImportResult, String> {
+    let window = web_sys::window().ok_or("window が取得できません")?;
+    let zip = file.name().to_lowercase().ends_with(".zip");
+    let init = RequestInit::new();
+    init.set_method("POST");
+    let headers = Headers::new().map_err(|e| js_error(&e))?;
+    headers
+        .set(
+            "Content-Type",
+            if zip {
+                "application/zip"
+            } else {
+                "application/json"
+            },
+        )
+        .map_err(|e| js_error(&e))?;
+    init.set_headers(&headers);
+    init.set_body(file);
+    let request = Request::new_with_str_and_init("/api/import", &init).map_err(|e| js_error(&e))?;
+    let resp: Response = JsFuture::from(window.fetch_with_request(&request))
+        .await
+        .map_err(|e| format!("取り込めません（{}）", js_error(&e)))?
+        .dyn_into()
+        .map_err(|_| "不正な応答です".to_string())?;
+    note_status(&resp);
+    if !resp.ok() {
+        let fallback = if resp.status() == 413 {
+            "ファイルが大きすぎます".to_string()
+        } else {
+            format!("取り込めません（HTTP {}）", resp.status())
+        };
+        return Err(error_of(&resp, &fallback).await);
+    }
+    let text = JsFuture::from(resp.text().map_err(|e| js_error(&e))?)
+        .await
+        .map_err(|e| js_error(&e))?
+        .as_string()
+        .unwrap_or_default();
+    serde_json::from_str(&text).map_err(|e| format!("応答を解釈できません: {e}"))
+}
+
+pub async fn fetch_import_tokens()
+-> Result<Vec<paper_reader_shared::ai_import::ImportTokenInfo>, String> {
+    get_json("/api/import-tokens").await
+}
+
+pub async fn create_import_token(
+    req: &paper_reader_shared::ai_import::ImportTokenPut,
+) -> Result<paper_reader_shared::ai_import::ImportTokenCreated, String> {
+    post_json("/api/import-tokens", Some(req)).await
+}
+
+pub async fn delete_import_token(
+    id: i64,
+) -> Result<Vec<paper_reader_shared::ai_import::ImportTokenInfo>, String> {
+    request_json::<_, ()>("DELETE", &format!("/api/import-tokens?id={id}"), None, None).await
+}
+
 // ───────────── 論文のメモ（#84）・ダッシュボード（#83） ─────────────
 
 pub async fn fetch_notes(key: &str) -> Result<paper_reader_shared::note::NotesResponse, String> {

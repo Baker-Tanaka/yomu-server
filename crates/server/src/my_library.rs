@@ -34,10 +34,12 @@ fn parse<T>(body: Result<Json<T>, JsonRejection>) -> AppResult<T> {
 async fn response(pool: &SqlitePool, user_id: i64) -> AppResult<Json<MyLibraryResponse>> {
     let items = list_items(pool, user_id).await?;
     let (tags, item_tags) = list_tags(pool, user_id).await?;
+    let origins = crate::ai_import::origins_for(pool, user_id).await?;
     Ok(Json(MyLibraryResponse {
         items,
         tags,
         item_tags,
+        origins,
     }))
 }
 

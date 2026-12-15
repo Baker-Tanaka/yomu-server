@@ -106,6 +106,17 @@ fn apply(key: &str, result: Result<NotesResponse, String>, saved: bool) {
     });
 }
 
+/// 読み込んである、`key` の自分のメモ（#96 の QR で運ぶ）。
+pub fn cached_mine(key: &str) -> Option<String> {
+    NOTES.with(|n| {
+        n.borrow()
+            .get(key)
+            .and_then(|e| e.data.as_ref())
+            .and_then(|d| d.mine.as_ref())
+            .map(|m| m.body.clone())
+    })
+}
+
 /// メモの欄。`eager` なら閉じていても読んでおく（自分のメモの頭を見せるため。一覧では false）。
 pub fn note_box(ui: &mut egui::Ui, p: &Palette, key: &str, eager: bool) {
     let (open, need) = with(key, |e| {

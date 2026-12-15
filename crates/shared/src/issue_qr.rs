@@ -41,9 +41,9 @@ pub struct Chunk {
     pub data: String,
 }
 
-/// 読み取りの結果。
+/// 読み取りの結果（`T` は組み立てたもの。Issue なら [`IssuePacket`]、論文なら `paper_packet::PaperPacket`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ScanEvent {
+pub enum ScanEvent<T = IssuePacket> {
     /// このアプリの QR ではない
     NotOurs,
     /// もう読んだ枚（数えない）
@@ -55,7 +55,7 @@ pub enum ScanEvent {
     /// そろったが中身が壊れていた（ハッシュ違い・読めない JSON・長すぎる）
     Corrupt(String),
     /// そろった
-    Complete(IssuePacket),
+    Complete(T),
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -132,8 +132,13 @@ pub fn validate_packet(p: &IssuePacket) -> Result<(), String> {
 pub fn encode_chunks(p: &IssuePacket, chunk_chars: usize) -> Result<Vec<String>, String> {
     validate_packet(p)?;
     let json = serde_json::to_vec(p).map_err(|e| e.to_string())?;
-    let id = packet_id(&json);
-    let data = base64url_encode(&json);
+    encode_bytes(QR_PREFIX, &json, chunk_chars)
+}
+
+/// 中身（JSON のバイト列）を、頭が `prefix` の QR の文字列に小分けにする。
+pub fn encode_bytes(prefix: &str, json: &[u8], chunk_chars: usize) -> Result<Vec<String>, String> {
+    let id = packet_id(json);
+    let data = base64url_encode(json);
     let chunk_chars = chunk_chars.max(4);
     let total = data.len().div_ceil(chunk_chars);
     if total > MAX_QR_CHUNKS {
@@ -148,7 +153,7 @@ pub fn encode_chunks(p: &IssuePacket, chunk_chars: usize) -> Result<Vec<String>,
         .enumerate()
         .map(|(i, part)| {
             format!(
-                "{QR_PREFIX}:{id}:{i}/{total}:{}",
+                "{prefix}:{id}:{i}/{total}:{}",
                 String::from_utf8_lossy(part)
             )
         })
@@ -157,8 +162,13 @@ pub fn encode_chunks(p: &IssuePacket, chunk_chars: usize) -> Result<Vec<String>,
 
 /// QR の文字列を読む。このアプリの形でなければ None。
 pub fn parse_chunk(s: &str) -> Option<Chunk> {
+    parse_chunk_for(QR_PREFIX, s)
+}
+
+/// 頭が `prefix` の QR の文字列を読む。
+pub fn parse_chunk_for(prefix: &str, s: &str) -> Option<Chunk> {
     let mut it = s.trim().splitn(4, ':');
-    if it.next()? != QR_PREFIX {
+    if it.next()? != prefix {
         return None;
     }
     let id = it.next()?;
@@ -182,19 +192,28 @@ pub fn parse_chunk(s: &str) -> Option<Chunk> {
     })
 }
 
-/// 読めた QR を集めて Issue に組み立てる。
-#[derive(Debug, Default)]
-pub struct Assembler {
+/// 読めた QR を集めて、中身のバイト列（ハッシュを確かめたもの）に組み立てる。Issue と論文（#96）で使う。
+#[derive(Debug)]
+pub struct RawAssembler {
+    prefix: &'static str,
     /// ID ごとの（枚数, 読めた中身）
     parts: HashMap<String, (usize, Vec<Option<String>>)>,
     /// 取り込んだ ID
     done: HashSet<String>,
 }
 
-impl Assembler {
-    /// 読めた文字列を 1 つ入れる。
-    pub fn push(&mut self, text: &str) -> ScanEvent {
-        let Some(c) = parse_chunk(text) else {
+impl RawAssembler {
+    pub fn new(prefix: &'static str) -> Self {
+        Self {
+            prefix,
+            parts: HashMap::new(),
+            done: HashSet::new(),
+        }
+    }
+
+    /// 読めた文字列を 1 つ入れる。そろってハッシュが合えば中身のバイト列を返す。
+    pub fn push(&mut self, text: &str) -> ScanEvent<(String, Vec<u8>)> {
+        let Some(c) = parse_chunk_for(self.prefix, text) else {
             return ScanEvent::NotOurs;
         };
         if self.done.contains(&c.id) {
@@ -228,28 +247,66 @@ impl Assembler {
         }
         let data: String = entry.1.iter().flatten().map(String::as_str).collect();
         self.parts.remove(&c.id);
-        let packet = base64url_decode(&data)
-            .filter(|bytes| packet_id(bytes) == c.id)
-            .ok_or_else(|| {
-                "QR の中身が壊れています（もう一度、書き出した画面から読んでください）".to_string()
-            })
-            .and_then(|bytes| {
-                serde_json::from_slice::<IssuePacket>(&bytes)
-                    .map_err(|_| "QR の中身を読めませんでした".to_string())
-            })
-            .and_then(|p| validate_packet(&p).map(|()| p));
-        match packet {
-            Ok(p) => {
-                self.done.insert(c.id);
-                ScanEvent::Complete(p)
-            }
-            Err(e) => ScanEvent::Corrupt(e),
+        match base64url_decode(&data).filter(|bytes| packet_id(bytes) == c.id) {
+            Some(bytes) => ScanEvent::Complete((c.id, bytes)),
+            None => ScanEvent::Corrupt(
+                "QR の中身が壊れています（もう一度、書き出した画面から読んでください）".into(),
+            ),
         }
+    }
+
+    /// 組み立てた中身を取り込んだ（同じ QR をもう一度読んでも取り込まない）。
+    pub fn mark_done(&mut self, id: String) {
+        self.done.insert(id);
     }
 
     /// 読みかけを捨てる（取り込んだ ID は覚えたまま）。
     pub fn reset_partial(&mut self) {
         self.parts.clear();
+    }
+}
+
+/// 読めた QR を集めて Issue に組み立てる。
+#[derive(Debug)]
+pub struct Assembler {
+    raw: RawAssembler,
+}
+
+impl Default for Assembler {
+    fn default() -> Self {
+        Self {
+            raw: RawAssembler::new(QR_PREFIX),
+        }
+    }
+}
+
+impl Assembler {
+    /// 読めた文字列を 1 つ入れる。
+    pub fn push(&mut self, text: &str) -> ScanEvent {
+        match self.raw.push(text) {
+            ScanEvent::Complete((id, bytes)) => {
+                let packet = serde_json::from_slice::<IssuePacket>(&bytes)
+                    .map_err(|_| "QR の中身を読めませんでした".to_string())
+                    .and_then(|p| validate_packet(&p).map(|()| p));
+                match packet {
+                    Ok(p) => {
+                        self.raw.mark_done(id);
+                        ScanEvent::Complete(p)
+                    }
+                    Err(e) => ScanEvent::Corrupt(e),
+                }
+            }
+            ScanEvent::NotOurs => ScanEvent::NotOurs,
+            ScanEvent::Duplicate { have, total } => ScanEvent::Duplicate { have, total },
+            ScanEvent::Progress { have, total } => ScanEvent::Progress { have, total },
+            ScanEvent::AlreadyImported => ScanEvent::AlreadyImported,
+            ScanEvent::Corrupt(e) => ScanEvent::Corrupt(e),
+        }
+    }
+
+    /// 読みかけを捨てる（取り込んだ ID は覚えたまま）。
+    pub fn reset_partial(&mut self) {
+        self.raw.reset_partial();
     }
 }
 
@@ -378,7 +435,7 @@ mod tests {
         let mut a = Assembler::default();
         for i in 0..MAX_PENDING_ISSUES + 3 {
             a.push(&format!("YOMU1:{i:08x}:0/2:aGk"));
-            assert!(a.parts.len() <= MAX_PENDING_ISSUES);
+            assert!(a.raw.parts.len() <= MAX_PENDING_ISSUES);
         }
     }
 

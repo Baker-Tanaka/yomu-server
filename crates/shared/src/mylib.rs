@@ -66,6 +66,9 @@ pub struct MyLibraryResponse {
     pub tags: Vec<TagInfo>,
     /// 論文（か `pdf:<共有キー>`）ごとのタグ。マイライブラリに無い共有された論文の分も入る
     pub item_tags: Vec<(String, Vec<String>)>,
+    /// 生成 AI から取り込んだ経緯（#97。消えないタグ）。キーはタグと同じ
+    #[serde(default)]
+    pub origins: Vec<(String, Vec<crate::ai_import::PaperOrigin>)>,
 }
 
 /// `PUT /api/my-library` の body。

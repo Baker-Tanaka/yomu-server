@@ -2106,26 +2106,28 @@ pub fn copy_quote(
     });
 }
 
-/// 表示中の論文のリンクを QR にして見せる（#95）。
-pub fn show_paper_qr(this: &SharedRef) {
-    use paper_reader_shared::share::{ShareTarget, share_query};
-    let (source_url, title) = match &this.borrow().paper {
-        PaperStatus::Loaded {
-            source_url, title, ..
-        } => (source_url.clone(), title.clone()),
+/// 表示中の論文を QR にして見せる（#96）。論文の ID・題名・著者と、自分のタグ・メモを運ぶ。
+pub fn show_paper_qr(this: &SharedRef, ctx: &egui::Context) {
+    use paper_reader_shared::paper_packet::{PaperPacket, encode_paper};
+    let (id, title) = match &this.borrow().paper {
+        PaperStatus::Loaded { id, title, .. } => (id.clone(), title.clone()),
         _ => return,
     };
-    let Some(origin) = dom::origin() else {
-        return;
+    let key = paper_reader_shared::library::arxiv_base_id(&id)
+        .unwrap_or(&id)
+        .to_string();
+    let packet = PaperPacket {
+        id: key.clone(),
+        title: title.clone(),
+        authors: crate::mylib_view::cached_authors(&key),
+        tags: crate::mylib_view::cached_tags(&key),
+        note: crate::note_view::cached_mine(&key).unwrap_or_default(),
     };
-    let link = format!(
-        "{origin}/{}",
-        share_query(&ShareTarget {
-            paper_url: source_url,
-            position: None,
-        })
-    );
-    crate::paper_qr::open(&link, &title);
+    let result = encode_paper(&packet, paper_reader_shared::issue_qr::QR_CHUNK_CHARS)
+        .and_then(|chunks| crate::paper_qr::open(&chunks, &title));
+    if let Err(e) = result {
+        toast(this, ctx, format!("QR にできません: {e}"), true);
+    }
 }
 
 /// 共有リンク（QR で読んだものなど）の論文を開く。位置があればそこへ移る。

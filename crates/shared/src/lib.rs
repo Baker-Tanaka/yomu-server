@@ -1,6 +1,7 @@
 //! server と web の両方で使う API の型。
 
 pub mod account;
+pub mod ai_import;
 pub mod chrome;
 pub mod citations;
 mod cite;
@@ -14,6 +15,7 @@ pub mod mylib;
 pub mod note;
 mod palette;
 pub mod paper_graph;
+pub mod paper_packet;
 pub mod pdf;
 pub mod pdf_outline;
 pub mod pdf_render;

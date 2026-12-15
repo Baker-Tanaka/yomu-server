@@ -9,7 +9,17 @@
 use std::cell::RefCell;
 
 use paper_reader_shared::issue_qr::{Assembler, IssuePacket, ScanEvent};
+use paper_reader_shared::paper_packet::{PaperAssembler, PaperPacket};
 use paper_reader_shared::share::{ShareTarget, paper_from_scan};
+
+/// QR で読んだ論文（#96）。
+#[derive(Debug, Clone)]
+pub enum ScannedPaper {
+    /// 論文の QR（ID・題名・タグ・メモ）
+    Packet(PaperPacket),
+    /// 論文のリンク・URL の QR
+    Link(ShareTarget),
+}
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{
@@ -42,9 +52,10 @@ struct Scan {
     timer: Option<i32>,
     assembler: Assembler,
     result: Option<IssuePacket>,
-    /// 論文の QR を読んでいる（#95）
+    /// 論文の QR を読んでいる（#95・#96）
     paper_mode: bool,
-    paper: Option<ShareTarget>,
+    papers: PaperAssembler,
+    paper: Option<ScannedPaper>,
     ctx: Option<eframe::egui::Context>,
 }
 
@@ -70,6 +81,7 @@ fn start_mode(ctx: &eframe::egui::Context, paper: bool) {
         let mut s = s.borrow_mut();
         s.ctx = Some(ctx.clone());
         s.assembler.reset_partial();
+        s.papers.reset_partial();
         s.paper_mode = paper;
     });
     if let Some(t) = root.query_selector(".qs-title").ok().flatten() {
@@ -84,7 +96,10 @@ fn start_mode(ctx: &eframe::egui::Context, paper: bool) {
     wasm_bindgen_futures::spawn_local(async {
         let paper = SCAN.with(|s| s.borrow().paper_mode);
         match open_camera().await {
-            Ok(()) if paper => set_status("論文の QR にカメラを向けてください", 0.0),
+            Ok(()) if paper => set_status(
+                "論文の QR にカメラを向けてください（切り替わる QR を順に読みます）",
+                0.0,
+            ),
             Ok(()) => set_status(
                 "書き出した側の QR にカメラを向けてください（切り替わる QR を順に読みます）",
                 0.0,
@@ -100,7 +115,7 @@ pub fn take_result() -> Option<IssuePacket> {
 }
 
 /// 読めた論文（#95。渡したら消える）。
-pub fn take_paper() -> Option<ShareTarget> {
+pub fn take_paper() -> Option<ScannedPaper> {
     SCAN.with(|s| s.try_borrow_mut().ok()?.paper.take())
 }
 
@@ -246,13 +261,7 @@ fn grab_and_decode(video: &HtmlVideoElement, canvas: &HtmlCanvasElement) -> Opti
 /// 読めた文字列を 1 つ入れ、進み具合を出す。そろったら止める。
 fn handle(text: &str) {
     if SCAN.with(|s| s.borrow().paper_mode) {
-        match paper_from_scan(text) {
-            Some(target) => {
-                SCAN.with(|s| s.borrow_mut().paper = Some(target));
-                stop();
-            }
-            None => set_status("この QR は論文のリンクではありません", -1.0),
-        }
+        handle_paper(text);
         return;
     }
     let event = SCAN.with(|s| s.borrow_mut().assembler.push(text));
@@ -272,6 +281,32 @@ fn handle(text: &str) {
             SCAN.with(|s| s.borrow_mut().result = Some(p));
             stop();
         }
+    }
+}
+
+/// 論文の QR（#96）。小分けの QR を組み立てる。論文のリンク・URL の QR ならそのまま渡す。
+fn handle_paper(text: &str) {
+    let event = SCAN.with(|s| s.borrow_mut().papers.push(text));
+    let done = |paper: ScannedPaper| {
+        SCAN.with(|s| s.borrow_mut().paper = Some(paper));
+        stop();
+    };
+    match event {
+        ScanEvent::NotOurs => match paper_from_scan(text) {
+            Some(target) => done(ScannedPaper::Link(target)),
+            None => set_status("この QR は Yomu の論文ではありません", -1.0),
+        },
+        ScanEvent::Duplicate { have, total } => set_status(
+            &format!("{have} / {total} 枚（もう読んだ QR です。次の QR を待っています）"),
+            have as f64 / total as f64,
+        ),
+        ScanEvent::Progress { have, total } => set_status(
+            &format!("{have} / {total} 枚 読みました（同じ QR は数えません）"),
+            have as f64 / total as f64,
+        ),
+        ScanEvent::AlreadyImported => set_status("この論文はもう受け取りました", 1.0),
+        ScanEvent::Corrupt(e) => set_status(&e, 0.0),
+        ScanEvent::Complete(p) => done(ScannedPaper::Packet(p)),
     }
 }
 

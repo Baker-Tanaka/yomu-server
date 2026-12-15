@@ -71,6 +71,10 @@ GET /api/my-library / PUT /api/my-library / DELETE /api/my-library?paper_id=
                                  … マイライブラリ（共有しなくても自分の一覧に論文を登録する。利用者ごと）。
                                    ネット記事（#79）は https の URL だけを覚え、画面がブラウザーの新しいタブで開く（#94。サーバーは取得・保存しない）
 PUT  /api/tags / PUT /api/tags/note … 論文（か共有された PDF の pdf:<共有キー>）の自分のタグと、タグの説明（利用者ごと）
+POST /api/import                … 生成 AI が調べた論文の取り込み（#97）: JSON（ai・purpose・papers）か、manifest.json と PDF の ZIP。論文はマイライブラリ、PDF は自分の PDF に入れ、
+                                   タグ（足す）・メモ（無いときだけ）と、経緯（paper_origins。タグとは別で消えない）を付ける。ログインのほか連携トークン（Authorization: Bearer）でも使える
+GET  /api/import-tokens / POST /api/import-tokens / DELETE /api/import-tokens?id=
+                                 … 連携トークン（#97。Claude Code 用。DB にはハッシュだけ、中身は作ったときだけ返す。/api/import にしか使えない。1 人 5 個まで）
 GET  /api/notes?key= / PUT /api/notes … 論文のメモ（#84。利用者ごとに論文 1 つにつき 1 つ。Markdown（#86）で、画面はリンクを http・https だけ開く）。
                                    共有したメモはログインしている全員が読める（直す・消すのは本人だけ）
 GET  /api/dashboard             … 管理者のダッシュボード（#83。管理者だけ）: 利用者ごとのアクセス数（ログイン中の API の要求をためて user_access に日ごとに足す）と DB の使用量
@@ -135,7 +139,7 @@ GET  /api/pdfs / POST /api/pdfs?name= / GET /api/pdfs/{id}/file / POST /api/pdfs
 POST /api/pdfs/shared/{key}     … PDF の共有リンク（/?pdf=<共有キー = 中身の SHA-256>&p=<ページ>）を開いた人の PDF に、その PDF を加えて返す
 GET  /api/users / POST /api/users / POST /api/users/{id} / DELETE /api/users/{id}
                                  … 利用者の管理（管理者だけ）。追加のときに、アカウントを作る前のデータ（user_id = 0）を引き継がせられる
-                                   （/api は health と auth/* などを除きログインが要る。単語帳・付箋・後で読む・マイライブラリ・タグ・メモ・見た論文・履歴・ランキング・知識・設定・Issue のアカウントは
+                                   （/api は health と auth/* などを除きログインが要る。単語帳・付箋・後で読む・マイライブラリ・タグ・メモ・取り込みの経緯と連携トークン・見た論文・履歴・ランキング・知識・設定・Issue のアカウントは
                                    利用者ごと、論文と解説のキャッシュは共有。docs/api.md）
 
 # 設定（環境変数, .env 可）

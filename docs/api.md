@@ -251,6 +251,16 @@
   - `PUT /api/tags` body: `{ key, tags }` → 同上（`key` のタグを置き換える。空ならすべて外す。タグは前後の空白と先頭の `#` を落とし、
     30 文字まで・1 つの論文に 10 個まで。大文字・小文字だけ違うタグは、前に付けたものの書き方にそろえる）
   - `PUT /api/tags/note` body: `{ tag, description }` → 同上（タグの説明。500 文字まで、空なら消す）
+- 生成 AI 連携（#97）
+  - `POST /api/import` body: JSON `{ ai, purpose, papers: [{ id?, title, authors?, tags?, note?, pdf? }] }`（`Content-Type: application/json`）か、
+    その JSON を `manifest.json` にして PDF と固めた ZIP（`application/zip`。200 MB まで・中のファイル 120 個まで・展開して 300 MB まで・PDF 1 つは PDF_MAX_MB まで。
+    フォルダの中のファイルと PDF 以外は読まない）→ `{ imported, items: [{ title, ok, message }] }`（message は入れた先のキーか、入れられなかった理由）。
+    `ai` は 40 文字・`purpose` は 100 文字まで、論文は 100 件まで。`id` は arXiv の ID か URL（bioRxiv などこのアプリで開ける ID も可）、無ければ `pdf` に ZIP の中のファイル名。
+    論文はマイライブラリに（上限は同じ）、PDF は自分の PDF に入れ、タグは今のタグに足し（10 個まで）、メモはまだ無いときだけ（自分だけ）入れる。
+    入れたものには `paper_origins`（利用者・キー・AI・調べもの・時刻）を残す（タグの編集では消えない。`GET /api/my-library` の `origins`）。
+    ログインのほか、`Authorization: Bearer <連携トークン>` でも使える（このパスだけ）
+  - `GET /api/import-tokens` → `[{ id, label, created_at, last_used_at }]`、`POST /api/import-tokens` body: `{ label }` → `{ info, token }`
+    （`token` は `yomu_` で始まり、このときだけ返す。DB にはハッシュだけ。1 人 5 個まで）、`DELETE /api/import-tokens?id=` → 一覧（本人のものだけ消せる）
 - 論文のメモ（#84。利用者ごとに論文 1 つにつき 1 つ。鍵はタグと同じ形）
   - `GET /api/notes?key=` → `{ key, mine: { author, body, shared, updated_at } | null, shared: [同じ形] }`
     （`shared` はほかの人が共有したメモ。新しい順に 50 件まで。自分のメモは共有していても `mine` に出す）

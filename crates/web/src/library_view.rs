@@ -49,12 +49,15 @@ pub enum LibraryView {
     Graph,
     /// タグで探す（#73）
     Tags,
+    /// 生成 AI から取り込む（#97）
+    Import,
 }
 
 impl LibraryView {
-    const ALL: [LibraryView; 9] = [
+    const ALL: [LibraryView; 10] = [
         LibraryView::Home,
         LibraryView::Search,
+        LibraryView::Import,
         LibraryView::Mine,
         LibraryView::Later,
         LibraryView::Visited,
@@ -75,6 +78,7 @@ impl LibraryView {
             LibraryView::Graph => "🕸",
             LibraryView::Mine => "⭐",
             LibraryView::Tags => "🏷",
+            LibraryView::Import => "✨",
         }
     }
 
@@ -89,6 +93,7 @@ impl LibraryView {
             LibraryView::Graph => "論文グラフ",
             LibraryView::Mine => "マイライブラリ",
             LibraryView::Tags => "タグで探す",
+            LibraryView::Import => "AI から取り込む",
         }
     }
 
@@ -118,6 +123,9 @@ impl LibraryView {
             LibraryView::Tags => {
                 "自分のタグとその説明。タグを選ぶと、そのタグを付けた論文（マイライブラリと共有された論文）を出します"
             }
+            LibraryView::Import => {
+                "生成 AI（Claude Code・ChatGPT など）が調べた論文を、どの AI がどの調べもので入れたかの印つきで、マイライブラリと PDF に取り込みます"
+            }
         }
     }
 
@@ -125,7 +133,7 @@ impl LibraryView {
     fn group(self) -> &'static str {
         match self {
             LibraryView::Home => "",
-            LibraryView::Search => "探す",
+            LibraryView::Search | LibraryView::Import => "探す",
             LibraryView::Mine
             | LibraryView::Later
             | LibraryView::Visited
@@ -206,6 +214,8 @@ fn sidebar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, view: LibraryView) 
 
 /// 見るものを切り替える（一覧は必要なら読み直す）。
 pub fn set_view(this: &SharedRef, ctx: &egui::Context, v: LibraryView) {
+    // 作った連携トークンは、画面を離れたら二度と見せない（#97）
+    crate::ai_import_view::forget_created();
     {
         let mut s = this.borrow_mut();
         s.library.view = v;
@@ -1002,6 +1012,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
                     LibraryView::Graph => {}
                     LibraryView::Mine => crate::mylib_view::mine_view(this, ui, &p),
                     LibraryView::Tags => crate::mylib_view::tags_view(this, ui, &p),
+                    LibraryView::Import => crate::ai_import_view::page(ui, &p),
                 }
                 ui.add_space(24.0);
             });

@@ -718,11 +718,11 @@ impl PaperReaderApp {
             && ui
                 .button("📱 QR で見せる")
                 .on_hover_text(
-                    "この論文のリンクを QR にして見せます。iPhone のカメラか、別の Yomu サーバーの「📷 QR で論文を開く」で読めます",
+                    "この論文（ID・題名と、あなたのタグ・メモ）を QR にして見せます。別の Yomu の「論文」タブの「📷 QR で論文を開く」で読むと、その Yomu に登録できます",
                 )
                 .clicked()
         {
-            state::show_paper_qr(&self.shared);
+            state::show_paper_qr(&self.shared, ui.ctx());
             close = true;
         }
         self.quote_section(ui, p);
@@ -2348,9 +2348,10 @@ impl PaperReaderApp {
         } else {
             "後で読む".to_string()
         };
+        crate::paper_qr::received_card(&self.shared, ui, &p);
         if theme::subtle_button(ui, "📷 QR で論文を開く")
             .on_hover_text(
-                "論文の共有の「📱 QR で見せる」で出した QR を、カメラで読んで開きます（別の Yomu サーバーの QR でも、このサーバーで開きます）",
+                "別の Yomu の共有（🔗）の「📱 QR で見せる」で出した QR を、カメラで続けて読みます。論文と、送った人のタグ・メモを受け取れます",
             )
             .clicked()
         {
@@ -2854,9 +2855,16 @@ impl eframe::App for PaperReaderApp {
             self.header_popup(&ctx);
         }
         crate::paper_qr::show(&ctx, &p);
-        // QR で読んだ論文（#95）を開く
-        if let Some(target) = crate::qr_scan::take_paper() {
-            state::open_share_target(&self.shared, &ctx, target);
+        // QR で読んだ論文: 論文の QR（#96）は「論文」タブのカードに、論文のリンクの QR はそのまま開く
+        match crate::qr_scan::take_paper() {
+            Some(crate::qr_scan::ScannedPaper::Packet(packet)) => {
+                crate::paper_qr::receive(packet);
+                state::show_tab(&self.shared, Tab::Search);
+            }
+            Some(crate::qr_scan::ScannedPaper::Link(target)) => {
+                state::open_share_target(&self.shared, &ctx, target);
+            }
+            None => {}
         }
         toast(&self.shared, &ctx, &p);
     }

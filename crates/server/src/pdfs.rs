@@ -236,7 +236,7 @@ pub async fn store(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn store_with_sha(
+pub(crate) async fn store_with_sha(
     pool: &SqlitePool,
     uid: i64,
     title: String,

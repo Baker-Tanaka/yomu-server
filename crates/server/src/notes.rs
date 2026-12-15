@@ -94,7 +94,7 @@ async fn notes_for(pool: &SqlitePool, user_id: i64, key: &str) -> sqlx::Result<N
 }
 
 /// 書く。上限に達していて新しく書けないときは false。
-async fn upsert(
+pub(crate) async fn upsert(
     pool: &SqlitePool,
     user_id: i64,
     key: &str,

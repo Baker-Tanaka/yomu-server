@@ -1,3 +1,4 @@
+mod ai_import;
 mod arxiv;
 mod auth;
 mod bookmark;
@@ -234,6 +235,18 @@ fn router(state: AppState, config: &Config) -> Router {
         )
         .route("/tags", put(my_library::put_tags))
         .route("/notes", get(notes::get_notes).put(notes::put_note))
+        .route(
+            "/import",
+            post(ai_import::post_import).layer(axum::extract::DefaultBodyLimit::max(
+                ai_import::MAX_IMPORT_BODY,
+            )),
+        )
+        .route(
+            "/import-tokens",
+            get(ai_import::get_tokens)
+                .post(ai_import::post_token)
+                .delete(ai_import::delete_token_handler),
+        )
         .route("/dashboard", get(dashboard::get_dashboard))
         .route("/tags/note", put(my_library::put_note))
         .route(

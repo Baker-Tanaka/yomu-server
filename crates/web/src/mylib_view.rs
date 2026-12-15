@@ -144,6 +144,33 @@ where
 }
 
 /// この論文（か `pdf:<共有キー>`）のタグ。
+/// 読み込んである、`key` の自分のタグ（#96 の QR で運ぶ）。
+pub fn cached_tags(key: &str) -> Vec<String> {
+    with(|m| m.data.as_ref().map(|d| tags_of(d, key)).unwrap_or_default())
+}
+
+/// 読み込んである、`key` のマイライブラリの著者（#96 の QR で運ぶ）。
+pub fn cached_authors(key: &str) -> Vec<String> {
+    with(|m| {
+        m.data
+            .as_ref()
+            .and_then(|d| d.items.iter().find(|i| i.paper_id == key))
+            .map(|i| i.authors.clone())
+            .unwrap_or_default()
+    })
+}
+
+fn origins_of(
+    data: &MyLibraryResponse,
+    key: &str,
+) -> Vec<paper_reader_shared::ai_import::PaperOrigin> {
+    data.origins
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, o)| o.clone())
+        .unwrap_or_default()
+}
+
 fn tags_of(data: &MyLibraryResponse, key: &str) -> Vec<String> {
     data.item_tags
         .iter()
@@ -194,11 +221,34 @@ pub fn mine_button(
 /// 論文（か共有された PDF）のタグの欄: 付いているタグと「🏷 タグ」（押すと編集）。
 pub fn tag_row(ui: &mut egui::Ui, p: &Palette, key: &str) {
     ensure_loaded(ui.ctx());
-    let (tags, editing) = with(|m| {
+    let (tags, origins, editing) = with(|m| {
         let tags = m.data.as_ref().map(|d| tags_of(d, key)).unwrap_or_default();
+        let origins = m
+            .data
+            .as_ref()
+            .map(|d| origins_of(d, key))
+            .unwrap_or_default();
         let editing = m.editing.as_ref().is_some_and(|(k, _, _)| k == key);
-        (tags, editing)
+        (tags, origins, editing)
     });
+    // 生成 AI から取り込んだ経緯（#97）: タグとは別の消えない印（編集では消せない）
+    if !origins.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            for o in &origins {
+                theme::chip(
+                    ui,
+                    &format!("✨ {}・{}", o.ai, o.purpose),
+                    p.ok,
+                    p.ok.gamma_multiply(0.12),
+                )
+                .on_hover_text(format!(
+                    "{} に {} から取り込みました（消えない印。タグの編集では消えません）",
+                    crate::app::format_time(o.imported_at),
+                    o.ai
+                ));
+            }
+        });
+    }
     if editing {
         tag_editor(ui, p, key);
         return;

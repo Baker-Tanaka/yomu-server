@@ -1,0 +1,300 @@
+//! 論文のメモ（#84）の欄。読んでいる論文の見出しの下と、マイライブラリの各論文に置く。
+//!
+//! - 「📝 メモ」を押すと開き、自分のメモを書く・直す・消す。「共有する」にすると、ログインしている全員が
+//!   同じ論文のメモの欄で読める（書いた人の名前と日時つき）
+//! - ほかの人が共有したメモは、自分のメモの下に新しい順で並べる（読むだけ）
+//! - データは鍵（版なしの論文 ID など）ごとに画面の中で持ち、開いたときに読む。書いたら応答で置き換える
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use eframe::egui::{self, RichText};
+use paper_reader_shared::note::{MAX_NOTE_CHARS, NotePut, NotesResponse, PaperNote};
+
+use crate::theme::{self, Palette};
+
+/// 閉じているときに出す、自分のメモの頭の文字数
+const PREVIEW_CHARS: usize = 60;
+
+#[derive(Default)]
+struct Entry {
+    data: Option<NotesResponse>,
+    loading: bool,
+    error: Option<String>,
+    open: bool,
+    /// 編集中の本文と「共有する」（None なら編集していない）
+    draft: Option<(String, bool)>,
+}
+
+thread_local! {
+    static NOTES: RefCell<HashMap<String, Entry>> = RefCell::new(HashMap::new());
+}
+
+fn with<R>(key: &str, f: impl FnOnce(&mut Entry) -> R) -> R {
+    NOTES.with(|n| f(n.borrow_mut().entry(key.to_string()).or_default()))
+}
+
+fn load(ctx: &egui::Context, key: &str) {
+    with(key, |e| e.loading = true);
+    let key = key.to_string();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = crate::api::fetch_notes(&key).await;
+        apply(&key, result, false);
+        ctx.request_repaint();
+    });
+}
+
+fn save(ctx: &egui::Context, key: &str, body: String, shared: bool) {
+    with(key, |e| e.loading = true);
+    let req = NotePut {
+        key: key.to_string(),
+        body,
+        shared,
+    };
+    let key = key.to_string();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = crate::api::put_note(&req).await;
+        apply(&key, result, true);
+        ctx.request_repaint();
+    });
+}
+
+/// 応答を反映する。保存に成功したら編集を閉じる（失敗なら入力を残す）。
+fn apply(key: &str, result: Result<NotesResponse, String>, saved: bool) {
+    with(key, |e| {
+        e.loading = false;
+        match result {
+            Ok(d) => {
+                e.data = Some(d);
+                e.error = None;
+                if saved {
+                    e.draft = None;
+                }
+            }
+            Err(err) => e.error = Some(err),
+        }
+    });
+}
+
+/// メモの欄。`eager` なら閉じていても読んでおく（自分のメモの頭を見せるため。一覧では false）。
+pub fn note_box(ui: &mut egui::Ui, p: &Palette, key: &str, eager: bool) {
+    let (open, need) = with(key, |e| {
+        let need = e.data.is_none() && !e.loading && e.error.is_none() && (eager || e.open);
+        (e.open, need)
+    });
+    if need {
+        load(ui.ctx(), key);
+    }
+    let (mine, shared_count) = with(key, |e| {
+        let d = e.data.as_ref();
+        (
+            d.and_then(|d| d.mine.clone()),
+            d.map(|d| d.shared.len()).unwrap_or(0),
+        )
+    });
+    ui.horizontal_wrapped(|ui| {
+        let label = match (&mine, shared_count) {
+            (Some(_), 0) => "📝 メモ".to_string(),
+            (Some(_), n) => format!("📝 メモ・共有 {n}"),
+            (None, 0) => "📝 メモを書く".to_string(),
+            (None, n) => format!("📝 共有メモ {n}"),
+        };
+        if ui
+            .add(egui::Button::selectable(
+                open,
+                RichText::new(label).size(12.5),
+            ))
+            .on_hover_text("この論文に自分のメモを書きます。共有すると、ほかの人もここで読めます")
+            .clicked()
+        {
+            with(key, |e| e.open = !open);
+        }
+        if !open && let Some(m) = &mine {
+            let mut head: String = m
+                .body
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(PREVIEW_CHARS)
+                .collect();
+            if m.body.chars().count() > head.chars().count() {
+                head.push('…');
+            }
+            ui.label(RichText::new(head).size(12.0).color(p.weak));
+        }
+    });
+    if open {
+        body(ui, p, key);
+    }
+}
+
+fn body(ui: &mut egui::Ui, p: &Palette, key: &str) {
+    let ctx = ui.ctx().clone();
+    let (data, loading, error, mut draft) = with(key, |e| {
+        (e.data.clone(), e.loading, e.error.clone(), e.draft.clone())
+    });
+    theme::card(ui, |ui| {
+        if let Some(err) = &error {
+            ui.label(RichText::new(err).size(12.5).color(p.error));
+        }
+        let Some(data) = data else {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("メモを読み込み中…").color(p.weak));
+            });
+            return;
+        };
+        match draft.as_mut() {
+            Some((text, shared)) => {
+                editor(ui, p, key, text, shared, loading, &ctx);
+                with(key, |e| {
+                    if e.draft.is_some() {
+                        e.draft = Some((text.clone(), *shared));
+                    }
+                });
+            }
+            None => mine_view(ui, p, key, data.mine.as_ref(), loading, &ctx),
+        }
+        if !data.shared.is_empty() {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(format!("👥 ほかの人の共有メモ（{}）", data.shared.len()))
+                    .size(12.5)
+                    .color(p.weak),
+            );
+            for n in &data.shared {
+                shared_note(ui, p, n);
+            }
+        }
+    });
+}
+
+/// 自分のメモ（書いていなければ「書く」）。
+fn mine_view(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    key: &str,
+    mine: Option<&PaperNote>,
+    loading: bool,
+    ctx: &egui::Context,
+) {
+    let Some(m) = mine else {
+        if theme::subtle_button(ui, "✏ メモを書く").clicked() {
+            with(key, |e| e.draft = Some((String::new(), false)));
+        }
+        return;
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new("自分のメモ")
+                .size(12.5)
+                .strong()
+                .color(p.strong),
+        );
+        if m.shared {
+            theme::chip(ui, "共有中", p.ok, p.ok.gamma_multiply(0.15));
+        } else {
+            theme::chip(ui, "自分だけ", p.weak, p.accent_soft);
+        }
+        ui.label(
+            RichText::new(crate::app::format_time(m.updated_at))
+                .size(11.5)
+                .color(p.weak),
+        );
+    });
+    ui.label(RichText::new(&m.body).color(p.text));
+    ui.horizontal(|ui| {
+        if theme::subtle_button(ui, "✏ 直す").clicked() {
+            with(key, |e| e.draft = Some((m.body.clone(), m.shared)));
+        }
+        let share_label = if m.shared {
+            "共有をやめる"
+        } else {
+            "👥 共有する"
+        };
+        if ui
+            .add_enabled(
+                !loading,
+                egui::Button::new(RichText::new(share_label).size(12.5)),
+            )
+            .on_hover_text("共有すると、ログインしている全員がこの論文のメモの欄で読めます")
+            .clicked()
+        {
+            save(ctx, key, m.body.clone(), !m.shared);
+        }
+        if theme::confirm_delete_button(
+            ui,
+            ("note_delete", key),
+            "🗑 消す",
+            "このメモを消します（共有していたら、ほかの人からも見えなくなります）。",
+            !loading,
+        ) {
+            save(ctx, key, String::new(), false);
+        }
+    });
+}
+
+fn editor(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    key: &str,
+    text: &mut String,
+    shared: &mut bool,
+    loading: bool,
+    ctx: &egui::Context,
+) {
+    theme::add_text_edit(
+        ui,
+        egui::TextEdit::multiline(text)
+            .id_salt(("note_edit", key))
+            .hint_text("この論文についてのメモ（要点・疑問・関係する論文など）")
+            .desired_rows(4)
+            .desired_width(f32::INFINITY)
+            .char_limit(MAX_NOTE_CHARS),
+    );
+    ui.checkbox(shared, "👥 共有する（ログインしている全員が読めます）");
+    ui.horizontal(|ui| {
+        let blank = text.trim().is_empty();
+        if theme::primary_button(ui, "保存", !loading && !blank).clicked() {
+            save(ctx, key, text.clone(), *shared);
+        }
+        if theme::subtle_button(ui, "やめる").clicked() {
+            with(key, |e| e.draft = None);
+        }
+        if loading {
+            ui.spinner();
+        }
+        ui.label(
+            RichText::new(format!("{} / {MAX_NOTE_CHARS}", text.chars().count()))
+                .size(11.5)
+                .color(p.weak),
+        );
+    });
+}
+
+fn shared_note(ui: &mut egui::Ui, p: &Palette, n: &PaperNote) {
+    ui.add_space(4.0);
+    egui::Frame::new()
+        .fill(p.accent_soft)
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!("👤 {}", n.author))
+                        .size(12.5)
+                        .strong(),
+                );
+                ui.label(
+                    RichText::new(crate::app::format_time(n.updated_at))
+                        .size(11.5)
+                        .color(p.weak),
+                );
+            });
+            ui.label(RichText::new(&n.body).color(p.text));
+        });
+}

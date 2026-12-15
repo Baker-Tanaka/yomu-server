@@ -36,6 +36,18 @@ pub struct MyLibraryItem {
     pub url: String,
 }
 
+impl MyLibraryResponse {
+    /// この論文がマイライブラリにあるか（#82。版が付いていても同じ論文とみなす）。
+    pub fn contains(&self, paper_id: &str) -> bool {
+        let id = paper_id.trim();
+        if id.is_empty() {
+            return false;
+        }
+        let base = crate::library::arxiv_base_id(id).unwrap_or(id);
+        self.items.iter().any(|i| i.paper_id == base)
+    }
+}
+
 /// タグ（名前・説明・付けた論文の数）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TagInfo {
@@ -386,5 +398,31 @@ mod tests {
     #[test]
     fn pdf_keys() {
         assert_eq!(pdf_tag_key("abc"), "pdf:abc");
+    }
+
+    fn lib_with(ids: &[&str]) -> MyLibraryResponse {
+        MyLibraryResponse {
+            items: ids
+                .iter()
+                .map(|id| MyLibraryItem {
+                    paper_id: id.to_string(),
+                    title: "t".into(),
+                    authors: vec![],
+                    added_at: 0,
+                    url: String::new(),
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn contains_matches_versioned_and_bare_ids() {
+        let lib = lib_with(&["1706.03762", "10.1101/2024.01.01.123456"]);
+        assert!(lib.contains("1706.03762"));
+        assert!(lib.contains("1706.03762v5"));
+        assert!(lib.contains("10.1101/2024.01.01.123456"));
+        assert!(!lib.contains("2005.14165"));
+        assert!(!lib.contains(""));
     }
 }

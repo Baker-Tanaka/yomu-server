@@ -21,6 +21,7 @@ pub(super) enum SettingsPage {
     Display,
     Knowledge,
     Issue,
+    Dashboard,
     Experimental,
     About,
 }
@@ -33,6 +34,7 @@ impl SettingsPage {
             Self::Display => "🎨 表示と操作",
             Self::Knowledge => "📚 知識（RAG）",
             Self::Issue => "🐞 不具合・要望",
+            Self::Dashboard => "📊 ダッシュボード",
             Self::Experimental => "🔬 実験",
             Self::About => "ℹ このアプリについて",
         }
@@ -45,6 +47,7 @@ impl SettingsPage {
             Self::Display => "スラッシュリーディング・読み・単語のメモ・起動時の画面",
             Self::Knowledge => "解説から整理した用語と要点",
             Self::Issue => "GitHub・GitLab のアカウントと Issue の送り先",
+            Self::Dashboard => "利用者ごとのアクセス数と DB の使用量（管理者）",
             Self::Experimental => "端末の GPU で LLM を動かす",
             Self::About => "版・コマンドパレット",
         }
@@ -55,17 +58,20 @@ impl App {
     /// このサーバーで出すカテゴリ（不具合・要望はサーバーで有効なときだけ）。
     fn settings_pages(&self) -> Vec<SettingsPage> {
         let feedback = matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.feedback);
+        let admin = self.account.borrow().is_admin();
         [
             SettingsPage::Account,
             SettingsPage::Features,
             SettingsPage::Display,
             SettingsPage::Knowledge,
             SettingsPage::Issue,
+            SettingsPage::Dashboard,
             SettingsPage::Experimental,
             SettingsPage::About,
         ]
         .into_iter()
         .filter(|p| *p != SettingsPage::Issue || feedback)
+        .filter(|p| *p != SettingsPage::Dashboard || admin)
         .collect()
     }
 
@@ -161,6 +167,7 @@ impl App {
             SettingsPage::Display => self.display_settings(ui),
             SettingsPage::Knowledge => self.knowledge_settings(ui, p),
             SettingsPage::Issue => self.issue_settings(ui, p),
+            SettingsPage::Dashboard => crate::dashboard_view::show(ui, p),
             SettingsPage::Experimental => self.experimental_settings(ui),
             SettingsPage::About => self.about_settings(ui),
         }

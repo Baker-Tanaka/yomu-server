@@ -5,6 +5,7 @@ mod cache;
 mod chat;
 mod citations;
 mod config;
+mod dashboard;
 mod db;
 mod dict;
 mod error;
@@ -18,6 +19,7 @@ mod knowledge;
 mod library;
 mod llm;
 mod my_library;
+mod notes;
 mod openalex;
 mod paper;
 mod papers;
@@ -87,6 +89,8 @@ pub struct AppState {
     /// GitHub・GitLab の API 用（リダイレクトは追わない）
     pub issue_http: reqwest::Client,
     pub issues: Arc<issues::IssueState>,
+    /// まだ DB に書いていないアクセス数（#83）
+    pub access: Arc<dashboard::AccessCounter>,
     /// ログインに続けて失敗した利用者名
     pub login_guard: Arc<auth::LoginGuard>,
 }
@@ -164,6 +168,7 @@ async fn main() -> Result<()> {
         web_search_http: web_search::client()?,
         issue_http: issues::client()?,
         issues: Arc::default(),
+        access: Arc::default(),
         login_guard: Arc::default(),
         feedback: Arc::default(),
         knowledge: Arc::default(),
@@ -182,6 +187,7 @@ async fn main() -> Result<()> {
         tracing::warn!("{warning}");
     }
 
+    dashboard::spawn_flusher(state.clone());
     let app = router(state, &config);
     let listener = tokio::net::TcpListener::bind(config.bind_addr)
         .await
@@ -227,6 +233,8 @@ fn router(state: AppState, config: &Config) -> Router {
                 .delete(my_library::delete),
         )
         .route("/tags", put(my_library::put_tags))
+        .route("/notes", get(notes::get_notes).put(notes::put_note))
+        .route("/dashboard", get(dashboard::get_dashboard))
         .route("/tags/note", put(my_library::put_note))
         .route(
             "/shares",

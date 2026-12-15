@@ -1352,7 +1352,9 @@ fn shared_view(
                 }
             });
             // 自分のタグ（#73。共有しても自分にだけ見える）
-            crate::mylib_view::tag_row(ui, p, &crate::mylib_view::share_key(e));
+            let key = crate::mylib_view::share_key(e);
+            crate::mylib_view::tag_row(ui, p, &key);
+            crate::note_view::note_box(ui, p, &key, false);
         });
         ui.add_space(6.0);
     }
@@ -2191,6 +2193,8 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
                 if theme::primary_button(ui, "読む", true).clicked() {
                     actions.push(Action::Open(base.to_string()));
                 }
+                // #82: 見た論文をマイライブラリに登録する
+                crate::mylib_view::mine_button(ui, p, base, &paper.title, &[]);
                 if ui
                     .button("👥 全員に公開")
                     .on_hover_text("このサーバーの利用者の「共有された論文」に並べます")

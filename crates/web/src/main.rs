@@ -15,6 +15,8 @@ mod command_palette;
 #[cfg(target_arch = "wasm32")]
 mod commands;
 #[cfg(target_arch = "wasm32")]
+mod dashboard_view;
+#[cfg(target_arch = "wasm32")]
 mod dom;
 #[cfg(target_arch = "wasm32")]
 mod feedback_fab;
@@ -35,6 +37,8 @@ mod local_llm;
 mod math_view;
 #[cfg(target_arch = "wasm32")]
 mod mylib_view;
+#[cfg(target_arch = "wasm32")]
+mod note_view;
 #[cfg(target_arch = "wasm32")]
 mod paper_graph_view;
 #[cfg(target_arch = "wasm32")]

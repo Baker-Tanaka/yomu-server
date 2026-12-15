@@ -1375,6 +1375,7 @@ impl PaperReaderApp {
                         });
                         let key = paper_reader_shared::library::arxiv_base_id(&id).unwrap_or(&id);
                         crate::mylib_view::tag_row(ui, &p, key);
+                        crate::note_view::note_box(ui, &p, key, true);
                     }
                 });
             }
@@ -3886,6 +3887,8 @@ fn read_later_row(
             } else if theme::primary_button(ui, "開く", true).clicked() {
                 action = Some(ReadLaterAction::Open);
             }
+            // #82: 後で読む論文をマイライブラリに登録する
+            crate::mylib_view::mine_button(ui, p, &item.id, &item.title, &item.authors);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if theme::subtle_button(ui, "外す")
                     .on_hover_text("後で読むから外します")
@@ -4563,6 +4566,14 @@ fn paper_row(
             } else if theme::primary_button(ui, "開く", true).clicked() {
                 action = Some(PaperAction::Open(paper.id.clone()));
             }
+            // #82: 見た論文をマイライブラリに登録する（この画面で開ける論文だけ）
+            if manage
+                && paper_reader_shared::is_openable_paper_id(
+                    paper_reader_shared::library::arxiv_base_id(&paper.id).unwrap_or(&paper.id),
+                )
+            {
+                crate::mylib_view::mine_button(ui, p, &paper.id, &paper.title, &[]);
+            }
             if paper.bookmarked {
                 ui.label(
                     RichText::new("📌 付箋あり")
@@ -4612,7 +4623,7 @@ fn paper_row(
 }
 
 /// 1234567 → "1.2 MB"
-fn format_bytes(n: i64) -> String {
+pub(crate) fn format_bytes(n: i64) -> String {
     let n = n.max(0) as f64;
     if n >= 1024.0 * 1024.0 {
         format!("{:.1} MB", n / 1024.0 / 1024.0)

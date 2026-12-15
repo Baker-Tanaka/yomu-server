@@ -136,6 +136,39 @@ impl Trail {
     }
 }
 
+/// 道すじを線路の図で描くための 1 行（#85）。上から [`Trail::order`] の順。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RailRow {
+    /// 論文の番号（[`Trail::nodes`] の添字）
+    pub node: usize,
+    /// 深さ（根は 0。線路の列）
+    pub depth: usize,
+    /// 親の論文の行（根なら None）。親から子へ線を引く
+    pub parent_row: Option<usize>,
+    /// 開いた順の番号（1 から）
+    pub step: usize,
+}
+
+impl Trail {
+    /// 線路の図の行（#85）。親の行は必ず子の行より上にある。
+    pub fn rail_rows(&self) -> Vec<RailRow> {
+        let order = self.order();
+        let mut row_of = vec![usize::MAX; self.nodes.len()];
+        for (row, &(node, _)) in order.iter().enumerate() {
+            row_of[node] = row;
+        }
+        order
+            .iter()
+            .map(|&(node, depth)| RailRow {
+                node,
+                depth,
+                parent_row: self.nodes[node].parent.map(|p| row_of[p]),
+                step: node + 1,
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,5 +257,47 @@ mod tests {
         assert_eq!(t.visited("1706.03762"), Some(false));
         assert_eq!(t.visited("2005.14165v2"), Some(true));
         assert_eq!(t.visited("9999.00001"), None);
+    }
+
+    #[test]
+    fn rail_rows_point_children_at_their_parent_rows() {
+        let mut t = Trail::default();
+        t.arrive("A", "A", false); // 0
+        t.arrive("B", "B", true); // 1: A の子
+        t.arrive("C", "C", false); // 2: B の子
+        assert_eq!(t.jump_to(0), Some("A"));
+        t.arrive("A", "A", false);
+        t.arrive("D", "D", false); // 3: A の子（B の枝のあと）
+        let rows = t.rail_rows();
+        let nodes: Vec<usize> = rows.iter().map(|r| r.node).collect();
+        assert_eq!(nodes, vec![0, 1, 2, 3]);
+        assert_eq!(rows[0].parent_row, None);
+        assert_eq!(rows[1].parent_row, Some(0));
+        assert_eq!(rows[2].parent_row, Some(1));
+        // D は A（0 行目）の子。B の枝を飛ばして線を引く
+        assert_eq!(rows[3].parent_row, Some(0));
+        assert_eq!(rows[3].depth, 1);
+        assert_eq!(
+            rows.iter().map(|r| r.step).collect::<Vec<_>>(),
+            vec![1, 2, 3, 4]
+        );
+        for (i, r) in rows.iter().enumerate() {
+            assert!(r.parent_row.is_none_or(|p| p < i));
+        }
+    }
+
+    #[test]
+    fn rail_rows_of_an_empty_trail_are_empty() {
+        assert!(Trail::default().rail_rows().is_empty());
+    }
+
+    #[test]
+    fn rail_rows_mark_only_the_root_without_a_parent() {
+        let mut t = Trail::default();
+        t.arrive("A", "A", false);
+        t.arrive("B", "B", false);
+        let rows = t.rail_rows();
+        assert_eq!(rows.iter().filter(|r| r.parent_row.is_none()).count(), 1);
+        assert_eq!(rows[1].depth, 1);
     }
 }

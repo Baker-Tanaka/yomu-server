@@ -164,11 +164,7 @@ pub fn mine_button(
 ) {
     ensure_loaded(ui.ctx());
     let base = paper_reader_shared::library::arxiv_base_id(paper_id).unwrap_or(paper_id);
-    let saved = with(|m| {
-        m.data
-            .as_ref()
-            .is_some_and(|d| d.items.iter().any(|i| i.paper_id == base))
-    });
+    let saved = with(|m| m.data.as_ref().is_some_and(|d| d.contains(base)));
     if saved {
         theme::chip(
             ui,
@@ -563,6 +559,7 @@ pub fn mine_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             }
             ui.label(RichText::new(meta).size(12.0).color(p.weak));
             tag_row(ui, p, &item.paper_id);
+            crate::note_view::note_box(ui, p, &item.paper_id, false);
             ui.horizontal_wrapped(|ui| {
                 if theme::primary_button(ui, "読む", true).clicked() {
                     open_item(this, ui.ctx(), item);

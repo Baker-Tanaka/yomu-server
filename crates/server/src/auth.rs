@@ -345,6 +345,8 @@ const PERSONAL_TABLES: &[&str] = &[
     "library_nodes",
     "library_suggestions",
     "issue_accounts",
+    "paper_notes",
+    "user_access",
 ];
 
 /// アカウントを作る前のデータが残っているか。
@@ -469,6 +471,10 @@ pub async fn require_login(
     };
     match user {
         Some(user) => {
+            // アクセス数（#83）: 開いた回数は /api/auth/me で数える
+            let open = req.uri().path().trim_start_matches("/api") == "/auth/me";
+            let day = paper_reader_shared::dashboard::day_of(now_secs());
+            state.access.record(user.id, day, open);
             req.extensions_mut().insert(user);
         }
         None if is_public(req.uri().path()) => {}

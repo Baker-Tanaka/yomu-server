@@ -768,3 +768,21 @@ pub async fn put_tag_note(
 ) -> Result<paper_reader_shared::mylib::MyLibraryResponse, String> {
     send_json("PUT", "/api/tags/note", req).await
 }
+
+// ───────────── 論文のメモ（#84）・ダッシュボード（#83） ─────────────
+
+pub async fn fetch_notes(key: &str) -> Result<paper_reader_shared::note::NotesResponse, String> {
+    let key = String::from(js_sys::encode_uri_component(key));
+    get_json(&format!("/api/notes?key={key}")).await
+}
+
+pub async fn put_note(
+    req: &paper_reader_shared::note::NotePut,
+) -> Result<paper_reader_shared::note::NotesResponse, String> {
+    send_json("PUT", "/api/notes", req).await
+}
+
+pub async fn fetch_dashboard() -> Result<paper_reader_shared::dashboard::DashboardResponse, String>
+{
+    get_json("/api/dashboard").await
+}

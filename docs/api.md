@@ -246,6 +246,16 @@
   - `PUT /api/tags` body: `{ key, tags }` → 同上（`key` のタグを置き換える。空ならすべて外す。タグは前後の空白と先頭の `#` を落とし、
     30 文字まで・1 つの論文に 10 個まで。大文字・小文字だけ違うタグは、前に付けたものの書き方にそろえる）
   - `PUT /api/tags/note` body: `{ tag, description }` → 同上（タグの説明。500 文字まで、空なら消す）
+- 論文のメモ（#84。利用者ごとに論文 1 つにつき 1 つ。鍵はタグと同じ形）
+  - `GET /api/notes?key=` → `{ key, mine: { author, body, shared, updated_at } | null, shared: [同じ形] }`
+    （`shared` はほかの人が共有したメモ。新しい順に 50 件まで。自分のメモは共有していても `mine` に出す）
+  - `PUT /api/notes` body: `{ key, body, shared }` → 同上（本文が空なら消す。4,000 文字まで・1 人 5,000 件まで、超えたら 400。
+    改行とタブ以外の制御文字・表示の向きを変える文字は 400）
+- `GET /api/dashboard`（管理者だけ。#83）→ `{ today, since_day, users: [{ user_id, name, admin, today, last_7_days, last_30_days, total,
+  opens_30_days, last_day }], storage: { db_bytes, free_bytes, wal_bytes, tables: [{ name, rows, bytes }] } }`
+  - アクセス数はログイン中の API の要求の数（`opens_*` は `/api/auth/me` の数 = アプリを開いた回数）。サーバーがためて 60 秒ごとと
+    この要求のときに `user_access` に足す。日は日本時間の日番号（UNIX 秒 + 9 時間を 86,400 で割る）で、400 日より古い日は消す
+  - `tables` は大きい順（`bytes` は SQLite の dbstat で数えた索引込みのバイト数。数えられなければ null）
 - `GET /api/grammar-tags` → `{ categories: [string], tags: [{ id, name, category, aliases, hint, guide, count }] }`（count は履歴の英文での出現回数）
 - `POST /api/admin/reload-grammar` → `{ tags }`（127.0.0.1 から直接の要求のみ。それ以外は 403）
 - `GET /api/history?paper=<論文 ID>` → `{ entries: [{ id, paper_id, paper_title, mode, text, context, updated_at, has_explanation }] }`

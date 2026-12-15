@@ -1789,7 +1789,7 @@ fn restore_bookmark(this: &SharedRef, prev: Option<paper_reader_shared::Bookmark
 /// アップロードした PDF を左ペインに表示する（pdf_app.rs。描画は Rust の hayro）。
 pub fn open_pdf(this: &SharedRef, ctx: &egui::Context, item: paper_reader_shared::pdf::PdfItem) {
     leave_library(this);
-    open_pdf_at(this, ctx, item, None, None);
+    open_pdf_at(this, ctx, item, None, None, String::new());
 }
 
 /// 論文・PDF を開くときは、論文ライブラリを閉じて読む画面に戻る。
@@ -1808,6 +1808,7 @@ fn open_pdf_at(
     item: paper_reader_shared::pdf::PdfItem,
     page: Option<u32>,
     paper_url: Option<String>,
+    quote: String,
 ) {
     {
         let mut s = this.borrow_mut();
@@ -1826,6 +1827,10 @@ fn open_pdf_at(
             Ok(_) => {
                 if let Some(page) = page {
                     crate::pdf_app::scroll_to_page(page);
+                }
+                // 選んだ範囲のリンク（#93）: そのページでその文字を探して選ぶ
+                if !quote.is_empty() {
+                    crate::pdf_app::find_quote(page.unwrap_or(1), quote);
                 }
                 s.pdf_share = Some((item.id, item.share_key.clone(), paper_url));
                 s.bookmark = None;
@@ -1889,7 +1894,7 @@ pub fn open_shared_pdf(
         match crate::api::import_shared_pdf(&target.key).await {
             Ok(item) => {
                 crate::pdf_view::mark_list_stale();
-                open_pdf_at(&this, &ctx, item, target.page, None);
+                open_pdf_at(&this, &ctx, item, target.page, None, target.quote);
             }
             Err(e) => {
                 this.borrow_mut().paper = PaperStatus::Error(e);
@@ -1931,6 +1936,7 @@ pub fn copy_share_link(this: &SharedRef, ctx: &egui::Context, kind: ShareKind) {
                     Some(line) => Some(SharePosition {
                         block: line.block,
                         hash: snippet_hash(&dom::snippet_key(&line.snippet)),
+                        quote: String::new(),
                     }),
                     None => {
                         this.borrow_mut().share_message =
@@ -1993,28 +1999,15 @@ fn copy_pdf_share_link(
             )
         }),
         _ if paper_reader_shared::pdf::is_share_key(&key) => {
-            // リンクを受け取った人が開けるよう、リンクだけの共有として記録する（一覧には出さない）
-            let req = paper_reader_shared::publish::SharePut {
-                kind: paper_reader_shared::publish::PublishKind::Pdf,
-                ref_id: key.clone(),
-                title: String::new(),
-                authors: vec![],
-                note: String::new(),
-                listed: false,
-            };
-            let this2 = this.clone();
-            let ctx2 = ctx.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                if let Err(e) = crate::api::put_share(&req).await {
-                    this2.borrow_mut().share_message =
-                        Some((false, format!("リンクを共有できません: {e}")));
-                    ctx2.request_repaint();
-                }
-            });
+            register_pdf_link(this, ctx, &key);
             dom::origin().map(|origin| {
                 format!(
                     "{origin}/{}",
-                    pdf_share_query(&PdfShareTarget { key, page })
+                    pdf_share_query(&PdfShareTarget {
+                        key,
+                        page,
+                        quote: String::new(),
+                    })
                 )
             })
         }
@@ -2025,6 +2018,143 @@ fn copy_pdf_share_link(
         return;
     };
     copy_to_clipboard(this, ctx, text);
+}
+
+/// 選んだ文字を、その位置を開くリンクと一緒に引用の形でクリップボードに入れる（#93）。
+/// HTML は選んだ段落、PDF は選んだページへのリンクに選んだ文字を入れ、開いた人の画面でその文字に印を付ける。
+/// ボタンを押した処理の中で呼ぶ。
+pub fn copy_quote(
+    this: &SharedRef,
+    ctx: &egui::Context,
+    quote: &str,
+    format: paper_reader_shared::share::CiteFormat,
+) {
+    use paper_reader_shared::share::{
+        PdfShareTarget, SharePosition, ShareTarget, citation, link_quote, pdf_share_query,
+        share_query, snippet_hash,
+    };
+    let quote = quote.trim();
+    if quote.is_empty() {
+        toast(this, ctx, "引用する文字を選んでください", true);
+        return;
+    }
+    let Some(origin) = dom::origin() else {
+        toast(this, ctx, "リンクを作れません", true);
+        return;
+    };
+    let title = match &this.borrow().paper {
+        PaperStatus::Loaded { title, .. } => title.clone(),
+        _ => return,
+    };
+    let pdf_share = this.borrow().current_pdf_share();
+    let link = if let Some((_, key, _)) = pdf_share {
+        if !paper_reader_shared::pdf::is_share_key(&key) {
+            toast(this, ctx, "この PDF はリンクにできません", true);
+            return;
+        }
+        let page = crate::pdf_app::selected_quote()
+            .map(|(page, _)| page)
+            .or_else(crate::pdf_app::current_page);
+        register_pdf_link(this, ctx, &key);
+        format!(
+            "{origin}/{}",
+            pdf_share_query(&PdfShareTarget {
+                key,
+                page,
+                quote: link_quote(quote),
+            })
+        )
+    } else {
+        let source_url = match &this.borrow().paper {
+            PaperStatus::Loaded { source_url, .. } => source_url.clone(),
+            _ => return,
+        };
+        let Some(line) = dom::reading_line(true) else {
+            toast(this, ctx, "選んだ所の段落が見つかりません", true);
+            return;
+        };
+        format!(
+            "{origin}/{}",
+            share_query(&ShareTarget {
+                paper_url: source_url,
+                position: Some(SharePosition {
+                    block: line.block,
+                    hash: snippet_hash(&dom::snippet_key(&line.snippet)),
+                    quote: link_quote(quote),
+                }),
+            })
+        )
+    };
+    let text = citation(format, quote, &title, &link);
+    let Some(promise) = dom::write_clipboard(&text) else {
+        toast(
+            this,
+            ctx,
+            "この接続ではクリップボードを使えません（HTTPS で開いてください）",
+            true,
+        );
+        return;
+    };
+    let this = this.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        if wasm_bindgen_futures::JsFuture::from(promise).await.is_ok() {
+            toast(&this, &ctx, "引用とリンクをコピーしました", false);
+        } else {
+            toast(&this, &ctx, "コピーできません", true);
+        }
+    });
+}
+
+/// 表示中の論文のリンクを QR にして見せる（#95）。
+pub fn show_paper_qr(this: &SharedRef) {
+    use paper_reader_shared::share::{ShareTarget, share_query};
+    let (source_url, title) = match &this.borrow().paper {
+        PaperStatus::Loaded {
+            source_url, title, ..
+        } => (source_url.clone(), title.clone()),
+        _ => return,
+    };
+    let Some(origin) = dom::origin() else {
+        return;
+    };
+    let link = format!(
+        "{origin}/{}",
+        share_query(&ShareTarget {
+            paper_url: source_url,
+            position: None,
+        })
+    );
+    crate::paper_qr::open(&link, &title);
+}
+
+/// 共有リンク（QR で読んだものなど）の論文を開く。位置があればそこへ移る。
+pub fn open_share_target(
+    this: &SharedRef,
+    ctx: &egui::Context,
+    target: paper_reader_shared::share::ShareTarget,
+) {
+    this.borrow_mut().share_jump = target.position;
+    open_paper(this, ctx, target.paper_url);
+}
+
+/// PDF のリンクを受け取った人が開けるよう、リンクだけの共有として記録する（一覧には出さない）。
+fn register_pdf_link(this: &SharedRef, ctx: &egui::Context, key: &str) {
+    let req = paper_reader_shared::publish::SharePut {
+        kind: paper_reader_shared::publish::PublishKind::Pdf,
+        ref_id: key.to_string(),
+        title: String::new(),
+        authors: vec![],
+        note: String::new(),
+        listed: false,
+    };
+    let this = this.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(e) = crate::api::put_share(&req).await {
+            toast(&this, &ctx, format!("リンクを共有できません: {e}"), true);
+        }
+    });
 }
 
 /// 論文ライブラリのツリーを Markdown でクリップボードに入れる。
@@ -2080,7 +2210,7 @@ pub fn open_paper(this: &SharedRef, ctx: &egui::Context, url: String) {
             && let Some(pdf) = paper.pdf.clone()
         {
             crate::pdf_view::mark_list_stale();
-            open_pdf_at(&this, &ctx, pdf, None, Some(url));
+            open_pdf_at(&this, &ctx, pdf, None, Some(url), String::new());
             return;
         }
         let mut s = this.borrow_mut();
@@ -2117,6 +2247,13 @@ pub fn open_paper(this: &SharedRef, ctx: &egui::Context, url: String) {
                 s.abort_dict_ai();
                 s.selection_seq += 1;
                 s.explain.reset();
+                if let Some(pos) = &jump
+                    && !pos.quote.is_empty()
+                    && !dom::highlight_shared_quote(pos)
+                {
+                    s.share_jump_error =
+                        Some("共有リンクの引用の文字が見つかりません（論文の版が変わった可能性があります）".into());
+                }
                 s.history_stale = true;
                 s.papers_stale = true;
                 s.tab = Tab::Explain;
@@ -2259,6 +2396,19 @@ pub fn on_shortcut(this: &SharedRef, ctx: &egui::Context, shortcut: dom::Shortcu
             }
         }
         dom::Shortcut::ClearSelection => clear_selection(this, ctx),
+        dom::Shortcut::Quote => {
+            let quote = crate::pdf_app::selected_quote()
+                .map(|(_, text)| text)
+                .or_else(|| this.borrow().selection.as_ref().map(|s| s.text.clone()));
+            if let Some(quote) = quote {
+                copy_quote(
+                    this,
+                    ctx,
+                    &quote,
+                    paper_reader_shared::share::CiteFormat::Plain,
+                );
+            }
+        }
     }
 }
 

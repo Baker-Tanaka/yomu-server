@@ -216,18 +216,7 @@ fn open_export(item: &StoredIssue) {
     let result = encode_chunks(&packet, QR_CHUNK_CHARS).and_then(|chunks| {
         chunks
             .iter()
-            .map(|c| {
-                qrcode::QrCode::with_error_correction_level(c, qrcode::EcLevel::M)
-                    .map(|q| {
-                        let dark = q
-                            .to_colors()
-                            .into_iter()
-                            .map(|c| c == qrcode::Color::Dark)
-                            .collect();
-                        (q.width(), dark)
-                    })
-                    .map_err(|_| "QR を作れませんでした".to_string())
-            })
+            .map(|c| qr_matrix(c))
             .collect::<Result<Vec<_>, _>>()
     });
     with(|v| match result {
@@ -242,6 +231,20 @@ fn open_export(item: &StoredIssue) {
         }
         Err(e) => v.error = Some(e),
     });
+}
+
+/// 文字列の QR（1 辺のマスの数と、各マスが黒か）。
+pub(crate) fn qr_matrix(text: &str) -> Result<(usize, Vec<bool>), String> {
+    qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::M)
+        .map(|q| {
+            let dark = q
+                .to_colors()
+                .into_iter()
+                .map(|c| c == qrcode::Color::Dark)
+                .collect();
+            (q.width(), dark)
+        })
+        .map_err(|_| "QR を作れませんでした".to_string())
 }
 
 /// QR を 1 枚ずつ切り替えて見せる画面。
@@ -338,7 +341,7 @@ fn step(delta: isize, total: usize, now: f64) {
 }
 
 /// QR を白地に黒の四角で描く（周りに白い余白）。
-fn draw_qr(ui: &mut egui::Ui, side: f32, width: usize, dark: &[bool]) {
+pub(crate) fn draw_qr(ui: &mut egui::Ui, side: f32, width: usize, dark: &[bool]) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), egui::Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, egui::Color32::WHITE);

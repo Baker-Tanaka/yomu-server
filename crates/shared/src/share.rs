@@ -5,6 +5,10 @@
 //! 段落の番号は論文の版が変わるとずれるので、書き出しのハッシュでも照合する（[`snippet_hash`]）。
 //!
 //! アップロードした PDF は `/?pdf=<共有キー>&p=<ページ>`。共有キーは中身の SHA-256 で、リンクを開いた人の PDF に加わる。
+//!
+//! 選んだ範囲のリンク（#93）は、どちらにも `&q=<選んだ文字>` を足す。開くとその位置へ移り、その文字に印を付ける。
+//! Word・PowerPoint・Markdown に引用として貼れるよう、引用文とリンクを組み立てる（[`citation`]）。
+//! 論文の QR（#95）は論文のリンクをそのまま QR にし、読むときは別のサーバーのリンクでも論文の URL を取り出して開く（[`paper_from_scan`]）。
 
 use crate::library::{LibraryNode, tree_order};
 
@@ -15,6 +19,8 @@ pub struct SharePosition {
     pub block: u32,
     /// 段落の書き出しのハッシュ（[`snippet_hash`]）。空なら番号だけで探す
     pub hash: String,
+    /// 選んだ文字（#93。空なら段落だけ。開いたときに印を付ける）
+    pub quote: String,
 }
 
 /// 共有リンクの中身
@@ -29,6 +35,85 @@ pub struct ShareTarget {
 const MAX_PAPER_URL_CHARS: usize = 2_000;
 /// ハッシュの桁数
 const HASH_HEX_LEN: usize = 8;
+/// リンクに入れる選んだ文字の上限（文字数。長い選択は頭だけ入れ、探すのに使う）
+pub const MAX_QUOTE_CHARS: usize = 200;
+
+/// リンクに入れる選んだ文字: 空白をまとめ、[`MAX_QUOTE_CHARS`] 文字までにする（切ったら … は付けない）。
+pub fn link_quote(text: &str) -> String {
+    crate::normalize_whitespace(text)
+        .chars()
+        .take(MAX_QUOTE_CHARS)
+        .collect()
+}
+
+/// 引用としてコピーする形（#93）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CiteFormat {
+    /// リンクだけ
+    Link,
+    /// Markdown の引用（`> 引用文` と `— [題名](リンク)`）
+    Markdown,
+    /// 引用文・題名・リンクの 3 行（Word・PowerPoint に貼る）
+    Plain,
+}
+
+/// 選んだ文字 `quote` を、論文の題名 `title` とこのアプリのリンク `link` を添えて引用の形にする。
+pub fn citation(format: CiteFormat, quote: &str, title: &str, link: &str) -> String {
+    match format {
+        CiteFormat::Link => link.to_string(),
+        CiteFormat::Markdown => {
+            let quoted: Vec<String> = quote
+                .trim()
+                .lines()
+                .map(|l| format!("> {}", l.trim()))
+                .collect();
+            let title = title.replace('[', "\\[").replace(']', "\\]");
+            format!("{}\n>\n> — [{title}]({link})", quoted.join("\n"))
+        }
+        CiteFormat::Plain => format!(
+            "“{}”\n— {title}\n{link}",
+            crate::normalize_whitespace(quote)
+        ),
+    }
+}
+
+/// QR で開いてよい論文のサイト（サーバーの ALLOWED_HOSTS の論文のページ）
+const SCAN_PAPER_HOSTS: &[&str] = &[
+    "arxiv.org",
+    "www.arxiv.org",
+    "biorxiv.org",
+    "www.biorxiv.org",
+    "medrxiv.org",
+    "www.medrxiv.org",
+    "chemrxiv.org",
+    "www.chemrxiv.org",
+];
+
+/// QR で読んだ文字列から開く論文（#95）。このアプリの論文のリンク（どのサーバーのものでも）か、
+/// 論文の URL・arXiv ID なら返す。PDF のリンク（そのサーバーにしか無い）などは None。
+pub fn paper_from_scan(text: &str) -> Option<ShareTarget> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    // このアプリの論文のリンク（`?paper=`）
+    if let Some((_, query)) = text.split_once('?')
+        && let Some(target) = parse_share_query(query)
+    {
+        return Some(target);
+    }
+    let url = crate::paper_url_from_input(text)?;
+    let host = url
+        .split_once("://")
+        .map(|(_, rest)| rest.split(['/', '?', '#', ':']).next().unwrap_or(""))?
+        .to_ascii_lowercase();
+    SCAN_PAPER_HOSTS
+        .contains(&host.as_str())
+        .then_some(ShareTarget {
+            paper_url: url,
+            position: None,
+        })
+}
 
 /// 段落の書き出しのハッシュ（FNV-1a 32 ビットの 16 進 8 桁）。リンクを短く保ちつつ、版の違いで段落がずれたことに気づくため。
 pub fn snippet_hash(snippet_key: &str) -> String {
@@ -48,6 +133,9 @@ pub fn share_query(target: &ShareTarget) -> String {
         if !pos.hash.is_empty() {
             q.push_str(&format!("&h={}", pos.hash));
         }
+        if !pos.quote.is_empty() {
+            q.push_str(&format!("&q={}", percent_encode(&pos.quote)));
+        }
     }
     q
 }
@@ -58,11 +146,17 @@ pub fn parse_share_query(search: &str) -> Option<ShareTarget> {
     let mut paper = None;
     let mut block = None;
     let mut hash = String::new();
+    let mut quote = String::new();
     for pair in search.trim_start_matches('?').split('&') {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         match k {
             "paper" => paper = percent_decode(v),
             "b" => block = v.parse::<u32>().ok(),
+            "q" => {
+                quote = percent_decode(v)
+                    .map(|q| link_quote(&q))
+                    .unwrap_or_default()
+            }
             "h" if v.len() == HASH_HEX_LEN && v.bytes().all(|c| c.is_ascii_hexdigit()) => {
                 hash = v.to_ascii_lowercase();
             }
@@ -75,7 +169,7 @@ pub fn parse_share_query(search: &str) -> Option<ShareTarget> {
     }
     Some(ShareTarget {
         paper_url,
-        position: block.map(|block| SharePosition { block, hash }),
+        position: block.map(|block| SharePosition { block, hash, quote }),
     })
 }
 
@@ -86,6 +180,8 @@ pub struct PdfShareTarget {
     pub key: String,
     /// 開くページ（1 から）
     pub page: Option<u32>,
+    /// 選んだ文字（#93。空なら無し。開いたときにそのページで選ぶ）
+    pub quote: String,
 }
 
 /// PDF の共有リンクのクエリ（`?pdf=...`）。
@@ -93,6 +189,9 @@ pub fn pdf_share_query(target: &PdfShareTarget) -> String {
     let mut q = format!("?pdf={}", target.key);
     if let Some(page) = target.page {
         q.push_str(&format!("&p={page}"));
+    }
+    if !target.quote.is_empty() {
+        q.push_str(&format!("&q={}", percent_encode(&target.quote)));
     }
     q
 }
@@ -102,16 +201,22 @@ pub fn pdf_share_query(target: &PdfShareTarget) -> String {
 pub fn parse_pdf_share_query(search: &str) -> Option<PdfShareTarget> {
     let mut key = None;
     let mut page = None;
+    let mut quote = String::new();
     for pair in search.trim_start_matches('?').split('&') {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         match k {
             "pdf" => key = Some(v.to_ascii_lowercase()),
             "p" => page = v.parse::<u32>().ok().filter(|p| *p > 0),
+            "q" => {
+                quote = percent_decode(v)
+                    .map(|q| link_quote(&q))
+                    .unwrap_or_default()
+            }
             _ => {}
         }
     }
     let key = key.filter(|k| crate::pdf::is_share_key(k))?;
-    Some(PdfShareTarget { key, page })
+    Some(PdfShareTarget { key, page, quote })
 }
 
 /// 英数字と `-_.~` 以外を %XX にする（URL のクエリの値に入れるため）。
@@ -218,6 +323,7 @@ mod tests {
             position: Some(SharePosition {
                 block: 12,
                 hash: snippet_hash("Attention is all you need"),
+                quote: String::new(),
             }),
         };
         let q = share_query(&target);
@@ -240,11 +346,16 @@ mod tests {
         let t = PdfShareTarget {
             key: key.clone(),
             page: Some(7),
+            quote: String::new(),
         };
         let q = pdf_share_query(&t);
         assert_eq!(q, format!("?pdf={key}&p=7"));
         assert_eq!(parse_pdf_share_query(&q), Some(t));
-        let plain = PdfShareTarget { key, page: None };
+        let plain = PdfShareTarget {
+            key,
+            page: None,
+            quote: String::new(),
+        };
         assert_eq!(
             parse_pdf_share_query(&pdf_share_query(&plain)),
             Some(plain.clone())
@@ -266,7 +377,8 @@ mod tests {
             upper,
             Some(PdfShareTarget {
                 key: key.clone(),
-                page: None
+                page: None,
+                quote: String::new(),
             })
         );
         assert_eq!(
@@ -293,7 +405,8 @@ mod tests {
             t.position,
             Some(SharePosition {
                 block: 4,
-                hash: String::new()
+                hash: String::new(),
+                quote: String::new(),
             })
         );
         let t = parse_share_query("?paper=a+b&b=1&h=ABCDEF01&other=1").unwrap();
@@ -335,5 +448,83 @@ mod tests {
              - [2001.00003](https://arxiv.org/abs/2001.00003)\n"
         );
         assert_eq!(tree_markdown(&[]), "");
+    }
+
+    #[test]
+    fn quote_round_trips_in_paper_and_pdf_links() {
+        let target = ShareTarget {
+            paper_url: "https://arxiv.org/abs/1706.03762".into(),
+            position: Some(SharePosition {
+                block: 3,
+                hash: snippet_hash("x"),
+                quote: "attention & recurrence = 100%".into(),
+            }),
+        };
+        let q = share_query(&target);
+        assert!(
+            q.contains("&q=attention%20%26%20recurrence%20%3D%20100%25"),
+            "{q}"
+        );
+        assert_eq!(parse_share_query(&q), Some(target));
+        let key = "ab".repeat(32);
+        let pdf = PdfShareTarget {
+            key,
+            page: Some(2),
+            quote: "日本語の 引用".into(),
+        };
+        assert_eq!(parse_pdf_share_query(&pdf_share_query(&pdf)), Some(pdf));
+    }
+
+    #[test]
+    fn quote_in_links_is_normalized_and_bounded() {
+        let long = "a ".repeat(MAX_QUOTE_CHARS);
+        let t = parse_share_query(&format!("?paper=x&b=1&q={}", long.replace(' ', "+"))).unwrap();
+        assert_eq!(t.position.unwrap().quote.chars().count(), MAX_QUOTE_CHARS);
+        // 位置が無ければ引用も使わない
+        assert_eq!(parse_share_query("?paper=x&q=abc").unwrap().position, None);
+        let t = parse_share_query("?paper=x&b=1&q=%20%20a%0A%0Ab%20").unwrap();
+        assert_eq!(t.position.unwrap().quote, "a b");
+        assert_eq!(link_quote("  one\n two  "), "one two");
+        assert_eq!(
+            link_quote(&"あ".repeat(500)).chars().count(),
+            MAX_QUOTE_CHARS
+        );
+    }
+
+    #[test]
+    fn citation_formats() {
+        let link = "https://mac.example.ts.net/?paper=x";
+        assert_eq!(citation(CiteFormat::Link, "q", "T", link), link);
+        assert_eq!(
+            citation(CiteFormat::Markdown, "line one\nline two", "A [B] C", link),
+            format!("> line one\n> line two\n>\n> — [A \\[B\\] C]({link})")
+        );
+        assert_eq!(
+            citation(CiteFormat::Plain, "  quoted   text ", "Title", link),
+            format!("“quoted text”\n— Title\n{link}")
+        );
+    }
+
+    #[test]
+    fn scanned_links_open_the_paper_on_this_server() {
+        // 別のサーバーのリンクでも論文の URL と位置を取り出す
+        let t = paper_from_scan(
+            "https://other.example.ts.net/?paper=https%3A%2F%2Farxiv.org%2Fabs%2F1706.03762&b=2&h=811c9dc5",
+        )
+        .unwrap();
+        assert_eq!(t.paper_url, "https://arxiv.org/abs/1706.03762");
+        assert_eq!(t.position.unwrap().block, 2);
+        // 論文の URL・ID そのもの
+        let t = paper_from_scan(" https://arxiv.org/abs/2509.19480v2 ").unwrap();
+        assert!(t.paper_url.contains("2509.19480"), "{}", t.paper_url);
+        assert!(paper_from_scan("arXiv:1706.03762").is_some());
+        // 論文ではないもの
+        assert_eq!(paper_from_scan("https://example.com/news"), None);
+        assert_eq!(
+            paper_from_scan(&format!("https://x/?pdf={}", "ab".repeat(32))),
+            None
+        );
+        assert_eq!(paper_from_scan("YOMU1:abc"), None);
+        assert_eq!(paper_from_scan(""), None);
     }
 }

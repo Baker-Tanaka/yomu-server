@@ -29,6 +29,8 @@ const COPIED_MS: i32 = 900;
 pub enum MenuAction {
     Explain,
     Bookmark,
+    /// 選んだ文字を、その位置を開くリンクと一緒に引用としてコピーする（#93）
+    Quote,
 }
 
 thread_local! {
@@ -229,6 +231,7 @@ fn build(doc: &Document) -> Option<Element> {
         ("explain", "解説する"),
         ("bookmark", "📌 付箋"),
         ("copy", "コピー"),
+        ("quote", "🔗 引用"),
     ];
     if dom::can_speak() {
         buttons.push(("speak", "🔊 発音"));
@@ -243,6 +246,11 @@ fn build(doc: &Document) -> Option<Element> {
     }
     doc.body()?.append_child(&menu).ok()?;
     Some(menu)
+}
+
+/// メニューが対象にしている語・文。
+pub fn current_text() -> String {
+    TEXT.with(|t| t.borrow().clone())
 }
 
 /// メニューを作り、閉じる・追いかける操作を監視する。
@@ -291,6 +299,11 @@ pub fn init(on_action: impl Fn(MenuAction) + 'static) -> Result<(), String> {
             "bookmark" => {
                 hide();
                 on_action(MenuAction::Bookmark);
+            }
+            // クリップボードはボタンを押した処理の中でないと使えないので、その場でアプリに頼む
+            "quote" => {
+                hide();
+                on_action(MenuAction::Quote);
             }
             _ => {}
         }

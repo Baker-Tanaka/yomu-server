@@ -251,6 +251,28 @@ fn clip_chars(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
 
+/// ページの文字から `query` を探し、その範囲（始まり・終わりの文字の番号）を返す（#93。共有リンクの引用に印を付ける）。
+/// 空白の違いと大文字・小文字は無視する。見つからなければ None。
+pub fn find_text(glyphs: &[TextGlyph], query: &str) -> Option<(usize, usize)> {
+    let needle = crate::normalize_whitespace(query).to_lowercase();
+    if needle.is_empty() || glyphs.is_empty() {
+        return None;
+    }
+    let (text, offsets) = build(glyphs, 0, glyphs.len() - 1);
+    // 小文字にしても長さが変わる文字（İ など）があると位置がずれるので、そのときは大文字・小文字を区別して探す
+    let lower = text.to_lowercase();
+    let (hay, needle) = if lower.len() == text.len() {
+        (lower, needle)
+    } else {
+        (text, crate::normalize_whitespace(query))
+    };
+    let start = hay.find(&needle)?;
+    let end = start + needle.len();
+    let a = offsets.iter().rposition(|&o| o <= start)?;
+    let b = offsets.iter().rposition(|&o| o < end)?;
+    Some((a, b.max(a)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -441,5 +463,16 @@ mod tests {
         assert_eq!(context_of(&g, 0, 3), "Only one sentence without end");
         assert_eq!(context_of(&[], 0, 0), "");
         assert_eq!(text_of(&[], 0, 0), "");
+    }
+
+    #[test]
+    fn find_text_returns_the_glyph_range() {
+        let g = page(&["Deep learning is", "fun for robots."]);
+        let (a, b) = find_text(&g, "learning  IS fun").unwrap();
+        assert_eq!(text_of(&g, a, b), "learning is fun");
+        assert_eq!(find_text(&g, "robots."), Some((g.len() - 7, g.len() - 1)));
+        assert_eq!(find_text(&g, "absent"), None);
+        assert_eq!(find_text(&g, "  "), None);
+        assert_eq!(find_text(&[], "x"), None);
     }
 }

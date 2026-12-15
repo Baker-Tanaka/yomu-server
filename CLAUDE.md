@@ -69,7 +69,7 @@ POST /api/library/investigate   … 論文の概要（abstract）だけを LLM �
                                    （自動サーチ・自動調査はボタンを押したときだけ。LLM の枠は解説と共通）
 GET /api/my-library / PUT /api/my-library / DELETE /api/my-library?paper_id=
                                  … マイライブラリ（共有しなくても自分の一覧に論文を登録する。利用者ごと）。
-                                   ネット記事（#79）は https の URL だけを覚え、画面がアプリの中の枠（sandbox の iframe）で直接開く（サーバーは取得・保存しない）
+                                   ネット記事（#79）は https の URL だけを覚え、画面がブラウザーの新しいタブで開く（#94。サーバーは取得・保存しない）
 PUT  /api/tags / PUT /api/tags/note … 論文（か共有された PDF の pdf:<共有キー>）の自分のタグと、タグの説明（利用者ごと）
 GET  /api/notes?key= / PUT /api/notes … 論文のメモ（#84。利用者ごとに論文 1 つにつき 1 つ。Markdown（#86）で、画面はリンクを http・https だけ開く）。
                                    共有したメモはログインしている全員が読める（直す・消すのは本人だけ）

@@ -506,7 +506,11 @@ fn open_shared_pdf(this: &SharedRef, ctx: &egui::Context, key: String) {
     state::open_shared_pdf(
         this,
         ctx,
-        paper_reader_shared::share::PdfShareTarget { key, page: None },
+        paper_reader_shared::share::PdfShareTarget {
+            key,
+            page: None,
+            quote: String::new(),
+        },
     );
 }
 

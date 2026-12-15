@@ -188,6 +188,12 @@ impl PaperReaderApp {
                     state::on_shortcut(&shared_for_menu, &ctx, dom::Shortcut::Explain);
                 }
                 MenuAction::Bookmark => state::place_bookmark(&shared_for_menu, &ctx),
+                MenuAction::Quote => state::copy_quote(
+                    &shared_for_menu,
+                    &ctx,
+                    &crate::selection_menu::current_text(),
+                    paper_reader_shared::share::CiteFormat::Plain,
+                ),
             }
             ctx.request_repaint();
         }) {
@@ -707,6 +713,19 @@ impl PaperReaderApp {
                 state::copy_share_link(&self.shared, ui.ctx(), kind);
             }
         }
+        // 論文の QR（#95）: 論文のリンクを QR にして見せる（HTML の論文だけ。PDF はそのサーバーにしか無い）
+        if pdf.is_none()
+            && ui
+                .button("📱 QR で見せる")
+                .on_hover_text(
+                    "この論文のリンクを QR にして見せます。iPhone のカメラか、別の Yomu サーバーの「📷 QR で論文を開く」で読めます",
+                )
+                .clicked()
+        {
+            state::show_paper_qr(&self.shared);
+            close = true;
+        }
+        self.quote_section(ui, p);
         ui.separator();
         if ui
             .button("👥 全員に公開")
@@ -729,6 +748,55 @@ impl PaperReaderApp {
             );
         }
         close
+    }
+
+    /// 共有の「✂ 選んだ所を引用」（#93）: 選んでいる文字があれば、その位置を開くリンクつきの引用を 3 つの形でコピーできる。
+    fn quote_section(&self, ui: &mut egui::Ui, p: &Palette) {
+        use paper_reader_shared::share::CiteFormat;
+        let quote = crate::pdf_app::selected_quote()
+            .map(|(_, text)| text)
+            .or_else(|| {
+                self.shared
+                    .borrow()
+                    .selection
+                    .as_ref()
+                    .map(|s| s.text.clone())
+            });
+        let Some(quote) = quote.filter(|q| !q.trim().is_empty()) else {
+            return;
+        };
+        ui.separator();
+        ui.label(RichText::new("✂ 選んだ所を引用（リンクつき）").strong());
+        ui.label(
+            RichText::new(format!(
+                "「{}」",
+                paper_reader_shared::tree_image::clip_title(&quote, 40)
+            ))
+            .size(12.0)
+            .color(p.weak),
+        );
+        let items = [
+            (
+                CiteFormat::Plain,
+                "📋 引用文とリンク（Word・PowerPoint）",
+                "“引用文” — 題名 と、選んだ所を開くリンクの 3 行をコピーします",
+            ),
+            (
+                CiteFormat::Markdown,
+                "📝 Markdown の引用",
+                "> 引用文 と — [題名](リンク) をコピーします",
+            ),
+            (
+                CiteFormat::Link,
+                "🔗 選んだ所のリンクだけ",
+                "開くと選んだ所へ移り、その文字に印を付けるリンクをコピーします",
+            ),
+        ];
+        for (format, label, hint) in items {
+            if ui.button(label).on_hover_text(hint).clicked() {
+                state::copy_quote(&self.shared, ui.ctx(), &quote, format);
+            }
+        }
     }
 
     /// 画面（wasm）とサーバーのバージョン・Git ハッシュ。食い違っていたら再読み込みを促す。
@@ -2280,6 +2348,15 @@ impl PaperReaderApp {
         } else {
             "後で読む".to_string()
         };
+        if theme::subtle_button(ui, "📷 QR で論文を開く")
+            .on_hover_text(
+                "論文の共有の「📱 QR で見せる」で出した QR を、カメラで読んで開きます（別の Yomu サーバーの QR でも、このサーバーで開きます）",
+            )
+            .clicked()
+        {
+            crate::qr_scan::start_paper(&ctx);
+        }
+        ui.add_space(6.0);
         let mut new_view = view;
         if theme::segmented(
             ui,
@@ -2775,6 +2852,11 @@ impl eframe::App for PaperReaderApp {
             crate::words_view::store_warning_modal(&self.shared, &ctx);
         } else {
             self.header_popup(&ctx);
+        }
+        crate::paper_qr::show(&ctx, &p);
+        // QR で読んだ論文（#95）を開く
+        if let Some(target) = crate::qr_scan::take_paper() {
+            state::open_share_target(&self.shared, &ctx, target);
         }
         toast(&self.shared, &ctx, &p);
     }

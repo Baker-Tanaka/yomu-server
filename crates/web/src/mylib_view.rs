@@ -561,11 +561,14 @@ pub fn mine_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             tag_row(ui, p, &item.paper_id);
             crate::note_view::note_box(ui, p, &item.paper_id, false);
             ui.horizontal_wrapped(|ui| {
-                if theme::primary_button(ui, "読む", true).clicked() {
+                // ネット記事はブラウザーの新しいタブで開く（#94）
+                let label = if item.url.is_empty() {
+                    "読む"
+                } else {
+                    "↗ 開く"
+                };
+                if theme::primary_button(ui, label, true).clicked() {
                     open_item(this, ui.ctx(), item);
-                }
-                if !item.url.is_empty() {
-                    ui.hyperlink_to(RichText::new("↗ 新しいタブで開く").size(12.5), &item.url);
                 }
                 if theme::confirm_delete_button(
                     ui,
@@ -670,12 +673,16 @@ enum Open {
     Paper(String),
 }
 
-/// マイライブラリの 1 件を開く（論文は読む画面、ネット記事はアプリの中の枠）。
+/// マイライブラリの 1 件を開く（論文は読む画面、ネット記事はブラウザーの新しいタブ。#94）。
 fn open_item(this: &SharedRef, ctx: &egui::Context, item: &MyLibraryItem) {
     if item.url.is_empty() {
         state::open_by_id(this, ctx, &item.paper_id);
-    } else if !crate::web_viewer::open(&item.url, &item.title) {
-        with(|m| m.article_error = Some("この記事の URL は開けません".into()));
+    } else {
+        // https の記事の URL だけを開く（登録のときと同じ確かめ方）
+        match normalize_article_url(&item.url) {
+            Ok(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
+            Err(_) => with(|m| m.article_error = Some("この記事の URL は開けません".into())),
+        }
     }
 }
 
@@ -704,7 +711,7 @@ fn article_form(ui: &mut egui::Ui, p: &Palette) {
                 .color(p.strong),
         );
         ui.label(
-            RichText::new("https の記事の URL を入れると、マイライブラリから「読む」でアプリの中に開けます（サーバーは記事を保存しません）")
+            RichText::new("https の記事の URL を入れると、マイライブラリから「↗ 開く」でブラウザーの新しいタブに開けます（サーバーは記事を保存しません）")
                 .size(12.0)
                 .color(p.weak),
         );

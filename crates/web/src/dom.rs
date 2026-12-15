@@ -501,6 +501,8 @@ pub enum Shortcut {
     Explain,
     /// Esc: 選択を解除する
     ClearSelection,
+    /// 選んだ所を引用（引用文とリンク）としてコピーする（#93。PDF の選択のメニューから。キーは無い）
+    Quote,
 }
 
 impl Shortcut {
@@ -1133,9 +1135,13 @@ pub fn highlight_span(span: &str, anchor: &str) -> bool {
     let Some(root) = root else {
         return false;
     };
+    highlight_in(&root, span, anchor)
+}
 
+/// `root` の中から `span` を探して <mark> で囲み、見える位置までスクロールする（[`highlight_span`]）。
+fn highlight_in(root: &Element, span: &str, anchor: &str) -> bool {
     let mut nodes = Vec::new();
-    collect_text_nodes(&root, &mut nodes);
+    collect_text_nodes(root, &mut nodes);
     // 空白をまとめ、小文字にした文字列と、その各文字がどのテキストノードの何文字目（UTF-16）かの対応
     let mut norm: Vec<char> = Vec::new();
     let mut map: Vec<(usize, u32, u32)> = Vec::new();
@@ -1381,6 +1387,23 @@ pub fn show_shared_position(pos: &paper_reader_shared::share::SharePosition) -> 
     opts.set_behavior(web_sys::ScrollBehavior::Instant);
     el.scroll_into_view_with_scroll_into_view_options(&opts);
     true
+}
+
+/// 選んだ範囲のリンク（#93）: リンクの段落で選んだ文字に印を付ける（段落をまたいでいれば本文全体から探す）。
+/// [`show_shared_position`] のあと、解説ペインを片付けてから呼ぶ（片付けると印も消えるため）。
+pub fn highlight_shared_quote(pos: &paper_reader_shared::share::SharePosition) -> bool {
+    if pos.quote.is_empty() {
+        return false;
+    }
+    let Some(paper) = paper_element() else {
+        return false;
+    };
+    let target = paper
+        .query_selector(&format!(".{SHARED_TARGET_CLASS}"))
+        .ok()
+        .flatten();
+    target.is_some_and(|el| highlight_in(&el, &pos.quote, ""))
+        || highlight_in(&paper, &pos.quote, "")
 }
 
 /// このページの origin（`https://host`）。

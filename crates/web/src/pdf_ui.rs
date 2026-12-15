@@ -40,6 +40,7 @@ pub fn show(view: &mut View, ui: &mut egui::Ui, events: &mut Vec<Event>) {
         Dark::Off => false,
     };
     // 目次は最初のページを描いてから頼む（Worker が全ページを読むあいだ、最初の表示を待たせない）
+    quote_from_link(view);
     if view.reading.needs_request() && view.tex.iter().any(Option::is_some) {
         let req = view.take_req();
         view.reading.request(view.doc, req);
@@ -55,6 +56,24 @@ pub fn show(view: &mut View, ui: &mut egui::Ui, events: &mut Vec<Event>) {
         .frame(egui::Frame::new().fill(p.bg))
         .show(ui, |ui| pages(view, ui, &p, now, dark, events));
     menu(view, &ctx, &p, events);
+}
+
+/// 共有リンクの引用（#93）: そのページの文字が届いたら探して選ぶ（見つからなければ何もしない）。
+fn quote_from_link(view: &mut View) {
+    let Some((page, quote)) = view.pending_quote.clone() else {
+        return;
+    };
+    view.ensure_text(page);
+    match &view.text[page] {
+        crate::pdf_app::PageText::Ready(glyphs) => {
+            if let Some((a, b)) = paper_reader_shared::pdf_text::find_text(glyphs, &quote) {
+                view.sel = Some(Sel { page, a, b });
+            }
+            view.pending_quote = None;
+        }
+        crate::pdf_app::PageText::Failed => view.pending_quote = None,
+        _ => {}
+    }
 }
 
 // ───────────── 道具の行 ─────────────
@@ -580,6 +599,15 @@ fn menu(view: &mut View, ctx: &egui::Context, p: &Palette, events: &mut Vec<Even
                             if let Some(glyphs) = view.glyphs(sel.page) {
                                 ctx.copy_text(text_of(glyphs, sel.a, sel.b));
                             }
+                            close = true;
+                        }
+                        if theme::subtle_button(ui, "🔗 引用")
+                            .on_hover_text(
+                                "選んだ文字と、このページのこの文字を開くリンクをコピーします（Word・PowerPoint・Markdown に貼れます）",
+                            )
+                            .clicked()
+                        {
+                            events.push(Event::Shortcut(Shortcut::Quote));
                             close = true;
                         }
                     });

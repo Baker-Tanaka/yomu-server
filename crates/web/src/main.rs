@@ -42,6 +42,8 @@ mod note_view;
 #[cfg(target_arch = "wasm32")]
 mod paper_graph_view;
 #[cfg(target_arch = "wasm32")]
+mod paper_qr;
+#[cfg(target_arch = "wasm32")]
 mod pdf_app;
 #[cfg(target_arch = "wasm32")]
 mod pdf_engine;
@@ -75,8 +77,6 @@ mod touch_select;
 mod trail_view;
 #[cfg(target_arch = "wasm32")]
 mod tree_png;
-#[cfg(target_arch = "wasm32")]
-mod web_viewer;
 #[cfg(target_arch = "wasm32")]
 mod words_view;
 

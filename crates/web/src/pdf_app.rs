@@ -165,6 +165,8 @@ pub(crate) struct View {
     pub scroll_to_point: Option<(u32, f32)>,
     /// 目次と残りの読書時間（#91）
     pub reading: crate::pdf_toc::Reading,
+    /// 共有リンクの引用（#93）: 文字が届いたら、このページ（0 から）でこの文字を探して選ぶ
+    pub pending_quote: Option<(usize, String)>,
     pub error: Option<String>,
     /// 前の描画の表示の範囲（画面の座標）・スクロールの位置・倍率（拡大の中心を求める）
     pub last_inner: egui::Rect,
@@ -214,6 +216,7 @@ impl View {
             page_frac: 0.0,
             scroll_to_point: None,
             reading: crate::pdf_toc::Reading::default(),
+            pending_quote: None,
             error: None,
             last_inner: egui::Rect::NOTHING,
             last_offset: egui::Vec2::ZERO,
@@ -489,6 +492,30 @@ pub fn scroll_to_page(page: u32) {
     VIEW.with(|v| {
         if let Some(view) = v.borrow_mut().as_mut() {
             view.scroll_to_page = Some(page.clamp(1, view.pages.len() as u32));
+        }
+    });
+    repaint();
+}
+
+/// 選んでいる文字と、そのページ（1 から）。選んでいなければ None（#93）。
+pub fn selected_quote() -> Option<(u32, String)> {
+    VIEW.with(|v| {
+        let v = v.try_borrow().ok()?;
+        let view = v.as_ref()?;
+        let sel = view.sel?;
+        let glyphs = view.glyphs(sel.page)?;
+        let text = paper_reader_shared::pdf_text::text_of(glyphs, sel.a, sel.b);
+        (!text.is_empty()).then(|| (sel.page as u32 + 1, text))
+    })
+}
+
+/// 共有リンクの引用（#93）: `page`（1 から）で `quote` を探して選び、そのページへ移る。
+pub fn find_quote(page: u32, quote: String) {
+    VIEW.with(|v| {
+        if let Some(view) = v.borrow_mut().as_mut() {
+            let page = page.clamp(1, view.pages.len() as u32);
+            view.pending_quote = Some((page as usize - 1, quote));
+            view.scroll_to_page = Some(page);
         }
     });
     repaint();

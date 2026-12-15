@@ -1,4 +1,5 @@
 //! iPhone のカメラで、別の Yomu サーバーが書き出した Issue の QR を続けて読む（#80）。
+//! 論文の QR（#95）も同じ画面で読む（[`start_paper`]。1 枚読めたら止めて、[`take_paper`] で論文を渡す）。
 //!
 //! - 画面いっぱいに重ねたカメラの映像を 0.2 秒ごとに縮めて灰色にし、rqrr で QR を探して読む（すべて端末の中。外へ送らない）
 //! - 読めた文字列は shared の `issue_qr::Assembler` に入れる。同じ QR は数えず（二重認識を防ぐ）、
@@ -8,6 +9,7 @@
 use std::cell::RefCell;
 
 use paper_reader_shared::issue_qr::{Assembler, IssuePacket, ScanEvent};
+use paper_reader_shared::share::{ShareTarget, paper_from_scan};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{
@@ -40,6 +42,9 @@ struct Scan {
     timer: Option<i32>,
     assembler: Assembler,
     result: Option<IssuePacket>,
+    /// 論文の QR を読んでいる（#95）
+    paper_mode: bool,
+    paper: Option<ShareTarget>,
     ctx: Option<eframe::egui::Context>,
 }
 
@@ -47,8 +52,17 @@ thread_local! {
     static SCAN: RefCell<Scan> = RefCell::new(Scan::default());
 }
 
-/// 読み取りを始める（カメラの許可を求める）。
+/// Issue の QR の読み取りを始める（カメラの許可を求める）。
 pub fn start(ctx: &eframe::egui::Context) {
+    start_mode(ctx, false);
+}
+
+/// 論文の QR の読み取りを始める（#95）。
+pub fn start_paper(ctx: &eframe::egui::Context) {
+    start_mode(ctx, true);
+}
+
+fn start_mode(ctx: &eframe::egui::Context, paper: bool) {
     let Some(root) = root() else {
         return;
     };
@@ -56,11 +70,21 @@ pub fn start(ctx: &eframe::egui::Context) {
         let mut s = s.borrow_mut();
         s.ctx = Some(ctx.clone());
         s.assembler.reset_partial();
+        s.paper_mode = paper;
     });
+    if let Some(t) = root.query_selector(".qs-title").ok().flatten() {
+        t.set_text_content(Some(if paper {
+            "📷 QR で論文を開く"
+        } else {
+            "📷 QR から Issue を取り込む"
+        }));
+    }
     set_status("カメラを準備しています…", 0.0);
     root.set_hidden(false);
     wasm_bindgen_futures::spawn_local(async {
+        let paper = SCAN.with(|s| s.borrow().paper_mode);
         match open_camera().await {
+            Ok(()) if paper => set_status("論文の QR にカメラを向けてください", 0.0),
             Ok(()) => set_status(
                 "書き出した側の QR にカメラを向けてください（切り替わる QR を順に読みます）",
                 0.0,
@@ -73,6 +97,11 @@ pub fn start(ctx: &eframe::egui::Context) {
 /// 取り込んだ Issue（そろったときだけ。渡したら消える）。
 pub fn take_result() -> Option<IssuePacket> {
     SCAN.with(|s| s.borrow_mut().result.take())
+}
+
+/// 読めた論文（#95。渡したら消える）。
+pub fn take_paper() -> Option<ShareTarget> {
+    SCAN.with(|s| s.try_borrow_mut().ok()?.paper.take())
 }
 
 /// 読み取りをやめ、カメラを切る。
@@ -216,6 +245,16 @@ fn grab_and_decode(video: &HtmlVideoElement, canvas: &HtmlCanvasElement) -> Opti
 
 /// 読めた文字列を 1 つ入れ、進み具合を出す。そろったら止める。
 fn handle(text: &str) {
+    if SCAN.with(|s| s.borrow().paper_mode) {
+        match paper_from_scan(text) {
+            Some(target) => {
+                SCAN.with(|s| s.borrow_mut().paper = Some(target));
+                stop();
+            }
+            None => set_status("この QR は論文のリンクではありません", -1.0),
+        }
+        return;
+    }
     let event = SCAN.with(|s| s.borrow_mut().assembler.push(text));
     match event {
         ScanEvent::NotOurs => set_status("この QR は Yomu の Issue ではありません", -1.0),

@@ -502,6 +502,12 @@ impl PaperReaderApp {
             h.finish()
         };
         let mut size = std::mem::take(&mut self.settings_size);
+        // 左に一覧を出す「アカウント管理」は広く使う
+        size.max_width = if self.settings_page == Some(settings::SettingsPage::Members) {
+            settings::SETTINGS_WIDE_WIDTH
+        } else {
+            settings::SETTINGS_WIDTH
+        };
         let resp = self.app_modal(
             ctx,
             "settings_modal",
@@ -727,14 +733,17 @@ impl PaperReaderApp {
         }
         self.quote_section(ui, p);
         ui.separator();
+        // 公開の範囲（#101）: 入っているグループがあれば、全員かグループだけを選べる
+        let (groups, scope_ok) = crate::members_view::share_scope(ui, p);
         if ui
-            .button("👥 全員に公開")
+            .add_enabled(scope_ok, egui::Button::new("👥 公開する"))
             .on_hover_text(
-                "論文ライブラリの「共有された論文」に、あなたの名前で並べます。このサーバーにログインできる人が開けます。あとで取り消せます",
+                "論文ライブラリの「共有された論文」に、あなたの名前で並べます。範囲に選んだ人（選ばなければこのサーバーにログインできる全員）が開けます。あとで取り消せます",
             )
             .clicked()
         {
-            if let Some(req) = state::publish_request(&self.shared.borrow()) {
+            if let Some(mut req) = state::publish_request(&self.shared.borrow()) {
+                req.groups = groups;
                 crate::library_view::publish(&self.shared, ui.ctx(), req);
             }
             close = true;
@@ -2421,9 +2430,35 @@ impl PaperReaderApp {
             return;
         }
 
+        // 文字で探す（#99。ホームの上の数件の表示では出さない）
+        let query = if limit.is_none() {
+            let q = crate::list_search::field(ui, p, "later", "題名・著者で探す");
+            ui.add_space(4.0);
+            q
+        } else {
+            String::new()
+        };
+        let matching: Vec<_> = later
+            .items
+            .iter()
+            .filter(|i| {
+                let authors = i.authors.join(" ");
+                paper_reader_shared::listing::matches_query(&[&i.title, &authors, &i.id], &query)
+            })
+            .collect();
+        if limit.is_none() {
+            crate::list_search::count_label(ui, p, matching.len(), later.items.len());
+            if matching.is_empty() {
+                ui.label(
+                    RichText::new("条件に合う論文はありません")
+                        .size(13.0)
+                        .color(p.weak),
+                );
+            }
+        }
         let current = self.shared.borrow().paper_ref().map(|(id, _)| id);
         let mut action = None;
-        for item in later.items.iter().take(limit.unwrap_or(usize::MAX)) {
+        for item in matching.into_iter().take(limit.unwrap_or(usize::MAX)) {
             // 表示中の論文の ID には版が付くことがある
             let is_open = current
                 .as_deref()
@@ -3455,7 +3490,7 @@ fn issue_destination(meta: Option<&FeedbackMeta>) -> String {
             t.provider.label()
         ),
         None if meta.is_some() => {
-            "Issue の送り先が設定されていません（管理者が ⚙ で設定します）。".into()
+            "Issue の送り先が設定されていません（Webアプリのアドミンが ⚙ で設定します）。".into()
         }
         None => "Issue の送り先を確かめています…".into(),
     }
@@ -3468,7 +3503,10 @@ fn cannot_issue_reason(meta: Option<&FeedbackMeta>) -> String {
             "Issue を作るには、⚙ のアカウントで自分の {} のアカウントを登録してください",
             t.provider.label()
         ),
-        None => "Issue の送り先が設定されていないので送れません（管理者が ⚙ で設定します）".into(),
+        None => {
+            "Issue の送り先が設定されていないので送れません（Webアプリのアドミンが ⚙ で設定します）"
+                .into()
+        }
     }
 }
 

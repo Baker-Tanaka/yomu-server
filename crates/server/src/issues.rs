@@ -195,7 +195,7 @@ fn token_aad(user_id: i64, provider: IssueProvider, host_url: &str) -> String {
 fn cipher(state: &AppState) -> AppResult<TokenCipher> {
     let key = state.config.issue_token_key.as_ref().ok_or_else(|| {
         AppError::ServiceUnavailable(
-            "サーバーに ISSUE_TOKEN_KEY が設定されていないため、アカウントを登録・利用できません（管理者に伝えてください）"
+            "サーバーに ISSUE_TOKEN_KEY が設定されていないため、アカウントを登録・利用できません（Webアプリのアドミンに伝えてください）"
                 .into(),
         )
     })?;
@@ -661,7 +661,9 @@ pub struct NewIssue<'a> {
 /// 送り先（未設定なら 409）。
 async fn require_tracker(pool: &SqlitePool) -> AppResult<IssueTracker> {
     load_tracker(pool).await?.0.ok_or_else(|| {
-        AppError::Conflict("Issue の送り先が設定されていません（管理者が ⚙ で設定します）".into())
+        AppError::Conflict(
+            "Issue の送り先が設定されていません（Webアプリのアドミンが ⚙ で設定します）".into(),
+        )
     })
 }
 

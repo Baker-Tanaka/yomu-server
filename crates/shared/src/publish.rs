@@ -49,6 +49,9 @@ pub struct SharePut {
     /// 全員の「共有された論文」に並べる。false は共有リンクを渡した相手だけ（PDF のリンクのコピー）
     #[serde(default = "yes")]
     pub listed: bool,
+    /// 見せるグループ（#101）。空なら全員（今までどおり）。公開するとき（`listed`）だけ使い、リンクのコピーでは今の範囲を変えない
+    #[serde(default)]
+    pub groups: Vec<i64>,
 }
 
 fn yes() -> bool {
@@ -72,6 +75,9 @@ pub struct SharedEntry {
     pub mine: bool,
     pub listed: bool,
     pub created_at: i64,
+    /// 見せているグループの名前（空なら全員。#101）
+    #[serde(default)]
+    pub groups: Vec<String>,
 }
 
 /// `GET /api/shares` の応答（全員に公開されているもの + 自分のリンクだけの共有。新しい順）。

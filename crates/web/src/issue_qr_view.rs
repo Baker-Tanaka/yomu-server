@@ -444,7 +444,7 @@ fn import_card(ui: &mut egui::Ui, p: &Palette, meta: Option<&FeedbackMeta>) {
             }
             if tracker.is_none() {
                 ui.label(
-                    RichText::new("このサーバーには Issue の送り先がありません（管理者が ⚙ で設定します）")
+                    RichText::new("このサーバーには Issue の送り先がありません（Webアプリのアドミンが ⚙ で設定します）")
                         .size(12.0)
                         .color(p.weak),
                 );

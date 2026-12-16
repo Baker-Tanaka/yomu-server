@@ -2,14 +2,17 @@
 
 pub mod account;
 pub mod ai_import;
+pub mod backup;
 pub mod chrome;
 pub mod citations;
 mod cite;
 pub mod dashboard;
 mod formula;
+pub mod group;
 pub mod issue;
 pub mod issue_qr;
 pub mod library;
+pub mod listing;
 mod mathtex;
 pub mod mylib;
 pub mod note;

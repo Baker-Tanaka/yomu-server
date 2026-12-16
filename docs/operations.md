@@ -69,7 +69,7 @@ Mac がスリープすると生成もアクセスも止まります。次のど�
 - **caffeinate（おすすめ）**: `deploy/install.sh --caffeinate` で `caffeinate -i -s` の LaunchAgent も入れます。
   電源接続中のシステムスリープとアイドルスリープを防ぎ、ディスプレイは通常どおり消えます。やめるときは `deploy/uninstall.sh` か
   `launchctl bootout gui/$(id -u)/local.paper-reader.caffeinate`
-- **pmset**: 電源接続中は眠らない設定にします（管理者権限が必要）
+- **pmset**: 電源接続中は眠らない設定にします（Webアプリのアドミン権限が必要）
 
   ```sh
   sudo pmset -c sleep 0 disksleep 0 displaysleep 10   # -c は電源接続時の設定
@@ -81,7 +81,7 @@ Mac がスリープすると生成もアクセスも止まります。次のど�
 
 ### 蓋を閉じても動かし続ける（deploy/lid.sh）
 
-外部ディスプレイなしで蓋を閉じても眠らないように、`pmset disablesleep` を使います（管理者権限が必要）。
+外部ディスプレイなしで蓋を閉じても眠らないように、`pmset disablesleep` を使います（Webアプリのアドミン権限が必要）。
 
 ```sh
 deploy/lid.sh auto     # 電源接続中だけ、蓋を閉じても眠らない（おすすめ）

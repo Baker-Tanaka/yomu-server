@@ -148,6 +148,7 @@ fn other_card(
                     title: node.title.clone(),
                     authors: Vec::new(),
                     summary: String::new(),
+                    tree_id: 0,
                 }));
             }
             if !later.contains(id.as_str()) && theme::subtle_button(ui, "＋ 後で読む").clicked()

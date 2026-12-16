@@ -72,6 +72,94 @@ pub struct AutoSuggestion {
 pub struct LibraryResponse {
     pub nodes: Vec<LibraryNode>,
     pub suggestions: Vec<AutoSuggestion>,
+    /// 見ているツリー（#100）。0 は自分の「マイツリー」
+    #[serde(default)]
+    pub tree_id: i64,
+    /// ほかの人が共有したツリーを見ている（読むだけ）
+    #[serde(default)]
+    pub read_only: bool,
+    /// 共有されたツリーの持ち主の名前
+    #[serde(default)]
+    pub owner: String,
+}
+
+/// 自分の「マイツリー」の番号（今までの論文グラフ。名前を変えず、共有もしない）
+pub const DEFAULT_TREE_ID: i64 = 0;
+pub const DEFAULT_TREE_NAME: &str = "マイツリー";
+/// 1 人が作れるツリーの数と、名前の長さの上限（文字数）
+pub const MAX_TREES: usize = 30;
+pub const MAX_TREE_NAME_CHARS: usize = 40;
+
+/// ツリー 1 つ（#100）。プロジェクトのように名前を付けて、論文グラフを分けて整理する。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreeInfo {
+    pub id: i64,
+    pub name: String,
+    /// 持ち主の名前（自分のものなら自分）
+    pub owner: String,
+    pub mine: bool,
+    /// メンバーに共有している
+    pub shared: bool,
+    /// 共有の範囲のグループ（空なら全員。共有していなければ意味は無い）
+    #[serde(default)]
+    pub groups: Vec<i64>,
+    #[serde(default)]
+    pub group_names: Vec<String>,
+    /// 論文の数
+    pub count: u32,
+}
+
+/// `GET /api/library/trees` の応答（自分のツリーと、自分に共有されたツリー）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreesResponse {
+    pub trees: Vec<TreeInfo>,
+}
+
+/// `POST /api/library/trees/{id}` の body（指定したものだけ変える）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreeUpdate {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub shared: Option<bool>,
+    /// 共有の範囲のグループ（空なら全員）
+    #[serde(default)]
+    pub groups: Option<Vec<i64>>,
+}
+
+/// `POST /api/library/trees` の body。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreePut {
+    pub name: String,
+}
+
+/// `POST /api/library/move` の body: 論文とその下の論文を別のツリーへ移す（親から離れていちばん上になる）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MoveRequest {
+    pub paper_id: String,
+    pub tree_id: i64,
+}
+
+/// `GET /api/library?tree=` のクエリ。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LibraryQuery {
+    #[serde(default)]
+    pub tree: Option<i64>,
+}
+
+/// ツリーの名前を整える（空・長すぎ・制御文字は Err）。
+pub fn normalize_tree_name(s: &str) -> Result<String, String> {
+    if s.chars().any(char::is_control) {
+        return Err("ツリーの名前に使えない文字があります".into());
+    }
+    let name = crate::normalize_whitespace(s);
+    if name.is_empty() {
+        return Err("ツリーの名前を入れてください".into());
+    }
+    if name.chars().count() > MAX_TREE_NAME_CHARS {
+        return Err(format!("ツリーの名前は {MAX_TREE_NAME_CHARS} 文字までです"));
+    }
+    Ok(name)
 }
 
 /// `PUT /api/library` の body。すでにツリーにあれば親を変える（題名なども新しいものにする）。
@@ -85,6 +173,9 @@ pub struct LibraryPut {
     pub authors: Vec<String>,
     #[serde(default)]
     pub summary: String,
+    /// いちばん上に入れるツリー（#100。親があれば親のツリーになる。0 は自分の「マイツリー」）
+    #[serde(default)]
+    pub tree_id: i64,
 }
 
 /// `DELETE /api/library` のクエリ。
@@ -373,5 +464,26 @@ mod tests {
         assert!(is_leaf(&nodes, "c"));
         assert!(is_leaf(&nodes, "d"));
         assert!(!is_leaf(&nodes, "a"));
+    }
+
+    #[test]
+    fn tree_names_are_trimmed_and_bounded() {
+        assert_eq!(
+            normalize_tree_name("  3D  プリンター ").unwrap(),
+            "3D プリンター"
+        );
+        assert!(normalize_tree_name(" ").is_err());
+        assert!(normalize_tree_name("a\u{7}b").is_err());
+        assert!(normalize_tree_name(&"あ".repeat(MAX_TREE_NAME_CHARS)).is_ok());
+        assert!(normalize_tree_name(&"あ".repeat(MAX_TREE_NAME_CHARS + 1)).is_err());
+    }
+
+    #[test]
+    fn old_clients_without_tree_fields_still_parse() {
+        let put: LibraryPut =
+            serde_json::from_str(r#"{"paper_id":"2301.00001","title":"T"}"#).unwrap();
+        assert_eq!(put.tree_id, DEFAULT_TREE_ID);
+        let r: LibraryResponse = serde_json::from_str(r#"{"nodes":[],"suggestions":[]}"#).unwrap();
+        assert!(!r.read_only);
     }
 }

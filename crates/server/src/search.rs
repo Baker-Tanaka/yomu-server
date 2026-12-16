@@ -269,7 +269,7 @@ pub async fn get_search(
     if q.source == paper_reader_shared::SearchSource::Openalex {
         if !state.config.openalex_search {
             return Err(AppError::BadRequest(
-                "全分野の検索（OpenAlex）は管理者が無効にしています".into(),
+                "全分野の検索（OpenAlex）はWebアプリのアドミンが無効にしています".into(),
             ));
         }
         let input: String =

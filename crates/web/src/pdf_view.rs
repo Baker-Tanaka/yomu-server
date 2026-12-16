@@ -271,7 +271,7 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             if list.store_max_bytes > 0 && list.used_bytes * 10 >= list.store_max_bytes * 8 {
                 ui.label(
                     RichText::new(
-                        "⚠ 保存領域が 8 割を超えました。いっぱいになると新しい PDF を保存できません（保存済みの PDF は自動では消しません）。管理者に PDF_STORE_MAX_MB を増やしてもらうか、要らない PDF を消してください",
+                        "⚠ 保存領域が 8 割を超えました。いっぱいになると新しい PDF を保存できません（保存済みの PDF は自動では消しません）。Webアプリのアドミンに PDF_STORE_MAX_MB を増やしてもらうか、要らない PDF を消してください",
                     )
                     .small()
                     .color(p.error),
@@ -405,6 +405,7 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                 authors: vec![],
                 note: String::new(),
                 listed: true,
+                groups: vec![],
             },
         ),
         Some(Action::Unpublish(id)) => crate::library_view::unpublish(shared, &ctx, id),

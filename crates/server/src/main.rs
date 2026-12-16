@@ -1,6 +1,7 @@
 mod ai_import;
 mod arxiv;
 mod auth;
+mod backup;
 mod bookmark;
 mod cache;
 mod chat;
@@ -14,6 +15,7 @@ mod explain;
 mod feedback;
 mod grammar;
 mod grammar_api;
+pub(crate) mod groups;
 mod history;
 mod issues;
 mod knowledge;
@@ -37,6 +39,7 @@ mod shares;
 mod static_files;
 mod stored_issues;
 mod tagger;
+mod trees;
 mod web_search;
 mod words;
 
@@ -94,6 +97,8 @@ pub struct AppState {
     pub access: Arc<dashboard::AccessCounter>,
     /// ログインに続けて失敗した利用者名
     pub login_guard: Arc<auth::LoginGuard>,
+    /// バックアップの最後の実行（#103。このサーバーが動き始めてから）
+    pub backup_last: Arc<std::sync::Mutex<Option<paper_reader_shared::backup::LastRun>>>,
 }
 
 impl AppState {
@@ -171,6 +176,7 @@ async fn main() -> Result<()> {
         issues: Arc::default(),
         access: Arc::default(),
         login_guard: Arc::default(),
+        backup_last: Arc::default(),
         feedback: Arc::default(),
         knowledge: Arc::default(),
     };
@@ -189,6 +195,7 @@ async fn main() -> Result<()> {
     }
 
     dashboard::spawn_flusher(state.clone());
+    backup::spawn_scheduler(state.clone());
     let app = router(state, &config);
     let listener = tokio::net::TcpListener::bind(config.bind_addr)
         .await
@@ -248,6 +255,18 @@ fn router(state: AppState, config: &Config) -> Router {
                 .delete(ai_import::delete_token_handler),
         )
         .route("/dashboard", get(dashboard::get_dashboard))
+        .route("/backup", get(backup::get_backup).put(backup::put_backup))
+        .route("/backup/run", post(backup::post_run))
+        .route("/groups", get(groups::get_groups).post(groups::post_group))
+        .route(
+            "/groups/{id}",
+            post(groups::post_group_rename).delete(groups::delete_group_handler),
+        )
+        .route(
+            "/groups/{id}/members",
+            put(groups::put_member).delete(groups::delete_member),
+        )
+        .route("/members", get(groups::get_candidates))
         .route("/tags/note", put(my_library::put_note))
         .route(
             "/shares",
@@ -266,6 +285,15 @@ fn router(state: AppState, config: &Config) -> Router {
                 .delete(library::delete_node),
         )
         .route("/library/citations", get(citations::get_citations))
+        .route(
+            "/library/trees",
+            get(trees::get_trees).post(trees::post_tree),
+        )
+        .route(
+            "/library/trees/{id}",
+            post(trees::post_tree_update).delete(trees::delete_tree_handler),
+        )
+        .route("/library/move", post(trees::post_move))
         .route("/library/queries", post(library::post_queries))
         .route("/library/auto-search", post(library::post_auto_search))
         .route("/library/investigate", post(library::post_investigate))

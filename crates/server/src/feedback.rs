@@ -619,7 +619,7 @@ pub async fn post_submit(
         .await?
         .ok_or_else(|| {
             AppError::Conflict(format!(
-                "保存した Issue が上限（{} 件）に達しました。管理者が一覧から要らないものを消してください",
+                "保存した Issue が上限（{} 件）に達しました。Webアプリのアドミンが一覧から要らないものを消してください",
                 crate::stored_issues::MAX_STORED_ISSUES
             ))
         })?;

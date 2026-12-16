@@ -21,7 +21,7 @@
 - 利用者ごとに分けるデータ: 単語帳（検索回数・読み・訳）、付箋、後で読む、見た論文、履歴、学習ランキング、知識（RAG）、設定（機能のオン・オフと優先順）、Issue 用の GitHub・GitLab のアカウント
 - 全員で共有するデータ: 論文・図のキャッシュ、解説のキャッシュ、辞書、文法タグ、PDF の中身（`pdf_blobs`。同じファイルは 1 回だけ保存する。
   一覧・題名など利用者ごとの部分は `pdf_docs` で、見られるのは持っている人だけ）。サーバーが論文のサイトから取ってきた PDF は、ほかの利用者が同じ論文を開いたときにも使う
-- 管理者だけ: 利用者の管理（`/api/users`）、Issue の送り先の設定（`PUT /api/issue-tracker`）。文法タグの読み直しは今までどおり Mac 上から直接の要求だけ
+- Webアプリのアドミンだけ: 利用者の管理（`/api/users`）、Issue の送り先の設定（`PUT /api/issue-tracker`）。文法タグの読み直しは今までどおり Mac 上から直接の要求だけ
 
 ログインせずに使える: `GET /api/health`、`GET /api/auth/me`、`POST /api/auth/login`、`POST /api/auth/logout`、`POST /api/auth/setup`、`POST /api/admin/reload-grammar`
 
@@ -31,15 +31,15 @@
   並列に大量に送っても照合まで進むのは 5 件まで。失敗を覚える利用者名は 1 万件までで、いっぱいのあいだは新しい名前のログインを 503 で断る
   （古い記録を追い出すと、狙った名前の記録も消せてしまうため）
 - `POST /api/auth/logout` → セッションを消し、Cookie を消す
-- `POST /api/auth/setup` body: `{ name, password }` → 最初の管理者を作ってログインする。利用者がいれば 409。
+- `POST /api/auth/setup` body: `{ name, password }` → 最初のWebアプリのアドミンを作ってログインする。利用者がいれば 409。
   tailnet の利用者（`Tailscale-User-Login`）か Mac 上からの直接の要求だけ（それ以外は 403）
 - `POST /api/auth/password` body: `{ current, new }` → 自分のパスワードを変える（ほかの端末のセッションは切る）
-- `GET /api/users`（管理者）→ `{ users: [{ id, name, admin, created_at }], legacy_data }`（`legacy_data` はアカウントを作る前のデータがまだ誰にも引き継がれていないか）
-- `POST /api/users`（管理者）body: `{ name, password, admin, inherit_legacy }` → 追加した 1 人。
+- `GET /api/users`（Webアプリのアドミン）→ `{ users: [{ id, name, admin, created_at }], legacy_data }`（`legacy_data` はアカウントを作る前のデータがまだ誰にも引き継がれていないか）
+- `POST /api/users`（Webアプリのアドミン）body: `{ name, password, admin, inherit_legacy }` → 追加した 1 人。
   `inherit_legacy` ならアカウントを作る前のデータ（`user_id = 0`）をこの利用者に付け替える。同じ名前（大文字小文字は区別しない）は 409
-- `POST /api/users/<id>`（管理者）body: `{ password?, admin? }` → パスワードの再設定・権限の変更。最後の管理者は外せない。
+- `POST /api/users/<id>`（Webアプリのアドミン）body: `{ password?, admin? }` → パスワードの再設定・権限の変更。最後のWebアプリのアドミンは外せない。
   パスワードを再設定したら、他人ならその人のセッションをすべて、自分なら今の Cookie のセッション以外を消す
-- `DELETE /api/users/<id>`（管理者）→ 利用者と、その人の個人のデータを消す（自分は消せない）
+- `DELETE /api/users/<id>`（Webアプリのアドミン）→ 利用者と、その人の個人のデータを消す（自分は消せない）
 
 利用者名は半角英数字と `._-` の 1〜32 文字、パスワードは 8〜128 文字。パスワードは PBKDF2-HMAC-SHA256（60 万回・ソルト付き）で保存し、
 セッションは Cookie のトークンの sha256 だけを `sessions` に保存します。
@@ -75,7 +75,7 @@
 - `PUT /api/shares` body: `{ kind, ref_id, title, authors?, note?, listed? }` → `{ id }`
   - paper の `ref_id` は arXiv・bioRxiv・medRxiv・ChemRxiv の論文 ID（版なしで保存）。pdf は自分の PDF の共有キー
   - 同じものをもう一度公開したら題名などを更新する。`listed: false`（PDF のリンクのコピー）で、公開済みのものを一覧から外さない。1 人 1000 件まで
-- `DELETE /api/shares?id=` → 204（取り消し。本人か管理者。行は消さず `revoked_at`・`revoked_by` を残す）
+- `DELETE /api/shares?id=` → 204（取り消し。本人かWebアプリのアドミン。行は消さず `revoked_at`・`revoked_by` を残す）
   - 取り消した PDF は新しく取り込めない。すでに取り込んだ人の手元の PDF・見た論文は消さない
   - 利用者を消すと、その人の公開は取り消す（記録は残す）
 
@@ -207,7 +207,7 @@
   - arXiv API の利用規約に従って問い合わせは 3 秒に 1 回までにし、同じ検索は 10 分間メモリにキャッシュします
   - arXiv に制限（HTTP 429 / 503）や拒否（HTTP 403）をされたら、60 秒から倍々（最大 15 分）の間は問い合わせずに 503 を返します。
     メッセージには、論文の URL や arXiv ID なら検索を使わずに開けることを添えます（自動サーチでも、続くキーワードを送り続けません）
-- フィードバック（不具合・要望）はサーバーの DB に保存せず、管理者が設定した送り先（GitHub・GitLab）にそのまま Issue を作る（[feedback.md](feedback.md)）。
+- フィードバック（不具合・要望）はサーバーの DB に保存せず、Webアプリのアドミンが設定した送り先（GitHub・GitLab）にそのまま Issue を作る（[feedback.md](feedback.md)）。
   既定では無効で、`FEEDBACK_ENABLED=true` のときだけ。それ以外なら `/api/feedback*`・`/api/issue*` は 404
 - `GET /api/feedback` → `{ labels: [{ name, color, description, kind }], tracker, can_issue, store_db }`（`store_db` なら DB に保存する設定で、`can_issue` はいつも true）
   （`tracker` は Issue の送り先（未設定なら null）、`can_issue` は自分がその送り先のアカウントを登録しているか）
@@ -221,7 +221,7 @@
   Issue はできたのに応答を読めないときは 502 で「押し直すと 2 つになる」と知らせる。
   DB に保存する設定（#80）なら送り先には送らず、このサーバーの `stored_issues` に保存して `{ number: 保存の番号, url: "" }` を返す（1,000 件を超えたら 409）
 - `GET /api/stored-issues` → `{ items: [{ id, title, body, labels, author, created_at, mine }], store_db }`（DB に保存した Issue。新しい順。ログインしていれば誰でも）
-- `DELETE /api/stored-issues?id=` → 同上（書いた本人と管理者だけ。ほかの人は 403）
+- `DELETE /api/stored-issues?id=` → 同上（書いた本人とWebアプリのアドミンだけ。ほかの人は 403）
 - `POST /api/issues/import` body: `{ title, body, labels }` → `{ number, url }`（#80。別のサーバーの QR から組み立てた Issue を、押した利用者のアカウントで送り先に作る。
   題名 200 文字・本文 8,000 文字・ラベル 10 個まで、制御文字は 400。ラベルは固定の一覧に無いものを捨てる。本文の最後に QR で運んだことを書き添える）
 - `GET /api/issues?state=open|closed&page=<1..100>` → `{ tracker, items: [{ number, title, open, url, author, labels, comments, created_at }], has_next, authenticated }`
@@ -229,7 +229,7 @@
   - 自分のトークンがあればそれで、無ければ認証なしで取る（`authenticated: false`。非公開のリポジトリは 409 で登録を案内する）
   - `url` は送り先のリポジトリの Issue の URL だけ（違えば番号から組み立てる）。`has_next` は GitHub の `Link: rel="next"`・GitLab の `X-Next-Page` から
 - `GET /api/issue-tracker` → `{ tracker: { provider: github|gitlab, repo, gitlab_url } | null, gitlab_url, store_db }`（ログインしていれば誰でも）
-- `PUT /api/issue-tracker` body: `{ provider: github|gitlab|null, repo, gitlab_url, store_db? }` → 同上（管理者だけ）。`provider: null` で送り先を外す。
+- `PUT /api/issue-tracker` body: `{ provider: github|gitlab|null, repo, gitlab_url, store_db? }` → 同上（Webアプリのアドミンだけ）。`provider: null` で送り先を外す。
   `store_db`（#80）を true にすると、Issue を送り先ではなくこのサーバーの DB に保存する（省けば変えない）。
   `repo` は GitHub なら `owner/name`、GitLab なら `group/project`（サブグループも可）。`gitlab_url` は https のオリジンだけ（空なら https://gitlab.com）。
   ループバック・内部向けの IP・`localhost`・`.local` は 400
@@ -267,7 +267,7 @@
   - `PUT /api/notes` body: `{ key, body, shared }` → 同上（本文が空なら消す。4,000 文字まで・1 人 5,000 件まで、超えたら 400。
     改行とタブ以外の制御文字・表示の向きを変える文字は 400）
   - 本文は Markdown（#86）。画面は egui_commonmark で描き（画像は読み込まない）、リンクは http・https のものだけを開く
-- `GET /api/dashboard`（管理者だけ。#83）→ `{ today, since_day, users: [{ user_id, name, admin, today, last_7_days, last_30_days, total,
+- `GET /api/dashboard`（Webアプリのアドミンだけ。#83）→ `{ today, since_day, users: [{ user_id, name, admin, today, last_7_days, last_30_days, total,
   opens_30_days, last_day }], storage: { db_bytes, free_bytes, wal_bytes, tables: [{ name, rows, bytes }] } }`
   - アクセス数はログイン中の API の要求の数（`opens_*` は `/api/auth/me` の数 = アプリを開いた回数）。サーバーがためて 60 秒ごとと
     この要求のときに `user_access` に足す。日は日本時間の日番号（UNIX 秒 + 9 時間を 86,400 で割る）で、400 日より古い日は消す
@@ -285,3 +285,26 @@
   - 画面の ⚙（設定）の下に、画面（wasm）とサーバーのそれぞれのバージョンとハッシュを表示します。食い違っていたら再読み込みを促します。
     フィードバックの本文に添付する「アプリ」の行にもハッシュが入ります
   - コミットしていない変更はハッシュに表れません（ハッシュはビルドした時点の HEAD）
+
+## グループ・ツリー・バックアップ（#100・#101・#103）
+
+- グループ（#101）
+  - `GET /api/groups` → `{ groups: [{ id, name, members: [{ user_id, name, role: "admin"|"member", web_admin }], my_role, can_manage }], can_create }`
+    （Webアプリのアドミンは全部、ほかは入っているグループだけ）。`POST /api/groups` body: `{ name }`（Webアプリのアドミンだけ。名前は 30 文字まで・大文字小文字を区別せず重ならない・100 個まで）、
+    `POST /api/groups/{id}` body: `{ name }`（グループの管理者か Webアプリのアドミン）、`DELETE /api/groups/{id}`（Webアプリのアドミンだけ。
+    そのグループだけに公開した共有は取り消し、そのグループだけに共有したツリーは `shared = 0` に戻す。どれも同じ形の一覧を返す）
+  - `PUT /api/groups/{id}/members` body: `{ user_id, role }`（グループの管理者か Webアプリのアドミン。入っていなければ加え、入っていれば役割を変える。1 グループ 200 人まで）、
+    `DELETE /api/groups/{id}/members?user_id=`（同じ。自分が抜けるのは誰でも）。`GET /api/members` → `[{ id, name }]`（Webアプリのアドミンかグループの管理者だけ）
+  - 公開の範囲: `PUT /api/shares` の `groups: [id]`（公開するとき。入っているグループだけ。Webアプリのアドミンはどれでも。10 個まで）。空なら全員。
+    `GET /api/shares` は、範囲のある共有をそのグループのメンバーと公開した本人にだけ返し、`groups`（名前）を付ける。PDF の取り込み（`/api/pdfs/shared/{key}`）も同じ範囲で断る
+- ツリー（#100）
+  - `GET /api/library?tree=<id>`（省略・0 は自分の「マイツリー」）→ `{ nodes, suggestions, tree_id, read_only, owner }`。他人が共有したツリーは `read_only: true`（自動サーチ論文は返さない）。見られないツリーは 404
+  - `GET /api/library/trees` → `{ trees: [{ id, name, owner, mine, shared, groups, group_names, count }] }`（先頭は「マイツリー」。自分のものが先、共有されたツリーが後）、
+    `POST /api/library/trees` body: `{ name }`（40 文字まで・自分の中で重ならない・30 個まで）、`POST /api/library/trees/{id}` body: `{ name?, shared?, groups? }`（持ち主だけ。`groups` は入っているグループだけ）、
+    `DELETE /api/library/trees/{id}`（持ち主だけ。中の論文は「マイツリー」へ）。いずれも一覧を返す
+  - `PUT /api/library` に `tree_id`（いちばん上に入れるツリー。親があれば親のツリー。自分のツリーだけ）、`POST /api/library/move` body: `{ paper_id, tree_id }`（その論文とその下の論文を移し、親から離す）
+- バックアップ（#103。Webアプリのアドミンだけ）
+  - `GET /api/backup` → `{ settings: { enabled, time, keep }, dir, files: [{ name, size, created_at }], next_run_at, last }`、`PUT /api/backup` body: `settings`
+    （`time` は `HH:MM`（日本時間）、`keep` は 1〜60。確かめて整えて保存）、`POST /api/backup/run`（今すぐ。結果は同じ形）。
+    設定は `app_settings` に JSON で置く。毎日の実行は 30 秒ごとに設定を見て動かす（時刻を変えたらすぐ次の予定になる）。止まっていた間の分は取り返さない
+

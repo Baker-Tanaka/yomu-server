@@ -155,7 +155,7 @@ pub async fn delete_one(
     let Query(q) = query.map_err(|_| AppError::BadRequest("id を指定してください".into()))?;
     if !delete(&state.db, q.id, user.id, user.admin).await? {
         return Err(AppError::Forbidden(
-            "消せるのは自分が書いた Issue だけです（管理者はすべて消せます）".into(),
+            "消せるのは自分が書いた Issue だけです（Webアプリのアドミンはすべて消せます）".into(),
         ));
     }
     response(&state.db, user.id).await
@@ -279,7 +279,10 @@ mod tests {
         assert_eq!(list(&pool, 1).await.unwrap().len(), 1);
         assert!(delete(&pool, id, 1, false).await.unwrap());
         let id = insert(&pool, 1, "B", "x", &[], 10).await.unwrap().unwrap();
-        assert!(delete(&pool, id, 2, true).await.unwrap(), "管理者は消せる");
+        assert!(
+            delete(&pool, id, 2, true).await.unwrap(),
+            "Webアプリのアドミンは消せる"
+        );
         assert!(list(&pool, 1).await.unwrap().is_empty());
     }
 

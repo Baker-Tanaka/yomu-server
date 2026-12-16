@@ -61,11 +61,22 @@ pub async fn list(pool: &SqlitePool, uid: i64) -> sqlx::Result<Vec<SharedEntry>>
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT s.id, s.kind, s.ref_id, s.title, s.authors, s.note, s.owner_id, s.listed, s.created_at, u.name
          FROM shares s LEFT JOIN users u ON u.id = s.owner_id
-         WHERE s.revoked_at IS NULL AND (s.listed = 1 OR s.owner_id = ?)
-         ORDER BY s.created_at DESC, s.id DESC LIMIT ?",
+         WHERE s.revoked_at IS NULL AND (s.owner_id = ?1 OR (s.listed = 1 AND (
+                 NOT EXISTS (SELECT 1 FROM share_groups sg WHERE sg.share_id = s.id)
+                 OR EXISTS (SELECT 1 FROM share_groups sg
+                            JOIN group_members gm ON gm.group_id = sg.group_id
+                            WHERE sg.share_id = s.id AND gm.user_id = ?1))))
+         ORDER BY s.created_at DESC, s.id DESC LIMIT ?2",
     )
     .bind(uid)
     .bind(LIST_LIMIT)
+    .fetch_all(pool)
+    .await?;
+    // 見せているグループの名前（#101）
+    let group_rows: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT sg.share_id, g.name FROM share_groups sg JOIN groups g ON g.id = sg.group_id
+         ORDER BY g.name COLLATE NOCASE",
+    )
     .fetch_all(pool)
     .await?;
     Ok(rows
@@ -83,6 +94,11 @@ pub async fn list(pool: &SqlitePool, uid: i64) -> sqlx::Result<Vec<SharedEntry>>
                     mine: owner_id == uid,
                     listed,
                     created_at,
+                    groups: group_rows
+                        .iter()
+                        .filter(|(sid, _)| *sid == id)
+                        .map(|(_, n)| n.clone())
+                        .collect(),
                 })
             },
         )
@@ -97,7 +113,7 @@ pub async fn put_share(
 ) -> AppResult<Json<SharePutResponse>> {
     let Json(req) =
         body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
-    let id = publish(&state.db, user.id, &req).await?;
+    let id = publish_for(&state.db, &user, &req).await?;
     tracing::info!(user = %user.name, kind = req.kind.as_str(), listed = req.listed, "shared");
     Ok(Json(SharePutResponse { id }))
 }
@@ -219,7 +235,7 @@ pub async fn revoke(pool: &SqlitePool, user: &CurrentUser, id: i64) -> AppResult
     };
     if owner != user.id && !user.admin {
         return Err(AppError::Forbidden(
-            "取り消せるのは公開した本人と管理者だけです".into(),
+            "取り消せるのは公開した本人とWebアプリのアドミンだけです".into(),
         ));
     }
     sqlx::query("UPDATE shares SET revoked_at = ?, revoked_by = ? WHERE id = ?")
@@ -232,17 +248,52 @@ pub async fn revoke(pool: &SqlitePool, user: &CurrentUser, id: i64) -> AppResult
 }
 
 /// 共有キーの PDF を取り込んでよいか（取り消していない共有があるか、論文のサイトから取ってきた公開の PDF か）。
-pub async fn pdf_importable(pool: &SqlitePool, key: &str) -> sqlx::Result<bool> {
+pub async fn pdf_importable(pool: &SqlitePool, key: &str, viewer: i64) -> sqlx::Result<bool> {
+    // グループに公開した PDF は、そのグループのメンバーと公開した本人だけが取り込める（#101）
     let ok: Option<i64> = sqlx::query_scalar(
         "SELECT 1 WHERE EXISTS (
              SELECT 1 FROM shares s JOIN pdf_docs d ON d.user_id = s.owner_id AND d.sha256 = s.ref_id
-             WHERE s.kind = 'pdf' AND s.ref_id = ?1 AND s.revoked_at IS NULL)
+             WHERE s.kind = 'pdf' AND s.ref_id = ?1 AND s.revoked_at IS NULL
+               AND (s.owner_id = ?2
+                    OR NOT EXISTS (SELECT 1 FROM share_groups sg WHERE sg.share_id = s.id)
+                    OR EXISTS (SELECT 1 FROM share_groups sg
+                               JOIN group_members gm ON gm.group_id = sg.group_id
+                               WHERE sg.share_id = s.id AND gm.user_id = ?2)))
            OR EXISTS (SELECT 1 FROM pdf_docs WHERE sha256 = ?1 AND fetched = 1)",
     )
     .bind(key)
+    .bind(viewer)
     .fetch_optional(pool)
     .await?;
     Ok(ok.is_some())
+}
+
+/// 利用者 `user` として公開する（見せるグループは、入っているグループだけ選べる）。
+pub async fn publish_for(pool: &SqlitePool, user: &CurrentUser, req: &SharePut) -> AppResult<i64> {
+    // 入っていないグループには公開できない（リンクのコピーでは範囲を変えないので確かめない）
+    let groups = if req.listed {
+        crate::groups::check_scope(pool, user, &req.groups).await?
+    } else {
+        Vec::new()
+    };
+    let id = publish(pool, user.id, req).await?;
+    if req.listed {
+        // 公開するとき: 範囲を選んだとおりにする（空なら全員）
+        let mut tx = pool.begin().await?;
+        sqlx::query("DELETE FROM share_groups WHERE share_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        for g in groups {
+            sqlx::query("INSERT INTO share_groups (share_id, group_id) VALUES (?, ?)")
+                .bind(id)
+                .bind(g)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+    }
+    Ok(id)
 }
 
 #[cfg(test)]
@@ -284,6 +335,7 @@ mod tests {
             authors: vec!["X".into()],
             note: String::new(),
             listed: true,
+            groups: vec![],
         }
     }
 
@@ -324,7 +376,7 @@ mod tests {
             .await
             .unwrap();
         // 共有していない PDF は取り込めない。持っていない PDF は公開できない
-        assert!(!pdf_importable(&pool, &key).await.unwrap());
+        assert!(!pdf_importable(&pool, &key, 2).await.unwrap());
         let mut put = SharePut {
             kind: PublishKind::Pdf,
             ref_id: key.clone(),
@@ -332,11 +384,12 @@ mod tests {
             authors: vec![],
             note: String::new(),
             listed: false,
+            groups: vec![],
         };
         assert!(publish(&pool, 2, &put).await.is_err());
         // リンクだけの共有は、本人の一覧にだけ出る
         let id = publish(&pool, 1, &put).await.unwrap();
-        assert!(pdf_importable(&pool, &key).await.unwrap());
+        assert!(pdf_importable(&pool, &key, 2).await.unwrap());
         assert!(list(&pool, 2).await.unwrap().is_empty());
         assert_eq!(list(&pool, 1).await.unwrap()[0].title, "P");
         // 公開すると全員の一覧に出る。リンクのコピーで一覧から外れない
@@ -346,6 +399,147 @@ mod tests {
         publish(&pool, 1, &put).await.unwrap();
         assert_eq!(list(&pool, 2).await.unwrap().len(), 1);
         revoke(&pool, &user(1, false), id).await.unwrap();
-        assert!(!pdf_importable(&pool, &key).await.unwrap());
+        assert!(!pdf_importable(&pool, &key, 2).await.unwrap());
+    }
+
+    async fn group_with(pool: &SqlitePool, name: &str, members: &[i64]) -> i64 {
+        let g = crate::groups::create_group(pool, name, 3).await.unwrap();
+        for m in members {
+            crate::groups::set_member(pool, g, *m, paper_reader_shared::group::GroupRole::Member)
+                .await
+                .unwrap();
+        }
+        g
+    }
+
+    #[tokio::test]
+    async fn group_scoped_shares_are_only_seen_by_members_and_the_owner() {
+        let pool = pool().await;
+        sqlx::query("INSERT INTO users (id, name, password_hash, is_admin, created_at) VALUES (4, 'd', 'x', 0, 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let g = group_with(&pool, "G", &[1, 2]).await;
+        let scoped = SharePut {
+            groups: vec![g],
+            ..paper("2301.00001")
+        };
+        publish_for(&pool, &user(1, false), &scoped).await.unwrap();
+        publish_for(&pool, &user(1, false), &paper("2301.00002"))
+            .await
+            .unwrap();
+        let ids = |v: Vec<SharedEntry>| v.into_iter().map(|e| e.ref_id).collect::<Vec<_>>();
+        // 公開した本人と、入っているメンバー（b）は両方、入っていない d は全員向けだけ
+        assert_eq!(ids(list(&pool, 1).await.unwrap()).len(), 2);
+        assert_eq!(ids(list(&pool, 2).await.unwrap()).len(), 2);
+        assert_eq!(ids(list(&pool, 4).await.unwrap()), vec!["2301.00002"]);
+        let entry = list(&pool, 2)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|e| e.ref_id == "2301.00001")
+            .unwrap();
+        assert_eq!(entry.groups, vec!["G"]);
+        // 公開し直して範囲を空にすると全員になる（本人が選んだとき）
+        publish_for(&pool, &user(1, false), &paper("2301.00001"))
+            .await
+            .unwrap();
+        assert_eq!(ids(list(&pool, 4).await.unwrap()).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn link_copies_never_change_the_scope() {
+        let pool = pool().await;
+        let g = group_with(&pool, "G", &[1]).await;
+        publish_for(
+            &pool,
+            &user(1, false),
+            &SharePut {
+                groups: vec![g],
+                ..paper("2301.00001")
+            },
+        )
+        .await
+        .unwrap();
+        // リンクだけの共有（listed = false）で呼び直しても、範囲は広がらない
+        publish_for(
+            &pool,
+            &user(1, false),
+            &SharePut {
+                listed: false,
+                ..paper("2301.00001")
+            },
+        )
+        .await
+        .unwrap();
+        assert!(list(&pool, 2).await.unwrap().is_empty());
+        assert_eq!(list(&pool, 1).await.unwrap()[0].groups, vec!["G"]);
+    }
+
+    #[tokio::test]
+    async fn you_can_only_share_to_groups_you_are_in() {
+        let pool = pool().await;
+        let mine = group_with(&pool, "mine", &[1]).await;
+        let theirs = group_with(&pool, "theirs", &[2]).await;
+        let put = |g: Vec<i64>| SharePut {
+            groups: g,
+            ..paper("2301.00001")
+        };
+        assert!(
+            publish_for(&pool, &user(1, false), &put(vec![theirs]))
+                .await
+                .is_err()
+        );
+        assert!(
+            publish_for(&pool, &user(1, false), &put(vec![mine, theirs]))
+                .await
+                .is_err()
+        );
+        assert!(
+            publish_for(&pool, &user(1, false), &put(vec![mine]))
+                .await
+                .is_ok()
+        );
+        // Web アプリのアドミンは入っていなくても選べる
+        assert!(
+            publish_for(&pool, &user(3, true), &put(vec![theirs]))
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn scoped_pdfs_can_only_be_imported_by_members() {
+        let pool = pool().await;
+        let key = "b".repeat(64);
+        sqlx::query(
+            "INSERT INTO pdf_blobs (sha256, size, data, created_at) VALUES (?, 1, x'25', 0)",
+        )
+        .bind(&key)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO pdf_docs (user_id, title, filename, size, sha256, created_at, fetched) VALUES (1, 'P', 'p.pdf', 1, ?, 0, 0)")
+            .bind(&key)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let g = group_with(&pool, "G", &[1, 2]).await;
+        let put = SharePut {
+            kind: PublishKind::Pdf,
+            ref_id: key.clone(),
+            title: String::new(),
+            authors: vec![],
+            note: String::new(),
+            listed: true,
+            groups: vec![g],
+        };
+        publish_for(&pool, &user(1, false), &put).await.unwrap();
+        assert!(pdf_importable(&pool, &key, 2).await.unwrap(), "メンバー");
+        assert!(pdf_importable(&pool, &key, 1).await.unwrap(), "本人");
+        assert!(
+            !pdf_importable(&pool, &key, 3).await.unwrap(),
+            "メンバーでない人"
+        );
     }
 }

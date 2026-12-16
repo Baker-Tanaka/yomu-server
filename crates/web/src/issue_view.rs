@@ -157,7 +157,7 @@ fn tracker_summary(ui: &mut egui::Ui, p: &Palette, panel: &IssuePanel) {
             t.provider.label(),
             t.provider.label()
         ),
-        None => "Issue の送り先はまだ設定されていません（管理者が設定します）".into(),
+        None => "Issue の送り先はまだ設定されていません（Webアプリのアドミンが設定します）".into(),
     };
     ui.label(RichText::new(text).size(12.0).color(p.weak));
 }
@@ -221,7 +221,7 @@ fn account_row(
     if !accounts.can_register {
         ui.label(
             RichText::new(
-                "サーバーに ISSUE_TOKEN_KEY が無いため登録できません（管理者に伝えてください）",
+                "サーバーに ISSUE_TOKEN_KEY が無いため登録できません（Webアプリのアドミンに伝えてください）",
             )
             .size(11.5)
             .color(p.weak),
@@ -298,7 +298,7 @@ fn token_help(provider: IssueProvider, gitlab_url: &str) -> String {
 /// 送り先の設定（管理者）。
 fn tracker_form(ui: &mut egui::Ui, p: &Palette, panel: &mut IssuePanel) -> Option<Action> {
     ui.label(
-        RichText::new("Issue の送り先（管理者）")
+        RichText::new("Issue の送り先（Webアプリのアドミン）")
             .strong()
             .color(p.strong),
     );

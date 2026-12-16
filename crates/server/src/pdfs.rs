@@ -317,7 +317,7 @@ pub async fn import_shared(pool: &SqlitePool, uid: i64, key: &str) -> AppResult<
         return Ok(item);
     }
     // 共有を取り消した PDF・共有していない PDF は取り込めない
-    if !crate::shares::pdf_importable(pool, key).await? {
+    if !crate::shares::pdf_importable(pool, key, uid).await? {
         return Err(AppError::NotFound(
             "共有された PDF が見つかりません（共有した人が消したか、共有を取り消したかもしれません）"
                 .into(),
@@ -649,6 +649,7 @@ mod tests {
                 authors: vec![],
                 note: String::new(),
                 listed: true,
+                groups: vec![],
             },
         )
         .await
@@ -658,7 +659,7 @@ mod tests {
         assert!(remove(&pool, 1, mine.id).await.unwrap());
         assert!(!remove(&pool, 1, mine.id).await.unwrap());
         assert!(crate::shares::list(&pool, 2).await.unwrap().is_empty());
-        assert!(!crate::shares::pdf_importable(&pool, &key).await.unwrap());
+        assert!(!crate::shares::pdf_importable(&pool, &key, 1).await.unwrap());
         assert!(get_item(&pool, 2, theirs.id).await.unwrap().is_some());
         assert_eq!(blob_count(&pool).await, 1);
     }
@@ -692,6 +693,7 @@ mod tests {
                 authors: vec![],
                 note: String::new(),
                 listed: false,
+                groups: vec![],
             },
         )
         .await

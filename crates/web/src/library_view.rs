@@ -317,6 +317,14 @@ pub struct LibraryState {
     pub error: Option<String>,
     pub nodes: Vec<LibraryNode>,
     pub suggestions: Vec<AutoSuggestion>,
+    /// 見ているツリー（#100。0 は自分の「マイツリー」）
+    pub tree_id: i64,
+    /// ほかの人が共有したツリーを見ている（読むだけ）と、その持ち主
+    pub read_only: bool,
+    pub tree_owner: String,
+    /// 自分のツリーと、共有されたツリー
+    pub trees: Vec<paper_reader_shared::library::TreeInfo>,
+    pub(crate) trees_loaded: bool,
     /// 操作（ツリーへの追加など）の失敗
     pub notice: Option<String>,
     /// 検索した文章
@@ -408,7 +416,10 @@ pub fn refresh(this: &SharedRef, ctx: &egui::Context) {
     let this = this.clone();
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        let result = crate::api::fetch_library().await;
+        let tree = this.borrow().library.tree_id;
+        let result = crate::api::fetch_library(tree).await;
+        // ツリーの一覧も読み直す（論文の数・共有の状態が変わるため）
+        let trees = crate::api::fetch_trees().await;
         {
             let mut s = this.borrow_mut();
             let l = &mut s.library;
@@ -419,8 +430,21 @@ pub fn refresh(this: &SharedRef, ctx: &egui::Context) {
                     l.error = None;
                     l.nodes = r.nodes;
                     l.suggestions = r.suggestions;
+                    l.read_only = r.read_only;
+                    l.tree_owner = r.owner;
                 }
-                Err(e) => l.error = Some(e),
+                Err(e) => {
+                    // 見ていたツリーが消えた・共有をやめられたときは、自分のマイツリーに戻す
+                    if l.tree_id != 0 {
+                        l.tree_id = 0;
+                        l.read_only = false;
+                    }
+                    l.error = Some(e);
+                }
+            }
+            if let Ok(t) = trees {
+                l.trees = t.trees;
+                l.trees_loaded = true;
             }
         }
         ctx.request_repaint();
@@ -771,7 +795,20 @@ fn run_investigations(this: &SharedRef, ctx: &egui::Context, jobs: Vec<InvJob>) 
 }
 
 /// ツリーに入れる・親を変える。
-fn put_node(this: &SharedRef, ctx: &egui::Context, req: LibraryPut) {
+fn put_node(this: &SharedRef, ctx: &egui::Context, mut req: LibraryPut) {
+    // 共有されたツリーは読むだけ（#100）。いちばん上に入れるときは、見ているツリーに入れる
+    {
+        let s = this.borrow();
+        if s.library.read_only {
+            drop(s);
+            this.borrow_mut().library.notice =
+                Some("共有されたツリーは読むだけです。自分のツリーに切り替えてください".into());
+            return;
+        }
+        if req.parent_id.is_none() && req.tree_id == 0 {
+            req.tree_id = s.library.tree_id;
+        }
+    }
     let this = this.clone();
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
@@ -781,6 +818,19 @@ fn put_node(this: &SharedRef, ctx: &egui::Context, req: LibraryPut) {
                 let l = &mut s.library;
                 l.notice = None;
             }
+            Err(e) => this.borrow_mut().library.notice = Some(e),
+        }
+        refresh(&this, &ctx);
+    });
+}
+
+/// 論文とその下の論文を別のツリーへ移す。
+fn move_to_tree(this: &SharedRef, ctx: &egui::Context, id: String, tree: i64) {
+    let this = this.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        match crate::api::move_to_tree(&id, tree).await {
+            Ok(()) => this.borrow_mut().library.notice = None,
             Err(e) => this.borrow_mut().library.notice = Some(e),
         }
         refresh(&this, &ctx);
@@ -873,6 +923,8 @@ pub(crate) enum Action {
     SearchExample(&'static str),
     /// 読み進めた道すじの論文へ移る（#72）
     TrailJump(usize),
+    /// 論文とその下の論文を別のツリーへ移す（#100）
+    MoveToTree(String, i64),
 }
 
 /// 検索の例（ホームで押すとそのまま探す）
@@ -1031,6 +1083,13 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
             Action::Investigate(job) => run_investigations(this, &ctx, vec![job]),
             Action::AddLater(req) => state::add_read_later(this, &ctx, req),
             Action::AddToTree(req) => put_node(this, &ctx, req),
+            Action::Remove(_) | Action::AutoSearch(_) | Action::MoveToTree(..)
+                if this.borrow().library.read_only =>
+            {
+                this.borrow_mut().library.notice =
+                    Some("共有されたツリーは読むだけです。自分のツリーに切り替えてください".into());
+            }
+            Action::MoveToTree(id, tree) => move_to_tree(this, &ctx, id, tree),
             Action::Remove(id) => remove_node(this, &ctx, id),
             Action::AutoSearch(id) => auto_search(this, &ctx, id),
             Action::CopyTree => state::copy_library_tree(this, &ctx),
@@ -1324,6 +1383,28 @@ fn shared_view(
         .color(p.text),
     );
     ui.add_space(6.0);
+    let query =
+        crate::list_search::field(ui, p, "shared", "題名・著者・公開した人・ひとことで探す");
+    ui.add_space(4.0);
+    let total = listed.len();
+    let listed: Vec<&SharedEntry> = listed
+        .into_iter()
+        .filter(|e| {
+            let authors = e.authors.join(" ");
+            paper_reader_shared::listing::matches_query(
+                &[&e.title, &authors, &e.owner, &e.note, &e.ref_id],
+                &query,
+            )
+        })
+        .collect();
+    crate::list_search::count_label(ui, p, listed.len(), total);
+    if listed.is_empty() {
+        ui.label(
+            RichText::new("条件に合う論文はありません")
+                .size(13.0)
+                .color(p.weak),
+        );
+    }
     for e in listed {
         theme::card(ui, |ui| {
             let title = ui
@@ -1348,6 +1429,10 @@ fn shared_view(
                     PublishKind::Pdf => "PDF",
                 };
                 theme::chip(ui, kind, p.accent, p.accent_soft);
+                // グループだけに公開したものは、そのグループの名前を出す（#101）
+                for g in &e.groups {
+                    theme::chip(ui, &format!("👥 {g}"), p.ok, p.ok.gamma_multiply(0.12));
+                }
                 ui.label(
                     RichText::new(format!(
                         "{} さんが公開・{}",
@@ -1389,7 +1474,7 @@ fn shared_view(
                         if e.mine {
                             "公開を取り消す"
                         } else {
-                            "公開を取り消す（管理者）"
+                            "公開を取り消す（Webアプリのアドミン）"
                         },
                         "一覧から外し、新しく開けないようにします。",
                         true,
@@ -1790,6 +1875,7 @@ fn paper_card(
                         authors: item.authors.clone(),
                         note: String::new(),
                         listed: true,
+                        groups: vec![],
                     }));
                     ui.close();
                 }
@@ -1808,6 +1894,7 @@ fn put_from_item(item: &SearchItem, parent: Option<&str>) -> LibraryPut {
         title: item.title.clone(),
         authors: item.authors.clone(),
         summary: item.summary.clone(),
+        tree_id: 0,
     }
 }
 
@@ -1932,6 +2019,7 @@ pub(crate) fn trail_section(
                     title: node.title.clone(),
                     authors: Vec::new(),
                     summary: String::new(),
+                    tree_id: 0,
                 });
             }
         });
@@ -2146,7 +2234,13 @@ fn tree_row(
                     title: node.title.clone(),
                     authors: node.authors.clone(),
                     summary: String::new(),
+                    tree_id: 0,
                 }));
+            }
+            if !l.read_only
+                && let Some(tree) = crate::tree_bar::move_menu(ui, &l.trees, l.tree_id)
+            {
+                actions.push(Action::MoveToTree(node.paper_id.clone(), tree));
             }
             if theme::subtle_button(ui, "外す")
                 .on_hover_text("論文グラフから外します（下の論文はひとつ上に付け替えます）")
@@ -2239,6 +2333,7 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
                         authors: Vec::new(),
                         note: String::new(),
                         listed: true,
+                        groups: vec![],
                     }));
                 }
                 if tree_ids.contains(base) {
@@ -2252,6 +2347,7 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
                         title: paper.title.clone(),
                         authors: Vec::new(),
                         summary: String::new(),
+                        tree_id: 0,
                     }));
                 }
             });

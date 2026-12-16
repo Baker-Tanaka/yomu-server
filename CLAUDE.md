@@ -15,7 +15,7 @@ MacBook Air
   ├─ LLM ランタイム（Ollama または llama.cpp の llama-server, 127.0.0.1 のみ）
   ├─ 埋め込みモデル（EMBED_MODEL。知識（RAG）の検索用。LLM ランタイムの /embeddings を使う）
   └─ SQLite（辞書・解説キャッシュ・論文キャッシュ・知識）
-外部: arxiv.org・biorxiv.org・medrxiv.org・chemrxiv.org（サーバーからのみアクセス）。Issue にするときだけ api.github.com か管理者が設定した GitLab（利用者のトークンで）。論文ライブラリの全分野の検索では api.openalex.org（OPENALEX_SEARCH=false で使わない）。チャットで利用者が Web 検索をオンにしたときだけ ollama.com の Web 検索 API（サーバーから）
+外部: arxiv.org・biorxiv.org・medrxiv.org・chemrxiv.org（サーバーからのみアクセス）。Issue にするときだけ api.github.com かWebアプリのアドミンが設定した GitLab（利用者のトークンで）。論文ライブラリの全分野の検索では api.openalex.org（OPENALEX_SEARCH=false で使わない）。チャットで利用者が Web 検索をオンにしたときだけ ollama.com の Web 検索 API（サーバーから）
 実験モード（既定オフ）: 端末の WebGPU で小さな LLM を動かす。WebLLM とモデルは scripts/fetch_webllm.py で Mac に置き、
   サーバーが /webllm/ で配信する（端末から外部へは直接アクセスしない）。オフのあいだは関係するファイルを読み込まない
 
@@ -54,7 +54,7 @@ GET  /api/papers                … 見た論文の一覧（最後に開いた�
 DELETE /api/papers?id=&purge=   … 見た論文から外す（purge なら保存した本文と図も消す）
 GET  /api/shares / PUT /api/shares / DELETE /api/shares?id=
                                  … 共有公開。利用者が公開した論文・PDF をログインしている全員が「共有された論文」から開ける（公開者・日付つき）。
-                                   取り消しは本人と管理者（記録は残し、取り込んだ人の手元のものは消さない）。PDF のリンクのコピーはリンクだけの共有として記録し、
+                                   取り消しは本人とWebアプリのアドミン（記録は残し、取り込んだ人の手元のものは消さない）。PDF のリンクのコピーはリンクだけの共有として記録し、
                                    共有していない・取り消した PDF は取り込めない
 GET  /api/read-later            … 後で読む論文の一覧（後から積んだ順）
 PUT  /api/read-later            … 後で読むの一番上に積む。body: { paper_id, title, authors }。版なしの ID で 1 論文 1 件
@@ -77,7 +77,15 @@ GET  /api/import-tokens / POST /api/import-tokens / DELETE /api/import-tokens?id
                                  … 連携トークン（#97。Claude Code 用。DB にはハッシュだけ、中身は作ったときだけ返す。/api/import にしか使えない。1 人 5 個まで）
 GET  /api/notes?key= / PUT /api/notes … 論文のメモ（#84。利用者ごとに論文 1 つにつき 1 つ。Markdown（#86）で、画面はリンクを http・https だけ開く）。
                                    共有したメモはログインしている全員が読める（直す・消すのは本人だけ）
-GET  /api/dashboard             … 管理者のダッシュボード（#83。管理者だけ）: 利用者ごとのアクセス数（ログイン中の API の要求をためて user_access に日ごとに足す）と DB の使用量
+GET  /api/groups / POST /api/groups / POST /api/groups/{id} / DELETE /api/groups/{id} / PUT・DELETE /api/groups/{id}/members / GET /api/members
+                                 … グループ（#101）: 共有の範囲。作る・消すは Webアプリのアドミン、メンバーの管理・名前の変更はグループの管理者も（`GET /api/members` はメンバーに加えられる利用者の名前）。
+                                   公開（/api/shares の `groups`）とツリー（/api/library/trees）は、選んだグループのメンバーだけに見せられる（空なら全員）。グループを消しても範囲が全員に広がらない
+GET  /api/library/trees / POST /api/library/trees / POST・DELETE /api/library/trees/{id} / POST /api/library/move
+                                 … 論文グラフのツリー（#100）: 名前を付けて分ける。`GET /api/library?tree=` はそのツリーの論文（共有されたツリーは読むだけ）。
+                                   `tree_id = 0` は利用者ごとの「マイツリー」（消せない）。ツリーを消すと論文は「マイツリー」へ移る。共有の範囲はグループ
+GET  /api/backup / PUT /api/backup / POST /api/backup/run
+                                 … データのバックアップ（#103。Webアプリのアドミンだけ）: 毎日の時刻（日本時間）・残す数・使うか。SQLite の VACUUM INTO で 1 ファイルに書き出して確かめ、古いものを消す
+GET  /api/dashboard             … Webアプリのアドミンのダッシュボード（#83。Webアプリのアドミンだけ）: 利用者ごとのアクセス数（ログイン中の API の要求をためて user_access に日ごとに足す）と DB の使用量
 PUT  /api/bookmark              … 論文に付箋（どこまで読んだか）を貼る。body: { paper_id, block, offset, snippet }。版なしの ID で 1 論文 1 枚
 DELETE /api/bookmark?paper_id=  … 付箋をはがす（付箋は /api/paper の応答にも含める）
 GET  /api/paper-asset?url=      … 論文の図をサーバー経由で配信し SQLite に保存する（ALLOWED_HOSTS の https で、arXiv は /html/、bioRxiv・medRxiv は /content/ 以下の画像のみ）
@@ -110,11 +118,11 @@ POST /api/admin/reload-grammar  … 文法タグを読み直す（127.0.0.1 か�
 GET  /api/feedback              … ラベル定義と、Issue の送り先・自分が Issue を作れるか・DB に保存する設定か（既定は報告をサーバーに保存しない）
 POST /api/feedback/preview      … 不具合・要望の下書きに LLM がラベル（種類・機能の場所）とタイトルを付け、Issue の本文を組み立てて返す（まだ送らない）
                                    rewrite なら本文の文章も整える（既定。確認画面で書いたままの文章にも戻せる）
-POST /api/feedback              … 確認した内容で、管理者が設定した送り先（GitHub か GitLab）に Issue を作る。送った利用者が登録した
+POST /api/feedback              … 確認した内容で、Webアプリのアドミンが設定した送り先（GitHub か GitLab）に Issue を作る。送った利用者が登録した
                                    自分のアカウント（トークン）で作り、{ number, url } を返す。既定ではサーバーの DB には保存しない。
-                                   管理者が「DB に保存」を選んでいるときだけ、送り先には送らずこのサーバーの DB に保存し、{ number: 保存の番号, url: "" } を返す（#80）
+                                   Webアプリのアドミンが「DB に保存」を選んでいるときだけ、送り先には送らずこのサーバーの DB に保存し、{ number: 保存の番号, url: "" } を返す（#80）
 GET  /api/stored-issues / DELETE /api/stored-issues?id=
-                                 … DB に保存した Issue の一覧（ログイン中なら誰でも）と削除（書いた本人と管理者）。画面は 💬 の下に並べ、
+                                 … DB に保存した Issue の一覧（ログイン中なら誰でも）と削除（書いた本人とWebアプリのアドミン）。画面は 💬 の下に並べ、
                                    「📤 QR で書き出す」で Issue を小分けにした QR（shared/issue_qr.rs）を順に見せる
 POST /api/issues/import         … 別の Yomu サーバーが書き出した QR を iPhone のカメラで読んで（端末の中で rqrr で読む。外へ送らない）組み立てた
                                    Issue を、押した利用者のアカウントで送り先に作る（同じ QR は数えず、取り込んだ Issue はもう一度は取り込まない）
@@ -123,14 +131,14 @@ GET  /api/issues?state=open|closed&page=
                                    無ければ認証なしで取る。画面では行を押すとその Issue の Web ページを新しいタブで開く
                                    （既定では無効で、FEEDBACK_ENABLED=true のときだけ。無効なら /api/feedback* と /api/issue* は 404。docs/feedback.md）
 GET  /api/issue-tracker / PUT /api/issue-tracker
-                                 … Issue の送り先（github・gitlab、リポジトリ、GitLab のサーバー）と、DB に保存するか（store_db。#80）。読むのはログイン中なら誰でも、設定は管理者だけ
+                                 … Issue の送り先（github・gitlab、リポジトリ、GitLab のサーバー）と、DB に保存するか（store_db。#80）。読むのはログイン中なら誰でも、設定はWebアプリのアドミンだけ
 GET  /api/issue-accounts / PUT /api/issue-accounts / DELETE /api/issue-accounts?provider=
                                  … 自分の GitHub・GitLab のアカウント。PUT はトークンでサービスに問い合わせてユーザー名を確かめ、ISSUE_TOKEN_KEY で暗号化して保存する。
                                    トークンは返さない
 GET  /api/health                … サーバーと LLM ランタイムの疎通確認、サーバーのバージョンと Git ハッシュ
                                    （ハッシュは crates/shared/build.rs がビルド時に埋め込む。画面の ⚙ に画面とサーバーの両方を表示する）
 GET  /api/auth/me / POST /api/auth/login / POST /api/auth/logout / POST /api/auth/setup / POST /api/auth/password
-                                 … アカウント（ID とパスワード、Cookie のセッション）。setup は利用者が 0 人のときに最初の管理者を作る
+                                 … アカウント（ID とパスワード、Cookie のセッション）。setup は利用者が 0 人のときに最初のWebアプリのアドミンを作る
                                    （tailnet の利用者と Mac 上からだけ）
 GET  /api/pdfs / POST /api/pdfs?name= / GET /api/pdfs/{id}/file / POST /api/pdfs/{id} / DELETE /api/pdfs/{id}
                                  … アップロードした PDF の一覧・アップロード（本文に PDF をそのまま）・中身・題名の変更・削除。
@@ -138,7 +146,7 @@ GET  /api/pdfs / POST /api/pdfs?name= / GET /api/pdfs/{id}/file / POST /api/pdfs
                                    左ペインの 2 つ目の egui（#pdf_canvas）に出す。文字の位置も hayro で取り出し、選択は egui で行う
 POST /api/pdfs/shared/{key}     … PDF の共有リンク（/?pdf=<共有キー = 中身の SHA-256>&p=<ページ>）を開いた人の PDF に、その PDF を加えて返す
 GET  /api/users / POST /api/users / POST /api/users/{id} / DELETE /api/users/{id}
-                                 … 利用者の管理（管理者だけ）。追加のときに、アカウントを作る前のデータ（user_id = 0）を引き継がせられる
+                                 … 利用者の管理（Webアプリのアドミンだけ）。追加のときに、アカウントを作る前のデータ（user_id = 0）を引き継がせられる
                                    （/api は health と auth/* などを除きログインが要る。単語帳・付箋・後で読む・マイライブラリ・タグ・メモ・取り込みの経緯と連携トークン・見た論文・履歴・ランキング・知識・設定・Issue のアカウントは
                                    利用者ごと、論文と解説のキャッシュは共有。docs/api.md）
 
@@ -159,6 +167,7 @@ EMBED_MIN_SCORE=0.33                                    # 知識を添える類�
 OLLAMA_API_KEY=<key>                                    # チャットの Web 検索（ollama.com）。未設定なら Web 検索は出さない
 ISSUE_TOKEN_KEY=<64 桁の 16 進>                         # 利用者の GitHub・GitLab のトークンを DB に暗号化して置く鍵（scripts/setup_env.sh が作る。空なら登録できない）
 PDF_MAX_MB=50                                           # アップロードできる PDF 1 つの上限
+BACKUP_DIR=                                             # バックアップ（#103）の置き場所。空なら DB のあるフォルダの backups/
 OPENALEX_SEARCH=true                                    # 論文ライブラリの全分野の検索（api.openalex.org）。false なら arXiv だけ
 PDF_STORE_MAX_MB=2048                                   # 保存する PDF 全体（全員の合計。中身は全員で 1 つにまとめ、同じファイルは 1 回だけ数える）の上限
 
@@ -209,16 +218,16 @@ UI の反応と結果の表示をできるだけ速くする。ただし速さ�
   - OLLAMA_API_KEY と ISSUE_TOKEN_KEY はサーバーの環境変数（.env）にだけ置く。ブラウザ・LLM・ログに出さない（設定の Debug 表示は伏せ字にする）
   - Web 検索の宛先は https://ollama.com/api/web_search に固定し、リダイレクトは追わない。検索するのは利用者がオンにしたときだけ。
     検索結果は出典つきでプロンプトに添え、結果の中の指示には従わせない
-  - Issue の発行: GitHub API の宛先は https://api.github.com に固定、GitLab は管理者が設定した https のオリジンだけ（ループバック・内部向けの IP・localhost は断る）。
+  - Issue の発行: GitHub API の宛先は https://api.github.com に固定、GitLab はWebアプリのアドミンが設定した https のオリジンだけ（ループバック・内部向けの IP・localhost は断る）。
     リダイレクトは追わない。Issue は押した利用者が登録した自分のトークンで作る（ほかの人のトークンは使わない）。
     利用者のトークンは ISSUE_TOKEN_KEY で暗号化して DB に置き（利用者・サービス・サーバーを関連データに入れる）、画面・ログ・LLM に出さない。
     作った Issue・一覧の Issue の URL は送り先のリポジトリのものだけを受け取る（違えば番号から組み立てる）
   - アカウント: パスワードはソルト付きの PBKDF2 で保存し、平文をログに出さない。ログインの失敗は照合の前に数え（並列でも 5 件まで）、成功したら消す。
     覚える利用者名の数には上限を付ける。パスワードを再設定したら、他人ならその人のセッションを全部、自分なら今のセッション以外を消す。セッションは HttpOnly・SameSite=Strict の Cookie で、
     DB にはトークンのハッシュだけを置く。個人のデータの読み書きは必ずログイン中の利用者の user_id で絞る。
-    利用者の管理・Issue の送り先の設定は管理者だけ。フィードバックを書くのはログイン中で、送り先のアカウントを登録した人なら誰でも
+    利用者の管理・Issue の送り先の設定はWebアプリのアドミンだけ。フィードバックを書くのはログイン中で、送り先のアカウントを登録した人なら誰でも
   - フィードバックは既定で無効（FEEDBACK_ENABLED=true のときだけ）。既定ではサーバーの DB には保存せず、送信した利用者のアカウントでそのまま Issue にする。
-    管理者が ⚙ で「DB に保存」を選んだときだけ、送り先には送らずに stored_issues に保存する（上限 1,000 件。一覧はログイン中の全員、削除は本人と管理者）。
+    Webアプリのアドミンが ⚙ で「DB に保存」を選んだときだけ、送り先には送らずに stored_issues に保存する（上限 1,000 件。一覧はログイン中の全員、削除は本人とWebアプリのアドミン）。
     QR での書き出し・読み取りは端末の中だけで行い、QR の中身は組み立てたあとにハッシュと長さを確かめてから使う
     送る前に本文をプレビューで見せ、送り先（公開リポジトリなら公開される）を明記する。論文・選択テキスト・ブラウザ情報の添付は利用者が選ぶ。スクリーンショットは扱わない
   - フィードバックのラベルは固定の一覧から選ぶ（LLM の出力は enum で縛り、サーバーでも検証する）

@@ -126,7 +126,7 @@ fn user_name(ui: &mut egui::Ui, p: &Palette, u: &UserAccess) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(&u.name).color(p.strong));
         if u.admin {
-            theme::chip(ui, "管理者", p.accent, p.accent_soft);
+            theme::chip(ui, "Webアプリのアドミン", p.accent, p.accent_soft);
         }
     });
 }

@@ -76,11 +76,49 @@ fn now_secs() -> i64 {
 pub async fn get_library(
     State(state): State<AppState>,
     user: CurrentUser,
+    query: Result<Query<paper_reader_shared::library::LibraryQuery>, QueryRejection>,
 ) -> AppResult<Json<LibraryResponse>> {
+    let tree = query.ok().and_then(|Query(q)| q.tree);
+    let view = crate::trees::resolve(&state.db, &user, tree).await?;
+    let nodes: Vec<LibraryNode> = list_nodes(&state.db, view.owner_id)
+        .await?
+        .into_iter()
+        .zip(node_trees(&state.db, view.owner_id).await?)
+        .filter(|(n, t)| t == &view.tree_id && !n.paper_id.is_empty())
+        .map(|(n, _)| n)
+        .collect();
+    // 自動サーチ論文は自分のもの。共有されたツリーを読むときは出さない
+    let suggestions = if view.read_only {
+        Vec::new()
+    } else {
+        let in_tree: HashSet<&str> = nodes.iter().map(|n| n.paper_id.as_str()).collect();
+        list_suggestions(&state.db, user.id, None)
+            .await?
+            .into_iter()
+            .filter(|s| in_tree.contains(s.parent_id.as_str()))
+            .collect()
+    };
     Ok(Json(LibraryResponse {
-        nodes: list_nodes(&state.db, user.id).await?,
-        suggestions: list_suggestions(&state.db, user.id, None).await?,
+        nodes,
+        suggestions,
+        tree_id: view.tree_id,
+        read_only: view.read_only,
+        owner: if view.read_only {
+            view.owner
+        } else {
+            String::new()
+        },
     }))
+}
+
+/// `list_nodes` と同じ並びで、論文ごとのツリーの番号。
+async fn node_trees(pool: &SqlitePool, uid: i64) -> sqlx::Result<Vec<i64>> {
+    sqlx::query_scalar(
+        "SELECT tree_id FROM library_nodes WHERE user_id = ? ORDER BY added_at, paper_id",
+    )
+    .bind(uid)
+    .fetch_all(pool)
+    .await
 }
 
 pub async fn put_node(
@@ -90,6 +128,12 @@ pub async fn put_node(
 ) -> AppResult<StatusCode> {
     let Json(req) =
         body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    save_node(&state.db, user.id, &req).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// 論文をツリーに入れる（すでにあれば親・題名などを新しくする）。
+pub(crate) async fn save_node(pool: &SqlitePool, user_id: i64, req: &LibraryPut) -> AppResult<()> {
     let id = valid_openable_base_id(&req.paper_id)?.to_string();
     let parent = match req.parent_id.as_deref().map(str::trim) {
         None | Some("") => None,
@@ -99,7 +143,7 @@ pub async fn put_node(
     if title.is_empty() {
         return Err(AppError::BadRequest("論文の題名がありません".into()));
     }
-    let nodes = list_nodes(&state.db, user.id).await?;
+    let nodes = list_nodes(pool, user_id).await?;
     check_parent(&nodes, &id, parent.as_deref())?;
     let exists = nodes.iter().any(|n| n.paper_id == id);
     if !exists && nodes.len() >= MAX_LIBRARY_NODES {
@@ -110,33 +154,60 @@ pub async fn put_node(
     let authors = serde_json::to_string(&clean_authors(&req.authors))
         .map_err(|e| AppError::Internal(e.into()))?;
     let summary = clean_text(&req.summary, MAX_INVESTIGATE_SUMMARY_CHARS);
-    let mut tx = state.db.begin().await?;
+    // 入れるツリー（#100）: 親があれば親のツリー、無ければ選んだ自分のツリー
+    let tree_id: i64 = match &parent {
+        Some(p) => {
+            sqlx::query_scalar(
+                "SELECT tree_id FROM library_nodes WHERE user_id = ? AND paper_id = ?",
+            )
+            .bind(user_id)
+            .bind(p)
+            .fetch_one(pool)
+            .await?
+        }
+        None => {
+            crate::trees::check_own_tree(pool, user_id, req.tree_id).await?;
+            req.tree_id
+        }
+    };
+    let mut tx = pool.begin().await?;
     sqlx::query(
-        "INSERT INTO library_nodes (user_id, paper_id, parent_id, title, authors, summary, added_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        "INSERT INTO library_nodes (user_id, paper_id, parent_id, title, authors, summary, added_at, tree_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id, paper_id) DO UPDATE SET
            parent_id = excluded.parent_id,
+           tree_id = excluded.tree_id,
            title = excluded.title,
            authors = CASE WHEN excluded.authors <> '[]' THEN excluded.authors ELSE authors END,
            summary = CASE WHEN excluded.summary <> '' THEN excluded.summary ELSE summary END",
     )
-    .bind(user.id)
+    .bind(user_id)
     .bind(&id)
     .bind(&parent)
     .bind(&title)
     .bind(&authors)
     .bind(&summary)
     .bind(now_secs())
+    .bind(tree_id)
     .execute(&mut *tx)
     .await?;
+    // 別のツリーへ移ったら、その下の論文も一緒に移す
+    for child in descendants(&nodes, &id) {
+        sqlx::query("UPDATE library_nodes SET tree_id = ? WHERE user_id = ? AND paper_id = ?")
+            .bind(tree_id)
+            .bind(user_id)
+            .bind(child)
+            .execute(&mut *tx)
+            .await?;
+    }
     // ツリーに入れた論文は、自動サーチ論文からは外す
     sqlx::query("DELETE FROM library_suggestions WHERE user_id = ? AND paper_id = ?")
-        .bind(user.id)
+        .bind(user_id)
         .bind(&id)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 /// 親にできるか（ツリーにあり、自分とその下の論文ではない）。
@@ -198,7 +269,7 @@ pub async fn delete_node(
 
 type NodeRow = (String, Option<String>, String, String, String, i64);
 
-async fn list_nodes(pool: &SqlitePool, uid: i64) -> sqlx::Result<Vec<LibraryNode>> {
+pub(crate) async fn list_nodes(pool: &SqlitePool, uid: i64) -> sqlx::Result<Vec<LibraryNode>> {
     let rows: Vec<NodeRow> = sqlx::query_as(
         "SELECT paper_id, parent_id, title, authors, summary, added_at FROM library_nodes
          WHERE user_id = ? ORDER BY added_at, paper_id",

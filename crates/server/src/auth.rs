@@ -59,7 +59,9 @@ impl CurrentUser {
         if self.admin {
             Ok(())
         } else {
-            Err(AppError::Forbidden("管理者だけが使える機能です".into()))
+            Err(AppError::Forbidden(
+                "Webアプリのアドミンだけが使える機能です".into(),
+            ))
         }
     }
 
@@ -435,6 +437,19 @@ async fn remove_user(pool: &SqlitePool, id: i64) -> sqlx::Result<bool> {
         .execute(&mut *tx)
         .await?;
     }
+    // グループのメンバーから外す。作っていたツリー（#100）は共有の範囲ごと消す（中の論文はほかの個人のデータと同じく消える）
+    sqlx::query("DELETE FROM group_members WHERE user_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM library_tree_groups WHERE tree_id IN (SELECT id FROM library_trees WHERE owner_id = ?)")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM library_trees WHERE owner_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     // 公開していたものは取り消す（記録は残す。取り込んだ人の手元のものは消さない）
     sqlx::query("UPDATE shares SET revoked_at = ? WHERE owner_id = ? AND revoked_at IS NULL")
         .bind(now_secs())
@@ -786,7 +801,7 @@ pub async fn post_update_user(
         && admin_count(&state.db).await? <= 1
     {
         return Err(AppError::BadRequest(
-            "管理者が 1 人もいなくなるので、外せません".into(),
+            "Webアプリのアドミンが 1 人もいなくなるので、外せません".into(),
         ));
     }
     if let Some(password) = req.password {

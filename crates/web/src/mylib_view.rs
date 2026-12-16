@@ -19,6 +19,10 @@ use crate::theme::{self, Palette};
 
 /// 候補に出すタグの数
 const SUGGESTIONS: usize = 8;
+/// タグの絞り込みの帯に、ふだん出すタグの数（多い順。選んだタグはいつも出す。#98）
+const FILTER_TAGS_FOLDED: usize = 12;
+/// 論文 1 件にふだん出すタグの数（#98）
+const ITEM_TAGS_FOLDED: usize = 4;
 /// 読み込みに失敗したら、この時間（ミリ秒）は読み直さない（毎フレーム要求を出し続けないように）
 const RETRY_MS: f64 = 10_000.0;
 
@@ -41,6 +45,10 @@ struct MyLib {
     applied: u64,
     /// 保存中のタグの編集（成功したら閉じる。失敗したら開いたままにして入力を残す）
     saving_tags: Option<String>,
+    /// タグの絞り込みの帯で、折りたたんだタグも出す（#98）
+    tags_open: bool,
+    /// 論文のタグを全部出している論文のキー（#98。ふだんは数個だけ出す）
+    tags_expanded: std::collections::HashSet<String>,
     /// ネット記事の登録（#79）: 入力中の URL と題名、入力の誤り
     article_url: String,
     article_title: String,
@@ -253,11 +261,32 @@ pub fn tag_row(ui: &mut egui::Ui, p: &Palette, key: &str) {
         tag_editor(ui, p, key);
         return;
     }
+    let expanded = with(|m| m.tags_expanded.contains(key));
+    let (shown, hidden) =
+        paper_reader_shared::listing::split_visible(&tags, ITEM_TAGS_FOLDED, expanded);
     ui.horizontal_wrapped(|ui| {
-        for t in &tags {
+        for t in shown {
             if tag_chip(ui, p, t, false).clicked() {
                 with(|m| m.filter = vec![t.clone()]);
             }
+        }
+        // 多いタグは数個だけ出して、「＋ N」で全部出す（#98）
+        if hidden > 0
+            && theme::subtle_button(ui, &format!("＋ {hidden}"))
+                .on_hover_text("ほかのタグも出します")
+                .clicked()
+        {
+            with(|m| {
+                m.tags_expanded.insert(key.to_string());
+            });
+        }
+        if expanded
+            && tags.len() > ITEM_TAGS_FOLDED
+            && theme::subtle_button(ui, "▲ たたむ").clicked()
+        {
+            with(|m| {
+                m.tags_expanded.remove(key);
+            });
         }
         let label = if tags.is_empty() {
             "🏷 タグを付ける"
@@ -418,12 +447,25 @@ fn filter_bar(ui: &mut egui::Ui, p: &Palette, data: &MyLibraryResponse) {
     if data.tags.is_empty() {
         return;
     }
+    let open = with(|m| m.tags_open);
+    // 多いときは、使っている数の多いタグと、選んでいるタグだけを出す（#98）
+    let is_on = |name: &str| {
+        filter
+            .iter()
+            .any(|f| f.to_lowercase() == name.to_lowercase())
+    };
+    let visible: Vec<&paper_reader_shared::mylib::TagInfo> = data
+        .tags
+        .iter()
+        .enumerate()
+        .filter(|(i, t)| open || *i < FILTER_TAGS_FOLDED || is_on(&t.name))
+        .map(|(_, t)| t)
+        .collect();
+    let hidden = data.tags.len() - visible.len();
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("🏷 タグで絞る:").size(12.5).color(p.weak));
-        for t in &data.tags {
-            let on = filter
-                .iter()
-                .any(|f| f.to_lowercase() == t.name.to_lowercase());
+        for t in visible {
+            let on = is_on(&t.name);
             let resp = tag_chip(ui, p, &format!("{} {}", t.name, t.count), on);
             let resp = if t.description.is_empty() {
                 resp
@@ -440,6 +482,19 @@ fn filter_bar(ui: &mut egui::Ui, p: &Palette, data: &MyLibraryResponse) {
                     }
                 });
             }
+        }
+        if hidden > 0
+            && theme::subtle_button(ui, &format!("＋ ほか {hidden} 個のタグ"))
+                .on_hover_text("ほかのタグも出します")
+                .clicked()
+        {
+            with(|m| m.tags_open = true);
+        }
+        if open
+            && data.tags.len() > FILTER_TAGS_FOLDED
+            && theme::subtle_button(ui, "▲ たたむ").clicked()
+        {
+            with(|m| m.tags_open = false);
         }
         if !filter.is_empty() && theme::subtle_button(ui, "絞り込みを外す").clicked() {
             with(|m| m.filter.clear());
@@ -567,6 +622,8 @@ pub fn mine_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         );
         return;
     }
+    let query = crate::list_search::field(ui, p, "mine", "題名・著者・タグ・メモで探す");
+    ui.add_space(4.0);
     filter_bar(ui, p, &data);
     ui.add_space(6.0);
     let filter = with(|m| m.filter.clone());
@@ -574,12 +631,24 @@ pub fn mine_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         .items
         .iter()
         .filter(|i| has_all_tags(&tags_of(&data, &i.paper_id), &filter))
+        .filter(|i| {
+            let tags = tags_of(&data, &i.paper_id).join(" ");
+            let authors = i.authors.join(" ");
+            let note = crate::note_view::cached_mine(&i.paper_id).unwrap_or_default();
+            paper_reader_shared::listing::matches_query(
+                &[&i.title, &authors, &tags, &i.paper_id, &i.url, &note],
+                &query,
+            )
+        })
         .collect();
-    ui.label(
-        RichText::new(format!("{} 件", items.len()))
-            .size(12.5)
-            .color(p.weak),
-    );
+    crate::list_search::count_label(ui, p, items.len(), data.items.len());
+    if items.is_empty() {
+        ui.label(
+            RichText::new("条件に合う論文はありません")
+                .size(13.0)
+                .color(p.weak),
+        );
+    }
     for item in items {
         theme::card(ui, |ui| {
             ui.add(

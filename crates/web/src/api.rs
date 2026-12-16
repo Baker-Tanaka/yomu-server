@@ -327,8 +327,107 @@ pub async fn delete_share(id: i64) -> Result<(), String> {
     send_without_body("DELETE", &format!("/api/shares?id={id}"), None).await
 }
 
-pub async fn fetch_library() -> Result<paper_reader_shared::library::LibraryResponse, String> {
-    get_json("/api/library").await
+/// 論文グラフの論文（`tree` は見るツリー。0 は自分の「マイツリー」。#100）。
+pub async fn fetch_library(
+    tree: i64,
+) -> Result<paper_reader_shared::library::LibraryResponse, String> {
+    get_json(&format!("/api/library?tree={tree}")).await
+}
+
+pub async fn fetch_trees() -> Result<paper_reader_shared::library::TreesResponse, String> {
+    get_json("/api/library/trees").await
+}
+
+pub async fn create_tree(
+    name: &str,
+) -> Result<paper_reader_shared::library::TreesResponse, String> {
+    let req = paper_reader_shared::library::TreePut { name: name.into() };
+    post_json("/api/library/trees", Some(&req)).await
+}
+
+pub async fn update_tree(
+    id: i64,
+    req: &paper_reader_shared::library::TreeUpdate,
+) -> Result<paper_reader_shared::library::TreesResponse, String> {
+    post_json(&format!("/api/library/trees/{id}"), Some(req)).await
+}
+
+pub async fn delete_tree(id: i64) -> Result<paper_reader_shared::library::TreesResponse, String> {
+    request_json::<_, ()>("DELETE", &format!("/api/library/trees/{id}"), None, None).await
+}
+
+/// 論文とその下の論文を別のツリーへ移す。
+pub async fn move_to_tree(paper_id: &str, tree_id: i64) -> Result<(), String> {
+    let body = serde_json::to_string(&paper_reader_shared::library::MoveRequest {
+        paper_id: paper_id.into(),
+        tree_id,
+    })
+    .map_err(|e| e.to_string())?;
+    send_without_body("POST", "/api/library/move", Some(&body)).await
+}
+
+// ───────────── グループ（#101）・バックアップ（#103） ─────────────
+
+pub async fn fetch_groups() -> Result<paper_reader_shared::group::GroupsResponse, String> {
+    get_json("/api/groups").await
+}
+
+pub async fn create_group(
+    name: &str,
+) -> Result<paper_reader_shared::group::GroupsResponse, String> {
+    let req = paper_reader_shared::group::GroupPut { name: name.into() };
+    post_json("/api/groups", Some(&req)).await
+}
+
+pub async fn rename_group(
+    id: i64,
+    name: &str,
+) -> Result<paper_reader_shared::group::GroupsResponse, String> {
+    let req = paper_reader_shared::group::GroupPut { name: name.into() };
+    post_json(&format!("/api/groups/{id}"), Some(&req)).await
+}
+
+pub async fn delete_group(id: i64) -> Result<paper_reader_shared::group::GroupsResponse, String> {
+    request_json::<_, ()>("DELETE", &format!("/api/groups/{id}"), None, None).await
+}
+
+pub async fn put_group_member(
+    id: i64,
+    req: &paper_reader_shared::group::MemberPut,
+) -> Result<paper_reader_shared::group::GroupsResponse, String> {
+    send_json("PUT", &format!("/api/groups/{id}/members"), req).await
+}
+
+pub async fn delete_group_member(
+    id: i64,
+    user_id: i64,
+) -> Result<paper_reader_shared::group::GroupsResponse, String> {
+    request_json::<_, ()>(
+        "DELETE",
+        &format!("/api/groups/{id}/members?user_id={user_id}"),
+        None,
+        None,
+    )
+    .await
+}
+
+pub async fn fetch_member_candidates()
+-> Result<Vec<paper_reader_shared::group::MemberCandidate>, String> {
+    get_json("/api/members").await
+}
+
+pub async fn fetch_backup() -> Result<paper_reader_shared::backup::BackupStatus, String> {
+    get_json("/api/backup").await
+}
+
+pub async fn put_backup(
+    req: &paper_reader_shared::backup::BackupSettings,
+) -> Result<paper_reader_shared::backup::BackupStatus, String> {
+    send_json("PUT", "/api/backup", req).await
+}
+
+pub async fn run_backup() -> Result<paper_reader_shared::backup::BackupStatus, String> {
+    post_json::<_, ()>("/api/backup/run", None).await
 }
 
 /// ツリーに入れる（すでにあれば親を変える）。

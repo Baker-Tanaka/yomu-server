@@ -56,6 +56,8 @@ pub struct Config {
     pub pdf_store_max_bytes: u64,
     /// 全分野の論文検索（OpenAlex: api.openalex.org）を使うか。外への通信を増やしたくなければ false
     pub openalex_search: bool,
+    /// バックアップ（#103）の置き場所
+    pub backup_dir: PathBuf,
 }
 
 /// ログなどに出してはいけない値。Debug では伏せ字になる。
@@ -122,6 +124,10 @@ impl Config {
                 10..=1_000_000,
             )?,
             openalex_search: parse_bool(&get("OPENALEX_SEARCH", "true")),
+            backup_dir: crate::backup::backup_dir(
+                &get("DATABASE_URL", "sqlite://data/app.db"),
+                Some(&get("BACKUP_DIR", "")),
+            ),
         })
     }
 }
@@ -139,7 +145,7 @@ fn legacy_warning(keys: &[String]) -> Option<String> {
     (!keys.is_empty()).then(|| {
         format!(
             "{} はもう使いません（アプリから Claude Code で Issue を実装する機能は削除しました）。\
-             Issue の送り先は管理者が ⚙ で、各自のアカウントは ⚙ のアカウントで登録します。.env から消してください",
+             Issue の送り先はWebアプリのアドミンが ⚙ で、各自のアカウントは ⚙ のアカウントで登録します。.env から消してください",
             keys.join("・")
         )
     })

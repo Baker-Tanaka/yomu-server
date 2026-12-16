@@ -49,7 +49,6 @@ struct PasswordForm {
 
 #[derive(Default)]
 struct UsersAdmin {
-    open: bool,
     list: Option<UserListResponse>,
     loading: bool,
     message: Option<(bool, String)>,
@@ -174,11 +173,11 @@ pub fn login_screen(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
     theme::card(ui, |ui| {
         ui.set_max_width(420.0);
         if setup {
-            theme::section_title(ui, "はじめに管理者を作ります");
+            theme::section_title(ui, "はじめにWebアプリのアドミンを作ります");
             ui.label(
                 RichText::new(
-                    "まだ利用者がいません。最初の管理者の利用者名とパスワードを決めてください。\
-                     管理者は ⚙ から利用者を追加できます（これまでの単語帳・付箋などは、\
+                    "まだ利用者がいません。最初のWebアプリのアドミンの利用者名とパスワードを決めてください。\
+                     Webアプリのアドミンは ⚙ から利用者を追加できます（これまでの単語帳・付箋などは、\
                      利用者を追加するときに引き継ぐ先を選べます）。",
                 )
                 .color(p.text),
@@ -241,7 +240,7 @@ pub fn login_screen(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
         }
         ui.add_space(6.0);
         let label = if setup {
-            "管理者を作ってログイン"
+            "Webアプリのアドミンを作ってログイン"
         } else {
             "ログイン"
         };
@@ -306,7 +305,7 @@ pub fn settings_section(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
         ui.label(RichText::new("👤").color(p.weak));
         ui.label(RichText::new(&user.name).strong().color(p.strong));
         if user.admin {
-            theme::chip(ui, "管理者", p.accent, p.accent_soft);
+            theme::chip(ui, "Webアプリのアドミン", p.accent, p.accent_soft);
         }
         if theme::subtle_button(ui, "ログアウト").clicked() {
             wasm_bindgen_futures::spawn_local(async {
@@ -316,9 +315,7 @@ pub fn settings_section(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
         }
     });
     password_form(acct, ui, p);
-    if user.admin {
-        users_admin(acct, ui, p, user.id);
-    }
+    // 利用者の管理は「👥 アカウント管理」に移した（#102）
 }
 
 fn password_form(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
@@ -388,6 +385,27 @@ fn password_form(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
 
 // ───────────── 利用者の管理（管理者） ─────────────
 
+/// 利用者の一覧（読み込み済みなら）。
+pub(crate) fn user_list(acct: &AccountRef) -> Vec<paper_reader_shared::account::UserListItem> {
+    acct.borrow()
+        .users
+        .list
+        .as_ref()
+        .map(|l| l.users.clone())
+        .unwrap_or_default()
+}
+
+/// 利用者の一覧をまだ読んでいなければ読む。
+pub(crate) fn ensure_users(acct: &AccountRef, ctx: &egui::Context) {
+    let need = {
+        let a = acct.borrow();
+        a.users.list.is_none() && !a.users.loading
+    };
+    if need {
+        load_users(acct, ctx);
+    }
+}
+
 fn load_users(acct: &AccountRef, ctx: &egui::Context) {
     acct.borrow_mut().users.loading = true;
     let acct = acct.clone();
@@ -410,27 +428,29 @@ enum UserAction {
     Delete(i64),
 }
 
-fn users_admin(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette, me: i64) {
-    let open = acct.borrow().users.open;
-    let header = egui::CollapsingHeader::new("利用者の管理（管理者）")
-        .id_salt("users_admin")
-        .open(Some(open))
-        .show(ui, |ui| users_body(acct, ui, p, me));
-    if header.header_response.clicked() {
-        let mut a = acct.borrow_mut();
-        a.users.open = !open;
-        let need = a.users.open && a.users.list.is_none() && !a.users.loading;
-        drop(a);
-        if need {
-            load_users(acct, ui.ctx());
-        }
-    }
-    if let Some(Some(action)) = header.body_returned {
+/// 利用者の管理の中身（#102）。`only` があればその利用者の操作だけ、`show_add` なら利用者を追加する欄を出す。
+pub(crate) fn users_panel(
+    acct: &AccountRef,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    me: i64,
+    only: Option<i64>,
+    show_add: bool,
+) {
+    ensure_users(acct, ui.ctx());
+    if let Some(action) = users_body(acct, ui, p, me, only, show_add) {
         run_action(acct, ui.ctx(), action);
     }
 }
 
-fn users_body(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette, me: i64) -> Option<UserAction> {
+fn users_body(
+    acct: &AccountRef,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    me: i64,
+    only: Option<i64>,
+    show_add: bool,
+) -> Option<UserAction> {
     let mut action = None;
     let mut a = acct.borrow_mut();
     let u = &mut a.users;
@@ -443,19 +463,19 @@ fn users_body(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette, me: i64) -> Opt
     }
     let legacy = u.list.as_ref().is_some_and(|l| l.legacy_data);
     let users = u.list.as_ref().map(|l| l.users.clone()).unwrap_or_default();
-    for user in &users {
+    for user in users.iter().filter(|u| only.is_none_or(|o| o == u.id)) {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(&user.name).strong().color(p.strong));
             if user.admin {
-                theme::chip(ui, "管理者", p.accent, p.accent_soft);
+                theme::chip(ui, "Webアプリのアドミン", p.accent, p.accent_soft);
             }
             if user.id == me {
                 ui.label(RichText::new("（自分）").small().color(p.weak));
             }
             let toggle = if user.admin {
-                "管理者から外す"
+                "Webアプリのアドミンから外す"
             } else {
-                "管理者にする"
+                "Webアプリのアドミンにする"
             };
             if !u.busy && ui.small_button(toggle).clicked() {
                 action = Some(UserAction::Update(
@@ -517,7 +537,13 @@ fn users_body(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette, me: i64) -> Opt
             });
         }
     }
-    ui.separator();
+    if !show_add {
+        if action.is_some() {
+            u.busy = true;
+            u.message = None;
+        }
+        return action;
+    }
     ui.label(RichText::new("利用者を追加").strong().color(p.strong));
     egui::Grid::new("new_user_grid")
         .num_columns(2)
@@ -541,7 +567,7 @@ fn users_body(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette, me: i64) -> Opt
             );
             ui.end_row();
         });
-    ui.checkbox(&mut u.new_admin, "管理者にする");
+    ui.checkbox(&mut u.new_admin, "Webアプリのアドミンにする");
     if legacy {
         ui.checkbox(
             &mut u.new_inherit,

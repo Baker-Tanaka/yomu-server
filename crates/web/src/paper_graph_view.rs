@@ -141,6 +141,18 @@ impl GraphState {
     fn changed(&mut self) {
         self.rev += 1;
     }
+
+    /// ツリーを切り替えたとき: 選んだ点・加えた論文・広げた引用を捨てて、作り直す（#100）。
+    pub(crate) fn reset(&mut self) {
+        self.seeds.clear();
+        self.expanded.clear();
+        self.selected = None;
+        self.picks.clear();
+        self.built = None;
+        self.fit = true;
+        self.initialized = true;
+        self.changed();
+    }
 }
 
 /// 論文をグラフに出して選ぶ（ツリーに無ければ加える）。`expand_citations` なら参考文献も広げる。
@@ -351,6 +363,7 @@ fn focus_set(tree: &[LibraryNode], focus: Option<&str>, built: &Built) -> Option
 pub fn header(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<Action>) {
     let ctx = ui.ctx().clone();
     init(this, &ctx);
+    crate::tree_bar::bar(this, ui, p);
     let mut add_current: Option<(String, String)> = None;
     let mut fit = false;
     let mut multi = this.borrow().library.graph.multi;

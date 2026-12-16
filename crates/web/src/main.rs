@@ -34,9 +34,13 @@ mod issue_view;
 #[cfg(target_arch = "wasm32")]
 mod library_view;
 #[cfg(target_arch = "wasm32")]
+mod list_search;
+#[cfg(target_arch = "wasm32")]
 mod local_llm;
 #[cfg(target_arch = "wasm32")]
 mod math_view;
+#[cfg(target_arch = "wasm32")]
+mod members_view;
 #[cfg(target_arch = "wasm32")]
 mod mylib_view;
 #[cfg(target_arch = "wasm32")]
@@ -77,6 +81,8 @@ mod toc;
 mod touch_select;
 #[cfg(target_arch = "wasm32")]
 mod trail_view;
+#[cfg(target_arch = "wasm32")]
+mod tree_bar;
 #[cfg(target_arch = "wasm32")]
 mod tree_png;
 #[cfg(target_arch = "wasm32")]

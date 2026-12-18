@@ -450,6 +450,15 @@ async fn remove_user(pool: &SqlitePool, id: i64) -> sqlx::Result<bool> {
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    // 作っていた系統図も共有の範囲ごと消す
+    sqlx::query("DELETE FROM lineage_chart_groups WHERE chart_id IN (SELECT id FROM lineage_charts WHERE owner_id = ?)")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM lineage_charts WHERE owner_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     // 公開していたものは取り消す（記録は残す。取り込んだ人の手元のものは消さない）
     sqlx::query("UPDATE shares SET revoked_at = ? WHERE owner_id = ? AND revoked_at IS NULL")
         .bind(now_secs())

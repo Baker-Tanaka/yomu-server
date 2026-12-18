@@ -366,6 +366,64 @@ pub async fn move_to_tree(paper_id: &str, tree_id: i64) -> Result<(), String> {
     send_without_body("POST", "/api/library/move", Some(&body)).await
 }
 
+// ───────────── 共有グループのリンク集（#107）・系統図 ─────────────
+
+pub async fn fetch_group_links(
+    group: i64,
+) -> Result<paper_reader_shared::group_link::GroupLinksResponse, String> {
+    get_json(&format!("/api/groups/{group}/links")).await
+}
+
+pub async fn add_group_link(
+    group: i64,
+    req: &paper_reader_shared::group_link::GroupLinkPut,
+) -> Result<paper_reader_shared::group_link::GroupLinksResponse, String> {
+    post_json(&format!("/api/groups/{group}/links"), Some(req)).await
+}
+
+pub async fn delete_group_link(
+    group: i64,
+    link: i64,
+) -> Result<paper_reader_shared::group_link::GroupLinksResponse, String> {
+    request_json::<_, ()>(
+        "DELETE",
+        &format!("/api/groups/{group}/links/{link}"),
+        None,
+        None,
+    )
+    .await
+}
+
+pub async fn fetch_lineage_list() -> Result<paper_reader_shared::lineage::LineageList, String> {
+    get_json("/api/lineage").await
+}
+
+pub async fn fetch_lineage(id: i64) -> Result<paper_reader_shared::lineage::LineageDetail, String> {
+    get_json(&format!("/api/lineage/{id}")).await
+}
+
+pub async fn create_lineage(
+    xml: String,
+) -> Result<paper_reader_shared::lineage::LineageCreated, String> {
+    let req = paper_reader_shared::lineage::LineagePut {
+        xml: Some(xml),
+        ..Default::default()
+    };
+    post_json("/api/lineage", Some(&req)).await
+}
+
+pub async fn update_lineage(
+    id: i64,
+    req: &paper_reader_shared::lineage::LineagePut,
+) -> Result<(), String> {
+    let body = serde_json::to_string(req).map_err(|e| e.to_string())?;
+    send_without_body("POST", &format!("/api/lineage/{id}"), Some(&body)).await
+}
+
+pub async fn delete_lineage(id: i64) -> Result<(), String> {
+    send_without_body("DELETE", &format!("/api/lineage/{id}"), None).await
+}
+
 // ───────────── グループ（#101）・バックアップ（#103） ─────────────
 
 pub async fn fetch_groups() -> Result<paper_reader_shared::group::GroupsResponse, String> {

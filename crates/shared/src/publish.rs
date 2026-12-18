@@ -78,6 +78,9 @@ pub struct SharedEntry {
     /// 見せているグループの名前（空なら全員。#101）
     #[serde(default)]
     pub groups: Vec<String>,
+    /// 見せているグループの番号（`groups` と同じ順。#105・#106）
+    #[serde(default)]
+    pub group_ids: Vec<i64>,
 }
 
 /// `GET /api/shares` の応答（全員に公開されているもの + 自分のリンクだけの共有。新しい順）。

@@ -15,11 +15,13 @@ mod explain;
 mod feedback;
 mod grammar;
 mod grammar_api;
+mod group_links;
 pub(crate) mod groups;
 mod history;
 mod issues;
 mod knowledge;
 mod library;
+mod lineage;
 mod llm;
 mod my_library;
 mod notes;
@@ -266,7 +268,25 @@ fn router(state: AppState, config: &Config) -> Router {
             "/groups/{id}/members",
             put(groups::put_member).delete(groups::delete_member),
         )
+        .route(
+            "/groups/{id}/links",
+            get(group_links::get_links).post(group_links::post_link),
+        )
+        .route(
+            "/groups/{id}/links/{link_id}",
+            delete(group_links::delete_link_handler),
+        )
         .route("/members", get(groups::get_candidates))
+        .route(
+            "/lineage",
+            get(lineage::get_list).post(lineage::post_create),
+        )
+        .route(
+            "/lineage/{id}",
+            get(lineage::get_one)
+                .post(lineage::post_update)
+                .delete(lineage::delete_handler),
+        )
         .route("/tags/note", put(my_library::put_note))
         .route(
             "/shares",

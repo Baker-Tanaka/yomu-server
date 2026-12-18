@@ -24,6 +24,8 @@ pub const MAX_IMPORT_TOKENS: usize = 5;
 pub const IMPORT_TOKEN_PREFIX: &str = "yomu_";
 /// Claude Code に渡すトークンの環境変数の名前（プロンプトにトークンそのものは書かない）
 pub const TOKEN_ENV: &str = "YOMU_IMPORT_TOKEN";
+/// ZIP の中の系統図の XML のファイル名（論文グラフの「🌳 系統図」に入る）
+pub const LINEAGE_FILE_NAME: &str = "lineage.xml";
 
 /// 取り込む中身。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -34,6 +36,9 @@ pub struct ImportManifest {
     pub purpose: String,
     #[serde(default)]
     pub papers: Vec<ImportPaper>,
+    /// 系統図の XML（無ければ空。ZIP なら `lineage.xml` でもよい）
+    #[serde(default)]
+    pub lineage: String,
 }
 
 /// 取り込む論文 1 件。`id` か `pdf` のどちらかが要る（両方あれば `id`）。
@@ -81,6 +86,8 @@ pub struct CheckedManifest {
     pub ai: String,
     pub purpose: String,
     pub papers: Vec<Result<CheckedPaper, (String, String)>>,
+    /// 系統図の XML（中身はサーバーが読んで確かめる）
+    pub lineage: Option<String>,
 }
 
 /// 取り込んだ経緯（消えないタグ）。
@@ -105,6 +112,22 @@ pub struct ImportItemResult {
 pub struct ImportResult {
     pub imported: u32,
     pub items: Vec<ImportItemResult>,
+    /// 系統図を取り込んだ結果（XML が無ければ None）
+    #[serde(default)]
+    pub lineage: Option<LineageImport>,
+}
+
+/// 系統図を取り込んだ結果。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LineageImport {
+    pub ok: bool,
+    /// 作った系統図の番号（取り込めたとき）
+    #[serde(default)]
+    pub id: Option<i64>,
+    pub title: String,
+    /// 取り込めなかった理由
+    #[serde(default)]
+    pub message: String,
 }
 
 /// 連携トークン（中身は作ったときにだけ返す）。
@@ -134,7 +157,15 @@ pub struct ImportTokenCreated {
 pub fn check_manifest(m: &ImportManifest) -> Result<CheckedManifest, String> {
     let ai = one_line(&m.ai, MAX_AI_NAME_CHARS, "AI の名前（ai）")?;
     let purpose = one_line(&m.purpose, MAX_PURPOSE_CHARS, "調べものの説明（purpose）")?;
-    if m.papers.is_empty() {
+    let lineage = m.lineage.trim();
+    if lineage.len() > crate::lineage::MAX_LINEAGE_XML_BYTES {
+        return Err(format!(
+            "系統図（lineage）が大きすぎます（{} KB まで）",
+            crate::lineage::MAX_LINEAGE_XML_BYTES / 1024
+        ));
+    }
+    let lineage = (!lineage.is_empty()).then(|| lineage.to_string());
+    if m.papers.is_empty() && lineage.is_none() {
         return Err("論文（papers）がありません".into());
     }
     if m.papers.len() > MAX_IMPORT_PAPERS {
@@ -151,6 +182,7 @@ pub fn check_manifest(m: &ImportManifest) -> Result<CheckedManifest, String> {
             .iter()
             .map(|p| check_paper(p).map_err(|e| (crate::normalize_whitespace(&p.title), e)))
             .collect(),
+        lineage,
     })
 }
 
@@ -219,8 +251,8 @@ pub fn valid_pdf_name(name: &str) -> bool {
 }
 
 /// 生成 AI に渡すプロンプト（形を守らせる）。`ai` と `purpose` は画面で入れたもの。
-pub fn import_prompt(ai: &str, purpose: &str) -> String {
-    format!(
+pub fn import_prompt(ai: &str, purpose: &str, with_lineage: bool) -> String {
+    let base = format!(
         r#"あなたは研究の調べものを手伝うアシスタントです。次のテーマについて関係する論文を調べ、結果を下の形の JSON だけで出してください。
 
 テーマ: {purpose}
@@ -248,13 +280,24 @@ pub fn import_prompt(ai: &str, purpose: &str) -> String {
     }}
   ]
 }}"#
+    );
+    if !with_lineage {
+        return base;
+    }
+    format!(
+        "{base}\n\n\
+         さらに、調べた論文（と系譜をつなぐのに要る主な先行研究）の系統図を XML で作り、JSON の \"lineage\" に文字列として入れてください\
+         （JSON の文字列なので \" と改行は \\\" と \\n にする）。ZIP にするときは \"lineage\" を空にし、XML を {LINEAGE_FILE_NAME} として ZIP に入れても構いません。\n\
+         分からない関係は inferred にするか書かないでください。\n\n{spec}\n\nひな形:\n{template}",
+        spec = crate::lineage::SPEC,
+        template = crate::lineage::TEMPLATE_XML,
     )
 }
 
 /// Claude Code に渡すプロンプト。`origin` はこのサーバーの URL。トークンは環境変数（[`TOKEN_ENV`]）から読ませる。
-pub fn claude_code_prompt(origin: &str, purpose: &str) -> String {
+pub fn claude_code_prompt(origin: &str, purpose: &str, with_lineage: bool) -> String {
     let origin = origin.trim_end_matches('/');
-    format!(
+    let base = format!(
         r#"次のテーマについて関係する論文を調べ、見つけた論文を Yomu（論文リーダー）に登録してください。
 
 テーマ: {purpose}
@@ -267,6 +310,18 @@ pub fn claude_code_prompt(origin: &str, purpose: &str) -> String {
 3. 次のコマンドで送る（トークンは環境変数 {TOKEN_ENV} にある。中身を表示したりファイルに書いたりしない）
    curl -sS -X POST "{origin}/api/import" -H "Authorization: Bearer ${TOKEN_ENV}" -H "Content-Type: application/json" --data-binary @papers.json
 4. 返ってきた JSON の items で、取り込めなかった論文と理由を報告する"#
+    );
+    if !with_lineage {
+        return base;
+    }
+    format!(
+        "{base}\n\n\
+         系統図も作る: 手順 3 の前に、調べた論文（と系譜をつなぐのに要る主な先行研究）の系統図を下の書き方の XML で {LINEAGE_FILE_NAME} に書き、\
+         papers.json の \"lineage\" にその中身を文字列として入れてから送る（例: python3 -c 'import json; d=json.load(open(\"papers.json\")); \
+         d[\"lineage\"]=open(\"{LINEAGE_FILE_NAME}\", encoding=\"utf-8\").read(); json.dump(d, open(\"papers.json\", \"w\"), ensure_ascii=False)'）。\
+         分からない関係は inferred にするか書かない。返ってきた JSON の lineage で、系統図を取り込めたかも報告する。\n\n{spec}\n\nひな形:\n{template}",
+        spec = crate::lineage::SPEC,
+        template = crate::lineage::TEMPLATE_XML,
     )
 }
 
@@ -279,6 +334,7 @@ mod tests {
             ai: " Claude Code ".into(),
             purpose: "3D プリンターの技術調査".into(),
             papers,
+            lineage: String::new(),
         }
     }
 
@@ -391,7 +447,7 @@ mod tests {
 
     #[test]
     fn prompts_spell_out_the_format_and_never_the_token() {
-        let p = import_prompt("ChatGPT", "3D プリンターの技術調査");
+        let p = import_prompt("ChatGPT", "3D プリンターの技術調査", false);
         for needle in [
             "\"ai\": \"ChatGPT\"",
             "3D プリンターの技術調査",
@@ -403,7 +459,7 @@ mod tests {
         ] {
             assert!(p.contains(needle), "{needle} が無い:\n{p}");
         }
-        let c = claude_code_prompt("https://mac.example.ts.net", "材料の調査");
+        let c = claude_code_prompt("https://mac.example.ts.net", "材料の調査", false);
         for needle in [
             "https://mac.example.ts.net/api/import",
             TOKEN_ENV,
@@ -414,5 +470,38 @@ mod tests {
             assert!(c.contains(needle), "{needle} が無い:\n{c}");
         }
         assert!(!c.contains(IMPORT_TOKEN_PREFIX), "トークンの中身を書かない");
+    }
+
+    #[test]
+    fn lineage_is_asked_for_only_when_checked() {
+        let off = import_prompt("ChatGPT", "VLA", false);
+        let on = import_prompt("ChatGPT", "VLA", true);
+        assert!(!off.contains("<lineage") && !off.contains("\"lineage\""));
+        assert!(on.contains("\"lineage\""), "{on}");
+        assert!(on.contains("<lineage"));
+        assert!(on.contains(LINEAGE_FILE_NAME));
+        let off = claude_code_prompt("https://h", "VLA", false);
+        let on = claude_code_prompt("https://h", "VLA", true);
+        assert!(!off.contains(LINEAGE_FILE_NAME));
+        assert!(on.contains(LINEAGE_FILE_NAME) && on.contains("<lineage"));
+        assert!(on.contains("\"lineage\""));
+        assert!(!on.contains(IMPORT_TOKEN_PREFIX));
+    }
+
+    #[test]
+    fn a_lineage_alone_can_be_imported_and_is_trimmed() {
+        let mut m = manifest(vec![]);
+        assert!(check_manifest(&m).is_err(), "論文も系統図も無ければ断る");
+        m.lineage = "  <lineage title=\"t\"/>  ".into();
+        let c = check_manifest(&m).unwrap();
+        assert_eq!(c.lineage.as_deref(), Some("<lineage title=\"t\"/>"));
+        assert!(c.papers.is_empty());
+        m.lineage = "x".repeat(crate::lineage::MAX_LINEAGE_XML_BYTES + 1);
+        assert!(check_manifest(&m).unwrap_err().contains("系統図"));
+        let old: ImportManifest =
+            serde_json::from_str(r#"{"ai":"a","purpose":"p","papers":[]}"#).unwrap();
+        assert!(old.lineage.is_empty(), "lineage の無い JSON も読める");
+        let r: ImportResult = serde_json::from_str(r#"{"imported":0,"items":[]}"#).unwrap();
+        assert!(r.lineage.is_none());
     }
 }

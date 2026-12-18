@@ -2171,7 +2171,7 @@ pub fn copy_library_tree(this: &SharedRef, ctx: &egui::Context) {
     copy_to_clipboard(this, ctx, text);
 }
 
-fn copy_to_clipboard(this: &SharedRef, ctx: &egui::Context, text: String) {
+pub(crate) fn copy_to_clipboard(this: &SharedRef, ctx: &egui::Context, text: String) {
     this.borrow_mut().share_message = None;
     let Some(promise) = dom::write_clipboard(&text) else {
         this.borrow_mut().share_message = Some((

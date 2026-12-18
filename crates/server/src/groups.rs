@@ -104,9 +104,20 @@ pub async fn delete_group(pool: &SqlitePool, id: i64, actor: i64) -> AppResult<(
     .bind(id)
     .execute(&mut *tx)
     .await?;
+    // 系統図も同じく、このグループだけに共有していたものは自分だけに戻す
+    sqlx::query(
+        "UPDATE lineage_charts SET shared = 0
+         WHERE id IN (SELECT chart_id FROM lineage_chart_groups WHERE group_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM lineage_chart_groups o WHERE o.chart_id = lineage_charts.id AND o.group_id <> ?1)",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     for sql in [
         "DELETE FROM share_groups WHERE group_id = ?",
         "DELETE FROM library_tree_groups WHERE group_id = ?",
+        "DELETE FROM lineage_chart_groups WHERE group_id = ?",
+        "DELETE FROM group_links WHERE group_id = ?",
         "DELETE FROM group_members WHERE group_id = ?",
         "DELETE FROM groups WHERE id = ?",
     ] {

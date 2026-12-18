@@ -39,6 +39,11 @@ const fn hex(rgb: u32) -> Color32 {
     Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
+/// shared が決めた色（系統図の系統・実機の印。SVG に書き出す色と同じにする）。
+pub fn shared_rgb((r, g, b): (u8, u8, u8)) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+
 /// 暗くした PDF のページの地（shared の pdf_render::darken の地と同じ明るさ。描く前の空のページに使う）
 pub const PDF_DARK_PAGE: Color32 = Color32::from_rgb(28, 28, 28);
 

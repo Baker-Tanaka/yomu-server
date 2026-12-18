@@ -259,7 +259,7 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         if let Some(list) = &l.list {
             ui.label(
                 RichText::new(format!(
-                    "1 つ {} まで・保存領域 {} / {}（全員の合計）。アップロードした PDF は自分だけが見られます（「👥 全員に公開」したものを除く）",
+                    "1 つ {} まで・保存領域 {} / {}（全員の合計）。アップロードした PDF は自分だけが見られます（「👥 公開する」で公開したものを除く）",
                     mb(list.file_max_bytes),
                     mb(list.used_bytes),
                     mb(list.store_max_bytes)
@@ -338,7 +338,7 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                     }
                     match published.get(item.share_key.as_str()) {
                         Some(&share_id) => {
-                            theme::chip(ui, "👥 全員に公開中", p.ok, p.ok.gamma_multiply(0.15))
+                            theme::chip(ui, "👥 公開中", p.ok, p.ok.gamma_multiply(0.15))
                                 .on_hover_text("論文ライブラリの「共有された論文」に並んでいます");
                             if ui
                                 .small_button("公開を取り消す")
@@ -352,9 +352,9 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                         }
                         None => {
                             if ui
-                                .small_button("👥 全員に公開")
+                                .small_button("👥 公開する…")
                                 .on_hover_text(
-                                    "このサーバーの利用者の「共有された論文」に、あなたの名前で並べます。あとで取り消せます",
+                                    "「共有された論文」に、あなたの名前で並べます。全員か、選んだ共有グループだけに公開できます。あとで取り消せます",
                                 )
                                 .clicked()
                             {
@@ -395,10 +395,8 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             // 消した PDF の公開はサーバーが取り消すので、共有の一覧も読み直す
             shared.borrow_mut().library.shares_loaded = false;
         }
-        Some(Action::Publish(item)) => crate::library_view::publish(
-            shared,
-            &ctx,
-            paper_reader_shared::publish::SharePut {
+        Some(Action::Publish(item)) => {
+            crate::publish_dialog::open(paper_reader_shared::publish::SharePut {
                 kind: paper_reader_shared::publish::PublishKind::Pdf,
                 ref_id: item.share_key,
                 title: item.title,
@@ -406,8 +404,8 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                 note: String::new(),
                 listed: true,
                 groups: vec![],
-            },
-        ),
+            })
+        }
         Some(Action::Unpublish(id)) => crate::library_view::unpublish(shared, &ctx, id),
     }
 }

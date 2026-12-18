@@ -28,6 +28,8 @@ struct View {
     new_label: String,
     /// 作ったばかりのトークン（この画面を離れるまで見せる）
     created: Option<String>,
+    /// 系統図（XML）も作らせる（プロンプトに書き方を足す。既定はオン）
+    with_lineage: bool,
 }
 
 impl Default for View {
@@ -42,6 +44,7 @@ impl Default for View {
             token_error: None,
             new_label: "Claude Code".into(),
             created: None,
+            with_lineage: true,
         }
     }
 }
@@ -57,6 +60,13 @@ fn with<R>(f: impl FnOnce(&mut View) -> R) -> R {
 /// ページの中身。
 pub fn page(ui: &mut egui::Ui, p: &Palette) {
     let ctx = ui.ctx().clone();
+    let mut lineage = with(|v| v.with_lineage);
+    ui.checkbox(&mut lineage, "🌳 系統図（XML）も作らせる")
+        .on_hover_text(
+            "プロンプトに系統図の XML の書き方を足し、調べた論文の系譜を作らせます。取り込むと論文ライブラリの「🕸 論文グラフ」→「🌳 系統図」に入ります。外すと論文だけを調べさせます",
+        );
+    with(|v| v.with_lineage = lineage);
+    ui.add_space(6.0);
     file_section(ui, p, &ctx);
     ui.add_space(12.0);
     claude_section(ui, p, &ctx);
@@ -111,7 +121,7 @@ fn file_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
                     .color(p.weak),
             );
         } else {
-            let prompt = import_prompt(ai.trim(), purpose.trim());
+            let prompt = import_prompt(ai.trim(), purpose.trim(), with(|v| v.with_lineage));
             prompt_box(
                 ui,
                 p,
@@ -200,8 +210,41 @@ fn result_view(ui: &mut egui::Ui, p: &Palette) {
                     ui.label(RichText::new(&item.message).size(11.5).color(p.weak));
                 });
             }
+            if let Some(l) = &r.lineage {
+                ui.add_space(4.0);
+                if l.ok {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!("🌳 系統図「{}」を作りました", l.title))
+                                .color(p.ok),
+                        );
+                        if let Some(id) = l.id
+                            && theme::subtle_button(ui, "🌳 系統図を見る").clicked()
+                        {
+                            crate::lineage_view::open_chart(ui.ctx(), id);
+                            OPEN_GRAPH.with(|c| c.set(true));
+                        }
+                    });
+                } else {
+                    ui.label(
+                        RichText::new(format!("🌳 系統図は取り込めませんでした: {}", l.message))
+                            .size(12.5)
+                            .color(p.error),
+                    );
+                }
+            }
         }
     }
+}
+
+thread_local! {
+    /// 「🌳 系統図を見る」を押した（論文ライブラリが論文グラフに切り替える）
+    static OPEN_GRAPH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 「🌳 系統図を見る」を押したか（1 回だけ true）。
+pub fn take_open_graph() -> bool {
+    OPEN_GRAPH.with(|c| c.replace(false))
 }
 
 /// JSON・ZIP を 1 つ選ばせて取り込む。
@@ -330,7 +373,7 @@ fn claude_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
             p,
             ctx,
             "ai_import_claude",
-            &claude_code_prompt(&origin, &purpose),
+            &claude_code_prompt(&origin, &purpose, with(|v| v.with_lineage)),
             "📋 Claude Code 用のプロンプトをコピー",
         );
     });

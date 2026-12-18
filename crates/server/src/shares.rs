@@ -73,8 +73,8 @@ pub async fn list(pool: &SqlitePool, uid: i64) -> sqlx::Result<Vec<SharedEntry>>
     .fetch_all(pool)
     .await?;
     // 見せているグループの名前（#101）
-    let group_rows: Vec<(i64, String)> = sqlx::query_as(
-        "SELECT sg.share_id, g.name FROM share_groups sg JOIN groups g ON g.id = sg.group_id
+    let group_rows: Vec<(i64, String, i64)> = sqlx::query_as(
+        "SELECT sg.share_id, g.name, g.id FROM share_groups sg JOIN groups g ON g.id = sg.group_id
          ORDER BY g.name COLLATE NOCASE",
     )
     .fetch_all(pool)
@@ -96,8 +96,13 @@ pub async fn list(pool: &SqlitePool, uid: i64) -> sqlx::Result<Vec<SharedEntry>>
                     created_at,
                     groups: group_rows
                         .iter()
-                        .filter(|(sid, _)| *sid == id)
-                        .map(|(_, n)| n.clone())
+                        .filter(|(sid, _, _)| *sid == id)
+                        .map(|(_, n, _)| n.clone())
+                        .collect(),
+                    group_ids: group_rows
+                        .iter()
+                        .filter(|(sid, _, _)| *sid == id)
+                        .map(|(_, _, g)| *g)
                         .collect(),
                 })
             },
@@ -440,6 +445,7 @@ mod tests {
             .find(|e| e.ref_id == "2301.00001")
             .unwrap();
         assert_eq!(entry.groups, vec!["G"]);
+        assert_eq!(entry.group_ids, vec![g]);
         // 公開し直して範囲を空にすると全員になる（本人が選んだとき）
         publish_for(&pool, &user(1, false), &paper("2301.00001"))
             .await

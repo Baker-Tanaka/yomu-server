@@ -16,8 +16,8 @@ use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use paper_reader_shared::ai_import::{
     CheckedManifest, IMPORT_TOKEN_PREFIX, ImportItemResult, ImportManifest, ImportResult,
-    ImportTarget, ImportTokenCreated, ImportTokenInfo, ImportTokenPut, MANIFEST_NAME,
-    MAX_IMPORT_TOKENS, PaperOrigin, valid_pdf_name,
+    ImportTarget, ImportTokenCreated, ImportTokenInfo, ImportTokenPut, LINEAGE_FILE_NAME,
+    LineageImport, MANIFEST_NAME, MAX_IMPORT_TOKENS, PaperOrigin, valid_pdf_name,
 };
 use paper_reader_shared::mylib::{MAX_MY_LIBRARY, MAX_TAGGED_ITEMS, MAX_TAGS_PER_ITEM};
 use serde::Deserialize;
@@ -249,6 +249,7 @@ pub fn read_zip(
         return Err(format!("ZIP の中のファイルは {MAX_ZIP_ENTRIES} 個までです"));
     }
     let mut manifest = None;
+    let mut lineage: Option<String> = None;
     let mut pdfs = HashMap::new();
     let mut total: u64 = 0;
     for i in 0..zip.len() {
@@ -263,12 +264,15 @@ pub fn read_zip(
             continue;
         };
         let is_manifest = name == MANIFEST_NAME;
+        let is_lineage = name == LINEAGE_FILE_NAME;
         // フォルダの中のファイル・PDF でないものは読まない（パスをそのまま使うこともしない）
-        if !is_manifest && !valid_pdf_name(&name) {
+        if !is_manifest && !is_lineage && !valid_pdf_name(&name) {
             continue;
         }
         let limit = if is_manifest {
             MAX_MANIFEST_BYTES.min(max_entry)
+        } else if is_lineage {
+            (paper_reader_shared::lineage::MAX_LINEAGE_XML_BYTES as u64).min(max_entry)
         } else {
             max_entry
         };
@@ -285,7 +289,12 @@ pub fn read_zip(
         if total > max_total {
             return Err("ZIP を展開した合計が大きすぎます".into());
         }
-        if is_manifest {
+        if is_lineage {
+            lineage = Some(
+                String::from_utf8(data)
+                    .map_err(|_| format!("{LINEAGE_FILE_NAME} は UTF-8 で書いてください"))?,
+            );
+        } else if is_manifest {
             manifest = Some(
                 serde_json::from_slice::<ImportManifest>(&data)
                     .map_err(|e| format!("{MANIFEST_NAME} を読めません: {e}"))?,
@@ -294,7 +303,13 @@ pub fn read_zip(
             pdfs.insert(name, data);
         }
     }
-    let manifest = manifest.ok_or_else(|| format!("ZIP に {MANIFEST_NAME} がありません"))?;
+    let mut manifest = manifest.ok_or_else(|| format!("ZIP に {MANIFEST_NAME} がありません"))?;
+    // manifest に系統図が無ければ、ZIP の lineage.xml を使う
+    if manifest.lineage.trim().is_empty()
+        && let Some(xml) = lineage
+    {
+        manifest.lineage = xml;
+    }
     Ok((manifest, pdfs))
 }
 
@@ -344,6 +359,26 @@ pub async fn import(
             }
         };
         result.items.push(item);
+    }
+    if let Some(xml) = checked.lineage {
+        result.lineage = Some(
+            match crate::lineage::create_chart(pool, user_id, &xml).await {
+                Ok(made) => LineageImport {
+                    ok: true,
+                    id: Some(made.id),
+                    title: made.title,
+                    message: String::new(),
+                },
+                // XML の誤り・数の上限は、論文の取り込みは止めずに理由を返す
+                Err(AppError::BadRequest(message)) => LineageImport {
+                    ok: false,
+                    id: None,
+                    title: String::new(),
+                    message,
+                },
+                Err(e) => return Err(e),
+            },
+        );
     }
     Ok(result)
 }
@@ -519,6 +554,7 @@ mod tests {
             ai: "Claude Code".into(),
             purpose: "3D プリンターの技術調査".into(),
             papers,
+            lineage: String::new(),
         })
         .unwrap()
     }
@@ -706,6 +742,74 @@ mod tests {
             z.finish().unwrap();
         }
         buf.into_inner()
+    }
+
+    #[tokio::test]
+    async fn a_lineage_xml_becomes_a_chart_and_bad_xml_is_reported_without_losing_papers() {
+        let pool = pool().await;
+        let mut checked = manifest(vec![paper("2301.00001", &[], "")]);
+        checked.lineage = Some(paper_reader_shared::lineage::TEMPLATE_XML.to_string());
+        let r = import(&pool, 1, 1 << 30, checked, HashMap::new())
+            .await
+            .unwrap();
+        let l = r.lineage.unwrap();
+        assert!(l.ok, "{}", l.message);
+        assert_eq!(l.title, "視覚ナビゲーション基盤モデルの系統図");
+        let alice = crate::groups::tests::user(1, false);
+        let charts = crate::lineage::list_charts(&pool, &alice).await.unwrap();
+        assert_eq!(charts.len(), 1);
+        assert_eq!(Some(charts[0].id), l.id);
+        // 壊れた XML: 論文は入り、系統図は理由つきで断る
+        let mut checked = manifest(vec![paper("2301.00002", &[], "")]);
+        checked.lineage = Some("<lineage title='x'>".into());
+        let r = import(&pool, 1, 1 << 30, checked, HashMap::new())
+            .await
+            .unwrap();
+        assert_eq!(r.imported, 1);
+        let l = r.lineage.unwrap();
+        assert!(!l.ok && l.id.is_none());
+        assert!(l.message.contains("XML"), "{}", l.message);
+        assert_eq!(
+            crate::lineage::list_charts(&pool, &alice)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        // XML が無ければ結果も無い
+        let r = import(
+            &pool,
+            1,
+            1 << 30,
+            manifest(vec![paper("2301.00003", &[], "")]),
+            HashMap::new(),
+        )
+        .await
+        .unwrap();
+        assert!(r.lineage.is_none());
+    }
+
+    #[test]
+    fn zip_reads_lineage_xml_when_the_manifest_has_none() {
+        let manifest = br#"{"ai":"ChatGPT","purpose":"p","papers":[]}"#;
+        let xml = paper_reader_shared::lineage::TEMPLATE_XML.as_bytes();
+        let (m, _) = read_zip(
+            &zip_of(&[("manifest.json", manifest), ("lineage.xml", xml)]),
+            1 << 20,
+            1 << 20,
+        )
+        .unwrap();
+        assert_eq!(m.lineage, paper_reader_shared::lineage::TEMPLATE_XML);
+        // manifest の lineage があればそちらを使う
+        let manifest =
+            br#"{"ai":"ChatGPT","purpose":"p","papers":[],"lineage":"<lineage title='m'/>"}"#;
+        let (m, _) = read_zip(
+            &zip_of(&[("lineage.xml", xml), ("manifest.json", manifest)]),
+            1 << 20,
+            1 << 20,
+        )
+        .unwrap();
+        assert_eq!(m.lineage, "<lineage title='m'/>");
     }
 
     #[test]

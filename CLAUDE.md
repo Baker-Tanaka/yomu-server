@@ -71,7 +71,7 @@ GET /api/my-library / PUT /api/my-library / DELETE /api/my-library?paper_id=
                                  … マイライブラリ（共有しなくても自分の一覧に論文を登録する。利用者ごと）。
                                    ネット記事（#79）は https の URL だけを覚え、画面がブラウザーの新しいタブで開く（#94。サーバーは取得・保存しない）
 PUT  /api/tags / PUT /api/tags/note … 論文（か共有された PDF の pdf:<共有キー>）の自分のタグと、タグの説明（利用者ごと）
-POST /api/import                … 生成 AI が調べた論文の取り込み（#97）: JSON（ai・purpose・papers）か、manifest.json と PDF の ZIP。論文はマイライブラリ、PDF は自分の PDF に入れ、
+POST /api/import                … 生成 AI が調べた論文の取り込み（#97）: JSON（ai・purpose・papers・lineage）か、manifest.json と PDF（と lineage.xml）の ZIP。論文はマイライブラリ、PDF は自分の PDF に入れ、
                                    タグ（足す）・メモ（無いときだけ）と、経緯（paper_origins。タグとは別で消えない）を付ける。ログインのほか連携トークン（Authorization: Bearer）でも使える
 GET  /api/import-tokens / POST /api/import-tokens / DELETE /api/import-tokens?id=
                                  … 連携トークン（#97。Claude Code 用。DB にはハッシュだけ、中身は作ったときだけ返す。/api/import にしか使えない。1 人 5 個まで）
@@ -80,6 +80,12 @@ GET  /api/notes?key= / PUT /api/notes … 論文のメモ（#84。利用者ご�
 GET  /api/groups / POST /api/groups / POST /api/groups/{id} / DELETE /api/groups/{id} / PUT・DELETE /api/groups/{id}/members / GET /api/members
                                  … グループ（#101）: 共有の範囲。作る・消すは Webアプリのアドミン、メンバーの管理・名前の変更はグループの管理者も（`GET /api/members` はメンバーに加えられる利用者の名前）。
                                    公開（/api/shares の `groups`）とツリー（/api/library/trees）は、選んだグループのメンバーだけに見せられる（空なら全員）。グループを消しても範囲が全員に広がらない
+GET  /api/groups/{id}/links / POST /api/groups/{id}/links / DELETE /api/groups/{id}/links/{link_id}
+                                 … 共有グループのリンク集（#107）: Teams・共有フォルダなど。メンバーが見て登録し、消すのは本人・グループの管理者。
+                                   http・https・smb・file・msteams・UNC パスだけ（画面は http・https だけを開き、ほかはコピー。サーバーは先を取りに行かない）
+GET  /api/lineage / POST /api/lineage / GET・POST・DELETE /api/lineage/{id}
+                                 … 系統図（論文グラフの「🌳 系統図」）: XML（書き方は shared の lineage::SPEC）を roxmltree で読み（DTD は読まない）確かめて保存する。
+                                   持ち主のもので、ツリーと同じくグループを範囲にして共有できる（読むだけ）。生成 AI の取り込み（/api/import の lineage・ZIP の lineage.xml）でも作る
 GET  /api/library/trees / POST /api/library/trees / POST・DELETE /api/library/trees/{id} / POST /api/library/move
                                  … 論文グラフのツリー（#100）: 名前を付けて分ける。`GET /api/library?tree=` はそのツリーの論文（共有されたツリーは読むだけ）。
                                    `tree_id = 0` は利用者ごとの「マイツリー」（消せない）。ツリーを消すと論文は「マイツリー」へ移る。共有の範囲はグループ

@@ -2890,6 +2890,7 @@ impl eframe::App for PaperReaderApp {
             self.header_popup(&ctx);
         }
         crate::paper_qr::show(&ctx, &p);
+        crate::publish_dialog::show(&self.shared, &ctx, &p);
         // QR で読んだ論文: 論文の QR（#96）は「論文」タブのカードに、論文のリンクの QR はそのまま開く
         match crate::qr_scan::take_paper() {
             Some(crate::qr_scan::ScannedPaper::Packet(packet)) => {

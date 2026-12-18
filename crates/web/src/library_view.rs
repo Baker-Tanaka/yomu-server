@@ -51,10 +51,12 @@ pub enum LibraryView {
     Tags,
     /// 生成 AI から取り込む（#97）
     Import,
+    /// 共有グループ（#106）
+    Groups,
 }
 
 impl LibraryView {
-    const ALL: [LibraryView; 10] = [
+    const ALL: [LibraryView; 11] = [
         LibraryView::Home,
         LibraryView::Search,
         LibraryView::Import,
@@ -63,6 +65,7 @@ impl LibraryView {
         LibraryView::Visited,
         LibraryView::Pdf,
         LibraryView::Shared,
+        LibraryView::Groups,
         LibraryView::Graph,
         LibraryView::Tags,
     ];
@@ -79,6 +82,7 @@ impl LibraryView {
             LibraryView::Mine => "⭐",
             LibraryView::Tags => "🏷",
             LibraryView::Import => "✨",
+            LibraryView::Groups => "👪",
         }
     }
 
@@ -94,6 +98,7 @@ impl LibraryView {
             LibraryView::Mine => "マイライブラリ",
             LibraryView::Tags => "タグで探す",
             LibraryView::Import => "AI から取り込む",
+            LibraryView::Groups => "共有グループ",
         }
     }
 
@@ -111,7 +116,7 @@ impl LibraryView {
                 "アップロードした PDF と、サイトから取ってきた論文の PDF。公開したもの以外は自分だけが見られます"
             }
             LibraryView::Shared => {
-                "このサーバーの利用者が「全員に公開」した論文。公開した人と日付つき"
+                "このサーバーの利用者が公開した論文（全員か、あなたの入っている共有グループに）。公開した人と日付つき"
             }
             LibraryView::Graph => {
                 "保存した論文の親子・引用・自動サーチ論文を 1 つのグラフで見て、たどって広げ、整理します\
@@ -126,6 +131,9 @@ impl LibraryView {
             LibraryView::Import => {
                 "生成 AI（Claude Code・ChatGPT など）が調べた論文を、どの AI がどの調べもので入れたかの印つきで、マイライブラリと PDF に取り込みます"
             }
+            LibraryView::Groups => {
+                "入っている共有グループ。グループを押すと、メンバー・リンク集と、そのグループに公開された論文・ツリー・系統図を見られます"
+            }
         }
     }
 
@@ -134,11 +142,10 @@ impl LibraryView {
         match self {
             LibraryView::Home => "",
             LibraryView::Search | LibraryView::Import => "探す",
-            LibraryView::Mine
-            | LibraryView::Later
-            | LibraryView::Visited
-            | LibraryView::Pdf
-            | LibraryView::Shared => "マイ論文",
+            LibraryView::Mine | LibraryView::Later | LibraryView::Visited | LibraryView::Pdf => {
+                "マイ論文"
+            }
+            LibraryView::Shared | LibraryView::Groups => "共有",
             LibraryView::Graph | LibraryView::Tags => "整理する",
         }
     }
@@ -171,6 +178,7 @@ fn view_count(this: &SharedRef, v: LibraryView) -> Option<usize> {
         LibraryView::Shared => Some(s.library.shares.iter().filter(|e| e.listed).count()),
         LibraryView::Graph => Some(s.library.nodes.len()),
         LibraryView::Mine => crate::mylib_view::count(),
+        LibraryView::Groups => crate::groups_view::count(),
         _ => None,
     }
 }
@@ -230,9 +238,14 @@ pub fn set_view(this: &SharedRef, ctx: &egui::Context, v: LibraryView) {
     }
     if matches!(
         v,
-        LibraryView::Shared | LibraryView::Home | LibraryView::Tags
+        LibraryView::Shared | LibraryView::Home | LibraryView::Tags | LibraryView::Groups
     ) {
         refresh_shares(this, ctx);
+    }
+    if v == LibraryView::Groups {
+        // グループの画面に出すツリー・系統図を読み直す
+        refresh(this, ctx);
+        crate::lineage_view::refresh_list(ctx);
     }
     ctx.request_repaint();
 }
@@ -319,6 +332,8 @@ pub struct LibraryState {
     pub suggestions: Vec<AutoSuggestion>,
     /// 見ているツリー（#100。0 は自分の「マイツリー」）
     pub tree_id: i64,
+    /// 「👪 共有グループ」で開いているグループ（#106。None なら一覧）
+    pub group: Option<i64>,
     /// ほかの人が共有したツリーを見ている（読むだけ）と、その持ち主
     pub read_only: bool,
     pub tree_owner: String,
@@ -494,21 +509,28 @@ pub fn refresh_shares(this: &SharedRef, ctx: &egui::Context) {
     });
 }
 
-/// 論文・PDF を全員に公開する（同じものなら何もしないのと同じ）。
+/// 論文・PDF を公開する（範囲は `req.groups`。空なら全員。同じものなら範囲・ひとことを変える）。
 pub fn publish(this: &SharedRef, ctx: &egui::Context, req: SharePut) {
     let this = this.clone();
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
         match crate::api::put_share(&req).await {
-            Ok(()) => state::toast(
-                &this,
-                &ctx,
-                format!(
-                    "「{}」を全員に公開しました（論文ライブラリの「共有された論文」に並びます）",
-                    req.title
-                ),
-                false,
-            ),
+            Ok(()) => {
+                let scope = if req.groups.is_empty() {
+                    "全員に"
+                } else {
+                    "選んだ共有グループに"
+                };
+                state::toast(
+                    &this,
+                    &ctx,
+                    format!(
+                        "「{}」を{scope}公開しました（論文ライブラリの「共有された論文」に並びます）",
+                        req.title
+                    ),
+                    false,
+                )
+            }
             Err(e) => state::toast(&this, &ctx, format!("公開できませんでした: {e}"), true),
         }
         this.borrow_mut().library.shares_loaded = false;
@@ -535,7 +557,7 @@ pub fn unpublish(this: &SharedRef, ctx: &egui::Context, id: i64) {
 }
 
 /// 共有された PDF を開く（自分の PDF に加えてから開く）。
-fn open_shared_pdf(this: &SharedRef, ctx: &egui::Context, key: String) {
+pub(crate) fn open_shared_pdf(this: &SharedRef, ctx: &egui::Context, key: String) {
     close(this, ctx);
     state::open_shared_pdf(
         this,
@@ -1031,6 +1053,13 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
 
     let mut actions = Vec::new();
     if view == LibraryView::Graph {
+        // 論文グラフと系統図を切り替える
+        crate::lineage_view::mode_switch(ui);
+        ui.add_space(6.0);
+    }
+    if view == LibraryView::Graph && crate::lineage_view::is_active() {
+        crate::lineage_view::page(this, ui, &p, &mut actions);
+    } else if view == LibraryView::Graph {
         // グラフはドラッグで動かすので、スクロールの外に置き、詳しい情報だけ下でスクロールする
         crate::paper_graph_view::header(this, ui, &p, &mut actions);
         ui.add_space(6.0);
@@ -1064,7 +1093,13 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
                     LibraryView::Graph => {}
                     LibraryView::Mine => crate::mylib_view::mine_view(this, ui, &p),
                     LibraryView::Tags => crate::mylib_view::tags_view(this, ui, &p),
-                    LibraryView::Import => crate::ai_import_view::page(ui, &p),
+                    LibraryView::Import => {
+                        crate::ai_import_view::page(ui, &p);
+                        if crate::ai_import_view::take_open_graph() {
+                            actions.push(Action::SetView(LibraryView::Graph));
+                        }
+                    }
+                    LibraryView::Groups => crate::groups_view::page(this, ui, &p, &mut actions),
                 }
                 ui.add_space(24.0);
             });
@@ -1103,7 +1138,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
             }
             Action::Focus(id) => this.borrow_mut().library.focus = id,
             Action::InvestigateTop(scope) => investigate_top(this, &ctx, &scope),
-            Action::Publish(req) => publish(this, &ctx, req),
+            Action::Publish(req) => crate::publish_dialog::open(req),
             Action::Unpublish(id) => unpublish(this, &ctx, id),
             Action::OpenSharedPdf(key) => open_shared_pdf(this, &ctx, key),
             Action::SetView(v) => set_view(this, &ctx, v),
@@ -1325,7 +1360,7 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
     section(ui, "👥 新しく共有された論文", LibraryView::Shared, actions);
     if shared.is_empty() {
         ui.label(
-            RichText::new("論文を開いて 🔗 →「全員に公開」で、ほかの人に知らせられます")
+            RichText::new("論文を開いて 🔗 →「👥 公開する」で、ほかの人に知らせられます")
                 .size(13.0)
                 .color(p.weak),
         );
@@ -1368,7 +1403,7 @@ fn shared_view(
         } else {
             ui.label(
                 RichText::new(
-                    "まだ共有された論文はありません。論文を開いて 🔗 →「全員に公開」を選ぶと、ここに並びます。",
+                    "まだ共有された論文はありません。論文を開いて 🔗 →「👥 公開する」を選ぶと、ここに並びます。",
                 )
                 .color(p.text),
             );
@@ -1864,8 +1899,8 @@ fn paper_card(
                 }
                 if openable
                     && ui
-                        .button("👥 全員に公開")
-                        .on_hover_text("このサーバーの利用者の「共有された論文」に並べます")
+                        .button("👥 公開する…")
+                        .on_hover_text("「共有された論文」に並べます。全員か、選んだ共有グループだけに公開できます")
                         .clicked()
                 {
                     actions.push(Action::Publish(SharePut {
@@ -2322,8 +2357,8 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
                 // #82: 見た論文をマイライブラリに登録する
                 crate::mylib_view::mine_button(ui, p, base, &paper.title, &[]);
                 if ui
-                    .button("👥 全員に公開")
-                    .on_hover_text("このサーバーの利用者の「共有された論文」に並べます")
+                    .button("👥 公開する…")
+                    .on_hover_text("「共有された論文」に並べます。全員か、選んだ共有グループだけに公開できます")
                     .clicked()
                 {
                     actions.push(Action::Publish(SharePut {

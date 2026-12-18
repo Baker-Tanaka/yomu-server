@@ -25,6 +25,8 @@ mod feedback_fab;
 #[cfg(target_arch = "wasm32")]
 mod formula;
 #[cfg(target_arch = "wasm32")]
+mod groups_view;
+#[cfg(target_arch = "wasm32")]
 mod image_viewer;
 #[cfg(target_arch = "wasm32")]
 mod issue_list_view;
@@ -33,6 +35,8 @@ mod issue_qr_view;
 mod issue_view;
 #[cfg(target_arch = "wasm32")]
 mod library_view;
+#[cfg(target_arch = "wasm32")]
+mod lineage_view;
 #[cfg(target_arch = "wasm32")]
 mod list_search;
 #[cfg(target_arch = "wasm32")]
@@ -59,6 +63,8 @@ mod pdf_toc;
 mod pdf_ui;
 #[cfg(target_arch = "wasm32")]
 mod pdf_view;
+#[cfg(target_arch = "wasm32")]
+mod publish_dialog;
 #[cfg(target_arch = "wasm32")]
 mod qr_scan;
 #[cfg(target_arch = "wasm32")]

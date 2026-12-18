@@ -308,3 +308,25 @@
     （`time` は `HH:MM`（日本時間）、`keep` は 1〜60。確かめて整えて保存）、`POST /api/backup/run`（今すぐ。結果は同じ形）。
     設定は `app_settings` に JSON で置く。毎日の実行は 30 秒ごとに設定を見て動かす（時刻を変えたらすぐ次の予定になる）。止まっていた間の分は取り返さない
 
+## 共有グループの画面・リンク集・系統図（#104〜#107 と系統図）
+
+- 共有の範囲を選ぶ（#104）: 論文ライブラリの検索結果・見た論文・PDF の「👥 公開する…」は確認の画面を開き、範囲（全員か共有グループ）とひとことを選んでから `PUT /api/shares` を送る（API は変えていない）
+- `GET /api/shares` の各項目に `group_ids`（`groups` と同じ順の番号）を足した（#105・#106 でグループごとに分けて出すため。古い画面は無視する）
+- リンク集（#107）
+  - `GET /api/groups/{id}/links` → `{ links: [{ id, title, url, note, added_by, can_delete, created_at }] }`（新しい順。グループのメンバーと Webアプリのアドミンだけ。ほかは 403、無いグループは 404）
+  - `POST /api/groups/{id}/links` body: `{ title, url, note }`（メンバーなら誰でも。1 グループ 100 個まで。名前は 60 文字・URL は 2,000 文字・ひとことは 200 文字まで）、
+    `DELETE /api/groups/{id}/links/{link_id}`（登録した本人・グループの管理者・Webアプリのアドミン）。どちらも新しい一覧を返す
+  - 登録できる URL は `https://`・`http://`・`smb://`・`file://`・`msteams:`・UNC パス（`\\server\share`）だけ（`javascript:`・`data:` などは 400）。
+    サーバーはリンクの先を取りに行かない。画面は http・https だけを新しいタブで開き、ほかはコピーだけにする
+  - グループを消すとリンク集も消える
+- 系統図（論文グラフの「🌳 系統図」）
+  - `GET /api/lineage` → `{ charts: [{ id, title, owner, mine, shared, groups, group_names, papers, updated_at }] }`（自分のものが先、共有されたものが後）
+  - `GET /api/lineage/{id}` → `{ info, chart: { title, description, lanes, papers, links }, xml }`（見られないものは 404）
+  - `POST /api/lineage` body: `{ xml }` → `{ id, title }`（XML を読んで確かめる。誤りは 400 で、行番号つきの日本語の一覧。1 人 50 個まで）
+  - `POST /api/lineage/{id}` body: `{ xml?, shared?, groups? }`（持ち主だけ。204）、`DELETE /api/lineage/{id}`（持ち主だけ。204）
+  - 共有は読むだけ。範囲はツリーと同じ（`groups` が空なら全員。入っているグループだけ選べる。グループを消すと、そのグループだけに共有した系統図は自分だけに戻る）
+  - XML は 512 KB・要素などは 10 万個まで。DTD（`<!DOCTYPE>`）は読まない（外部の実体・実体の膨張は起きない）。モデル 600・関係 3,000・系統 60 まで。
+    書き方は `crates/shared/src/lineage.rs` の `SPEC` と `TEMPLATE_XML`（画面の「📋 XML を貼り付けて作る・書き方」にも出す）
+- 生成 AI からの取り込み（#97）に系統図を足した: `ImportManifest` の `lineage`（XML の文字列）か、ZIP の `lineage.xml`（manifest に無いときだけ使う）。
+  応答の `lineage: { ok, id, title, message }`（XML が無ければ無い）。XML の誤りや数の上限では論文の取り込みは止めず、`ok: false` と理由を返す
+

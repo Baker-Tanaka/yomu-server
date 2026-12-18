@@ -250,12 +250,6 @@ fn router(state: AppState, config: &Config) -> Router {
                 ai_import::MAX_IMPORT_BODY,
             )),
         )
-        .route(
-            "/import-tokens",
-            get(ai_import::get_tokens)
-                .post(ai_import::post_token)
-                .delete(ai_import::delete_token_handler),
-        )
         .route("/dashboard", get(dashboard::get_dashboard))
         .route("/backup", get(backup::get_backup).put(backup::put_backup))
         .route("/backup/run", post(backup::post_run))
@@ -281,6 +275,7 @@ fn router(state: AppState, config: &Config) -> Router {
             "/lineage",
             get(lineage::get_list).post(lineage::post_create),
         )
+        .route("/lineage/generate", post(lineage::post_generate))
         .route(
             "/lineage/{id}",
             get(lineage::get_one)

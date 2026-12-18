@@ -972,21 +972,12 @@ pub async fn post_import(
     serde_json::from_str(&text).map_err(|e| format!("応答を解釈できません: {e}"))
 }
 
-pub async fn fetch_import_tokens()
--> Result<Vec<paper_reader_shared::ai_import::ImportTokenInfo>, String> {
-    get_json("/api/import-tokens").await
-}
-
-pub async fn create_import_token(
-    req: &paper_reader_shared::ai_import::ImportTokenPut,
-) -> Result<paper_reader_shared::ai_import::ImportTokenCreated, String> {
-    post_json("/api/import-tokens", Some(req)).await
-}
-
-pub async fn delete_import_token(
-    id: i64,
-) -> Result<Vec<paper_reader_shared::ai_import::ImportTokenInfo>, String> {
-    request_json::<_, ()>("DELETE", &format!("/api/import-tokens?id={id}"), None, None).await
+/// 論文グラフのツリーから、ローカル LLM で系統図を作る（#110）。
+pub async fn generate_lineage(
+    tree_id: i64,
+) -> Result<paper_reader_shared::lineage::LineageCreated, String> {
+    let req = paper_reader_shared::lineage_gen::LineageGenerate { tree_id };
+    post_json("/api/lineage/generate", Some(&req)).await
 }
 
 // ───────────── 論文のメモ（#84）・ダッシュボード（#83） ─────────────

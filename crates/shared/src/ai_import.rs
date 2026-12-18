@@ -1,11 +1,11 @@
 //! 生成 AI が調べた論文の取り込み（#97）。
 //!
-//! - 入口は 2 つ: Claude Code などが連携トークンで `POST /api/import` に JSON を送る形と、生成 AI に作らせた
-//!   JSON（か、`manifest.json` と PDF をまとめた ZIP）を画面から取り込む形
+//! - 入口は 2 つ: ブラウザーの AI エージェントが WebMCP のツール（#111。このタブのログインのまま）で `POST /api/import` に送る形と、
+//!   生成 AI に作らせた JSON（か、`manifest.json` と PDF をまとめた ZIP）を画面から取り込む形
 //! - どちらも同じ形（[`ImportManifest`]）。論文は arXiv などの ID でマイライブラリに、PDF は自分の PDF に入れ、タグとメモも付ける
 //! - 取り込んだものには「どの AI が、どんな調べもので入れたか」（[`PaperOrigin`]）を残す。タグとは別に持ち、
 //!   タグの編集では消えない
-//! - 生成 AI に形を守らせるためのプロンプト（[`import_prompt`]・[`claude_code_prompt`]）は画面に出す
+//! - 生成 AI に形を守らせるためのプロンプト（[`import_prompt`]・ブラウザーの AI エージェント向けの [`webmcp_prompt`]）は画面に出す
 
 use serde::{Deserialize, Serialize};
 
@@ -18,12 +18,6 @@ pub const MAX_PURPOSE_CHARS: usize = 100;
 pub const MANIFEST_NAME: &str = "manifest.json";
 /// PDF のファイル名の長さの上限
 pub const MAX_PDF_NAME_CHARS: usize = 200;
-/// 連携トークンの数の上限（1 人あたり）
-pub const MAX_IMPORT_TOKENS: usize = 5;
-/// 連携トークンの頭（見分けやすく、ログなどに紛れたときに気づけるように）
-pub const IMPORT_TOKEN_PREFIX: &str = "yomu_";
-/// Claude Code に渡すトークンの環境変数の名前（プロンプトにトークンそのものは書かない）
-pub const TOKEN_ENV: &str = "YOMU_IMPORT_TOKEN";
 /// ZIP の中の系統図の XML のファイル名（論文グラフの「🌳 系統図」に入る）
 pub const LINEAGE_FILE_NAME: &str = "lineage.xml";
 
@@ -130,29 +124,6 @@ pub struct LineageImport {
     pub message: String,
 }
 
-/// 連携トークン（中身は作ったときにだけ返す）。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ImportTokenInfo {
-    pub id: i64,
-    pub label: String,
-    pub created_at: i64,
-    #[serde(default)]
-    pub last_used_at: Option<i64>,
-}
-
-/// `POST /api/import-tokens` の body。
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ImportTokenPut {
-    pub label: String,
-}
-
-/// `POST /api/import-tokens` の応答（トークンはこのときだけ見せる）。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ImportTokenCreated {
-    pub info: ImportTokenInfo,
-    pub token: String,
-}
-
 /// 取り込みを確かめて整える。全体がおかしければ Err、論文ごとの誤りは `papers` の中に入れる。
 pub fn check_manifest(m: &ImportManifest) -> Result<CheckedManifest, String> {
     let ai = one_line(&m.ai, MAX_AI_NAME_CHARS, "AI の名前（ai）")?;
@@ -250,8 +221,72 @@ pub fn valid_pdf_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
+/// 系統図も作らせるか（#109）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LineageAsk {
+    /// 作らせない
+    Off,
+    /// 調べた論文から作らせる
+    Researched,
+    /// 論文グラフのツリーの論文（ID と題名）も入れて作らせる
+    Papers {
+        tree: String,
+        papers: Vec<(String, String)>,
+    },
+}
+
+/// WebMCP（ブラウザーの AI エージェント）に見せるツールの名前と説明（#111。assets/webmcp.js と同じ名前）。
+pub const WEBMCP_TOOLS: &[(&str, &str)] = &[
+    ("yomu_search_my_library", "マイライブラリの論文を語で探す"),
+    ("yomu_list_trees", "論文グラフのツリーの一覧"),
+    ("yomu_get_tree", "論文グラフのツリーの論文（ID・題名・親）"),
+    ("yomu_lineage_spec", "系統図の XML の書き方とひな形"),
+    (
+        "yomu_import_papers",
+        "調べた論文をマイライブラリに取り込む（利用者が確かめてから）",
+    ),
+    (
+        "yomu_create_lineage",
+        "系統図の XML から系統図を作る（利用者が確かめてから）",
+    ),
+];
+/// 論文を取り込むツールの名前
+pub const WEBMCP_IMPORT_TOOL: &str = "yomu_import_papers";
+/// 系統図を作るツールの名前
+pub const WEBMCP_LINEAGE_TOOL: &str = "yomu_create_lineage";
+
+/// 系統図を作らせる指示（`how` は渡し方の説明）。作らせないなら空。
+fn lineage_section(ask: &LineageAsk, how: &str) -> String {
+    let target = match ask {
+        LineageAsk::Off => return String::new(),
+        LineageAsk::Researched => "調べた論文（と系譜をつなぐのに要る主な先行研究）".to_string(),
+        LineageAsk::Papers { tree, papers } => {
+            let list = papers
+                .iter()
+                .map(|(id, title)| {
+                    if id.is_empty() {
+                        format!("- {title}")
+                    } else {
+                        format!("- {title}（{id}）")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!(
+                "調べた論文と、論文グラフのツリー「{tree}」の次の論文（と系譜をつなぐのに要る主な先行研究）\n{list}\n"
+            )
+        }
+    };
+    format!(
+        "\n\n系統図も作る: {target}の系統図を下の書き方の XML で作り、{how}\n\
+         年・系統・実機での確かめ・後継関係は論文の本文と著者の所属から調べ、分からない関係は inferred にするか書かない。\n\n{spec}\n\nひな形:\n{template}",
+        spec = crate::lineage::SPEC,
+        template = crate::lineage::TEMPLATE_XML,
+    )
+}
+
 /// 生成 AI に渡すプロンプト（形を守らせる）。`ai` と `purpose` は画面で入れたもの。
-pub fn import_prompt(ai: &str, purpose: &str, with_lineage: bool) -> String {
+pub fn import_prompt(ai: &str, purpose: &str, lineage: &LineageAsk) -> String {
     let base = format!(
         r#"あなたは研究の調べものを手伝うアシスタントです。次のテーマについて関係する論文を調べ、結果を下の形の JSON だけで出してください。
 
@@ -281,48 +316,28 @@ pub fn import_prompt(ai: &str, purpose: &str, with_lineage: bool) -> String {
   ]
 }}"#
     );
-    if !with_lineage {
-        return base;
-    }
-    format!(
-        "{base}\n\n\
-         さらに、調べた論文（と系譜をつなぐのに要る主な先行研究）の系統図を XML で作り、JSON の \"lineage\" に文字列として入れてください\
-         （JSON の文字列なので \" と改行は \\\" と \\n にする）。ZIP にするときは \"lineage\" を空にし、XML を {LINEAGE_FILE_NAME} として ZIP に入れても構いません。\n\
-         分からない関係は inferred にするか書かないでください。\n\n{spec}\n\nひな形:\n{template}",
-        spec = crate::lineage::SPEC,
-        template = crate::lineage::TEMPLATE_XML,
-    )
+    let how = format!(
+        "JSON の \"lineage\" に文字列として入れる（JSON の文字列なので \" と改行は \\\" と \\n にする）。\
+         ZIP にするときは \"lineage\" を空にし、XML を {LINEAGE_FILE_NAME} として ZIP に入れても構わない。"
+    );
+    format!("{base}{}", lineage_section(lineage, &how))
 }
 
-/// Claude Code に渡すプロンプト。`origin` はこのサーバーの URL。トークンは環境変数（[`TOKEN_ENV`]）から読ませる。
-pub fn claude_code_prompt(origin: &str, purpose: &str, with_lineage: bool) -> String {
-    let origin = origin.trim_end_matches('/');
+/// ブラウザーの AI エージェント（WebMCP。#111）に渡すプロンプト。Yomu を開いたタブのツールを使わせる（トークンは要らない）。
+pub fn webmcp_prompt(purpose: &str, lineage: &LineageAsk) -> String {
     let base = format!(
-        r#"次のテーマについて関係する論文を調べ、見つけた論文を Yomu（論文リーダー）に登録してください。
-
-テーマ: {purpose}
-
-登録のしかた:
-1. 論文ごとに arXiv の ID・題名・著者・短いタグ（10 個まで）・選んだ理由と要点のメモ（日本語、Markdown 可）をまとめる。
-   実在を確かめられない論文は入れない
-2. 次の形の JSON を papers.json に書く（"ai" は "Claude Code"、"purpose" はテーマのまま。論文は {MAX_IMPORT_PAPERS} 件まで）
-   {{"ai": "Claude Code", "purpose": "{purpose}", "papers": [{{"id": "2301.00001", "title": "...", "authors": ["..."], "tags": ["..."], "note": "..."}}]}}
-3. 次のコマンドで送る（トークンは環境変数 {TOKEN_ENV} にある。中身を表示したりファイルに書いたりしない）
-   curl -sS -X POST "{origin}/api/import" -H "Authorization: Bearer ${TOKEN_ENV}" -H "Content-Type: application/json" --data-binary @papers.json
-4. 返ってきた JSON の items で、取り込めなかった論文と理由を報告する"#
+        "次のテーマについて関係する論文を調べ、見つけた論文を、開いている Yomu（論文リーダー）のタブのツール {WEBMCP_IMPORT_TOOL} で登録してください。\n\n\
+         テーマ: {purpose}\n\n\
+         登録のしかた:\n\
+         1. すでにある論文は yomu_search_my_library で確かめ、重ねて調べない\n\
+         2. 論文ごとに arXiv の ID・題名・著者・短いタグ（10 個まで）・選んだ理由と要点のメモ（日本語、Markdown 可）をまとめる。実在を確かめられない論文は入れない\n\
+         3. {WEBMCP_IMPORT_TOOL} に ai（あなたの名前）・purpose（テーマのまま）・papers（{MAX_IMPORT_PAPERS} 件まで）を渡す。利用者が確かめてから取り込まれる\n\
+         4. 返ってきた結果で、取り込めなかった論文と理由を報告する"
     );
-    if !with_lineage {
-        return base;
-    }
-    format!(
-        "{base}\n\n\
-         系統図も作る: 手順 3 の前に、調べた論文（と系譜をつなぐのに要る主な先行研究）の系統図を下の書き方の XML で {LINEAGE_FILE_NAME} に書き、\
-         papers.json の \"lineage\" にその中身を文字列として入れてから送る（例: python3 -c 'import json; d=json.load(open(\"papers.json\")); \
-         d[\"lineage\"]=open(\"{LINEAGE_FILE_NAME}\", encoding=\"utf-8\").read(); json.dump(d, open(\"papers.json\", \"w\"), ensure_ascii=False)'）。\
-         分からない関係は inferred にするか書かない。返ってきた JSON の lineage で、系統図を取り込めたかも報告する。\n\n{spec}\n\nひな形:\n{template}",
-        spec = crate::lineage::SPEC,
-        template = crate::lineage::TEMPLATE_XML,
-    )
+    let how = format!(
+        "{WEBMCP_LINEAGE_TOOL} に XML を渡す（書き方は yomu_lineage_spec でも読める。ツリーの論文は yomu_list_trees・yomu_get_tree で読める）。"
+    );
+    format!("{base}{}", lineage_section(lineage, &how))
 }
 
 #[cfg(test)]
@@ -446,8 +461,8 @@ mod tests {
     }
 
     #[test]
-    fn prompts_spell_out_the_format_and_never_the_token() {
-        let p = import_prompt("ChatGPT", "3D プリンターの技術調査", false);
+    fn prompts_spell_out_the_format() {
+        let p = import_prompt("ChatGPT", "3D プリンターの技術調査", &LineageAsk::Off);
         for needle in [
             "\"ai\": \"ChatGPT\"",
             "3D プリンターの技術調査",
@@ -459,33 +474,62 @@ mod tests {
         ] {
             assert!(p.contains(needle), "{needle} が無い:\n{p}");
         }
-        let c = claude_code_prompt("https://mac.example.ts.net", "材料の調査", false);
-        for needle in [
-            "https://mac.example.ts.net/api/import",
-            TOKEN_ENV,
-            "Claude Code",
-            "材料の調査",
-            "Authorization: Bearer",
-        ] {
-            assert!(c.contains(needle), "{needle} が無い:\n{c}");
-        }
-        assert!(!c.contains(IMPORT_TOKEN_PREFIX), "トークンの中身を書かない");
     }
 
     #[test]
     fn lineage_is_asked_for_only_when_checked() {
-        let off = import_prompt("ChatGPT", "VLA", false);
-        let on = import_prompt("ChatGPT", "VLA", true);
+        let off = import_prompt("ChatGPT", "VLA", &LineageAsk::Off);
+        let on = import_prompt("ChatGPT", "VLA", &LineageAsk::Researched);
         assert!(!off.contains("<lineage") && !off.contains("\"lineage\""));
         assert!(on.contains("\"lineage\""), "{on}");
         assert!(on.contains("<lineage"));
         assert!(on.contains(LINEAGE_FILE_NAME));
-        let off = claude_code_prompt("https://h", "VLA", false);
-        let on = claude_code_prompt("https://h", "VLA", true);
-        assert!(!off.contains(LINEAGE_FILE_NAME));
-        assert!(on.contains(LINEAGE_FILE_NAME) && on.contains("<lineage"));
-        assert!(on.contains("\"lineage\""));
-        assert!(!on.contains(IMPORT_TOKEN_PREFIX));
+    }
+
+    #[test]
+    fn tree_papers_are_listed_for_the_lineage() {
+        let ask = LineageAsk::Papers {
+            tree: "視覚ナビ".into(),
+            papers: vec![
+                ("2306.14846".into(), "ViNT".into()),
+                (String::new(), "No id".into()),
+            ],
+        };
+        let p = import_prompt("ChatGPT", "VLA", &ask);
+        assert!(p.contains("「視覚ナビ」"), "{p}");
+        assert!(p.contains("- ViNT（2306.14846）"));
+        assert!(p.contains("- No id\n"));
+        assert!(p.contains("<lineage"));
+        let w = webmcp_prompt("VLA", &ask);
+        assert!(w.contains("- ViNT（2306.14846）"));
+    }
+
+    #[test]
+    fn the_webmcp_prompt_names_the_tools_and_needs_no_token() {
+        let w = webmcp_prompt("材料の調査", &LineageAsk::Off);
+        assert!(w.contains("材料の調査"));
+        for (name, _) in WEBMCP_TOOLS {
+            assert!(
+                w.contains(name) || !name.starts_with("yomu_import"),
+                "{name}"
+            );
+        }
+        assert!(w.contains(WEBMCP_IMPORT_TOOL));
+        assert!(!w.contains(WEBMCP_LINEAGE_TOOL));
+        assert!(!w.contains("Bearer") && !w.contains("トークン"));
+        let on = webmcp_prompt("材料の調査", &LineageAsk::Researched);
+        assert!(on.contains(WEBMCP_LINEAGE_TOOL) && on.contains("<lineage"));
+    }
+
+    #[test]
+    fn the_browser_bridge_registers_every_tool_named_here() {
+        let js = include_str!("../../web/assets/webmcp.js");
+        for (name, _) in WEBMCP_TOOLS {
+            assert!(
+                js.contains(&format!("\"{name}\"")),
+                "webmcp.js に {name} が無い"
+            );
+        }
     }
 
     #[test]

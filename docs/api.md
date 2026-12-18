@@ -258,9 +258,8 @@
     `ai` は 40 文字・`purpose` は 100 文字まで、論文は 100 件まで。`id` は arXiv の ID か URL（bioRxiv などこのアプリで開ける ID も可）、無ければ `pdf` に ZIP の中のファイル名。
     論文はマイライブラリに（上限は同じ）、PDF は自分の PDF に入れ、タグは今のタグに足し（10 個まで）、メモはまだ無いときだけ（自分だけ）入れる。
     入れたものには `paper_origins`（利用者・キー・AI・調べもの・時刻）を残す（タグの編集では消えない。`GET /api/my-library` の `origins`）。
-    ログインのほか、`Authorization: Bearer <連携トークン>` でも使える（このパスだけ）
-  - `GET /api/import-tokens` → `[{ id, label, created_at, last_used_at }]`、`POST /api/import-tokens` body: `{ label }` → `{ info, token }`
-    （`token` は `yomu_` で始まり、このときだけ返す。DB にはハッシュだけ。1 人 5 個まで）、`DELETE /api/import-tokens?id=` → 一覧（本人のものだけ消せる）
+    ログインしているときだけ使える（#111 で連携トークン `/api/import-tokens` と `Authorization: Bearer` はやめ、表 `import_tokens` もマイグレーション 0031 で消した）。
+    ブラウザーの AI エージェントは WebMCP のツール（`crates/web/assets/webmcp.js`）から、このタブのログインのまま呼ぶ
 - 論文のメモ（#84。利用者ごとに論文 1 つにつき 1 つ。鍵はタグと同じ形）
   - `GET /api/notes?key=` → `{ key, mine: { author, body, shared, updated_at } | null, shared: [同じ形] }`
     （`shared` はほかの人が共有したメモ。新しい順に 50 件まで。自分のメモは共有していても `mine` に出す）
@@ -329,4 +328,16 @@
     書き方は `crates/shared/src/lineage.rs` の `SPEC` と `TEMPLATE_XML`（画面の「📋 XML を貼り付けて作る・書き方」にも出す）
 - 生成 AI からの取り込み（#97）に系統図を足した: `ImportManifest` の `lineage`（XML の文字列）か、ZIP の `lineage.xml`（manifest に無いときだけ使う）。
   応答の `lineage: { ok, id, title, message }`（XML が無ければ無い）。XML の誤りや数の上限では論文の取り込みは止めず、`ok: false` と理由を返す
+
+## 系統図をローカル LLM で作る・WebMCP（#109〜#111）
+
+- `POST /api/lineage/generate` body: `{ tree_id }` → `{ id, title }`（#110）。論文グラフのツリー（見てよいものだけ。空なら 400、見られなければ 404）の論文を、
+  `p1`・`p2`… の記号で LLM に渡し（60 本まで・題名 160 字・概要 240 字に切る）、系統・省略名・概要・関係だけを JSON の構造化出力で答えさせる。
+  題名・arXiv の ID・年月（ID の YYMM から）はツリーの論文から決め、実機の確かめは「未確認」。LLM が関係を返さなければ、ツリーの親子を推定の関係にする。
+  答えを XML にして、ふつうの系統図と同じ確かめをしてから保存する（読めない答えは 503 で保存しない）。LLM の枠は解説と共通（待ちが長ければ 503）
+- WebMCP（#111）: ブラウザーが `document.modelContext`（古い版は `navigator.modelContext`）を持ち、ログインしているときだけ、画面が `/webmcp.js` を読み込んで
+  ツールを登録する（ログアウトで外す）。ツールはこのタブのログイン（Cookie）で同じオリジンの API を呼ぶだけで、サーバーの API は増やしていない。
+  - 読むだけ: `yomu_search_my_library`（`GET /api/my-library` を語で絞る）、`yomu_list_trees`（`GET /api/library/trees`）、`yomu_get_tree`（`GET /api/library?tree=`）、`yomu_lineage_spec`（系統図の書き方）
+  - 書く（実行の前にブラウザーの確かめの画面を出し、断られたら何もしない）: `yomu_import_papers`（`POST /api/import`）、`yomu_create_lineage`（`POST /api/lineage`）
+  - ツールの名前は `paper_reader_shared::ai_import::WEBMCP_TOOLS` と同じ（テストで確かめる）
 

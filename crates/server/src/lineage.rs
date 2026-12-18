@@ -13,6 +13,10 @@ use paper_reader_shared::lineage::{
     LineageList, LineagePaper, LineagePut, LinkKind, MAX_LINEAGE_CHARTS, MAX_LINEAGE_XML_BYTES,
     validate,
 };
+use paper_reader_shared::lineage_gen::{
+    GeneratedLineage, LineageGenerate, MAX_GENERATE_PAPERS, SourcePaper, chart_from_generated,
+    generation_prompt, response_format, to_xml,
+};
 use sqlx::SqlitePool;
 
 use crate::AppState;
@@ -379,6 +383,102 @@ pub async fn delete_chart(pool: &SqlitePool, uid: i64, id: i64) -> AppResult<()>
     Ok(())
 }
 
+// ───────────── ローカル LLM で作る（#110） ─────────────
+
+/// LLM の答えを待つ時間（論文が多いと長い答えになる）
+const GENERATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(240);
+/// LLM の答えの長さの上限（トークン）
+const GENERATE_MAX_TOKENS: u32 = 6_000;
+
+/// 系統図にするツリーの名前と論文（見てよいツリーだけ。空なら Err）。
+pub async fn source_papers(
+    pool: &SqlitePool,
+    user: &CurrentUser,
+    tree_id: i64,
+) -> AppResult<(String, Vec<SourcePaper>)> {
+    let view = crate::trees::resolve(pool, user, Some(tree_id)).await?;
+    let nodes = crate::library::tree_nodes(pool, view.owner_id, view.tree_id).await?;
+    if nodes.is_empty() {
+        return Err(AppError::BadRequest(
+            "このツリーに論文がありません。論文グラフに論文を入れてから作ってください".into(),
+        ));
+    }
+    let name = crate::trees::list_trees(pool, user)
+        .await?
+        .into_iter()
+        .find(|t| t.id == view.tree_id)
+        .map_or_else(
+            || paper_reader_shared::library::DEFAULT_TREE_NAME.to_string(),
+            |t| t.name,
+        );
+    let papers = nodes
+        .into_iter()
+        .take(MAX_GENERATE_PAPERS)
+        .map(|n| SourcePaper {
+            id: n.paper_id,
+            title: n.title,
+            authors: n.authors,
+            summary: n.summary,
+            parent: n.parent_id,
+        })
+        .collect();
+    Ok((name, papers))
+}
+
+/// LLM の答え（JSON）から系統図を作って保存する。読めない答えは保存しない。
+pub async fn save_generated(
+    pool: &SqlitePool,
+    uid: i64,
+    topic: &str,
+    papers: &[SourcePaper],
+    answer: &str,
+) -> AppResult<LineageCreated> {
+    let answer: GeneratedLineage = crate::llm::extract_json_object(answer)
+        .and_then(|j| serde_json::from_str(j).ok())
+        .ok_or_else(|| {
+            AppError::ServiceUnavailable(
+                "LLM の答えを系統図として読めませんでした。もう一度試してください".into(),
+            )
+        })?;
+    let chart = chart_from_generated(topic, papers, answer).map_err(|e| {
+        tracing::warn!(errors = ?e, "generated lineage is invalid");
+        AppError::ServiceUnavailable(format!(
+            "LLM の答えから系統図を作れませんでした: {}",
+            e.join(" / ")
+        ))
+    })?;
+    create_chart(pool, uid, &to_xml(&chart)).await
+}
+
+/// `POST /api/lineage/generate` — 論文グラフのツリーから、ローカル LLM で系統図を作る（LLM の枠は解説と共通）。
+pub async fn post_generate(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    body: Result<Json<LineageGenerate>, JsonRejection>,
+) -> AppResult<Json<LineageCreated>> {
+    let req = parse(body)?;
+    let (topic, papers) = source_papers(&state.db, &user, req.tree_id).await?;
+    let (system, prompt) = generation_prompt(&topic, &papers);
+    let started = std::time::Instant::now();
+    let answer = crate::library::complete_json(
+        &state,
+        &system,
+        &prompt,
+        response_format(),
+        GENERATE_MAX_TOKENS,
+        GENERATE_TIMEOUT,
+    )
+    .await?;
+    tracing::info!(
+        papers = papers.len(),
+        ms = started.elapsed().as_millis() as u64,
+        "lineage generated"
+    );
+    Ok(Json(
+        save_generated(&state.db, user.id, &topic, &papers, &answer).await?,
+    ))
+}
+
 // ───────────── ハンドラ ─────────────
 
 fn parse<T>(body: Result<Json<T>, JsonRejection>) -> AppResult<T> {
@@ -591,6 +691,76 @@ mod tests {
         };
         assert!(update_chart(&pool, &alice, made.id, &broken).await.is_err());
         assert_eq!(get_chart(&pool, &alice, made.id).await.unwrap().xml, xml);
+    }
+
+    async fn put_node(pool: &SqlitePool, uid: i64, id: &str, title: &str, parent: Option<&str>) {
+        crate::library::save_node(
+            pool,
+            uid,
+            &paper_reader_shared::library::LibraryPut {
+                paper_id: id.into(),
+                parent_id: parent.map(str::to_string),
+                title: title.into(),
+                authors: vec!["A".into()],
+                summary: "abstract".into(),
+                tree_id: 0,
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_tree_papers_become_the_source_and_others_trees_stay_hidden() {
+        let pool = pool().await;
+        put_node(&pool, 1, "2210.03370", "GNM", None).await;
+        put_node(&pool, 1, "2306.14846", "ViNT", Some("2210.03370")).await;
+        let (name, papers) = source_papers(&pool, &user(1, false), 0).await.unwrap();
+        assert_eq!(name, paper_reader_shared::library::DEFAULT_TREE_NAME);
+        assert_eq!(papers.len(), 2);
+        let vint = papers.iter().find(|p| p.id == "2306.14846").unwrap();
+        assert_eq!(vint.parent.as_deref(), Some("2210.03370"));
+        assert_eq!(vint.summary, "abstract");
+        // 空のツリーは作れない。共有されていない他人のツリーは見えない
+        assert!(matches!(
+            source_papers(&pool, &user(2, false), 0).await,
+            Err(AppError::BadRequest(_))
+        ));
+        let t = crate::trees::create_tree(&pool, 1, "秘密").await.unwrap();
+        assert!(matches!(
+            source_papers(&pool, &user(2, false), t).await,
+            Err(AppError::NotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_llm_answer_is_saved_as_a_chart_with_years_from_arxiv() {
+        let pool = pool().await;
+        put_node(&pool, 1, "2210.03370", "GNM", None).await;
+        put_node(&pool, 1, "2306.14846", "ViNT", Some("2210.03370")).await;
+        let (name, papers) = source_papers(&pool, &user(1, false), 0).await.unwrap();
+        let answer = r#"考えました。{"title":"視覚ナビの系統図","lanes":[{"id":"bk","name":"Berkeley 系"}],
+            "papers":[{"key":"p1","short":"GNM","lane":"bk","summary":"汎用モデル"},{"key":"p2","short":"ViNT","lane":"bk","summary":""}],
+            "links":[{"from":"p1","to":"p2","type":"direct","note":"後継"}]}"#;
+        let made = save_generated(&pool, 1, &name, &papers, answer)
+            .await
+            .unwrap();
+        assert_eq!(made.title, "視覚ナビの系統図");
+        let d = get_chart(&pool, &user(1, false), made.id).await.unwrap();
+        assert_eq!(d.chart.papers.len(), 2);
+        assert!(
+            d.chart
+                .papers
+                .iter()
+                .all(|p| p.year.is_some() && p.lane == "bk")
+        );
+        assert_eq!(d.chart.links.len(), 1);
+        // 読めない答えは保存しない
+        assert!(matches!(
+            save_generated(&pool, 1, &name, &papers, "ごめんなさい").await,
+            Err(AppError::ServiceUnavailable(_))
+        ));
+        assert_eq!(list_charts(&pool, &user(1, false)).await.unwrap().len(), 1);
     }
 
     #[tokio::test]

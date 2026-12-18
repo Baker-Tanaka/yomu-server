@@ -1,9 +1,8 @@
-//! 生成 AI 連携（#97）: `POST /api/import`（JSON か ZIP）と連携トークン（`/api/import-tokens`）。
+//! 生成 AI からの取り込み（#97）: `POST /api/import`（JSON か ZIP）。ログイン中の利用者として使う
+//! （ブラウザーの AI エージェントは WebMCP のツールからこのタブのログインで呼ぶ。#111 で連携トークンはやめた）。
 //!
 //! - 論文（arXiv などの ID）はマイライブラリに、ZIP の PDF は自分の PDF に入れ、タグ（今のタグに足す）とメモ（まだ無いときだけ）を付ける
 //! - 入れたものには経緯（AI と調べもの）を `paper_origins` に残す。タグとは別なので、タグの編集では消えない
-//! - 連携トークンはログインの代わりに `Authorization: Bearer` で使える（`/api/import` だけ。auth.rs）。DB にはハッシュだけを置き、
-//!   中身は作ったときに 1 度だけ返す
 //! - ZIP は大きさ・数・展開後の大きさに上限を付け、`manifest.json` と、フォルダを含まない `.pdf` だけを読む
 
 use std::collections::HashMap;
@@ -11,16 +10,13 @@ use std::io::Read;
 
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::rejection::{JsonRejection, QueryRejection};
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::HeaderMap;
 use paper_reader_shared::ai_import::{
-    CheckedManifest, IMPORT_TOKEN_PREFIX, ImportItemResult, ImportManifest, ImportResult,
-    ImportTarget, ImportTokenCreated, ImportTokenInfo, ImportTokenPut, LINEAGE_FILE_NAME,
-    LineageImport, MANIFEST_NAME, MAX_IMPORT_TOKENS, PaperOrigin, valid_pdf_name,
+    CheckedManifest, ImportItemResult, ImportManifest, ImportResult, ImportTarget,
+    LINEAGE_FILE_NAME, LineageImport, MANIFEST_NAME, PaperOrigin, valid_pdf_name,
 };
 use paper_reader_shared::mylib::{MAX_MY_LIBRARY, MAX_TAGGED_ITEMS, MAX_TAGS_PER_ITEM};
-use serde::Deserialize;
 use sqlx::SqlitePool;
 
 use crate::AppState;
@@ -33,8 +29,6 @@ pub const MAX_ZIP_ENTRIES: usize = 120;
 pub const MAX_ZIP_TOTAL: u64 = 300 << 20;
 /// manifest.json の上限（バイト）
 pub const MAX_MANIFEST_BYTES: u64 = 2 << 20;
-/// 連携トークンの名前の上限（文字数）
-const MAX_TOKEN_LABEL_CHARS: usize = 40;
 
 /// `POST /api/import` の本文の上限（ZIP。PDF を何本か入れられるように）
 pub const MAX_IMPORT_BODY: usize = 200 << 20;
@@ -42,7 +36,6 @@ pub const MAX_IMPORT_BODY: usize = 200 << 20;
 // ───────────── ハンドラ ─────────────
 
 /// `POST /api/import` — JSON（`ImportManifest`）か ZIP（`manifest.json` と PDF）を取り込む。
-/// ログインのほかに、連携トークン（`Authorization: Bearer`）でも使える。
 pub async fn post_import(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -71,161 +64,6 @@ pub async fn post_import(
     Ok(Json(
         import(&state.db, user.id, store_max, checked, pdfs).await?,
     ))
-}
-
-/// `GET /api/import-tokens`
-pub async fn get_tokens(
-    State(state): State<AppState>,
-    user: CurrentUser,
-) -> AppResult<Json<Vec<ImportTokenInfo>>> {
-    Ok(Json(list_tokens(&state.db, user.id).await?))
-}
-
-/// `POST /api/import-tokens` — 連携トークンを作る（中身はこの応答でだけ返す）。
-pub async fn post_token(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    body: Result<Json<ImportTokenPut>, JsonRejection>,
-) -> AppResult<Json<ImportTokenCreated>> {
-    let Json(req) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
-    Ok(Json(create_token(&state.db, user.id, &req.label).await?))
-}
-
-#[derive(Debug, Deserialize)]
-pub struct TokenQuery {
-    pub id: i64,
-}
-
-/// `DELETE /api/import-tokens?id=`
-pub async fn delete_token_handler(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    query: Result<Query<TokenQuery>, QueryRejection>,
-) -> AppResult<Json<Vec<ImportTokenInfo>>> {
-    let Query(q) = query.map_err(|_| AppError::BadRequest("id を指定してください".into()))?;
-    delete_token(&state.db, user.id, q.id).await?;
-    Ok(Json(list_tokens(&state.db, user.id).await?))
-}
-
-// ───────────── 連携トークン ─────────────
-
-/// 連携トークンを作る（上限は [`paper_reader_shared::ai_import::MAX_IMPORT_TOKENS`]）。中身はこの戻り値でだけ返す。
-pub async fn create_token(
-    pool: &SqlitePool,
-    user_id: i64,
-    label: &str,
-) -> AppResult<ImportTokenCreated> {
-    if label.chars().any(char::is_control) {
-        return Err(AppError::BadRequest("名前に使えない文字があります".into()));
-    }
-    let mut label = paper_reader_shared::normalize_whitespace(label);
-    if label.is_empty() {
-        label = "連携".into();
-    }
-    if label.chars().count() > MAX_TOKEN_LABEL_CHARS {
-        return Err(AppError::BadRequest(format!(
-            "名前は {MAX_TOKEN_LABEL_CHARS} 文字までです"
-        )));
-    }
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM import_tokens WHERE user_id = ?")
-        .bind(user_id)
-        .fetch_one(pool)
-        .await?;
-    if n as usize >= MAX_IMPORT_TOKENS {
-        return Err(AppError::BadRequest(format!(
-            "連携トークンは {MAX_IMPORT_TOKENS} 個までです。使わないものを消してください"
-        )));
-    }
-    let bytes = crate::auth::random_bytes::<32>().map_err(AppError::Internal)?;
-    let token = format!(
-        "{IMPORT_TOKEN_PREFIX}{}",
-        paper_reader_shared::issue_qr::base64url_encode(&bytes)
-    );
-    let created_at = now_secs();
-    let id: i64 = sqlx::query_scalar(
-        "INSERT INTO import_tokens (user_id, token_hash, label, created_at) VALUES (?, ?, ?, ?)
-         RETURNING id",
-    )
-    .bind(user_id)
-    .bind(crate::auth::token_hash(&token))
-    .bind(&label)
-    .bind(created_at)
-    .fetch_one(pool)
-    .await?;
-    Ok(ImportTokenCreated {
-        info: ImportTokenInfo {
-            id,
-            label,
-            created_at,
-            last_used_at: None,
-        },
-        token,
-    })
-}
-
-pub async fn list_tokens(pool: &SqlitePool, user_id: i64) -> sqlx::Result<Vec<ImportTokenInfo>> {
-    let rows: Vec<(i64, String, i64, Option<i64>)> = sqlx::query_as(
-        "SELECT id, label, created_at, last_used_at FROM import_tokens WHERE user_id = ? ORDER BY id",
-    )
-    .bind(user_id)
-    .fetch_all(pool)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(id, label, created_at, last_used_at)| ImportTokenInfo {
-            id,
-            label,
-            created_at,
-            last_used_at,
-        })
-        .collect())
-}
-
-/// 自分の連携トークンを消す（ほかの人のものは消せない）。
-pub async fn delete_token(pool: &SqlitePool, user_id: i64, id: i64) -> sqlx::Result<()> {
-    sqlx::query("DELETE FROM import_tokens WHERE user_id = ? AND id = ?")
-        .bind(user_id)
-        .bind(id)
-        .execute(pool)
-        .await?;
-    Ok(())
-}
-
-/// 連携トークンの持ち主（使った時刻を記録する）。知らないトークンなら None。
-pub async fn user_by_token(pool: &SqlitePool, token: &str) -> sqlx::Result<Option<CurrentUser>> {
-    let hash = crate::auth::token_hash(token);
-    let row: Option<(i64, String, bool)> = sqlx::query_as(
-        "SELECT u.id, u.name, u.is_admin FROM import_tokens t JOIN users u ON u.id = t.user_id
-         WHERE t.token_hash = ?",
-    )
-    .bind(&hash)
-    .fetch_optional(pool)
-    .await?;
-    if row.is_some() {
-        sqlx::query("UPDATE import_tokens SET last_used_at = ? WHERE token_hash = ?")
-            .bind(now_secs())
-            .bind(&hash)
-            .execute(pool)
-            .await?;
-    }
-    Ok(row.map(|(id, name, admin)| CurrentUser { id, name, admin }))
-}
-
-/// `Authorization: Bearer <連携トークン>` のトークン（連携トークンの形のものだけ）。
-pub fn bearer_token(headers: &HeaderMap) -> Option<String> {
-    let value = headers
-        .get(axum::http::header::AUTHORIZATION)?
-        .to_str()
-        .ok()?;
-    let token = value.strip_prefix("Bearer ")?.trim();
-    let body = token.strip_prefix(IMPORT_TOKEN_PREFIX)?;
-    let ok = !body.is_empty()
-        && body.len() <= 100
-        && body
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    ok.then(|| token.to_string())
 }
 
 fn now_secs() -> i64 {
@@ -573,66 +411,16 @@ mod tests {
     const PDF: &[u8] = b"%PDF-1.4\n1 0 obj << >> endobj\n%%EOF\n";
 
     #[tokio::test]
-    async fn tokens_are_hashed_listed_used_and_revoked() {
+    async fn the_token_table_is_gone() {
+        // Claude Code の連携トークン（#97）は WebMCP（#111）に置き換えた。残っていたトークンも使えないよう表ごと消す
         let pool = pool().await;
-        let created = create_token(&pool, 1, " Claude Code ").await.unwrap();
-        assert!(created.token.starts_with("yomu_"));
-        assert_eq!(created.info.label, "Claude Code");
-        // DB には中身を置かない
-        let stored: String = sqlx::query_scalar("SELECT token_hash FROM import_tokens")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_ne!(stored, created.token);
-        let user = user_by_token(&pool, &created.token).await.unwrap().unwrap();
-        assert_eq!(user.id, 1);
-        assert!(user_by_token(&pool, "yomu_wrong").await.unwrap().is_none());
-        let list = list_tokens(&pool, 1).await.unwrap();
-        assert_eq!(list.len(), 1);
-        assert!(list[0].last_used_at.is_some());
-        // ほかの人は消せない
-        delete_token(&pool, 2, created.info.id).await.unwrap();
-        assert!(
-            user_by_token(&pool, &created.token)
-                .await
-                .unwrap()
-                .is_some()
-        );
-        delete_token(&pool, 1, created.info.id).await.unwrap();
-        assert!(
-            user_by_token(&pool, &created.token)
-                .await
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    #[tokio::test]
-    async fn tokens_are_capped_per_user() {
-        let pool = pool().await;
-        for _ in 0..paper_reader_shared::ai_import::MAX_IMPORT_TOKENS {
-            create_token(&pool, 1, "x").await.unwrap();
-        }
-        assert!(create_token(&pool, 1, "x").await.is_err());
-        assert!(create_token(&pool, 2, "x").await.is_ok());
-    }
-
-    #[test]
-    fn bearer_tokens_are_read_only_in_our_shape() {
-        let mut h = HeaderMap::new();
-        h.insert("authorization", "Bearer yomu_abcDEF-_123".parse().unwrap());
-        assert_eq!(bearer_token(&h).as_deref(), Some("yomu_abcDEF-_123"));
-        for bad in [
-            "Basic yomu_abc",
-            "Bearer other",
-            "Bearer yomu_a b",
-            "Bearer ",
-        ] {
-            let mut h = HeaderMap::new();
-            h.insert("authorization", bad.parse().unwrap());
-            assert_eq!(bearer_token(&h), None, "{bad}");
-        }
-        assert_eq!(bearer_token(&HeaderMap::new()), None);
+        let n: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'import_tokens'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(n, 0);
     }
 
     #[tokio::test]

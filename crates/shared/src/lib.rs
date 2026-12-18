@@ -14,6 +14,7 @@ pub mod issue;
 pub mod issue_qr;
 pub mod library;
 pub mod lineage;
+pub mod lineage_gen;
 pub mod listing;
 mod mathtex;
 pub mod mylib;

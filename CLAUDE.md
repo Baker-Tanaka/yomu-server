@@ -72,9 +72,9 @@ GET /api/my-library / PUT /api/my-library / DELETE /api/my-library?paper_id=
                                    ネット記事（#79）は https の URL だけを覚え、画面がブラウザーの新しいタブで開く（#94。サーバーは取得・保存しない）
 PUT  /api/tags / PUT /api/tags/note … 論文（か共有された PDF の pdf:<共有キー>）の自分のタグと、タグの説明（利用者ごと）
 POST /api/import                … 生成 AI が調べた論文の取り込み（#97）: JSON（ai・purpose・papers・lineage）か、manifest.json と PDF（と lineage.xml）の ZIP。論文はマイライブラリ、PDF は自分の PDF に入れ、
-                                   タグ（足す）・メモ（無いときだけ）と、経緯（paper_origins。タグとは別で消えない）を付ける。ログインのほか連携トークン（Authorization: Bearer）でも使える
-GET  /api/import-tokens / POST /api/import-tokens / DELETE /api/import-tokens?id=
-                                 … 連携トークン（#97。Claude Code 用。DB にはハッシュだけ、中身は作ったときだけ返す。/api/import にしか使えない。1 人 5 個まで）
+                                   タグ（足す）・メモ（無いときだけ）と、経緯（paper_origins。タグとは別で消えない）を付ける。ログインしているときだけ（#111 で連携トークンはやめた）。
+                                   ブラウザーの AI エージェントは WebMCP（#111。crates/web/assets/webmcp.js が document.modelContext にツールを登録。このタブのログインで API を呼び、
+                                   書き込みは利用者に確かめてから）で取り込む
 GET  /api/notes?key= / PUT /api/notes … 論文のメモ（#84。利用者ごとに論文 1 つにつき 1 つ。Markdown（#86）で、画面はリンクを http・https だけ開く）。
                                    共有したメモはログインしている全員が読める（直す・消すのは本人だけ）
 GET  /api/groups / POST /api/groups / POST /api/groups/{id} / DELETE /api/groups/{id} / PUT・DELETE /api/groups/{id}/members / GET /api/members
@@ -83,9 +83,10 @@ GET  /api/groups / POST /api/groups / POST /api/groups/{id} / DELETE /api/groups
 GET  /api/groups/{id}/links / POST /api/groups/{id}/links / DELETE /api/groups/{id}/links/{link_id}
                                  … 共有グループのリンク集（#107）: Teams・共有フォルダなど。メンバーが見て登録し、消すのは本人・グループの管理者。
                                    http・https・smb・file・msteams・UNC パスだけ（画面は http・https だけを開き、ほかはコピー。サーバーは先を取りに行かない）
-GET  /api/lineage / POST /api/lineage / GET・POST・DELETE /api/lineage/{id}
+GET  /api/lineage / POST /api/lineage / GET・POST・DELETE /api/lineage/{id} / POST /api/lineage/generate
                                  … 系統図（論文グラフの「🌳 系統図」）: XML（書き方は shared の lineage::SPEC）を roxmltree で読み（DTD は読まない）確かめて保存する。
-                                   持ち主のもので、ツリーと同じくグループを範囲にして共有できる（読むだけ）。生成 AI の取り込み（/api/import の lineage・ZIP の lineage.xml）でも作る
+                                   持ち主のもので、ツリーと同じくグループを範囲にして共有できる（読むだけ）。生成 AI の取り込み（/api/import の lineage・ZIP の lineage.xml）でも作る。
+                                   generate（#110）は論文グラフのツリーの論文からローカル LLM が系統・省略名・関係を JSON で答え、題名・年月（arXiv の ID）はツリーから決めて作る
 GET  /api/library/trees / POST /api/library/trees / POST・DELETE /api/library/trees/{id} / POST /api/library/move
                                  … 論文グラフのツリー（#100）: 名前を付けて分ける。`GET /api/library?tree=` はそのツリーの論文（共有されたツリーは読むだけ）。
                                    `tree_id = 0` は利用者ごとの「マイツリー」（消せない）。ツリーを消すと論文は「マイツリー」へ移る。共有の範囲はグループ
@@ -153,7 +154,7 @@ GET  /api/pdfs / POST /api/pdfs?name= / GET /api/pdfs/{id}/file / POST /api/pdfs
 POST /api/pdfs/shared/{key}     … PDF の共有リンク（/?pdf=<共有キー = 中身の SHA-256>&p=<ページ>）を開いた人の PDF に、その PDF を加えて返す
 GET  /api/users / POST /api/users / POST /api/users/{id} / DELETE /api/users/{id}
                                  … 利用者の管理（Webアプリのアドミンだけ）。追加のときに、アカウントを作る前のデータ（user_id = 0）を引き継がせられる
-                                   （/api は health と auth/* などを除きログインが要る。単語帳・付箋・後で読む・マイライブラリ・タグ・メモ・取り込みの経緯と連携トークン・見た論文・履歴・ランキング・知識・設定・Issue のアカウントは
+                                   （/api は health と auth/* などを除きログインが要る。単語帳・付箋・後で読む・マイライブラリ・タグ・メモ・取り込みの経緯・見た論文・履歴・ランキング・知識・設定・Issue のアカウントは
                                    利用者ごと、論文と解説のキャッシュは共有。docs/api.md）
 
 # 設定（環境変数, .env 可）

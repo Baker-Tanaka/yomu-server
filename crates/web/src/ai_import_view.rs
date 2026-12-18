@@ -2,15 +2,17 @@
 //!
 //! - ファイルから: AI の名前と調べものを入れると、形を守らせるプロンプトを出す（コピーして生成 AI に渡す）。
 //!   返ってきた JSON（か、`manifest.json` と PDF の ZIP）を選ぶと取り込み、論文ごとの結果を出す
-//! - Claude Code と連携: 連携トークンを作り（中身は 1 度だけ見せる）、環境変数に入れる手順と、Claude Code に渡すプロンプトを出す。
-//!   プロンプトにはトークンの中身を書かない
+//! - 系統図（#109）: レ点で、プロンプトに系統図の XML の書き方を足す。対象は調べた論文か、論文グラフのツリーの論文も入れるか。
+//!   書き方とひな形もここに出す（論文グラフの系統図の画面からここへ移した）
+//! - ブラウザーの AI エージェントと連携（WebMCP。#111）: このタブにツールを登録し、エージェントがログインのまま取り込む。
+//!   トークンは使わない（Claude Code の連携トークンはやめた）
 
 use std::cell::RefCell;
 
 use eframe::egui::{self, RichText};
 use paper_reader_shared::ai_import::{
-    ImportResult, ImportTokenInfo, ImportTokenPut, MAX_AI_NAME_CHARS, MAX_PURPOSE_CHARS, TOKEN_ENV,
-    claude_code_prompt, import_prompt,
+    ImportResult, LineageAsk, MAX_AI_NAME_CHARS, MAX_PURPOSE_CHARS, WEBMCP_TOOLS, import_prompt,
+    webmcp_prompt,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -22,14 +24,10 @@ struct View {
     purpose: String,
     busy: bool,
     result: Option<Result<ImportResult, String>>,
-    tokens: Option<Vec<ImportTokenInfo>>,
-    tokens_loading: bool,
-    token_error: Option<String>,
-    new_label: String,
-    /// 作ったばかりのトークン（この画面を離れるまで見せる）
-    created: Option<String>,
     /// 系統図（XML）も作らせる（プロンプトに書き方を足す。既定はオン）
     with_lineage: bool,
+    /// 系統図に、論文グラフのツリーの論文も入れる（ツリーの番号。None なら調べた論文だけ）
+    lineage_tree: Option<i64>,
 }
 
 impl Default for View {
@@ -39,12 +37,8 @@ impl Default for View {
             purpose: String::new(),
             busy: false,
             result: None,
-            tokens: None,
-            tokens_loading: false,
-            token_error: None,
-            new_label: "Claude Code".into(),
-            created: None,
             with_lineage: true,
+            lineage_tree: None,
         }
     }
 }
@@ -58,23 +52,121 @@ fn with<R>(f: impl FnOnce(&mut View) -> R) -> R {
 }
 
 /// ページの中身。
-pub fn page(ui: &mut egui::Ui, p: &Palette) {
+pub fn page(this: &crate::state::SharedRef, ui: &mut egui::Ui, p: &Palette) {
     let ctx = ui.ctx().clone();
-    let mut lineage = with(|v| v.with_lineage);
-    ui.checkbox(&mut lineage, "🌳 系統図（XML）も作らせる")
-        .on_hover_text(
-            "プロンプトに系統図の XML の書き方を足し、調べた論文の系譜を作らせます。取り込むと論文ライブラリの「🕸 論文グラフ」→「🌳 系統図」に入ります。外すと論文だけを調べさせます",
-        );
-    with(|v| v.with_lineage = lineage);
-    ui.add_space(6.0);
-    file_section(ui, p, &ctx);
+    let ask = lineage_section(this, ui, p);
+    ui.add_space(8.0);
+    file_section(ui, p, &ctx, &ask);
     ui.add_space(12.0);
-    claude_section(ui, p, &ctx);
+    webmcp_section(ui, p, &ctx, &ask);
+}
+
+/// 系統図も作らせるか（#109）。レ点と、対象（調べた論文だけか、論文グラフのツリーの論文も入れるか）、書き方。
+fn lineage_section(this: &crate::state::SharedRef, ui: &mut egui::Ui, p: &Palette) -> LineageAsk {
+    let ctx = ui.ctx().clone();
+    let (mut on, mut tree) = with(|v| (v.with_lineage, v.lineage_tree));
+    let trees: Vec<(i64, String, u32)> = this
+        .borrow()
+        .library
+        .trees
+        .iter()
+        .filter(|t| t.count > 0)
+        .map(|t| (t.id, t.name.clone(), t.count))
+        .collect();
+    let mut ask = LineageAsk::Off;
+    theme::card(ui, |ui| {
+        ui.checkbox(&mut on, "🌳 系統図（XML）も作らせる")
+            .on_hover_text(
+                "下のプロンプトに系統図の XML の書き方を足し、論文の系譜を作らせます。取り込むと「🕸 論文グラフ」→「🌳 系統図」に入ります。外すと論文だけを調べさせます",
+            );
+        if !on {
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("系統図にする論文:").size(12.5).color(p.weak));
+            let label = tree
+                .and_then(|id| trees.iter().find(|t| t.0 == id))
+                .map_or_else(
+                    || "調べた論文だけ".to_string(),
+                    |t| format!("調べた論文 ＋ ツリー「{}」（{} 本）", t.1, t.2),
+                );
+            egui::ComboBox::from_id_salt("ai_import_lineage_tree")
+                .selected_text(label)
+                .width(320.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut tree, None, "調べた論文だけ");
+                    for (id, name, count) in &trees {
+                        ui.selectable_value(
+                            &mut tree,
+                            Some(*id),
+                            format!("調べた論文 ＋ ツリー「{name}」（{count} 本）"),
+                        );
+                    }
+                });
+        });
+        if trees.is_empty() {
+            ui.label(
+                RichText::new(
+                    "論文グラフのツリーに論文を入れると、そのツリーの論文も系統図の対象にできます",
+                )
+                .size(12.0)
+                .color(p.weak),
+            );
+        }
+        egui::CollapsingHeader::new(
+            RichText::new("系統図の XML の書き方・ひな形")
+                .size(12.5)
+                .color(p.accent),
+        )
+        .id_salt("ai_import_lineage_spec")
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(paper_reader_shared::lineage::SPEC)
+                    .size(12.0)
+                    .color(p.weak),
+            );
+            if theme::subtle_button(ui, "📋 ひな形をコピー").clicked() {
+                ctx.copy_text(paper_reader_shared::lineage::TEMPLATE_XML.to_string());
+            }
+        });
+        ask = match tree.and_then(|id| {
+            let s = this.borrow();
+            let name = s.library.trees.iter().find(|t| t.id == id)?.name.clone();
+            // 論文の一覧は、いま論文グラフで開いているツリーのものだけ手元にある
+            (s.library.tree_id == id && !s.library.loading).then(|| {
+                let papers = s
+                    .library
+                    .nodes
+                    .iter()
+                    .map(|n| (n.paper_id.clone(), n.title.clone()))
+                    .collect::<Vec<_>>();
+                (name, papers)
+            })
+        }) {
+            Some((tree, papers)) => LineageAsk::Papers { tree, papers },
+            None => LineageAsk::Researched,
+        };
+        if tree.is_some() && ask == LineageAsk::Researched {
+            ui.label(
+                RichText::new("このツリーの論文を読み込んでいます…（論文グラフで開いているツリーに切り替えます）")
+                    .size(12.0)
+                    .color(p.weak),
+            );
+            if let Some(id) = tree {
+                crate::tree_bar::select(this, &ctx, id);
+            }
+        }
+    });
+    with(|v| {
+        v.with_lineage = on;
+        v.lineage_tree = tree;
+    });
+    ask
 }
 
 // ───────────── ファイルから ─────────────
 
-fn file_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
+fn file_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, ask: &LineageAsk) {
     theme::card(ui, |ui| {
         theme::section_title(ui, "📄 生成 AI の結果（JSON・ZIP）を取り込む");
         ui.label(
@@ -121,7 +213,7 @@ fn file_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
                     .color(p.weak),
             );
         } else {
-            let prompt = import_prompt(ai.trim(), purpose.trim(), with(|v| v.with_lineage));
+            let prompt = import_prompt(ai.trim(), purpose.trim(), ask);
             prompt_box(
                 ui,
                 p,
@@ -304,56 +396,38 @@ fn pick_file(ctx: &egui::Context) -> Result<(), String> {
     Ok(())
 }
 
-// ───────────── Claude Code と連携 ─────────────
+// ───────────── ブラウザーの AI エージェントと連携（WebMCP。#111） ─────────────
 
-fn claude_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
-    ensure_tokens(ctx);
+fn webmcp_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, ask: &LineageAsk) {
+    use crate::webmcp::Status;
     theme::card(ui, |ui| {
-        theme::section_title(ui, "💻 Claude Code と連携する");
+        theme::section_title(ui, "🌐 ブラウザーの AI エージェントと連携する（WebMCP）");
         ui.label(
             RichText::new(
-                "連携トークンを作って Claude Code の環境変数に入れると、Claude Code が調べた論文をこのサーバーに直接登録できます。\
-                 トークンでできるのは論文の取り込みだけです。要らなくなったら消してください",
+                "WebMCP に対応したブラウザーでこの画面を開いていると、ブラウザーの AI エージェントが下のツールで論文を調べて取り込めます。\
+                 ツールはこのタブのログインのまま動き、トークンは要りません。取り込む・系統図を作る前には、ブラウザーで確かめの画面が出ます",
             )
             .size(12.0)
             .color(p.weak),
         );
-        ui.add_space(6.0);
-        token_list(ui, p, ctx);
-        ui.add_space(6.0);
-        let mut label = with(|v| v.new_label.clone());
-        ui.horizontal_wrapped(|ui| {
-            theme::add_text_edit(
-                ui,
-                egui::TextEdit::singleline(&mut label)
-                    .hint_text("トークンの名前")
-                    .char_limit(40)
-                    .desired_width(180.0),
-            );
-            if theme::primary_button(ui, "＋ 連携トークンを作る", true).clicked() {
-                create_token(ctx, label.clone());
-            }
-        });
-        with(|v| v.new_label = label);
-        if let Some(e) = with(|v| v.token_error.clone()) {
-            ui.label(RichText::new(e).color(p.error));
-        }
-        if let Some(token) = with(|v| v.created.clone()) {
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new("作ったトークン（この画面を離れると二度と見られません）")
-                    .strong()
-                    .color(p.strong),
-            );
-            let export = format!("export {TOKEN_ENV}={token}");
-            prompt_box(
-                ui,
-                p,
-                ctx,
-                "ai_import_token",
-                &export,
-                "📋 コピー（シェルに貼って環境変数にする）",
-            );
+        let (text, color) = match crate::webmcp::status() {
+            Status::Installed(n) => (format!("✔ このタブに {n} 個のツールを登録しています"), p.ok),
+            Status::Installing => ("ツールを登録しています…".to_string(), p.weak),
+            Status::Unsupported => (
+                "このブラウザーは WebMCP に対応していません（対応したブラウザーで開くと使えます）"
+                    .to_string(),
+                p.weak,
+            ),
+            Status::Failed(e) => (format!("ツールを登録できませんでした: {e}"), p.error),
+            Status::Unknown => ("確かめています…".to_string(), p.weak),
+        };
+        ui.label(RichText::new(text).size(12.5).color(color));
+        ui.add_space(4.0);
+        for (name, description) in WEBMCP_TOOLS {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(*name).monospace().size(12.0).color(p.text));
+                ui.label(RichText::new(*description).size(12.0).color(p.weak));
+            });
         }
         ui.add_space(8.0);
         let purpose = with(|v| v.purpose.clone());
@@ -362,9 +436,8 @@ fn claude_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
         } else {
             purpose.trim().to_string()
         };
-        let origin = crate::dom::origin().unwrap_or_default();
         ui.label(
-            RichText::new("Claude Code に渡すプロンプト（調べものは上の欄から入ります）")
+            RichText::new("AI エージェントに渡すプロンプト（調べものは上の欄から入ります）")
                 .size(12.5)
                 .color(p.strong),
         );
@@ -372,112 +445,9 @@ fn claude_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
             ui,
             p,
             ctx,
-            "ai_import_claude",
-            &claude_code_prompt(&origin, &purpose, with(|v| v.with_lineage)),
-            "📋 Claude Code 用のプロンプトをコピー",
+            "ai_import_webmcp",
+            &webmcp_prompt(&purpose, ask),
+            "📋 AI エージェント用のプロンプトをコピー",
         );
     });
-}
-
-fn ensure_tokens(ctx: &egui::Context) {
-    let need = with(|v| {
-        let need = v.tokens.is_none() && !v.tokens_loading && v.token_error.is_none();
-        if need {
-            v.tokens_loading = true;
-        }
-        need
-    });
-    if !need {
-        return;
-    }
-    let ctx = ctx.clone();
-    wasm_bindgen_futures::spawn_local(async move {
-        let result = crate::api::fetch_import_tokens().await;
-        with(|v| {
-            v.tokens_loading = false;
-            match result {
-                Ok(t) => v.tokens = Some(t),
-                Err(e) => v.token_error = Some(e),
-            }
-        });
-        ctx.request_repaint();
-    });
-}
-
-fn token_list(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
-    let Some(tokens) = with(|v| v.tokens.clone()) else {
-        ui.spinner();
-        return;
-    };
-    if tokens.is_empty() {
-        ui.label(
-            RichText::new("連携トークンはまだありません")
-                .size(12.5)
-                .color(p.weak),
-        );
-        return;
-    }
-    for t in tokens {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(format!("🔑 {}", t.label)).color(p.strong));
-            let used = t
-                .last_used_at
-                .map_or("まだ使っていません".to_string(), |at| {
-                    format!("最後に使った {}", crate::app::format_time(at))
-                });
-            ui.label(
-                RichText::new(format!(
-                    "作成 {}・{used}",
-                    crate::app::format_time(t.created_at)
-                ))
-                .size(11.5)
-                .color(p.weak),
-            );
-            if theme::confirm_delete_button(
-                ui,
-                ("import_token_delete", t.id),
-                "消す",
-                "このトークンを消します。このトークンを使っている Claude Code からは取り込めなくなります。",
-                true,
-            ) {
-                delete_token(ctx, t.id);
-            }
-        });
-    }
-}
-
-fn create_token(ctx: &egui::Context, label: String) {
-    let ctx = ctx.clone();
-    wasm_bindgen_futures::spawn_local(async move {
-        let result = crate::api::create_import_token(&ImportTokenPut { label }).await;
-        with(|v| match result {
-            Ok(created) => {
-                v.created = Some(created.token);
-                v.tokens.get_or_insert_with(Vec::new).push(created.info);
-                v.token_error = None;
-            }
-            Err(e) => v.token_error = Some(e),
-        });
-        ctx.request_repaint();
-    });
-}
-
-fn delete_token(ctx: &egui::Context, id: i64) {
-    let ctx = ctx.clone();
-    wasm_bindgen_futures::spawn_local(async move {
-        let result = crate::api::delete_import_token(id).await;
-        with(|v| match result {
-            Ok(list) => {
-                v.tokens = Some(list);
-                v.token_error = None;
-            }
-            Err(e) => v.token_error = Some(e),
-        });
-        ctx.request_repaint();
-    });
-}
-
-/// 画面を離れたら、作ったトークンの表示を消す（もう一度は見せない）。
-pub fn forget_created() {
-    with(|v| v.created = None);
 }

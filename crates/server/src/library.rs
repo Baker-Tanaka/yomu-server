@@ -80,13 +80,7 @@ pub async fn get_library(
 ) -> AppResult<Json<LibraryResponse>> {
     let tree = query.ok().and_then(|Query(q)| q.tree);
     let view = crate::trees::resolve(&state.db, &user, tree).await?;
-    let nodes: Vec<LibraryNode> = list_nodes(&state.db, view.owner_id)
-        .await?
-        .into_iter()
-        .zip(node_trees(&state.db, view.owner_id).await?)
-        .filter(|(n, t)| t == &view.tree_id && !n.paper_id.is_empty())
-        .map(|(n, _)| n)
-        .collect();
+    let nodes = tree_nodes(&state.db, view.owner_id, view.tree_id).await?;
     // 自動サーチ論文は自分のもの。共有されたツリーを読むときは出さない
     let suggestions = if view.read_only {
         Vec::new()
@@ -112,6 +106,21 @@ pub async fn get_library(
 }
 
 /// `list_nodes` と同じ並びで、論文ごとのツリーの番号。
+/// 持ち主の、1 つのツリーの論文（見てよいかは呼ぶ側が trees::resolve で確かめる）。
+pub(crate) async fn tree_nodes(
+    pool: &SqlitePool,
+    owner: i64,
+    tree_id: i64,
+) -> sqlx::Result<Vec<LibraryNode>> {
+    Ok(list_nodes(pool, owner)
+        .await?
+        .into_iter()
+        .zip(node_trees(pool, owner).await?)
+        .filter(|(n, t)| *t == tree_id && !n.paper_id.is_empty())
+        .map(|(n, _)| n)
+        .collect())
+}
+
 async fn node_trees(pool: &SqlitePool, uid: i64) -> sqlx::Result<Vec<i64>> {
     sqlx::query_scalar(
         "SELECT tree_id FROM library_nodes WHERE user_id = ? ORDER BY added_at, paper_id",
@@ -432,7 +441,7 @@ fn parse_queries(content: &str) -> Vec<String> {
 }
 
 /// LLM（同時 1 件の枠）に JSON を返させる。
-async fn complete_json(
+pub(crate) async fn complete_json(
     state: &AppState,
     system: &str,
     user: &str,

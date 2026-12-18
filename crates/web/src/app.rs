@@ -2713,6 +2713,8 @@ impl eframe::App for PaperReaderApp {
         self.placed_inputs.clear();
         // ログインしていなければ、ログイン（初期設定）の画面だけを出す
         crate::account_view::watch_auth_lost(&self.account);
+        // ブラウザーの AI エージェント向けのツール（WebMCP。#111）: ログインしているあいだだけ登録する
+        crate::webmcp::sync(&ctx, self.account.borrow().logged_in());
         // どの画面にも出す報告のボタン（機能が有効で、ログインしていて、報告・Issue 実装の画面を開いていないとき）
         let feedback_on = self.feedback_enabled();
         // スマホは見出しの 💬 から開く（浮かぶボタンは解説のシートの中身に重なるので出さない）

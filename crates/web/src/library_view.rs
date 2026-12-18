@@ -222,8 +222,6 @@ fn sidebar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, view: LibraryView) 
 
 /// 見るものを切り替える（一覧は必要なら読み直す）。
 pub fn set_view(this: &SharedRef, ctx: &egui::Context, v: LibraryView) {
-    // 作った連携トークンは、画面を離れたら二度と見せない（#97）
-    crate::ai_import_view::forget_created();
     {
         let mut s = this.borrow_mut();
         s.library.view = v;
@@ -1094,7 +1092,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
                     LibraryView::Mine => crate::mylib_view::mine_view(this, ui, &p),
                     LibraryView::Tags => crate::mylib_view::tags_view(this, ui, &p),
                     LibraryView::Import => {
-                        crate::ai_import_view::page(ui, &p);
+                        crate::ai_import_view::page(this, ui, &p);
                         if crate::ai_import_view::take_open_graph() {
                             actions.push(Action::SetView(LibraryView::Graph));
                         }

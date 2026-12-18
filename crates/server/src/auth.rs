@@ -349,7 +349,6 @@ const PERSONAL_TABLES: &[&str] = &[
     "issue_accounts",
     "paper_notes",
     "user_access",
-    "import_tokens",
     "paper_origins",
 ];
 
@@ -482,11 +481,6 @@ fn is_public(path: &str) -> bool {
     )
 }
 
-/// 連携トークンで使える API（#97。`/api` より後ろのパス。nest の中では `/api` が外れて届く）
-fn is_import(path: &str) -> bool {
-    path.strip_prefix("/api").unwrap_or(path) == "/import"
-}
-
 /// `/api` の要求でセッションを確かめ、利用者を [`CurrentUser`] として渡す。
 pub async fn require_login(
     State(state): State<AppState>,
@@ -499,19 +493,6 @@ pub async fn require_login(
             Err(e) => return AppError::Internal(e.into()).into_response(),
         },
         None => None,
-    };
-    // 生成 AI 連携（#97）: 取り込みだけは連携トークン（Authorization: Bearer）でも使える
-    let user = match user {
-        None if is_import(req.uri().path()) => {
-            match crate::ai_import::bearer_token(req.headers()) {
-                Some(token) => match crate::ai_import::user_by_token(&state.db, &token).await {
-                    Ok(u) => u,
-                    Err(e) => return AppError::Internal(e.into()).into_response(),
-                },
-                None => None,
-            }
-        }
-        u => u,
     };
     match user {
         Some(user) => {
@@ -862,16 +843,6 @@ pub async fn delete_user(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_the_import_path_accepts_tokens() {
-        // nest の中では /api が外れて届く
-        assert!(is_import("/import"));
-        assert!(is_import("/api/import"));
-        assert!(!is_import("/import-tokens"));
-        assert!(!is_import("/my-library"));
-        assert!(!is_import("/api/import/x"));
-    }
 
     #[test]
     fn setup_only_from_tailnet_users_or_the_mac() {

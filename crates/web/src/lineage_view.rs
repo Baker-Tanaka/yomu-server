@@ -50,6 +50,8 @@ struct State {
     scroll_to_selected: bool,
     paste: String,
     busy: bool,
+    /// ローカル LLM で作っているところ（#110）
+    generating: bool,
     share_on: bool,
     share_only: bool,
     share_ids: Vec<i64>,
@@ -75,6 +77,7 @@ impl Default for State {
             scroll_to_selected: false,
             paste: String::new(),
             busy: false,
+            generating: false,
             share_on: false,
             share_only: false,
             share_ids: Vec::new(),
@@ -249,7 +252,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<
 fn empty_help(ui: &mut egui::Ui, p: &Palette) {
     ui.label(
         RichText::new(
-            "まだ系統図はありません。上の「📂 XML を読み込む」「📋 XML を貼り付けて作る」で作るか、論文ライブラリの「✨ AI から取り込む」で生成 AI に作らせられます（系統図も作らせる、にレ点）。",
+            "まだ系統図はありません。上の「✨ ローカル LLM で今のツリーから作る」「📂 XML を読み込む」「📋 XML を貼り付けて作る」で作るか、論文ライブラリの「✨ AI から取り込む」で生成 AI に作らせられます（系統図も作らせる、にレ点）。",
         )
         .color(p.text),
     );
@@ -283,57 +286,54 @@ fn chooser(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, list: &[LineageInfo
         {
             with(|s| s.message = Some((false, e)));
         }
-        let nodes: Vec<(String, String)> = this
-            .borrow()
-            .library
-            .nodes
-            .iter()
-            .map(|n| (n.paper_id.clone(), n.title.clone()))
-            .collect();
-        if !nodes.is_empty()
-            && theme::subtle_button(ui, "✨ 今のツリーから作らせるプロンプト")
-                .on_hover_text(
-                    "論文グラフの今のツリーの論文から系統図の XML を作らせるプロンプトをコピーします。生成 AI に貼り、出てきた XML を「📋 貼り付けて作る」に入れてください",
-                )
+        // #110: 論文グラフのツリーから、ローカル LLM で作る（LLM の枠は解説と共通。数分かかることがある）
+        let (tree_id, tree_name, count) = {
+            let s = this.borrow();
+            let l = &s.library;
+            let name = l
+                .trees
+                .iter()
+                .find(|t| t.id == l.tree_id)
+                .map_or_else(
+                    || paper_reader_shared::library::DEFAULT_TREE_NAME.to_string(),
+                    |t| t.name.clone(),
+                );
+            (l.tree_id, name, l.nodes.len())
+        };
+        let generating = with(|s| s.generating);
+        if count > 0
+            && theme::subtle_button(ui, "✨ ローカル LLM で今のツリーから作る")
+                .on_hover_text(format!(
+                    "論文グラフのツリー「{tree_name}」の論文（{count} 本）から、この Mac の LLM が系統・省略名・関係を考えて系統図を作ります。\
+                     年月は arXiv の ID から、実機での確かめは「未確認」にします。数分かかることがあります"
+                ))
                 .clicked()
+            && !generating
         {
-            let topic = {
-                let s = this.borrow();
-                s.library
-                    .trees
-                    .iter()
-                    .find(|t| t.id == s.library.tree_id)
-                    .map(|t| t.name.clone())
-                    .unwrap_or_default()
-            };
-            let prompt = paper_reader_shared::lineage::prompt_for_papers(&topic, &nodes);
-            crate::state::copy_to_clipboard(this, &ctx, prompt);
-            with(|s| {
-                s.message = Some((
-                    true,
-                    "プロンプトをコピーしました。生成 AI に貼ってください".into(),
-                ));
-            });
+            generate(&ctx, tree_id);
+        }
+        if generating {
+            ui.spinner();
+            ui.label(
+                RichText::new("LLM が系統図を考えています（数分かかることがあります）")
+                    .size(12.0)
+                    .color(p.weak),
+            );
         }
     });
     let mine = current
         .and_then(|c| list.iter().find(|x| x.id == c))
         .is_some_and(|c| c.mine);
-    egui::CollapsingHeader::new(RichText::new("📋 XML を貼り付けて作る・書き方").color(p.accent))
+    egui::CollapsingHeader::new(RichText::new("📋 XML を貼り付けて作る").color(p.accent))
         .id_salt("lineage_paste")
         .show(ui, |ui| {
             ui.label(
-                RichText::new(paper_reader_shared::lineage::SPEC)
-                    .size(12.0)
-                    .color(p.weak),
+                RichText::new(
+                    "XML の書き方・ひな形と、生成 AI に作らせるプロンプトは、論文ライブラリの「✨ AI から取り込む」にあります（🌳 系統図も作らせる、にレ点）",
+                )
+                .size(12.0)
+                .color(p.weak),
             );
-            if theme::subtle_button(ui, "📋 ひな形をコピー").clicked() {
-                crate::state::copy_to_clipboard(
-                    this,
-                    &ctx,
-                    paper_reader_shared::lineage::TEMPLATE_XML.to_string(),
-                );
-            }
             let mut text = with(|s| s.paste.clone());
             ui.add(
                 egui::TextEdit::multiline(&mut text)
@@ -397,6 +397,36 @@ fn create(ctx: &egui::Context, xml: String) {
                 with(|s| {
                     s.paste.clear();
                     s.message = Some((true, format!("「{}」を作りました", made.title)));
+                });
+                refresh_list(&ctx);
+                open_chart(&ctx, made.id);
+            }
+            Err(e) => with(|s| s.message = Some((false, e))),
+        }
+        ctx.request_repaint();
+    });
+}
+
+/// 論文グラフのツリーから、ローカル LLM で系統図を作る（#110）。
+fn generate(ctx: &egui::Context, tree_id: i64) {
+    with(|s| {
+        s.generating = true;
+        s.message = None;
+    });
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = crate::api::generate_lineage(tree_id).await;
+        with(|s| s.generating = false);
+        match result {
+            Ok(made) => {
+                with(|s| {
+                    s.message = Some((
+                        true,
+                        format!(
+                            "「{}」を作りました（LLM の推定です。関係・系統を確かめ、必要なら XML で保存して直してください）",
+                            made.title
+                        ),
+                    ));
                 });
                 refresh_list(&ctx);
                 open_chart(&ctx, made.id);

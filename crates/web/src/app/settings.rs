@@ -151,6 +151,8 @@ impl App {
             let resp = theme::card_button(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
+                        // 右の「›」の幅を空けて折り返す（文字が › にくっつかないように）
+                        ui.set_max_width((ui.available_width() - 28.0).max(120.0));
                         ui.label(
                             RichText::new(page.title())
                                 .size(crate::theme::body())
@@ -409,22 +411,19 @@ impl App {
             .color(p.weak),
         );
         let mut guided = features.guided;
-        if theme::switch_row(ui, &mut guided, "\u{E63A} 補助輪モード（英語が苦手な方・初めての方向け）", Some("操作の案内を多めに出します。オンにすると「選択したら自動で解説」とスラッシュリーディングもオンにします")).changed()
+        if theme::switch_row(
+            ui,
+            &mut guided,
+            "\u{E63A} 補助輪モード（英語が苦手な方・初めての方向け）",
+            Some("各画面に操作の案内を出し、単語も英文もすぐ解説します"),
+        )
+        .changed()
         {
             features.guided = guided;
             state::set_features(&self.shared, ui.ctx(), features.clone());
             return;
         }
-        ui.label(
-            RichText::new(if guided {
-                "案内を多めに出しています。慣れたらオフにすると画面がすっきりします"
-            } else {
-                "オンにすると、各画面に操作の案内を出し、選んだ英文をすぐ和訳します"
-            })
-            .small()
-            .color(p.text),
-        );
-        ui.add_space(6.0);
+        ui.add_space(10.0);
         let hints = [
             "単語の辞書・AI 訳と、語・英文の和訳・文構造・文法の解説",
             "数式の記号の意味と式の読み解き",
@@ -434,7 +433,7 @@ impl App {
         let mut changed = false;
         let mut moved: Option<(usize, usize)> = None;
         ui.label(
-            RichText::new("左のつまみ（⠿）をドラッグして、優先順を並べ替えます")
+            RichText::new("左のつまみ（\u{EAE2}）をドラッグして、優先順を並べ替えます")
                 .size(crate::theme::caption())
                 .color(p.weak),
         );
@@ -448,7 +447,7 @@ impl App {
                 let handle = ui
                     .dnd_drag_source(ui.make_persistent_id(("feature_order", i)), i, |ui| {
                         ui.label(
-                            RichText::new(format!("⠿ {}.", i + 1))
+                            RichText::new(format!("\u{EAE2} {}.", i + 1))
                                 .size(crate::theme::title())
                                 .color(p.weak),
                         );

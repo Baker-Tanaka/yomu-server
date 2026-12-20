@@ -499,18 +499,25 @@ fn pick_bar(ui: &mut egui::Ui, p: &Palette, g: &GraphState, multi: &mut bool, cl
 fn legend(ui: &mut egui::Ui, p: &Palette) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
+        // 項目の中では折り返さず、項目の間で折り返す（「保存した論 文」のように切れないように）
         let item = |ui: &mut egui::Ui, mark: &str, color: Color32, text: &str| {
-            ui.label(
-                RichText::new(mark)
-                    .size(crate::theme::caption())
-                    .strong()
-                    .color(color),
-            );
-            ui.label(
-                RichText::new(text)
-                    .size(crate::theme::caption())
-                    .color(p.weak),
-            );
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
+                ui.label(
+                    RichText::new(mark)
+                        .size(crate::theme::caption())
+                        .strong()
+                        .color(color),
+                );
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(text)
+                            .size(crate::theme::caption())
+                            .color(p.weak),
+                    )
+                    .wrap_mode(egui::TextWrapMode::Extend),
+                );
+            });
         };
         item(ui, "━", p.ok, "保存した親子");
         item(ui, "─", p.weak, "引用");

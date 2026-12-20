@@ -452,7 +452,9 @@ impl PaperReaderApp {
     /// テーマの切り替えボタンの記号と説明（押すと 自動 → ライト → ダーク → 自動）。
     fn theme_toggle_label(&self) -> (&'static str, &'static str) {
         match self.theme {
-            dom::ThemeChoice::System => ("\u{E18C}", "テーマ: 自動（OS の設定）。クリックでライトに"),
+            dom::ThemeChoice::System => {
+                ("\u{E18C}", "テーマ: 自動（OS の設定）。クリックでライトに")
+            }
             dom::ThemeChoice::Light => ("\u{E472}", "テーマ: ライト。クリックでダークに"),
             dom::ThemeChoice::Dark => ("\u{E330}", "テーマ: ダーク。クリックで自動（OS の設定）に"),
         }

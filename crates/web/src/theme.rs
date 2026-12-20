@@ -210,7 +210,9 @@ fn visuals(theme: Theme, p: &Palette) -> egui::Visuals {
         wv.corner_radius = radius;
         wv.expansion = 0.0;
     }
-    w.inactive.bg_stroke = Stroke::NONE;
+    // 素の ui.button() も副のボタンと同じ見た目（白地に枠）にする（灰色の塗りと混ざると強弱が分かりにくい）
+    w.inactive.weak_bg_fill = p.card;
+    w.inactive.bg_stroke = Stroke::new(1.0, p.card_stroke);
     w.inactive.fg_stroke = Stroke::new(1.0, p.text);
     w.hovered.bg_stroke = Stroke::new(1.0, p.accent.gamma_multiply(0.6));
     w.hovered.fg_stroke = Stroke::new(1.5, p.strong);
@@ -485,12 +487,11 @@ pub fn first_time_tip(ui: &mut egui::Ui, key: &str, text: &str, always: bool) {
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(text).size(body()).color(p.text));
-                if !always && quiet_button(ui, "わかった").clicked() {
-                    crate::dom::save_bool(&storage_key, true);
-                }
-            });
+            // 文は幅いっぱいで折り返し、「わかった」はいつも下の行の左端に置く（位置がばらつかないように）
+            ui.add(egui::Label::new(RichText::new(text).size(body()).color(p.text)).wrap());
+            if !always && quiet_button(ui, "わかった").clicked() {
+                crate::dom::save_bool(&storage_key, true);
+            }
         });
     ui.add_space(8.0);
 }

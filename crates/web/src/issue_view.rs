@@ -159,7 +159,11 @@ fn tracker_summary(ui: &mut egui::Ui, p: &Palette, panel: &IssuePanel) {
         ),
         None => "Issue の送り先はまだ設定されていません（Webアプリのアドミンが設定します）".into(),
     };
-    ui.label(RichText::new(text).size(12.0).color(p.weak));
+    ui.label(
+        RichText::new(text)
+            .size(crate::theme::caption())
+            .color(p.weak),
+    );
 }
 
 /// 登録したアカウントが、今の送り先で使えるか（GitLab はサーバーが同じか）。
@@ -192,14 +196,18 @@ fn account_row(
             Some(acc) => {
                 ui.label(RichText::new(format!("@{}", acc.login)).color(p.text));
                 if provider == IssueProvider::Gitlab {
-                    ui.label(RichText::new(&acc.host_url).size(11.5).color(p.weak));
+                    ui.label(
+                        RichText::new(&acc.host_url)
+                            .size(crate::theme::caption())
+                            .color(p.weak),
+                    );
                 }
                 if !usable(acc, tracker.as_ref(), &gitlab_url) {
                     ui.label(
                         RichText::new(
                             "送り先の GitLab のサーバーが変わったため、登録し直してください",
                         )
-                        .size(11.5)
+                        .size(crate::theme::caption())
                         .color(p.error),
                     );
                 }
@@ -214,7 +222,11 @@ fn account_row(
                 }
             }
             None => {
-                ui.label(RichText::new("未登録").size(12.0).color(p.weak));
+                ui.label(
+                    RichText::new("未登録")
+                        .size(crate::theme::caption())
+                        .color(p.weak),
+                );
             }
         }
     });
@@ -223,14 +235,14 @@ fn account_row(
             RichText::new(
                 "サーバーに ISSUE_TOKEN_KEY が無いため登録できません（Webアプリのアドミンに伝えてください）",
             )
-            .size(11.5)
+            .size(crate::theme::caption())
             .color(p.weak),
         );
         return action;
     }
     ui.label(
         RichText::new(token_help(provider, &gitlab_url))
-            .size(11.5)
+            .size(crate::theme::caption())
             .color(p.weak),
     );
     let busy = panel.busy;
@@ -252,7 +264,7 @@ fn account_row(
     });
     ui.label(
         RichText::new("または、トークンを貼って登録:")
-            .size(11.5)
+            .size(crate::theme::caption())
             .color(p.weak),
     );
     ui.horizontal(|ui| {
@@ -352,7 +364,7 @@ fn tracker_form(ui: &mut egui::Ui, p: &Palette, panel: &mut IssuePanel) -> Optio
     );
     let problem = tracker_problem(panel);
     if let Some(e) = &problem {
-        ui.label(RichText::new(e).size(11.5).color(p.weak));
+        ui.label(RichText::new(e).size(crate::theme::caption()).color(p.weak));
     }
     let changed = panel.tracker.as_ref().is_some_and(|t| {
         t.tracker.as_ref().map(|t| t.provider) != panel.edit_provider

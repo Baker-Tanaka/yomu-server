@@ -15,7 +15,7 @@ pub fn issue_list(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, ctx: &egui::
     ui.horizontal_wrapped(|ui| {
         ui.label(
             RichText::new("Issue の一覧")
-                .size(13.0)
+                .size(crate::theme::body())
                 .strong()
                 .color(p.text),
         );
@@ -43,7 +43,7 @@ pub fn issue_list(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, ctx: &egui::
             RichText::new(
                 "認証なしで読みました（⚙ でアカウントを登録すると非公開のリポジトリも見られます）",
             )
-            .size(11.0)
+            .size(crate::theme::caption())
             .color(p.weak),
         );
     }
@@ -64,7 +64,11 @@ fn list_footer(
     if list.loading {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(RichText::new("読み込んでいます…").size(12.0).color(p.weak));
+            ui.label(
+                RichText::new("読み込んでいます…")
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
         });
         return;
     }
@@ -74,7 +78,11 @@ fn list_footer(
     }
     if list.page > 0 && list.items.is_empty() {
         let text = format!("{}の Issue はありません", list.filter.label());
-        ui.label(RichText::new(text).size(12.0).color(p.weak));
+        ui.label(
+            RichText::new(text)
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
     }
     if list.has_next && theme::subtle_button(ui, "もっと見る").clicked() {
         state::load_issues(this, ctx, list.filter, list.page + 1);
@@ -97,7 +105,7 @@ fn issue_row(ui: &mut egui::Ui, p: &Palette, item: &IssueSummary) {
             ui.add(
                 egui::Label::new(
                     RichText::new(format!("{mark} #{} {}", item.number, item.title))
-                        .size(13.0)
+                        .size(crate::theme::body())
                         .color(color),
                 )
                 .wrap()
@@ -109,7 +117,11 @@ fn issue_row(ui: &mut egui::Ui, p: &Palette, item: &IssueSummary) {
                 if item.comments > 0 {
                     meta.push_str(&format!("  💬 {}", item.comments));
                 }
-                ui.label(RichText::new(meta).size(11.5).color(p.weak));
+                ui.label(
+                    RichText::new(meta)
+                        .size(crate::theme::caption())
+                        .color(p.weak),
+                );
                 for l in &item.labels {
                     theme::chip(ui, l, p.weak, p.card_stroke);
                 }

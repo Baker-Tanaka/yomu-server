@@ -119,10 +119,14 @@ pub(super) fn zoom_controls(
         let resp = ui
             .put(
                 r,
-                egui::Button::new(RichText::new(label).size(14.0).color(p.text))
-                    .fill(p.card)
-                    .stroke(Stroke::new(1.0, p.card_stroke))
-                    .corner_radius(egui::CornerRadius::same(7)),
+                egui::Button::new(
+                    RichText::new(label)
+                        .size(crate::theme::body())
+                        .color(p.text),
+                )
+                .fill(p.card)
+                .stroke(Stroke::new(1.0, p.card_stroke))
+                .corner_radius(egui::CornerRadius::same(7)),
             )
             .on_hover_text(tip);
         if resp.clicked() {

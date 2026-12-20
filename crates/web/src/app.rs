@@ -122,9 +122,13 @@ impl Default for ModalSize {
 /// 設定を開くボタン。目立ちすぎないよう、枠のない弱い色にする。
 fn gear_button(ui: &mut egui::Ui, p: &Palette) -> bool {
     ui.add(
-        egui::Button::new(RichText::new("⚙").size(18.0).color(p.weak))
-            .frame(false)
-            .min_size(egui::vec2(GEAR_WIDTH, 28.0)),
+        egui::Button::new(
+            RichText::new("⚙")
+                .size(crate::theme::heading())
+                .color(p.weak),
+        )
+        .frame(false)
+        .min_size(egui::vec2(GEAR_WIDTH, 28.0)),
     )
     .on_hover_text("設定（不具合・要望もここから書けます）")
     .clicked()
@@ -352,13 +356,17 @@ impl PaperReaderApp {
             }
             ui.label(
                 RichText::new("論文リーダー")
-                    .size(17.0)
+                    .size(crate::theme::title())
                     .strong()
                     .color(p.strong),
             );
             // 中途半端に省略するくらいなら出さない
             if !mobile && ui.available_width() >= SUBTITLE_MIN_WIDTH {
-                ui.label(RichText::new("for arXiv").size(11.5).color(p.weak));
+                ui.label(
+                    RichText::new("for arXiv")
+                        .size(crate::theme::caption())
+                        .color(p.weak),
+                );
             }
         };
         egui::Sides::new()
@@ -408,7 +416,7 @@ impl PaperReaderApp {
             )
         };
         if count >= 2 {
-            ui.menu_button(RichText::new("🌿").size(15.0), |ui| {
+            ui.menu_button(RichText::new("🌿").size(crate::theme::body()), |ui| {
                 ui.set_min_width(280.0);
                 ui.label(RichText::new("🌿 読み進めた道すじ").strong());
                 crate::trail_view::legend(ui, p);
@@ -553,7 +561,7 @@ impl PaperReaderApp {
         if !has_paper {
             return;
         }
-        let icon = RichText::new("📌").size(15.0);
+        let icon = RichText::new("📌").size(crate::theme::body());
         let icon = if bookmark.is_some() {
             icon.color(theme::BOOKMARK)
         } else {
@@ -587,7 +595,7 @@ impl PaperReaderApp {
         if let Some(b) = &bookmark {
             ui.label(
                 RichText::new(format!("{}  {}…", format_time(b.updated_at), b.snippet))
-                    .size(12.5)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
             if ui.button("↪ 付箋へ移動").clicked() {
@@ -616,7 +624,11 @@ impl PaperReaderApp {
         }
         if let Some(e) = &error {
             ui.add_space(4.0);
-            ui.label(RichText::new(e).size(12.5).color(p.error));
+            ui.label(
+                RichText::new(e)
+                    .size(crate::theme::caption())
+                    .color(p.error),
+            );
         }
         close
     }
@@ -640,7 +652,7 @@ impl PaperReaderApp {
         if !has_paper {
             return;
         }
-        let icon = RichText::new("🔗").size(15.0).color(p.weak);
+        let icon = RichText::new("🔗").size(crate::theme::body()).color(p.weak);
         ui.menu_button(icon, |ui| {
             if self.share_body(ui, p, pdf, &message) {
                 ui.close();
@@ -716,7 +728,7 @@ impl PaperReaderApp {
         if pdf == Some(false) {
             ui.label(
                 RichText::new("リンクを渡した人は、この PDF を見られるようになります")
-                    .size(12.0)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
         }
@@ -758,7 +770,7 @@ impl PaperReaderApp {
             ui.add_space(4.0);
             ui.label(
                 RichText::new(m)
-                    .size(12.5)
+                    .size(crate::theme::caption())
                     .color(if *ok { p.ok } else { p.error }),
             );
         }
@@ -787,7 +799,7 @@ impl PaperReaderApp {
                 "「{}」",
                 paper_reader_shared::tree_image::clip_title(&quote, 40)
             ))
-            .size(12.0)
+            .size(crate::theme::caption())
             .color(p.weak),
         );
         let items = [
@@ -873,9 +885,9 @@ impl PaperReaderApp {
             text.clone()
         };
         // 丸 + 文言の角丸ラベルを、内容の大きさぴったりに描く
-        let galley = ui
-            .painter()
-            .layout_no_wrap(text, theme::body_font(12.0), p.text);
+        let galley =
+            ui.painter()
+                .layout_no_wrap(text, theme::body_font(crate::theme::caption()), p.text);
         let size = if dot_only {
             egui::vec2(26.0, 24.0)
         } else {
@@ -925,7 +937,12 @@ impl PaperReaderApp {
         egui::Sides::new().shrink_left().truncate().show(
             ui,
             |ui| {
-                ui.label(RichText::new(head).size(18.0).strong().color(p.strong));
+                ui.label(
+                    RichText::new(head)
+                        .size(crate::theme::heading())
+                        .strong()
+                        .color(p.strong),
+                );
                 speak_button(ui, p, head);
                 // 品詞は短いので先に出し、長くなる読みを最後にする
                 if let Some((head, meanings)) = r.map(entry_meanings) {
@@ -936,7 +953,7 @@ impl PaperReaderApp {
                             .map(|pos| pos.short())
                             .collect::<Vec<_>>()
                             .join("・");
-                        ui.label(RichText::new(text).size(13.0).color(p.word))
+                        ui.label(RichText::new(text).size(crate::theme::body()).color(p.word))
                             .on_hover_text(POS_HINT);
                     }
                 }
@@ -945,7 +962,7 @@ impl PaperReaderApp {
                     .and_then(|r| r.note.as_ref())
                     .and_then(|n| n.kana.as_deref())
                 {
-                    ui.label(RichText::new(kana).size(13.5).color(p.weak));
+                    ui.label(RichText::new(kana).size(crate::theme::body()).color(p.weak));
                 }
             },
             |ui| {
@@ -970,11 +987,11 @@ impl PaperReaderApp {
             },
             (DictStatus::Idle, _) => (String::new(), true),
         };
-        let label = egui::Label::new(RichText::new(text).size(14.5).color(if weak {
-            p.weak
-        } else {
-            p.text
-        }));
+        let label = egui::Label::new(
+            RichText::new(text)
+                .size(crate::theme::body())
+                .color(if weak { p.weak } else { p.text }),
+        );
         if self.strip_line(ui, p, label) || expand {
             self.shared.borrow_mut().tab = Tab::Explain;
             dom::set_sheet(dom::Sheet::Half);
@@ -1007,7 +1024,11 @@ impl PaperReaderApp {
                 if phase.is_running() {
                     ui.spinner();
                 }
-                ui.label(RichText::new(status).size(13.5).color(p.weak));
+                ui.label(
+                    RichText::new(status)
+                        .size(crate::theme::body())
+                        .color(p.weak),
+                );
             },
             |ui| {
                 if phase == ExplainPhase::Idle {
@@ -1021,7 +1042,7 @@ impl PaperReaderApp {
         // 選べている範囲が分かるように、終わりの方を出す
         let label = egui::Label::new(
             RichText::new(selection_ends(&shown_selection(&text, mode)))
-                .size(14.5)
+                .size(crate::theme::body())
                 .color(p.text),
         );
         let line_clicked = self.strip_line(ui, p, label);
@@ -1153,7 +1174,7 @@ impl PaperReaderApp {
                 rect.left_center() + egui::vec2(10.0, 0.0),
                 egui::Align2::LEFT_CENTER,
                 text,
-                theme::body_font(14.0),
+                theme::body_font(crate::theme::body()),
                 color,
             );
             return false;
@@ -1192,7 +1213,10 @@ impl PaperReaderApp {
                 let toggle = ui
                     .add_sized(
                         [34.0, 34.0],
-                        egui::Button::selectable(web_on, RichText::new("🌐").size(16.0)),
+                        egui::Button::selectable(
+                            web_on,
+                            RichText::new("🌐").size(crate::theme::title()),
+                        ),
                     )
                     .on_hover_text(if web_on {
                         "Web で調べて答える: オン（選んだ語と質問を ollama.com に送って検索します）"
@@ -1269,14 +1293,14 @@ impl PaperReaderApp {
             if searching {
                 ui.label(
                     RichText::new("🌐 Web 検索オン: 選んだ語と質問を ollama.com に送って検索し、出典つきで答えます")
-                        .size(12.0)
+                        .size(crate::theme::caption())
                         .color(p.weak),
                 );
             }
             if turns.is_empty() {
                 ui.label(
                     RichText::new("この解説について、続けて質問できます。")
-                        .size(13.5)
+                        .size(crate::theme::body())
                         .color(p.weak),
                 );
                 ui.horizontal_wrapped(|ui| {
@@ -1348,7 +1372,11 @@ impl PaperReaderApp {
             if let Some(text) = waiting {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new(text).size(12.5).color(p.weak));
+                    ui.label(
+                        RichText::new(text)
+                            .size(crate::theme::caption())
+                            .color(p.weak),
+                    );
                 });
             }
         });
@@ -1418,7 +1446,10 @@ impl PaperReaderApp {
                         theme::chip(ui, &chip, p.accent, p.accent_soft);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if !is_pdf {
-                                ui.hyperlink_to(RichText::new("原文 ↗").size(12.5), source_url);
+                                ui.hyperlink_to(
+                                    RichText::new("原文 ↗").size(crate::theme::caption()),
+                                    source_url,
+                                );
                             }
                             if theme::subtle_button(ui, "別の論文を開く")
                                 .on_hover_text("「論文」タブに切り替えて、URL・ID の欄を出します")
@@ -1432,7 +1463,7 @@ impl PaperReaderApp {
                     ui.add_space(2.0);
                     ui.label(
                         RichText::new(title.clone())
-                            .size(15.5)
+                            .size(crate::theme::title())
                             .strong()
                             .color(p.strong),
                     );
@@ -1592,7 +1623,11 @@ impl PaperReaderApp {
             theme::card(ui, |ui| {
                 ui.horizontal(|ui| {
                     mode_chip(ui, &p, sel.mode);
-                    ui.label(RichText::new("選択中").size(12.0).color(p.weak));
+                    ui.label(
+                        RichText::new("選択中")
+                            .size(crate::theme::caption())
+                            .color(p.weak),
+                    );
                     if can_explain {
                         self.explain_button_at_right(ui);
                     }
@@ -1600,16 +1635,23 @@ impl PaperReaderApp {
                 ui.add_space(2.0);
                 match sel.mode {
                     Mode::Word => {
-                        ui.label(RichText::new(&sel.text).size(22.0).strong().color(p.strong));
+                        ui.label(
+                            RichText::new(&sel.text)
+                                .size(crate::theme::display())
+                                .strong()
+                                .color(p.strong),
+                        );
                     }
                     Mode::Sentence => {
                         let shown = readable_math(&sel.text);
-                        let text = RichText::new(&*shown).size(15.5).color(p.strong);
+                        let text = RichText::new(&*shown)
+                            .size(crate::theme::title())
+                            .color(p.strong);
                         if mobile {
                             // 長い英文で解説が画面の外に出ないよう、数行にまとめる
                             let mut job = egui::text::LayoutJob::simple(
                                 shown.clone().into_owned(),
-                                theme::body_font(15.5),
+                                theme::body_font(crate::theme::title()),
                                 p.strong,
                                 ui.available_width(),
                             );
@@ -1754,14 +1796,14 @@ impl PaperReaderApp {
                         } else {
                             text.as_str()
                         })
-                        .size(12.0)
+                        .size(crate::theme::caption())
                         .color(p.weak),
                     );
                 }
                 LocalPhase::Ready { load_secs } => {
                     ui.label(
                         RichText::new(format!("準備完了（読み込み {load_secs:.1} 秒）"))
-                            .size(12.5)
+                            .size(crate::theme::caption())
                             .color(p.ok),
                     );
                 }
@@ -1800,7 +1842,11 @@ impl PaperReaderApp {
                 return;
             }
             if !run.text.is_empty() {
-                ui.label(RichText::new(run.text.trim()).size(14.5).color(p.text));
+                ui.label(
+                    RichText::new(run.text.trim())
+                        .size(crate::theme::body())
+                        .color(p.text),
+                );
             }
             if let Some(e) = &run.error {
                 notice(ui, p, e);
@@ -1815,7 +1861,7 @@ impl PaperReaderApp {
                         st.decode_tps,
                         st.prefill_tps
                     ))
-                    .size(12.0)
+                    .size(crate::theme::caption())
                     .color(p.weak),
                 );
             }
@@ -1937,7 +1983,7 @@ impl PaperReaderApp {
                 ExplainPhase::Idle if no_feature => {
                     ui.label(
                         RichText::new(state::FEATURES_OFF_MESSAGE)
-                            .size(13.5)
+                            .size(crate::theme::body())
                             .color(p.weak),
                     );
                 }
@@ -1954,7 +2000,7 @@ impl PaperReaderApp {
                                 "「解説する」を押すと、概念や背景の解説がここに流れます。"
                             }
                         })
-                        .size(13.5)
+                        .size(crate::theme::body())
                         .color(p.weak),
                     );
                 }
@@ -1988,7 +2034,11 @@ impl PaperReaderApp {
                 if phase == ExplainPhase::Streaming {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(RichText::new("生成中…").size(12.5).color(p.weak));
+                        ui.label(
+                            RichText::new("生成中…")
+                                .size(crate::theme::caption())
+                                .color(p.weak),
+                        );
                     });
                 }
             }
@@ -2035,7 +2085,7 @@ impl PaperReaderApp {
                 && ui
                     .checkbox(
                         &mut slash,
-                        RichText::new("スラッシュリーディング").size(13.0),
+                        RichText::new("スラッシュリーディング").size(crate::theme::body()),
                     )
                     .on_hover_text(
                         "意味のまとまりごとの区切り（/）と、語順どおりの直訳を表示します",
@@ -2046,7 +2096,10 @@ impl PaperReaderApp {
             }
             let mut auto = self.shared.borrow().auto_explain;
             if ui
-                .checkbox(&mut auto, RichText::new("選択したら自動で解説").size(13.0))
+                .checkbox(
+                    &mut auto,
+                    RichText::new("選択したら自動で解説").size(crate::theme::body()),
+                )
                 .changed()
             {
                 self.shared.borrow_mut().auto_explain = auto;
@@ -2065,7 +2118,7 @@ impl PaperReaderApp {
         }
         ui.label(
             RichText::new(format!("📚 参考にした知識: {}", terms.join("、")))
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.weak),
         )
         .on_hover_text("登録した知識のうち、この対象に近いものを AI に添えました（⚙ の「知識」で確認・削除できます）");
@@ -2086,21 +2139,21 @@ impl PaperReaderApp {
                     state::add_knowledge(&self.shared, ui.ctx());
                 }
                 if let state::KnowledgeAddPhase::Error(e) = &phase {
-                    ui.label(RichText::new(e).size(12.0).color(p.error));
+                    ui.label(RichText::new(e).size(crate::theme::caption()).color(p.error));
                 }
             }
             state::KnowledgeAddPhase::Adding => {
                 ui.spinner();
                 ui.label(
                     RichText::new("AI が知識を整理しています…")
-                        .size(12.5)
+                        .size(crate::theme::caption())
                         .color(p.weak),
                 );
             }
             state::KnowledgeAddPhase::Added(term) => {
                 ui.label(
                     RichText::new(format!("📚 「{term}」を知識に登録しました"))
-                        .size(12.5)
+                        .size(crate::theme::caption())
                         .color(p.ok),
                 );
             }
@@ -2150,7 +2203,7 @@ impl PaperReaderApp {
                 if list.embed_model.is_empty() {
                     ui.label(
                         RichText::new("サーバーの EMBED_MODEL が空のため、知識は使えません")
-                            .size(12.0)
+                            .size(crate::theme::caption())
                             .color(p.weak),
                     );
                     return;
@@ -2160,7 +2213,7 @@ impl PaperReaderApp {
                         RichText::new(
                             "まだありません。解説の下の「📚 知識に登録」で、AI が用語と要点を整理して保存します",
                         )
-                        .size(12.0)
+                        .size(crate::theme::caption())
                         .color(p.weak),
                     );
                     return;
@@ -2188,7 +2241,7 @@ impl PaperReaderApp {
                                     },
                                 );
                             });
-                            ui.label(RichText::new(&item.summary).size(12.5).color(p.text))
+                            ui.label(RichText::new(&item.summary).size(crate::theme::caption()).color(p.text))
                                 .on_hover_text(format!("登録したときの選択: {}", item.source_text));
                             ui.add_space(4.0);
                         }
@@ -2253,7 +2306,11 @@ impl PaperReaderApp {
             if running {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("文法項目を判定中…").size(13.0).color(p.weak));
+                    ui.label(
+                        RichText::new("文法項目を判定中…")
+                            .size(crate::theme::body())
+                            .color(p.weak),
+                    );
                 });
             }
             return;
@@ -2267,14 +2324,18 @@ impl PaperReaderApp {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
             for (i, tag) in tags.iter().enumerate() {
                 let is_selected = selected == Some(i);
-                let button = egui::Button::new(RichText::new(&tag.name).size(12.5).color(p.accent))
-                    .fill(p.accent_soft)
-                    .stroke(if is_selected {
-                        egui::Stroke::new(1.5, p.accent)
-                    } else {
-                        egui::Stroke::NONE
-                    })
-                    .corner_radius(egui::CornerRadius::same(13));
+                let button = egui::Button::new(
+                    RichText::new(&tag.name)
+                        .size(crate::theme::caption())
+                        .color(p.accent),
+                )
+                .fill(p.accent_soft)
+                .stroke(if is_selected {
+                    egui::Stroke::new(1.5, p.accent)
+                } else {
+                    egui::Stroke::NONE
+                })
+                .corner_radius(egui::CornerRadius::same(13));
                 if ui
                     .add(button)
                     .on_hover_text("クリックで本文の該当箇所と説明を表示")
@@ -2342,7 +2403,7 @@ impl PaperReaderApp {
         let total: u64 = g.tags.iter().map(|t| t.count).sum();
         ui.label(
             RichText::new(format!("解説した英文での出現 計 {total} 回"))
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
         if new_order != order {
@@ -2466,7 +2527,7 @@ impl PaperReaderApp {
             if matching.is_empty() {
                 ui.label(
                     RichText::new("条件に合う論文はありません")
-                        .size(13.0)
+                        .size(crate::theme::body())
                         .color(p.weak),
                 );
             }
@@ -2546,7 +2607,7 @@ impl PaperReaderApp {
                     c.assets,
                     format_bytes(c.asset_bytes)
                 ))
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.weak),
             );
         }
@@ -2652,7 +2713,7 @@ impl PaperReaderApp {
                     ui.label(RichText::new(&entry.paper_title).strong().color(p.strong));
                     if current.as_deref() != Some(entry.paper_id.as_str())
                         && ui
-                            .link(RichText::new("開く →").size(12.5))
+                            .link(RichText::new("開く →").size(crate::theme::caption()))
                             .on_hover_text(format!("arXiv:{} を開きます", entry.paper_id))
                             .clicked()
                     {
@@ -2931,7 +2992,11 @@ pub fn guide_line(ui: &mut egui::Ui, p: &Palette, text: &str) {
         .inner_margin(Margin::symmetric(10, 6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(format!("🔰 {text}")).size(13.0).color(p.text));
+            ui.label(
+                RichText::new(format!("🔰 {text}"))
+                    .size(crate::theme::body())
+                    .color(p.text),
+            );
         });
     ui.add_space(6.0);
 }
@@ -3012,11 +3077,11 @@ fn toast(shared: &SharedRef, ctx: &egui::Context, p: &theme::Palette) {
                 .show(ui, |ui| {
                     ui.set_max_width(520.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(&msg.text).size(14.0).color(if msg.error {
-                            p.error
-                        } else {
-                            p.text
-                        }));
+                        ui.label(
+                            RichText::new(&msg.text)
+                                .size(crate::theme::body())
+                                .color(if msg.error { p.error } else { p.text }),
+                        );
                         if ui.small_button("✕").on_hover_text("閉じる").clicked() {
                             shared.borrow_mut().toast = None;
                         }
@@ -3175,11 +3240,19 @@ impl PaperReaderApp {
     fn feedback_body(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let ctx = ui.ctx().clone();
         let meta = self.shared.borrow().feedback.meta.clone();
-        ui.label(
-            RichText::new(issue_destination(meta.as_ref()))
-                .size(12.0)
-                .color(p.weak),
-        );
+        let no_tracker = meta
+            .as_ref()
+            .is_some_and(|m| m.tracker.is_none() && !m.store_db);
+        if no_tracker {
+            // 送れない理由は、小さな灰色の文ではなく注意の帯で先に伝える
+            theme::notice(ui, &issue_destination(meta.as_ref()));
+        } else {
+            ui.label(
+                RichText::new(issue_destination(meta.as_ref()))
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
+        }
         ui.add_space(6.0);
 
         let stage = self.shared.borrow().feedback.stage.clone();
@@ -3234,7 +3307,7 @@ impl PaperReaderApp {
         let f = &mut s.feedback;
         ui.label(
             RichText::new("タイトル（空欄なら AI が付けます）")
-                .size(12.5)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
         ui.add(
@@ -3245,7 +3318,11 @@ impl PaperReaderApp {
                 .margin(Margin::symmetric(8, 6)),
         );
         ui.add_space(4.0);
-        ui.label(RichText::new("内容").size(12.5).color(p.weak));
+        ui.label(
+            RichText::new("内容")
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
         ui.add(
             egui::TextEdit::multiline(&mut f.body)
                 .hint_text(
@@ -3262,7 +3339,7 @@ impl PaperReaderApp {
                 "{} / {MAX_FEEDBACK_BODY_CHARS} 文字",
                 f.body.chars().count()
             ))
-            .size(11.5)
+            .size(crate::theme::caption())
             .color(p.weak),
         );
         ui.checkbox(
@@ -3271,7 +3348,11 @@ impl PaperReaderApp {
         );
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("AI 補完").size(12.5).color(p.weak));
+            ui.label(
+                RichText::new("AI 補完")
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
             theme::segmented(
                 ui,
                 &mut f.rewrite,
@@ -3284,7 +3365,7 @@ impl PaperReaderApp {
             } else {
                 "書いた文章はそのままで、ラベルとタイトルだけを付けます"
             })
-            .size(11.5)
+            .size(crate::theme::caption())
             .color(p.weak),
         );
         ui.add_space(8.0);
@@ -3296,13 +3377,24 @@ impl PaperReaderApp {
         };
         drop(s);
         ui.horizontal(|ui| {
-            if theme::primary_button(ui, go_label, can_go).clicked() {
+            if theme::primary_button(ui, go_label, can_go)
+                .on_disabled_hover_text("本文を書くと押せます")
+                .clicked()
+            {
                 state::preview_feedback(&self.shared, ctx);
             }
             if theme::subtle_button(ui, "閉じる").clicked() {
                 self.shared.borrow_mut().feedback.open = false;
             }
         });
+        if !can_go {
+            // 押せない理由をボタンのすぐ下に出す（離れた所の説明では気づきにくい）
+            ui.label(
+                RichText::new("本文を書くと押せます")
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
+        }
     }
 
     fn feedback_review(
@@ -3317,7 +3409,11 @@ impl PaperReaderApp {
         {
             let mut s = self.shared.borrow_mut();
             let f = &mut s.feedback;
-            ui.label(RichText::new("タイトル").size(12.5).color(p.weak));
+            ui.label(
+                RichText::new("タイトル")
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
             ui.add(
                 egui::TextEdit::singleline(&mut f.title)
                     .char_limit(MAX_FEEDBACK_TITLE_CHARS)
@@ -3326,17 +3422,21 @@ impl PaperReaderApp {
             );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("ラベル").size(12.5).color(p.weak));
+                ui.label(
+                    RichText::new("ラベル")
+                        .size(crate::theme::caption())
+                        .color(p.weak),
+                );
                 if preview.llm_labeled {
                     ui.label(
                         RichText::new("AI が選びました。押すと付け外しできます")
-                            .size(11.5)
+                            .size(crate::theme::caption())
                             .color(p.weak),
                     );
                 } else {
                     ui.label(
                         RichText::new("AI がラベルを付けられませんでした（手で選べます）")
-                            .size(11.5)
+                            .size(crate::theme::caption())
                             .color(p.error),
                     );
                 }
@@ -3357,9 +3457,13 @@ impl PaperReaderApp {
                     };
                     let resp = ui
                         .add(
-                            egui::Button::new(RichText::new(&l.name).size(12.0).color(fg))
-                                .fill(bg)
-                                .corner_radius(egui::CornerRadius::same(11)),
+                            egui::Button::new(
+                                RichText::new(&l.name)
+                                    .size(crate::theme::caption())
+                                    .color(fg),
+                            )
+                            .fill(bg)
+                            .corner_radius(egui::CornerRadius::same(11)),
                         )
                         .on_hover_text(&l.description);
                     if resp.clicked() {
@@ -3377,7 +3481,11 @@ impl PaperReaderApp {
             let mut s = self.shared.borrow_mut();
             let f = &mut s.feedback;
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("保存する本文").size(12.5).color(p.weak));
+                ui.label(
+                    RichText::new("保存する本文")
+                        .size(crate::theme::caption())
+                        .color(p.weak),
+                );
                 if preview.rewritten {
                     let mut original = f.use_original;
                     if theme::segmented(
@@ -3397,7 +3505,7 @@ impl PaperReaderApp {
                         RichText::new(
                             "文章は書いたままです（AI が直すところは無いと判断しました）",
                         )
-                        .size(11.5)
+                        .size(crate::theme::caption())
                         .color(p.weak),
                     );
                 }
@@ -3422,7 +3530,7 @@ impl PaperReaderApp {
                         ui.label(
                             RichText::new(saved_body)
                                 .monospace()
-                                .size(12.0)
+                                .size(crate::theme::caption())
                                 .color(p.text),
                         );
                     });
@@ -3430,11 +3538,7 @@ impl PaperReaderApp {
         ui.add_space(8.0);
         let can_issue = meta.is_some_and(|m| m.can_issue);
         if !can_issue {
-            ui.label(
-                RichText::new(cannot_issue_reason(meta))
-                    .size(12.0)
-                    .color(p.error),
-            );
+            theme::notice(ui, &cannot_issue_reason(meta));
         }
         ui.horizontal(|ui| {
             let title_ok = !self.shared.borrow().feedback.title.trim().is_empty();
@@ -3464,16 +3568,22 @@ impl PaperReaderApp {
             } else {
                 format!("Issue #{} を作りました", created.number)
             };
-            ui.label(RichText::new(head).size(16.0).strong().color(p.ok));
+            ui.label(
+                RichText::new(head)
+                    .size(crate::theme::title())
+                    .strong()
+                    .color(p.ok),
+            );
             if created.url.is_empty() {
                 ui.label(
                     RichText::new("下の「このサーバーに保存した Issue」から QR で書き出せます")
-                        .size(12.5)
+                        .size(crate::theme::caption())
                         .color(p.weak),
                 );
             } else {
                 ui.hyperlink_to(
-                    RichText::new(format!("Issue #{} を開く ↗", created.number)).size(13.0),
+                    RichText::new(format!("Issue #{} を開く ↗", created.number))
+                        .size(crate::theme::body()),
                     &created.url,
                 );
             }
@@ -3552,7 +3662,7 @@ fn logo(ui: &mut egui::Ui, p: &Palette) {
         rect.center(),
         egui::Align2::CENTER_CENTER,
         "読",
-        theme::body_font(15.0),
+        theme::body_font(crate::theme::body()),
         p.on_accent,
     );
 }
@@ -3610,7 +3720,7 @@ fn empty_explain(
                     ui.set_width(ui.available_width());
                     ui.label(
                         RichText::new("🔰 まずはここから")
-                            .size(13.0)
+                            .size(crate::theme::body())
                             .strong()
                             .color(p.accent),
                     );
@@ -3620,7 +3730,7 @@ fn empty_explain(
                         } else {
                             "分からない英単語をダブルクリックしてみましょう。意味がすぐ出ます"
                         })
-                        .size(15.0)
+                        .size(crate::theme::body())
                         .strong()
                         .color(p.strong),
                     );
@@ -3630,7 +3740,7 @@ fn empty_explain(
                         } else {
                             "慣れたら、英文 1 文をドラッグで選ぶと、和訳と文の構造（主語・動詞など）を解説します"
                         })
-                        .size(13.5)
+                        .size(crate::theme::body())
                         .color(p.text),
                     );
                 });
@@ -3639,14 +3749,14 @@ fn empty_explain(
         if has_paper {
             ui.label(
                 RichText::new("テキストを選んで読み解く")
-                    .size(17.0)
+                    .size(crate::theme::title())
                     .strong()
                     .color(p.strong),
             );
         } else {
             ui.label(
                 RichText::new("まずは論文を開きましょう")
-                    .size(17.0)
+                    .size(crate::theme::title())
                     .strong()
                     .color(p.strong),
             );
@@ -3701,7 +3811,7 @@ fn empty_explain(
         for (key, text) in steps {
             ui.horizontal_wrapped(|ui| {
                 theme::chip(ui, key, p.accent, p.accent_soft);
-                ui.label(RichText::new(text).size(13.5).color(p.text));
+                ui.label(RichText::new(text).size(crate::theme::body()).color(p.text));
             });
         }
         ui.add_space(4.0);
@@ -3711,7 +3821,7 @@ fn empty_explain(
             } else {
                 "iPhone などでは長押しで選択できます。"
             })
-            .size(12.5)
+            .size(crate::theme::caption())
             .color(p.weak),
         );
     });
@@ -3725,17 +3835,24 @@ const ANSWER_BUBBLE_WIDTH: f32 = 0.94;
 /// チャットの回答の下に出す Web 検索の出典（番号は回答の [1] などと対応）。リンクは新しいタブで開く。
 fn sources_view(ui: &mut egui::Ui, p: &Palette, sources: &[paper_reader_shared::WebSource]) {
     ui.add_space(2.0);
-    ui.label(RichText::new("🌐 Web 検索の出典").size(11.5).color(p.weak));
+    ui.label(
+        RichText::new("🌐 Web 検索の出典")
+            .size(crate::theme::caption())
+            .color(p.weak),
+    );
     for (i, src) in sources.iter().enumerate() {
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(format!("[{}]", i + 1))
-                    .size(12.0)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
             ui.add(
-                egui::Hyperlink::from_label_and_url(RichText::new(&src.title).size(12.0), &src.url)
-                    .open_in_new_tab(true),
+                egui::Hyperlink::from_label_and_url(
+                    RichText::new(&src.title).size(crate::theme::caption()),
+                    &src.url,
+                )
+                .open_in_new_tab(true),
             )
             .on_hover_text(&src.url);
         });
@@ -3757,7 +3874,14 @@ fn question_bubble(ui: &mut egui::Ui, p: &Palette, text: &str) -> egui::Response
             .inner_margin(Margin::symmetric(12, 8))
             .show(ui, |ui| {
                 ui.set_max_width(max_w);
-                ui.add(egui::Label::new(RichText::new(text).size(14.5).color(p.strong)).wrap());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(text)
+                            .size(crate::theme::body())
+                            .color(p.strong),
+                    )
+                    .wrap(),
+                );
             })
             .response
     })
@@ -3785,12 +3909,20 @@ fn context_view(ui: &mut egui::Ui, p: &Palette, sel: &dom::SelectionInfo) {
         return;
     }
     ui.add_space(2.0);
-    egui::CollapsingHeader::new(RichText::new("段落（文脈）").size(12.5).color(p.weak))
-        .id_salt("context")
-        .default_open(false)
-        .show(ui, |ui| {
-            ui.label(RichText::new(&sel.context).size(13.5).color(p.text));
-        });
+    egui::CollapsingHeader::new(
+        RichText::new("段落（文脈）")
+            .size(crate::theme::caption())
+            .color(p.weak),
+    )
+    .id_salt("context")
+    .default_open(false)
+    .show(ui, |ui| {
+        ui.label(
+            RichText::new(&sel.context)
+                .size(crate::theme::body())
+                .color(p.text),
+        );
+    });
 }
 
 enum ReadLaterAction {
@@ -3821,7 +3953,7 @@ fn read_later_row(
             .add(
                 egui::Label::new(
                     RichText::new(&item.title)
-                        .size(15.0)
+                        .size(crate::theme::body())
                         .strong()
                         .color(p.strong),
                 )
@@ -3833,7 +3965,7 @@ fn read_later_row(
         }
         ui.label(
             RichText::new(authors_line(&item.authors))
-                .size(12.5)
+                .size(crate::theme::caption())
                 .color(p.text),
         );
         ui.label(
@@ -3842,7 +3974,7 @@ fn read_later_row(
                 item.id,
                 format_time(item.added_at)
             ))
-            .size(12.0)
+            .size(crate::theme::caption())
             .color(p.weak),
         );
         ui.horizontal(|ui| {
@@ -3903,11 +4035,15 @@ fn history_row(ui: &mut egui::Ui, p: &Palette, entry: &HistoryEntry) -> Option<H
             mode_chip(ui, p, entry.mode);
             ui.label(
                 RichText::new(format_time(entry.updated_at))
-                    .size(12.0)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
             if entry.has_explanation {
-                ui.label(RichText::new("✓ 解説あり").size(12.0).color(p.ok));
+                ui.label(
+                    RichText::new("✓ 解説あり")
+                        .size(crate::theme::caption())
+                        .color(p.ok),
+                );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
@@ -3927,9 +4063,16 @@ fn history_row(ui: &mut egui::Ui, p: &Palette, entry: &HistoryEntry) -> Option<H
             preview
         };
         let text = match entry.mode {
-            Mode::Word => RichText::new(preview).size(17.0).strong().color(p.strong),
-            Mode::Sentence => RichText::new(preview).size(14.0).color(p.text),
-            Mode::Formula => RichText::new(preview).size(14.0).color(p.text),
+            Mode::Word => RichText::new(preview)
+                .size(crate::theme::title())
+                .strong()
+                .color(p.strong),
+            Mode::Sentence => RichText::new(preview)
+                .size(crate::theme::body())
+                .color(p.text),
+            Mode::Formula => RichText::new(preview)
+                .size(crate::theme::body())
+                .color(p.text),
         };
         let resp = ui
             .add(egui::Label::new(text).sense(egui::Sense::click()))
@@ -3980,12 +4123,20 @@ fn dict_view(
                 .and_then(|n| n.kana.as_deref().map(|k| (k, n.kana_source)));
             let headword = r.headword.as_deref().unwrap_or(&r.query);
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(headword).size(21.0).strong().color(p.strong));
+                ui.label(
+                    RichText::new(headword)
+                        .size(crate::theme::display())
+                        .strong()
+                        .color(p.strong),
+                );
                 speak_button(ui, p, headword);
                 if let Some((kana, source)) = kana {
                     // 語の途中で折り返さず、入らなければまとめて次の行に送る
                     let resp = ui.add(
-                        egui::Label::new(RichText::new(kana).size(15.0).color(p.text)).extend(),
+                        egui::Label::new(
+                            RichText::new(kana).size(crate::theme::body()).color(p.text),
+                        )
+                        .extend(),
                     );
                     if source == Some(WordSource::Llm) {
                         resp.on_hover_text(
@@ -3997,7 +4148,7 @@ fn dict_view(
                 if r.headword.as_deref().is_some_and(|h| h != r.query) {
                     ui.label(
                         RichText::new(format!("{} の原形", r.query))
-                            .size(12.5)
+                            .size(crate::theme::caption())
                             .color(p.weak),
                     );
                 }
@@ -4008,7 +4159,11 @@ fn dict_view(
                 meanings_list(ui, p, headword, &r.meanings);
                 if user_meanings && !note_meanings.is_empty() {
                     ui.add_space(6.0);
-                    ui.label(RichText::new("自分で登録した訳").size(12.5).color(p.weak));
+                    ui.label(
+                        RichText::new("自分で登録した訳")
+                            .size(crate::theme::caption())
+                            .color(p.weak),
+                    );
                     meanings_list(ui, p, headword, note_meanings);
                 }
                 for entry in &r.related {
@@ -4022,7 +4177,7 @@ fn dict_view(
                         theme::chip(ui, "AI 訳", p.sentence, p.sentence_soft);
                         ui.label(
                             RichText::new("辞書に無い語のため、ローカル LLM が訳しました（誤りを含むことがあります）")
-                                .size(12.0)
+                                .size(crate::theme::caption())
                                 .color(p.weak),
                         );
                     }
@@ -4053,7 +4208,7 @@ fn dict_view(
                             } else {
                                 "読みを推定中…"
                             })
-                            .size(13.0)
+                            .size(crate::theme::body())
                             .color(p.weak),
                         );
                     });
@@ -4139,10 +4294,14 @@ pub(crate) fn strip_dict_notes(m: &str) -> String {
 fn related_view(ui: &mut egui::Ui, p: &Palette, entry: &DictEntry) {
     ui.add_space(8.0);
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("原形の候補").size(12.5).color(p.weak));
+        ui.label(
+            RichText::new("原形の候補")
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
         ui.label(
             RichText::new(&entry.headword)
-                .size(17.0)
+                .size(crate::theme::title())
                 .strong()
                 .color(p.strong),
         );
@@ -4152,7 +4311,7 @@ fn related_view(ui: &mut egui::Ui, p: &Palette, entry: &DictEntry) {
 
 /// 訳を品詞ごとにまとめ、番号付きで並べる。元データの『』で囲まれた重要な訳は強調する。
 fn meanings_list(ui: &mut egui::Ui, p: &Palette, headword: &str, meanings: &[String]) {
-    let font = theme::body_font(14.5);
+    let font = theme::body_font(crate::theme::body());
     for (pos, range) in pos_groups(headword, meanings) {
         if let Some(pos) = pos {
             ui.add_space(3.0);
@@ -4250,29 +4409,42 @@ fn tag_detail(ui: &mut egui::Ui, p: &Palette, tag: &ExplainTag, found: bool) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(&tag.name).size(15.0).strong().color(p.strong));
+                ui.label(
+                    RichText::new(&tag.name)
+                        .size(crate::theme::body())
+                        .strong()
+                        .color(p.strong),
+                );
                 theme::chip(ui, &tag.category, p.accent, p.card);
             });
             if !tag.span.is_empty() {
                 ui.label(
                     RichText::new(format!("該当箇所: “{}”", tag.span))
-                        .size(13.0)
+                        .size(crate::theme::body())
                         .italics()
                         .color(p.text),
                 );
                 if !found {
                     ui.label(
                         RichText::new("（本文の中では見つかりませんでした）")
-                            .size(12.0)
+                            .size(crate::theme::caption())
                             .color(p.weak),
                     );
                 }
             }
             ui.add_space(2.0);
             if tag.guide.summary.is_empty() {
-                ui.label(RichText::new(&tag.hint).size(13.5).color(p.text));
+                ui.label(
+                    RichText::new(&tag.hint)
+                        .size(crate::theme::body())
+                        .color(p.text),
+                );
             } else {
-                ui.label(RichText::new(&tag.guide.summary).size(14.0).color(p.strong));
+                ui.label(
+                    RichText::new(&tag.guide.summary)
+                        .size(crate::theme::body())
+                        .color(p.strong),
+                );
                 guide_body(ui, p, &tag.guide);
             }
         });
@@ -4284,8 +4456,16 @@ fn guide_body(ui: &mut egui::Ui, p: &Palette, guide: &TagGuide) {
     if !guide.examples.is_empty() {
         guide_heading(ui, p, "例文");
         for example in &guide.examples {
-            ui.label(RichText::new(&example.en).size(13.5).color(p.strong));
-            ui.label(RichText::new(&example.ja).size(12.5).color(p.weak));
+            ui.label(
+                RichText::new(&example.en)
+                    .size(crate::theme::body())
+                    .color(p.strong),
+            );
+            ui.label(
+                RichText::new(&example.ja)
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
         }
     }
     guide_section(ui, p, "TOEIC では", &guide.toeic);
@@ -4295,13 +4475,18 @@ fn guide_body(ui: &mut egui::Ui, p: &Palette, guide: &TagGuide) {
 fn guide_section(ui: &mut egui::Ui, p: &Palette, title: &str, body: &str) {
     if !body.is_empty() {
         guide_heading(ui, p, title);
-        ui.label(RichText::new(body).size(13.5).color(p.text));
+        ui.label(RichText::new(body).size(crate::theme::body()).color(p.text));
     }
 }
 
 fn guide_heading(ui: &mut egui::Ui, p: &Palette, title: &str) {
     ui.add_space(5.0);
-    ui.label(RichText::new(title).size(12.0).strong().color(p.accent));
+    ui.label(
+        RichText::new(title)
+            .size(crate::theme::caption())
+            .strong()
+            .color(p.accent),
+    );
 }
 
 /// カテゴリ → タグ。
@@ -4345,7 +4530,7 @@ fn grammar_by_frequency(ui: &mut egui::Ui, p: &Palette, g: &GrammarTagsResponse)
     theme::card(ui, |ui| {
         ui.label(
             RichText::new("よく出る項目ほど、復習の優先度が高い項目です。")
-                .size(12.5)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
         for tag in tags {
@@ -4363,8 +4548,12 @@ fn grammar_tag_row(ui: &mut egui::Ui, p: &Palette, tag: &GrammarTagInfo, with_ca
             (p.weak, p.card_stroke)
         };
         theme::chip(ui, &format!("×{}", tag.count), fg, bg);
-        ui.label(RichText::new(&tag.name).size(14.5).color(p.strong))
-            .on_hover_text(&tag.hint);
+        ui.label(
+            RichText::new(&tag.name)
+                .size(crate::theme::body())
+                .color(p.strong),
+        )
+        .on_hover_text(&tag.hint);
         if with_category {
             theme::chip(ui, &tag.category, p.accent, p.accent_soft);
         }
@@ -4373,11 +4562,19 @@ fn grammar_tag_row(ui: &mut egui::Ui, p: &Palette, tag: &GrammarTagInfo, with_ca
         return;
     }
     ui.indent(("grammar-guide", &tag.id), |ui| {
-        ui.label(RichText::new(&tag.guide.summary).size(13.0).color(p.text));
+        ui.label(
+            RichText::new(&tag.guide.summary)
+                .size(crate::theme::body())
+                .color(p.text),
+        );
         // 項目が多いので、要約より下は畳んでおく
-        egui::CollapsingHeader::new(RichText::new("くわしく").size(12.5).color(p.accent))
-            .id_salt(("grammar-more", &tag.id))
-            .show(ui, |ui| guide_body(ui, p, &tag.guide));
+        egui::CollapsingHeader::new(
+            RichText::new("くわしく")
+                .size(crate::theme::caption())
+                .color(p.accent),
+        )
+        .id_salt(("grammar-more", &tag.id))
+        .show(ui, |ui| guide_body(ui, p, &tag.guide));
     });
 }
 
@@ -4400,7 +4597,7 @@ fn paper_row(
             .add(
                 egui::Label::new(
                     RichText::new(&paper.title)
-                        .size(15.0)
+                        .size(crate::theme::body())
                         .strong()
                         .color(p.strong),
                 )
@@ -4413,7 +4610,7 @@ fn paper_row(
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(format!("arXiv:{}", paper.id))
-                    .size(12.0)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
             ui.label(
@@ -4422,7 +4619,7 @@ fn paper_row(
                     format_time(paper.last_opened_at),
                     paper.open_count
                 ))
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.weak),
             );
             if paper.word_count > 0 {
@@ -4459,13 +4656,13 @@ fn paper_row(
             if paper.bookmarked {
                 ui.label(
                     RichText::new("📌 付箋あり")
-                        .size(12.0)
+                        .size(crate::theme::caption())
                         .color(theme::BOOKMARK),
                 )
                 .on_hover_text("開くと付箋の位置から表示します");
             }
             if paper.cached {
-                ui.label(RichText::new("✓ Mac に保存済み").size(12.0).color(p.ok))
+                ui.label(RichText::new("✓ Mac に保存済み").size(crate::theme::caption()).color(p.ok))
                     .on_hover_text("arXiv にアクセスせずに開けます（図は一度表示したものを保存）");
             }
             if manage {
@@ -4493,7 +4690,7 @@ fn paper_row(
                         }
                         ui.label(
                             RichText::new("調べた単語・英文の履歴は残ります")
-                                .size(11.5)
+                                .size(crate::theme::caption())
                                 .color(p.weak),
                         );
                     });

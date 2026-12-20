@@ -72,7 +72,7 @@ pub fn show(ui: &mut egui::Ui, p: &Palette) {
         }
         ui.label(
             RichText::new("アクセス数は API の要求の数です（日本時間の 0 時で区切ります）")
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
     });
@@ -94,7 +94,7 @@ fn access_card(ui: &mut egui::Ui, p: &Palette, data: &DashboardResponse) {
         if let Some(since) = data.since_day {
             ui.label(
                 RichText::new(format!("{} から数えています", day_label(since)))
-                    .size(12.0)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
         }
@@ -139,7 +139,7 @@ fn access_grid(ui: &mut egui::Ui, p: &Palette, data: &DashboardResponse, max: u6
         .show(ui, |ui| {
             for h in ["利用者", "直近 30 日", "今日", "7 日", "開いた回数", "最後"]
             {
-                ui.label(RichText::new(h).size(12.0).color(p.weak));
+                ui.label(RichText::new(h).size(crate::theme::caption()).color(p.weak));
             }
             ui.end_row();
             for u in &data.users {
@@ -149,7 +149,11 @@ fn access_grid(ui: &mut egui::Ui, p: &Palette, data: &DashboardResponse, max: u6
                 ui.label(u.last_7_days.to_string());
                 ui.label(u.opens_30_days.to_string());
                 let last = last_label(u.last_day, data.today);
-                ui.label(RichText::new(last).size(12.0).color(p.weak));
+                ui.label(
+                    RichText::new(last)
+                        .size(crate::theme::caption())
+                        .color(p.weak),
+                );
                 ui.end_row();
             }
         });
@@ -170,7 +174,7 @@ fn access_compact(ui: &mut egui::Ui, p: &Palette, data: &DashboardResponse, max:
                 u.opens_30_days,
                 last_label(u.last_day, data.today)
             ))
-            .size(11.5)
+            .size(crate::theme::caption())
             .color(p.weak),
         );
     }
@@ -231,14 +235,30 @@ fn storage_card(ui: &mut egui::Ui, p: &Palette, data: &DashboardResponse) {
             .striped(true)
             .spacing([10.0, 4.0])
             .show(ui, |ui| {
-                ui.label(RichText::new("テーブル").size(12.0).color(p.weak));
-                ui.label(RichText::new("大きさ").size(12.0).color(p.weak));
+                ui.label(
+                    RichText::new("テーブル")
+                        .size(crate::theme::caption())
+                        .color(p.weak),
+                );
+                ui.label(
+                    RichText::new("大きさ")
+                        .size(crate::theme::caption())
+                        .color(p.weak),
+                );
                 if !narrow {
-                    ui.label(RichText::new("行数").size(12.0).color(p.weak));
+                    ui.label(
+                        RichText::new("行数")
+                            .size(crate::theme::caption())
+                            .color(p.weak),
+                    );
                 }
                 ui.end_row();
                 for t in s.tables.iter().take(TOP_TABLES) {
-                    ui.label(RichText::new(&t.name).monospace().size(12.0));
+                    ui.label(
+                        RichText::new(&t.name)
+                            .monospace()
+                            .size(crate::theme::caption()),
+                    );
                     match t.bytes {
                         Some(b) => {
                             bar_with(ui, p, b as f32 / max as f32, width, p.ok, &format_bytes(b))
@@ -261,7 +281,7 @@ fn storage_card(ui: &mut egui::Ui, p: &Palette, data: &DashboardResponse) {
                     "ほか {rest} 個のテーブル（{}）",
                     format_bytes(bytes)
                 ))
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.weak),
             );
         }
@@ -270,8 +290,17 @@ fn storage_card(ui: &mut egui::Ui, p: &Palette, data: &DashboardResponse) {
 
 fn stat(ui: &mut egui::Ui, p: &Palette, label: &str, value: &str) {
     ui.vertical(|ui| {
-        ui.label(RichText::new(label).size(11.5).color(p.weak));
-        ui.label(RichText::new(value).size(17.0).strong().color(p.strong));
+        ui.label(
+            RichText::new(label)
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
+        ui.label(
+            RichText::new(value)
+                .size(crate::theme::title())
+                .strong()
+                .color(p.strong),
+        );
     });
     ui.add_space(14.0);
 }

@@ -327,7 +327,7 @@ fn toggle_chip(ui: &mut egui::Ui, p: &Palette, label: &str, on: bool) -> egui::R
         (p.accent, p.accent_soft)
     };
     ui.add(
-        egui::Button::new(RichText::new(label).size(12.0).color(fg))
+        egui::Button::new(RichText::new(label).size(crate::theme::caption()).color(fg))
             .fill(bg)
             .corner_radius(egui::CornerRadius::same(10)),
     )
@@ -411,7 +411,11 @@ fn tag_editor(ui: &mut egui::Ui, p: &Palette, key: &str) {
             let hints = tag_suggestions(&known, &input, &tags, SUGGESTIONS);
             if !hints.is_empty() {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("前に使ったタグ:").size(11.5).color(p.weak));
+                    ui.label(
+                        RichText::new("前に使ったタグ:")
+                            .size(crate::theme::caption())
+                            .color(p.weak),
+                    );
                     for h in hints {
                         if tag_chip(ui, p, h, false).clicked() {
                             add(h, &mut tags);
@@ -434,11 +438,19 @@ fn tag_editor(ui: &mut egui::Ui, p: &Palette, key: &str) {
             });
         });
     if let Some(e) = &error {
-        ui.label(RichText::new(e).size(12.0).color(p.error));
+        ui.label(
+            RichText::new(e)
+                .size(crate::theme::caption())
+                .color(p.error),
+        );
     }
     // 保存に失敗したときのサーバーの理由
     if let Some(e) = with(|m| m.error.clone()) {
-        ui.label(RichText::new(e).size(12.0).color(p.error));
+        ui.label(
+            RichText::new(e)
+                .size(crate::theme::caption())
+                .color(p.error),
+        );
     }
     if cancel {
         with(|m| m.editing = None);
@@ -484,7 +496,11 @@ fn filter_bar(ui: &mut egui::Ui, p: &Palette, data: &MyLibraryResponse) {
         .collect();
     let hidden = data.tags.len() - visible.len();
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("🏷 タグで絞る:").size(12.5).color(p.weak));
+        ui.label(
+            RichText::new("🏷 タグで絞る:")
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
         for t in visible {
             let on = is_on(&t.name);
             let resp = tag_chip(ui, p, &format!("{} {}", t.name, t.count), on);
@@ -553,7 +569,7 @@ fn note_card(ui: &mut egui::Ui, p: &Palette, name: &str, description: &str) {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(format!("#{name}"))
-                        .size(15.0)
+                        .size(crate::theme::body())
                         .strong()
                         .color(p.accent),
                 );
@@ -603,12 +619,16 @@ fn note_card(ui: &mut egui::Ui, p: &Palette, name: &str, description: &str) {
                         RichText::new(
                             "説明はまだありません。「📝 説明を書く」で、このタグの意味を残せます",
                         )
-                        .size(12.5)
+                        .size(crate::theme::caption())
                         .color(p.weak),
                     );
                 }
                 None => {
-                    ui.label(RichText::new(description).size(14.0).color(p.text));
+                    ui.label(
+                        RichText::new(description)
+                            .size(crate::theme::body())
+                            .color(p.text),
+                    );
                 }
             }
         });
@@ -675,7 +695,11 @@ fn ai_tab(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, data: &MyLibraryResp
         pick = None;
     }
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("取り込み:").size(12.5).color(p.weak));
+        ui.label(
+            RichText::new("取り込み:")
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
         if pick_chip(ui, p, "すべて", pick.is_none()) {
             pick = None;
         }
@@ -723,7 +747,11 @@ fn groups_tab(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     }
     let mut pick = with(|m| m.group_pick).filter(|g| groups.iter().any(|x| x.id == *g));
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("グループ:").size(12.5).color(p.weak));
+        ui.label(
+            RichText::new("グループ:")
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
         if pick_chip(ui, p, "すべてのグループ", pick.is_none()) {
             pick = None;
         }
@@ -770,21 +798,30 @@ fn groups_tab(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             RichText::new(
                 "まだありません。論文の「👥 公開する…」で範囲にグループを選ぶと、ここに並びます",
             )
-            .size(12.5)
+            .size(crate::theme::caption())
             .color(p.weak),
         );
     }
     for e in entries {
         theme::card(ui, |ui| {
             ui.add(
-                egui::Label::new(RichText::new(&e.title).size(14.5).strong().color(p.strong))
-                    .wrap(),
+                egui::Label::new(
+                    RichText::new(&e.title)
+                        .size(crate::theme::body())
+                        .strong()
+                        .color(p.strong),
+                )
+                .wrap(),
             );
             let mut meta = format!("{}・{}", e.owner, crate::app::format_time(e.created_at));
             if !e.note.is_empty() {
                 meta = format!("{meta}・{}", e.note);
             }
-            ui.label(RichText::new(meta).size(12.0).color(p.weak));
+            ui.label(
+                RichText::new(meta)
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
             ui.horizontal_wrapped(|ui| {
                 for g in &e.groups {
                     theme::chip(ui, &format!("👪 {g}"), p.accent, p.accent_soft);
@@ -850,7 +887,7 @@ fn all_tab(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, data: &MyLibraryRes
     if items.is_empty() {
         ui.label(
             RichText::new("条件に合う論文はありません")
-                .size(13.0)
+                .size(crate::theme::body())
                 .color(p.weak),
         );
     }
@@ -867,7 +904,7 @@ fn item_card(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, item: &MyLibraryI
             ui.add(
                 egui::Label::new(
                     RichText::new(&item.title)
-                        .size(14.5)
+                        .size(crate::theme::body())
                         .strong()
                         .color(p.strong),
                 )
@@ -889,7 +926,11 @@ fn item_card(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, item: &MyLibraryI
                 }
                 meta = format!("{a}・登録 {meta}");
             }
-            ui.label(RichText::new(meta).size(12.0).color(p.weak));
+            ui.label(
+                RichText::new(meta)
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
             tag_row(ui, p, &item.paper_id);
             crate::note_view::note_box(ui, p, &item.paper_id, false);
             ui.horizontal_wrapped(|ui| {
@@ -941,7 +982,7 @@ pub fn tags_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         ui.add_space(6.0);
         ui.label(
             RichText::new("タグの一覧")
-                .size(13.0)
+                .size(crate::theme::body())
                 .strong()
                 .color(p.strong),
         );
@@ -976,12 +1017,19 @@ pub fn tags_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             "{} 件（マイライブラリと共有された論文から）",
             rows.len()
         ))
-        .size(12.5)
+        .size(crate::theme::caption())
         .color(p.weak),
     );
     for (key, title, open) in rows {
         theme::card(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new(&title).size(14.0).color(p.strong)).wrap());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&title)
+                        .size(crate::theme::body())
+                        .color(p.strong),
+                )
+                .wrap(),
+            );
             tag_row(ui, p, &key);
             if let Some(open) = open
                 && theme::primary_button(ui, "読む", true).clicked()
@@ -1037,13 +1085,13 @@ fn article_form(ui: &mut egui::Ui, p: &Palette) {
     theme::card(ui, |ui| {
         ui.label(
             RichText::new("🌐 ネット記事を登録")
-                .size(13.5)
+                .size(crate::theme::body())
                 .strong()
                 .color(p.strong),
         );
         ui.label(
             RichText::new("https の記事の URL を入れると、マイライブラリから「↗ 開く」でブラウザーの新しいタブに開けます（サーバーは記事を保存しません）")
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
         let w = ui.available_width();
@@ -1066,7 +1114,11 @@ fn article_form(ui: &mut egui::Ui, p: &Palette) {
         ui.horizontal_wrapped(|ui| {
             submit |= theme::primary_button(ui, "＋ 登録", !url.trim().is_empty()).clicked();
             if let Some(e) = &error {
-                ui.label(RichText::new(e).size(12.5).color(p.error));
+                ui.label(
+                    RichText::new(e)
+                        .size(crate::theme::caption())
+                        .color(p.error),
+                );
             }
         });
     });

@@ -176,7 +176,7 @@ fn item(ui: &mut egui::Ui, p: &Palette, selected: bool, label: &str) -> bool {
     ui.add(egui::Button::selectable(
         selected,
         RichText::new(label)
-            .size(13.0)
+            .size(crate::theme::body())
             .color(if selected { p.strong } else { p.text }),
     ))
     .clicked()
@@ -184,7 +184,11 @@ fn item(ui: &mut egui::Ui, p: &Palette, selected: bool, label: &str) -> bool {
 
 fn heading(ui: &mut egui::Ui, p: &Palette, text: &str) {
     ui.add_space(6.0);
-    ui.label(RichText::new(text).size(11.5).color(p.weak));
+    ui.label(
+        RichText::new(text)
+            .size(crate::theme::caption())
+            .color(p.weak),
+    );
 }
 
 /// 左の列（PC）。
@@ -228,7 +232,7 @@ fn nav(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette, admin: bool, groups: &
     if groups.groups.is_empty() {
         ui.label(
             RichText::new("入っているグループはありません")
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
     }
@@ -251,7 +255,7 @@ fn nav_compact(
     admin: bool,
     groups: &GroupsResponse,
 ) {
-    egui::CollapsingHeader::new(RichText::new("📋 メンバー・グループ").size(13.5))
+    egui::CollapsingHeader::new(RichText::new("📋 メンバー・グループ").size(crate::theme::body()))
         .id_salt("members_nav")
         .default_open(with(|s| s.sel == Sel::Start))
         .show(ui, |ui| nav(acct, ui, p, admin, groups));
@@ -300,7 +304,7 @@ fn start(ui: &mut egui::Ui, p: &Palette, admin: bool) {
                  論文の公開や論文グラフのツリーは、グループを選んで共有できます"
             )
         })
-        .size(12.5)
+        .size(crate::theme::caption())
         .color(p.weak),
     );
 }
@@ -370,7 +374,7 @@ fn new_group(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
     with(|s| s.new_group = name);
     ui.label(
         RichText::new("作ったら、グループを選んでメンバーを入れます。グループの管理者を決めると、その人がメンバーを管理できます")
-            .size(12.0)
+            .size(crate::theme::caption())
             .color(p.weak),
     );
 }
@@ -434,7 +438,7 @@ fn group_detail(
             Some(r) => format!("あなたの役割: {}", r.label()),
             None => format!("あなたは入っていません（{WEB_ADMIN_LABEL}として見ています）"),
         })
-        .size(12.0)
+        .size(crate::theme::caption())
         .color(p.weak),
     );
     ui.add_space(6.0);
@@ -474,7 +478,7 @@ fn group_detail(
     if g.members.is_empty() {
         ui.label(
             RichText::new("メンバーはまだいません")
-                .size(12.5)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
     }
@@ -498,7 +502,7 @@ fn add_member(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, g: &GroupInfo
     if candidates.is_empty() {
         ui.label(
             RichText::new("入れられる利用者はいません")
-                .size(12.5)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
         return;
@@ -552,7 +556,7 @@ fn backup_page(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
             "毎日、決めた時刻（日本時間）に、データベース（論文・PDF・メモ・利用者など全部）を 1 つのファイルとして書き出します。\
              テーブルを足してもそのまま写せるので、開発を妨げません。古いものから消して、残す数だけ持ちます",
         )
-        .size(12.5)
+        .size(crate::theme::caption())
         .color(p.weak),
     );
     let Some(status) = with(|s| s.backup.clone()) else {
@@ -595,12 +599,12 @@ fn backup_page(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
         match status.next_run_at {
             Some(at) => ui.label(
                 RichText::new(format!("次の予定: {}", crate::app::format_time(at)))
-                    .size(12.5)
+                    .size(crate::theme::caption())
                     .color(p.text),
             ),
             None => ui.label(
                 RichText::new("自動のバックアップは止めています")
-                    .size(12.5)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             ),
         };
@@ -616,7 +620,7 @@ fn backup_page(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
                     },
                     last.message
                 ))
-                .size(12.5)
+                .size(crate::theme::caption())
                 .color(if last.ok { p.ok } else { p.error }),
             );
         }
@@ -628,27 +632,32 @@ fn backup_page(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
     ui.add_space(6.0);
     ui.label(
         RichText::new(format!("置き場所: {}", status.dir))
-            .size(12.0)
+            .size(crate::theme::caption())
             .monospace()
             .color(p.weak),
     );
     if status.files.is_empty() {
         ui.label(
             RichText::new("まだバックアップはありません")
-                .size(12.5)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
     }
     for f in &status.files {
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(&f.name).monospace().size(12.0).color(p.text));
+            ui.label(
+                RichText::new(&f.name)
+                    .monospace()
+                    .size(crate::theme::caption())
+                    .color(p.text),
+            );
             ui.label(
                 RichText::new(format!(
                     "{}・{}",
                     crate::app::format_bytes(f.size as i64),
                     crate::app::format_time(f.created_at)
                 ))
-                .size(11.5)
+                .size(crate::theme::caption())
                 .color(p.weak),
             );
         });
@@ -658,7 +667,7 @@ fn backup_page(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
         RichText::new(
             "戻すとき: サーバーを止め、バックアップのファイルを data/app.db に置き換えて（古い app.db-wal・app.db-shm は消す）、もう一度起動します。手順は docs/usage.md にあります",
         )
-        .size(11.5)
+        .size(crate::theme::caption())
         .color(p.weak),
     );
 }
@@ -735,7 +744,7 @@ pub fn scope_picker(
     if own.is_empty() {
         ui.label(
             RichText::new("入っているグループがありません。「👥 アカウント管理」でグループに入れてもらってください")
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
         return;
@@ -759,7 +768,7 @@ pub fn scope_picker(
     if ids.is_empty() {
         ui.label(
             RichText::new("グループを 1 つ以上選んでください")
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.error),
         );
     }
@@ -773,7 +782,11 @@ pub fn share_scope(ui: &mut egui::Ui, p: &Palette) -> (Vec<i64>, bool) {
     if cached_groups().is_empty() {
         return (Vec::new(), true);
     }
-    ui.label(RichText::new("公開の範囲").size(12.0).color(p.weak));
+    ui.label(
+        RichText::new("公開の範囲")
+            .size(crate::theme::caption())
+            .color(p.weak),
+    );
     scope_picker(ui, p, "share_scope", &mut only, &mut ids);
     with(|s| {
         s.share_only_groups = only;

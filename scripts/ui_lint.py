@@ -183,8 +183,10 @@ def lint(files: dict[str, list[tuple[int, str]]]) -> list[str]:
                 if COLOR.search(code) and not path.endswith("theme.rs"):
                     out.append(f"color {where}: 色の直書き。theme.rs の色を使う（ライト・ダークでそろえる）")
                 for m in FONT.finditer(code):
-                    if float(m.group(1)) < 11:
-                        out.append(f"font-size {where}: 文字の大きさ {m.group(1)}（11 未満はスマホで読みにくい）")
+                    if not path.endswith("theme.rs"):
+                        out.append(f"font-size {where}: 文字の大きさ {m.group(1)} の直書き。theme の caption・body・title・heading・display を使う")
+                    elif float(m.group(1)) < 12:
+                        out.append(f"font-size {where}: 文字の大きさ {m.group(1)}（12 未満はスマホで読みにくい）")
                 if UNWRAP.search(code):
                     out.append(f"unwrap {where}: unwrap/expect（wasm では panic で画面が止まる）")
             elif is_css:

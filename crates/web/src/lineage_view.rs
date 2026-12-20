@@ -208,11 +208,11 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<
         crate::app::notice(ui, p, &e);
     }
     if let Some((ok, m)) = with(|s| s.message.clone()) {
-        ui.label(
-            RichText::new(m)
-                .size(12.5)
-                .color(if ok { p.ok } else { p.error }),
-        );
+        ui.label(RichText::new(m).size(crate::theme::caption()).color(if ok {
+            p.ok
+        } else {
+            p.error
+        }));
     }
     let Some(detail) = with(|s| s.detail.clone()) else {
         if with(|s| s.detail_loading) {
@@ -316,7 +316,7 @@ fn chooser(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, list: &[LineageInfo
             ui.spinner();
             ui.label(
                 RichText::new("LLM が系統図を考えています（数分かかることがあります）")
-                    .size(12.0)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
         }
@@ -331,7 +331,7 @@ fn chooser(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, list: &[LineageInfo
                 RichText::new(
                     "XML の書き方・ひな形と、生成 AI に作らせるプロンプトは、論文ライブラリの「✨ AI から取り込む」にあります（🌳 系統図も作らせる、にレ点）",
                 )
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.weak),
             );
             let mut text = with(|s| s.paste.clone());
@@ -527,13 +527,21 @@ fn toolbar(ui: &mut egui::Ui, p: &Palette, d: &LineageDetail) {
     let (mut filter, mut query, mut full, zoom) =
         with(|s| (s.filter.clone(), s.query.clone(), s.full_titles, s.zoom));
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("モデル検索").size(12.5).color(p.weak));
+        ui.label(
+            RichText::new("モデル検索")
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
         ui.add(
             egui::TextEdit::singleline(&mut query)
                 .hint_text("例: ViNT")
                 .desired_width(140.0),
         );
-        ui.label(RichText::new("系統").size(12.5).color(p.weak));
+        ui.label(
+            RichText::new("系統")
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
         let lane_label = filter
             .lane
             .as_ref()
@@ -548,7 +556,11 @@ fn toolbar(ui: &mut egui::Ui, p: &Palette, d: &LineageDetail) {
                     ui.selectable_value(&mut filter.lane, Some(l.id.clone()), &l.name);
                 }
             });
-        ui.label(RichText::new("実機").size(12.5).color(p.weak));
+        ui.label(
+            RichText::new("実機")
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
         egui::ComboBox::from_id_salt("lineage_ev")
             .selected_text(filter.evidence.map_or("すべて", |e| e.label()))
             .show_ui(ui, |ui| {
@@ -574,7 +586,7 @@ fn toolbar(ui: &mut egui::Ui, p: &Palette, d: &LineageDetail) {
         }
         ui.label(
             RichText::new(format!("{:.0}%", zoom * 100.0))
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
         if theme::subtle_button(ui, "＋")
@@ -615,7 +627,11 @@ fn toolbar(ui: &mut egui::Ui, p: &Palette, d: &LineageDetail) {
     if !query.trim().is_empty() {
         ui.horizontal_wrapped(|ui| {
             if hits.is_empty() {
-                ui.label(RichText::new("見つかりません").size(12.5).color(p.weak));
+                ui.label(
+                    RichText::new("見つかりません")
+                        .size(crate::theme::caption())
+                        .color(p.weak),
+                );
             }
             for &i in hits.iter().take(SEARCH_HITS) {
                 if theme::subtle_button(ui, &display_name(&chart.papers[i])).clicked() {
@@ -625,7 +641,7 @@ fn toolbar(ui: &mut egui::Ui, p: &Palette, d: &LineageDetail) {
             if hits.len() > SEARCH_HITS {
                 ui.label(
                     RichText::new(format!("ほか {} 件", hits.len() - SEARCH_HITS))
-                        .size(12.0)
+                        .size(crate::theme::caption())
                         .color(p.weak),
                 );
             }
@@ -664,19 +680,19 @@ fn legend(ui: &mut egui::Ui, p: &Palette) {
             };
             ui.label(
                 RichText::new(format!("{mark} {}", k.label()))
-                    .size(11.5)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
         }
         ui.label(
             RichText::new("▭ 白抜きの点線 = 系統関係が未特定")
-                .size(11.5)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
         for e in Evidence::ALL {
             ui.label(
                 RichText::new(format!("● {}", e.label()))
-                    .size(11.5)
+                    .size(crate::theme::caption())
                     .color(theme::shared_rgb(evidence_rgb(e))),
             );
         }
@@ -1037,7 +1053,7 @@ fn status_line(ui: &mut egui::Ui, p: &Palette, chart: &LineageChart) {
             count(Evidence::Unknown),
             links.len()
         ))
-        .size(12.0)
+        .size(crate::theme::caption())
         .color(p.weak),
     );
 }
@@ -1057,14 +1073,21 @@ fn selected_card(ui: &mut egui::Ui, p: &Palette, chart: &LineageChart, actions: 
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(display_name(paper))
-                    .size(16.0)
+                    .size(crate::theme::title())
                     .strong()
                     .color(p.strong),
             );
             let c = theme::shared_rgb(evidence_rgb(paper.evidence));
             theme::chip(ui, paper.evidence.label(), c, c.gamma_multiply(0.15));
         });
-        ui.add(egui::Label::new(RichText::new(&paper.title).size(13.5).color(p.text)).wrap());
+        ui.add(
+            egui::Label::new(
+                RichText::new(&paper.title)
+                    .size(crate::theme::body())
+                    .color(p.text),
+            )
+            .wrap(),
+        );
         let mut meta = vec![lane.to_string()];
         if let Some(y) = paper.year {
             meta.push(match paper.month {
@@ -1078,10 +1101,21 @@ fn selected_card(ui: &mut egui::Ui, p: &Palette, chart: &LineageChart, actions: 
         if !paper.arxiv.is_empty() {
             meta.push(format!("arXiv {}", paper.arxiv));
         }
-        ui.label(RichText::new(meta.join("・")).size(12.0).color(p.weak));
+        ui.label(
+            RichText::new(meta.join("・"))
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
         if !paper.summary.is_empty() {
             ui.add_space(4.0);
-            ui.add(egui::Label::new(RichText::new(&paper.summary).size(13.0).color(p.text)).wrap());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&paper.summary)
+                        .size(crate::theme::body())
+                        .color(p.text),
+                )
+                .wrap(),
+            );
         }
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
@@ -1104,7 +1138,7 @@ fn selected_card(ui: &mut egui::Ui, p: &Palette, chart: &LineageChart, actions: 
             if paper.arxiv.is_empty() && paper.url.is_empty() {
                 ui.label(
                     RichText::new("XML に arxiv か url を書くと、ここから論文を開けます")
-                        .size(12.0)
+                        .size(crate::theme::caption())
                         .color(p.weak),
                 );
             }
@@ -1142,7 +1176,7 @@ fn relation_row(ui: &mut egui::Ui, p: &Palette, chart: &LineageChart, i: usize, 
             } else {
                 "派生モデル:"
             })
-            .size(12.5)
+            .size(crate::theme::caption())
             .color(p.weak),
         );
         for (j, kind, note) in others {

@@ -49,10 +49,9 @@ pub fn tree(
             if node.title.chars().count() > TITLE_CHARS {
                 title.push('…');
             }
-            let text =
-                RichText::new(title)
-                    .size(12.5)
-                    .color(if is_current { p.strong } else { p.text });
+            let text = RichText::new(title)
+                .size(crate::theme::caption())
+                .color(if is_current { p.strong } else { p.text });
             let text = if is_current { text.strong() } else { text };
             if ui
                 .add(egui::Button::selectable(is_current, text))
@@ -192,12 +191,16 @@ pub fn legend(ui: &mut egui::Ui, p: &Palette) {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
             ui.painter()
                 .circle(rect.center(), 5.0, fill, Stroke::new(1.5, stroke));
-            ui.label(RichText::new(label).size(11.5).color(p.weak));
+            ui.label(
+                RichText::new(label)
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
         }
     });
     ui.label(
         RichText::new("丸の番号は開いた順。題名を押すとその論文へ移ります（リロードで消えます）")
-            .size(11.5)
+            .size(crate::theme::caption())
             .color(p.weak),
     );
 }

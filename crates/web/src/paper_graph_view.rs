@@ -421,7 +421,7 @@ pub fn header(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Ve
             if let Some((ok, m)) = &s.share_message {
                 ui.label(
                     RichText::new(m)
-                        .size(12.5)
+                        .size(crate::theme::caption())
                         .color(if *ok { p.ok } else { p.error }),
                 );
             }
@@ -437,7 +437,7 @@ pub fn header(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Ve
                         "◎ 「{}」とその親・子・つながる論文のほかを薄くしています",
                         paper_reader_shared::tree_image::clip_title(&f.title, 40)
                     ))
-                    .size(12.5)
+                    .size(crate::theme::caption())
                     .color(p.accent),
                 );
                 if theme::subtle_button(ui, "✕ やめる").clicked() {
@@ -474,15 +474,18 @@ fn pick_bar(ui: &mut egui::Ui, p: &Palette, g: &GraphState, multi: &mut bool, cl
             .count()
     });
     ui.horizontal_wrapped(|ui| {
-        ui.toggle_value(multi, RichText::new("☑ 複数選ぶ").size(12.5))
-            .on_hover_text(
-                "オンにすると、点を押すたびに選ぶ論文を足します（もう一度押すと外します）。\
+        ui.toggle_value(
+            multi,
+            RichText::new("☑ 複数選ぶ").size(crate::theme::caption()),
+        )
+        .on_hover_text(
+            "オンにすると、点を押すたびに選ぶ論文を足します（もう一度押すと外します）。\
                  オフでも Shift／⌘＋クリックで足せます",
-            );
+        );
         if count > 0 {
             ui.label(
                 RichText::new(format!("{count} 本を選んでいます（ほかは灰色）"))
-                    .size(12.5)
+                    .size(crate::theme::caption())
                     .color(p.accent),
             );
             if theme::subtle_button(ui, "✕ 選ぶのをやめる").clicked() {
@@ -497,8 +500,17 @@ fn legend(ui: &mut egui::Ui, p: &Palette) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         let item = |ui: &mut egui::Ui, mark: &str, color: Color32, text: &str| {
-            ui.label(RichText::new(mark).size(12.5).strong().color(color));
-            ui.label(RichText::new(text).size(12.0).color(p.weak));
+            ui.label(
+                RichText::new(mark)
+                    .size(crate::theme::caption())
+                    .strong()
+                    .color(color),
+            );
+            ui.label(
+                RichText::new(text)
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
         };
         item(ui, "━", p.ok, "保存した親子");
         item(ui, "─", p.weak, "引用");
@@ -514,7 +526,7 @@ fn legend(ui: &mut egui::Ui, p: &Palette) {
             "点を選ぶと、下にその論文の操作が出ます（「🕸 引用を広げる」で参考文献を外側に）。\
              点はつかんで動かせ、何もないところのドラッグで移動、ピンチ・ホイールで拡大縮小。",
         )
-        .size(12.0)
+        .size(crate::theme::caption())
         .color(p.weak),
     );
 }
@@ -545,7 +557,7 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
             rect.center(),
             Align2::CENTER_CENTER,
             "まだ論文がありません。論文を読んで「＋ 読んでいる論文を出す」か、\n検索結果の「＋ 論文グラフに追加」で加えてください",
-            FontId::proportional(13.0),
+            FontId::proportional(crate::theme::body()),
             p.weak,
         );
         return;
@@ -881,7 +893,7 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
             rect.left_bottom() + Vec2::new(10.0, -8.0),
             Align2::LEFT_BOTTOM,
             "点が多すぎるため、一部の引用を省いています（引用を畳むと出ます）",
-            FontId::proportional(11.0),
+            FontId::proportional(crate::theme::caption()),
             p.weak,
         );
     }
@@ -890,7 +902,7 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
         rect.right_top() + Vec2::new(-10.0, 8.0),
         Align2::RIGHT_TOP,
         format!("{count} 本"),
-        FontId::proportional(11.0),
+        FontId::proportional(crate::theme::caption()),
         p.weak,
     );
     let hover_title = hovered.map(|i| graph.nodes[i].title.clone());

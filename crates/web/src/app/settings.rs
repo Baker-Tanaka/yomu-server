@@ -95,11 +95,9 @@ impl App {
                     ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
                     for page in &pages {
                         let selected = *page == current;
-                        let text = RichText::new(page.title()).size(13.5).color(if selected {
-                            p.strong
-                        } else {
-                            p.text
-                        });
+                        let text = RichText::new(page.title())
+                            .size(crate::theme::body())
+                            .color(if selected { p.strong } else { p.text });
                         if ui
                             .add(egui::Button::selectable(selected, text))
                             .on_hover_text(page.hint())
@@ -133,11 +131,23 @@ impl App {
             let resp = theme::card_button(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(page.title()).size(15.0).color(p.strong));
-                        ui.label(RichText::new(page.hint()).size(12.0).color(p.weak));
+                        ui.label(
+                            RichText::new(page.title())
+                                .size(crate::theme::body())
+                                .color(p.strong),
+                        );
+                        ui.label(
+                            RichText::new(page.hint())
+                                .size(crate::theme::caption())
+                                .color(p.weak),
+                        );
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new("›").size(18.0).color(p.weak));
+                        ui.label(
+                            RichText::new("›")
+                                .size(crate::theme::heading())
+                                .color(p.weak),
+                        );
                     });
                 });
             });
@@ -152,7 +162,7 @@ impl App {
     fn settings_page_body(&mut self, ui: &mut egui::Ui, p: &Palette, page: SettingsPage) {
         ui.label(
             RichText::new(page.title())
-                .size(16.0)
+                .size(crate::theme::title())
                 .strong()
                 .color(p.strong),
         );

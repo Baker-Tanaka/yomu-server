@@ -109,8 +109,16 @@ impl Reading {
         ui.menu_button("☰ 目次", |ui| {
             ui.set_min_width(260.0);
             if let Some((eta, tip)) = self.eta(now_ms) {
-                ui.label(RichText::new(format!("⏱ {eta}")).size(12.5).color(p.accent));
-                ui.label(RichText::new(tip).size(11.0).color(p.weak));
+                ui.label(
+                    RichText::new(format!("⏱ {eta}"))
+                        .size(crate::theme::caption())
+                        .color(p.accent),
+                );
+                ui.label(
+                    RichText::new(tip)
+                        .size(crate::theme::caption())
+                        .color(p.weak),
+                );
                 ui.separator();
             }
             match &self.outline {
@@ -142,7 +150,7 @@ impl Reading {
                         });
                     ui.label(
                         RichText::new("本文の見出しから作った目次です（ずれることがあります）")
-                            .size(11.0)
+                            .size(crate::theme::caption())
                             .color(p.weak),
                     );
                 }
@@ -164,7 +172,7 @@ fn entry_row(ui: &mut egui::Ui, p: &Palette, e: &OutlineEntry) -> bool {
             .clicked();
         ui.label(
             RichText::new(format!("p.{}", e.page))
-                .size(11.0)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
         clicked

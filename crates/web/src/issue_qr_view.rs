@@ -88,7 +88,7 @@ fn stored_list(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, admin: bool)
     ui.horizontal_wrapped(|ui| {
         ui.label(
             RichText::new("このサーバーに保存した Issue")
-                .size(13.0)
+                .size(crate::theme::body())
                 .strong()
                 .color(p.text),
         );
@@ -103,11 +103,19 @@ fn stored_list(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, admin: bool)
         }
     });
     if let Some(e) = error {
-        ui.label(RichText::new(e).size(12.0).color(p.error));
+        ui.label(
+            RichText::new(e)
+                .size(crate::theme::caption())
+                .color(p.error),
+        );
     }
     let items = stored.map(|s| s.items).unwrap_or_default();
     if items.is_empty() && !loading {
-        ui.label(RichText::new("まだありません").size(12.0).color(p.weak));
+        ui.label(
+            RichText::new("まだありません")
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
     }
     for item in &items {
         stored_row(ui, p, ctx, item, admin);
@@ -124,7 +132,7 @@ fn stored_row(
     theme::card(ui, |ui| {
         ui.label(
             RichText::new(format!("#{} {}", item.id, item.title))
-                .size(13.5)
+                .size(crate::theme::body())
                 .strong()
                 .color(p.strong),
         );
@@ -136,14 +144,18 @@ fn stored_row(
         if !item.labels.is_empty() {
             meta.push_str(&format!("・{}", item.labels.join(", ")));
         }
-        ui.label(RichText::new(meta).size(11.5).color(p.weak));
-        egui::CollapsingHeader::new(RichText::new("本文").size(12.0))
+        ui.label(
+            RichText::new(meta)
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
+        egui::CollapsingHeader::new(RichText::new("本文").size(crate::theme::caption()))
             .id_salt(("stored_issue_body", item.id))
             .show(ui, |ui| {
                 ui.label(
                     RichText::new(&item.body)
                         .monospace()
-                        .size(11.5)
+                        .size(crate::theme::caption())
                         .color(p.text),
                 );
             });
@@ -277,13 +289,13 @@ fn export_modal(ctx: &egui::Context, p: &Palette) {
         // スマホでは画面の端に付かないよう、画面の幅から余白を引く
         let screen = ui.ctx().content_rect().width();
         ui.set_max_width((screen - 64.0).clamp(200.0, QR_MAX + 40.0));
-        ui.label(RichText::new("📤 QR で書き出す").size(15.0).strong().color(p.strong));
-        ui.label(RichText::new(&title).size(12.5).color(p.text));
+        ui.label(RichText::new("📤 QR で書き出す").size(crate::theme::body()).strong().color(p.strong));
+        ui.label(RichText::new(&title).size(crate::theme::caption()).color(p.text));
         ui.label(
             RichText::new(
                 "取り込む側の 💬 の「📷 QR から取り込む」で、この QR を順に読んでください。全部そろうと取り込めます（同じ QR を何度読んでも大丈夫です）。",
             )
-            .size(12.0)
+            .size(crate::theme::caption())
             .color(p.weak),
         );
         ui.add_space(6.0);
@@ -303,7 +315,7 @@ fn export_modal(ctx: &egui::Context, p: &Palette) {
             }
             ui.label(
                 RichText::new(format!("{} / {total} 枚", index + 1))
-                    .size(15.0)
+                    .size(crate::theme::body())
                     .strong()
                     .color(p.strong),
             );
@@ -378,19 +390,19 @@ fn import_card(ui: &mut egui::Ui, p: &Palette, meta: Option<&FeedbackMeta>) {
     theme::card(ui, |ui| {
         ui.label(
             RichText::new("📷 取り込んだ Issue")
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.accent),
         );
         ui.label(
             RichText::new(&packet.title)
-                .size(14.5)
+                .size(crate::theme::body())
                 .strong()
                 .color(p.strong),
         );
         if !packet.labels.is_empty() {
             ui.label(
                 RichText::new(packet.labels.join(", "))
-                    .size(11.5)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
         }
@@ -401,7 +413,7 @@ fn import_card(ui: &mut egui::Ui, p: &Palette, meta: Option<&FeedbackMeta>) {
                 ui.label(
                     RichText::new(&packet.body)
                         .monospace()
-                        .size(11.5)
+                        .size(crate::theme::caption())
                         .color(p.text),
                 );
             });
@@ -409,16 +421,23 @@ fn import_card(ui: &mut egui::Ui, p: &Palette, meta: Option<&FeedbackMeta>) {
             Some(Ok(created)) => {
                 ui.label(
                     RichText::new(format!("Issue #{} を作りました", created.number))
-                        .size(13.5)
+                        .size(crate::theme::body())
                         .strong()
                         .color(p.ok),
                 );
                 if !created.url.is_empty() {
-                    ui.hyperlink_to(RichText::new("開く ↗").size(12.5), &created.url);
+                    ui.hyperlink_to(
+                        RichText::new("開く ↗").size(crate::theme::caption()),
+                        &created.url,
+                    );
                 }
             }
             Some(Err(e)) => {
-                ui.label(RichText::new(e).size(12.0).color(p.error));
+                ui.label(
+                    RichText::new(e)
+                        .size(crate::theme::caption())
+                        .color(p.error),
+                );
             }
             None => {}
         }
@@ -445,7 +464,7 @@ fn import_card(ui: &mut egui::Ui, p: &Palette, meta: Option<&FeedbackMeta>) {
             if tracker.is_none() {
                 ui.label(
                     RichText::new("このサーバーには Issue の送り先がありません（Webアプリのアドミンが ⚙ で設定します）")
-                        .size(12.0)
+                        .size(crate::theme::caption())
                         .color(p.weak),
                 );
             }

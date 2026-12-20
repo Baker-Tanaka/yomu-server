@@ -5,6 +5,7 @@
 use eframe::egui::{
     self, Color32, CornerRadius, FontId, Margin, RichText, Stroke, TextStyle, Theme, Vec2,
 };
+use paper_reader_shared::design::{self, TextSize};
 
 /// 付箋の色（本文の paper.css の .pr-bookmark と同じ琥珀色。ライト・ダークのどちらでも読める）
 pub const BOOKMARK: Color32 = Color32::from_rgb(0xe0, 0x8a, 0x00);
@@ -20,6 +21,8 @@ pub struct Palette {
     pub text: Color32,
     pub strong: Color32,
     pub weak: Color32,
+    /// 飾りの線・無効の部品（文字には使わない）
+    pub faint: Color32,
     pub accent: Color32,
     /// アクセントの薄い背景（選択中のタブ、チップなど）
     pub accent_soft: Color32,
@@ -28,6 +31,9 @@ pub struct Palette {
     pub ok: Color32,
     pub error: Color32,
     pub error_soft: Color32,
+    /// 注意（消えない・公開される など）
+    pub warn: Color32,
+    pub warn_soft: Color32,
     /// 単語・英文の色
     pub word: Color32,
     pub word_soft: Color32,
@@ -47,43 +53,63 @@ pub fn shared_rgb((r, g, b): (u8, u8, u8)) -> Color32 {
 /// 暗くした PDF のページの地（shared の pdf_render::darken の地と同じ明るさ。描く前の空のページに使う）
 pub const PDF_DARK_PAGE: Color32 = Color32::from_rgb(28, 28, 28);
 
-pub const LIGHT: Palette = Palette {
-    bg: hex(0xf4f2ee),
-    card: hex(0xffffff),
-    card_stroke: hex(0xe6e2da),
-    text: hex(0x2b2f36),
-    strong: hex(0x14171c),
-    weak: hex(0x7a7f88),
-    accent: hex(0x4f5bd5),
-    accent_soft: hex(0xe7e9fb),
-    on_accent: hex(0xffffff),
-    ok: hex(0x2f9e5b),
-    error: hex(0xc4372f),
-    error_soft: hex(0xfcebea),
-    word: hex(0x1e7a52),
-    word_soft: hex(0xdff3e8),
-    sentence: hex(0x3d5bd1),
-    sentence_soft: hex(0xe3e8fb),
-};
+/// shared の design の配色（0xRRGGBB）を egui の色にする。
+const fn from_tokens(c: design::Colors) -> Palette {
+    Palette {
+        bg: hex(c.bg),
+        card: hex(c.card),
+        card_stroke: hex(c.card_stroke),
+        text: hex(c.text),
+        strong: hex(c.strong),
+        weak: hex(c.weak),
+        faint: hex(c.faint),
+        accent: hex(c.accent),
+        accent_soft: hex(c.accent_soft),
+        on_accent: hex(c.on_accent),
+        ok: hex(c.ok),
+        error: hex(c.error),
+        error_soft: hex(c.error_soft),
+        warn: hex(c.warn),
+        warn_soft: hex(c.warn_soft),
+        word: hex(c.word),
+        word_soft: hex(c.word_soft),
+        sentence: hex(c.sentence),
+        sentence_soft: hex(c.sentence_soft),
+    }
+}
 
-pub const DARK: Palette = Palette {
-    bg: hex(0x1a1b1f),
-    card: hex(0x24262c),
-    card_stroke: hex(0x32353d),
-    text: hex(0xd9dbe0),
-    strong: hex(0xf3f4f6),
-    weak: hex(0x8d929c),
-    accent: hex(0x8c96ff),
-    accent_soft: hex(0x2e3156),
-    on_accent: hex(0x15162a),
-    ok: hex(0x4cc282),
-    error: hex(0xff7b72),
-    error_soft: hex(0x3a2224),
-    word: hex(0x5fd39a),
-    word_soft: hex(0x1d3a2c),
-    sentence: hex(0x8fa5ff),
-    sentence_soft: hex(0x262d52),
-};
+pub const LIGHT: Palette = from_tokens(design::LIGHT);
+pub const DARK: Palette = from_tokens(design::DARK);
+
+thread_local! {
+    /// スマホの表示か（set_mobile が決める。文字の段と押せる高さが変わる）
+    static MOBILE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn is_mobile() -> bool {
+    MOBILE.with(|m| m.get())
+}
+
+/// 文字の段（shared の design::TextSize）。数字を直接書かず、ここの 5 つだけを使う。
+pub fn caption() -> f32 {
+    design::text_size(TextSize::Caption, is_mobile())
+}
+pub fn body() -> f32 {
+    design::text_size(TextSize::Body, is_mobile())
+}
+pub fn title() -> f32 {
+    design::text_size(TextSize::Title, is_mobile())
+}
+pub fn heading() -> f32 {
+    design::text_size(TextSize::Heading, is_mobile())
+}
+pub fn display() -> f32 {
+    design::text_size(TextSize::Display, is_mobile())
+}
+/// 押せる部品の高さの下限
+pub fn min_touch() -> f32 {
+    design::min_touch(is_mobile())
+}
 
 pub fn palette(ctx: &egui::Context) -> Palette {
     match ctx.theme() {
@@ -99,17 +125,9 @@ pub fn install(ctx: &egui::Context) {
         ctx.style_mut_of(theme, |style| {
             style.spacing.item_spacing = Vec2::new(8.0, 7.0);
             style.spacing.button_padding = Vec2::new(10.0, 4.0);
-            style.spacing.interact_size.y = 26.0;
+            style.spacing.interact_size.y = design::min_touch(false);
             style.spacing.indent = 16.0;
-            for (text_style, font) in style.text_styles.iter_mut() {
-                font.size = match text_style {
-                    TextStyle::Heading => 19.0,
-                    TextStyle::Small => 11.5,
-                    TextStyle::Button => 14.0,
-                    TextStyle::Monospace => 13.5,
-                    _ => 15.0,
-                };
-            }
+            apply_text_styles(style, false);
         });
     }
 }
@@ -117,36 +135,36 @@ pub fn install(ctx: &egui::Context) {
 /// PC 用とスマホ用で、文字の大きさと押せる範囲を切り替える。
 /// スマホでは指で押しやすいよう、ボタンを高く・間隔を広く・文字を少し大きくする。
 pub fn set_mobile(ctx: &egui::Context, mobile: bool) {
+    MOBILE.with(|m| m.set(mobile));
     ctx.all_styles_mut(|style| {
         let sp = &mut style.spacing;
         if mobile {
             sp.item_spacing = Vec2::new(8.0, 9.0);
-            sp.button_padding = Vec2::new(12.0, 7.0);
-            sp.interact_size.y = 36.0;
+            sp.button_padding = Vec2::new(12.0, 8.0);
             sp.icon_width = 20.0;
             sp.icon_width_inner = 12.0;
         } else {
             sp.item_spacing = Vec2::new(8.0, 7.0);
-            sp.button_padding = Vec2::new(10.0, 4.0);
-            sp.interact_size.y = 26.0;
-            sp.icon_width = 14.0;
-            sp.icon_width_inner = 8.0;
+            sp.button_padding = Vec2::new(10.0, 5.0);
+            sp.icon_width = 16.0;
+            sp.icon_width_inner = 9.0;
         }
-        for (text_style, font) in style.text_styles.iter_mut() {
-            font.size = match (text_style, mobile) {
-                (TextStyle::Heading, false) => 19.0,
-                (TextStyle::Heading, true) => 20.0,
-                (TextStyle::Small, false) => 11.5,
-                (TextStyle::Small, true) => 12.5,
-                (TextStyle::Button, false) => 14.0,
-                (TextStyle::Button, true) => 15.5,
-                (TextStyle::Monospace, false) => 13.5,
-                (TextStyle::Monospace, true) => 14.0,
-                (_, false) => 15.0,
-                (_, true) => 16.0,
-            };
-        }
+        sp.interact_size.y = design::min_touch(mobile);
+        apply_text_styles(style, mobile);
     });
+}
+
+fn apply_text_styles(style: &mut egui::Style, mobile: bool) {
+    for (text_style, font) in style.text_styles.iter_mut() {
+        font.size = design::text_size(
+            match text_style {
+                TextStyle::Heading => TextSize::Heading,
+                TextStyle::Small => TextSize::Caption,
+                _ => TextSize::Body,
+            },
+            mobile,
+        );
+    }
 }
 
 fn visuals(theme: Theme, p: &Palette) -> egui::Visuals {
@@ -172,7 +190,8 @@ fn visuals(theme: Theme, p: &Palette) -> egui::Visuals {
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = p.card;
     w.noninteractive.weak_bg_fill = p.card;
-    w.noninteractive.bg_stroke = Stroke::new(1.0, p.card_stroke);
+    // 区切り線などの飾りは faint（文字には使わない色）
+    w.noninteractive.bg_stroke = Stroke::new(1.0, p.faint.gamma_multiply(0.45));
     w.noninteractive.fg_stroke = Stroke::new(1.0, p.text);
     w.noninteractive.corner_radius = radius;
 
@@ -251,7 +270,7 @@ pub fn chip(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) -> egui::Re
     // （残りが狭いと 1 文字ずつ縦に折り返して潰れるため）
     let width = ui
         .painter()
-        .layout_no_wrap(text.to_string(), FontId::proportional(11.5), fg)
+        .layout_no_wrap(text.to_string(), FontId::proportional(caption()), fg)
         .size()
         .x
         + 14.0;
@@ -268,7 +287,7 @@ pub fn chip(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) -> egui::Re
         .show(ui, |ui| {
             // 1 行より長いものだけ折り返す
             ui.add(
-                egui::Label::new(RichText::new(text).size(11.5).color(fg)).wrap_mode(
+                egui::Label::new(RichText::new(text).size(caption()).color(fg)).wrap_mode(
                     if width > full {
                         egui::TextWrapMode::Wrap
                     } else {
@@ -283,7 +302,7 @@ pub fn chip(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) -> egui::Re
 /// セクションの見出し（小さめ・太字）。
 pub fn section_title(ui: &mut egui::Ui, text: &str) {
     let p = palette(ui.ctx());
-    ui.label(RichText::new(text).size(13.0).strong().color(p.weak));
+    ui.label(RichText::new(text).size(body()).strong().color(p.weak));
 }
 
 /// 主要な操作のボタン（アクセント色）。
@@ -292,19 +311,61 @@ pub fn primary_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Res
     let button = egui::Button::new(RichText::new(text).color(p.on_accent).strong())
         .fill(p.accent)
         .corner_radius(CornerRadius::same(8))
-        .min_size(Vec2::new(0.0, 28.0));
+        .min_size(Vec2::new(0.0, min_touch()));
     ui.add_enabled(enabled, button)
 }
 
-/// 控えめなボタン（枠だけ）。
-pub fn subtle_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+/// 副のボタン（白地に枠線）。主のボタンの隣の、いくつ並べてもよい操作。
+pub fn secondary_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let p = palette(ui.ctx());
     ui.add(
-        egui::Button::new(RichText::new(text).size(13.0).color(p.text))
-            .fill(Color32::TRANSPARENT)
+        egui::Button::new(RichText::new(text).size(body()).color(p.text))
+            .fill(p.card)
             .stroke(Stroke::new(1.0, p.card_stroke))
-            .corner_radius(CornerRadius::same(8)),
+            .corner_radius(CornerRadius::same(8))
+            .min_size(Vec2::new(0.0, min_touch())),
     )
+}
+
+/// 以前の名前（副のボタン）。
+pub fn subtle_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    secondary_button(ui, text)
+}
+
+/// 控えめなボタン（文字だけ。押せることはポインタと、ホバーの地色で伝える）。
+pub fn quiet_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    let p = palette(ui.ctx());
+    ui.add(
+        egui::Button::new(RichText::new(text).size(body()).color(p.accent))
+            .frame_when_inactive(false)
+            .corner_radius(CornerRadius::same(8))
+            .min_size(Vec2::new(0.0, min_touch())),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// 破壊的な操作のボタン（赤い文字）。「⋯」メニューと確認の中だけで使う。
+pub fn danger_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    let p = palette(ui.ctx());
+    ui.add(
+        egui::Button::new(RichText::new(text).size(body()).color(p.error))
+            .frame_when_inactive(false)
+            .corner_radius(CornerRadius::same(8))
+            .min_size(Vec2::new(0.0, min_touch())),
+    )
+}
+
+/// 注意の帯（消えない・公開される・設定が足りない など）。小さな灰色の文ではなく、色の付いた帯で出す。
+pub fn notice(ui: &mut egui::Ui, text: &str) {
+    let p = palette(ui.ctx());
+    egui::Frame::new()
+        .fill(p.warn_soft)
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(text).size(body()).color(p.warn));
+        });
 }
 
 /// データを消すボタン（2 段階）。1 回目で「本当に消す／やめる」と注意書きに変わり、「本当に消す」を押した回だけ true。
@@ -336,11 +397,11 @@ pub fn confirm_delete_button(
     if armed {
         ui.horizontal_wrapped(|ui| {
             if !warning.is_empty() {
-                ui.label(RichText::new(warning).size(13.0).color(p.error));
+                ui.label(RichText::new(warning).size(body()).color(p.error));
             }
             if ui
                 .add(
-                    egui::Button::new(RichText::new("本当に消す").size(13.0).color(p.on_accent))
+                    egui::Button::new(RichText::new("本当に消す").size(body()).color(p.on_accent))
                         .fill(p.error)
                         .corner_radius(CornerRadius::same(8)),
                 )
@@ -354,13 +415,8 @@ pub fn confirm_delete_button(
             }
         });
     } else if ui
-        .add_enabled(
-            enabled,
-            egui::Button::new(RichText::new(label).size(13.0).color(p.error))
-                .fill(Color32::TRANSPARENT)
-                .stroke(Stroke::new(1.0, p.card_stroke))
-                .corner_radius(CornerRadius::same(8)),
-        )
+        .add_enabled_ui(enabled, |ui| danger_button(ui, label))
+        .inner
         .clicked()
     {
         ui.ctx().data_mut(|d| d.insert_temp(id, now));
@@ -379,9 +435,14 @@ pub fn modal_header(
 ) -> bool {
     let mut close = false;
     ui.horizontal(|ui| {
-        ui.label(RichText::new(title).size(18.0).strong().color(p.strong));
+        ui.label(
+            RichText::new(title)
+                .size(heading())
+                .strong()
+                .color(p.strong),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let button = egui::Button::new(RichText::new("✕").size(18.0).color(p.weak))
+            let button = egui::Button::new(RichText::new("✕").size(heading()).color(p.weak))
                 .frame(false)
                 .min_size(Vec2::splat(36.0));
             close = ui
@@ -445,7 +506,7 @@ pub fn segmented<T: PartialEq + Copy>(
 pub fn nav_heading(ui: &mut egui::Ui, text: &str) {
     let p = palette(ui.ctx());
     ui.add_space(10.0);
-    ui.label(RichText::new(text).size(11.5).strong().color(p.weak));
+    ui.label(RichText::new(text).size(caption()).strong().color(p.weak));
     ui.add_space(2.0);
 }
 
@@ -473,14 +534,14 @@ pub fn nav_item(
         rect.left_center() + Vec2::new(12.0, 0.0),
         egui::Align2::LEFT_CENTER,
         icon,
-        FontId::proportional(15.0),
+        FontId::proportional(body()),
         if selected { p.accent } else { p.weak },
     );
     painter.text(
         rect.left_center() + Vec2::new(36.0, 0.0),
         egui::Align2::LEFT_CENTER,
         label,
-        FontId::proportional(14.0),
+        FontId::proportional(body()),
         color,
     );
     if let Some(n) = count.filter(|&n| n > 0) {
@@ -488,7 +549,7 @@ pub fn nav_item(
             rect.right_center() - Vec2::new(10.0, 0.0),
             egui::Align2::RIGHT_CENTER,
             n.to_string(),
-            FontId::proportional(12.0),
+            FontId::proportional(caption()),
             p.weak,
         );
     }

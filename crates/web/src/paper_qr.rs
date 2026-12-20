@@ -95,16 +95,16 @@ pub fn show(ctx: &egui::Context, p: &Palette) {
         ui.set_max_width((screen - 64.0).clamp(200.0, QR_MAX + 40.0));
         ui.label(
             RichText::new("📱 論文を QR で渡す")
-                .size(15.0)
+                .size(crate::theme::body())
                 .strong()
                 .color(p.strong),
         );
-        ui.label(RichText::new(&title).size(12.5).color(p.text));
+        ui.label(RichText::new(&title).size(crate::theme::caption()).color(p.text));
         ui.label(
             RichText::new(
                 "受け取る側の Yomu の「論文」タブの「📷 QR で論文を開く」で、この QR を読んでください。論文の ID・題名と、あなたのタグ・メモが渡ります（同じ QR を何度読んでも大丈夫です）。",
             )
-            .size(12.0)
+            .size(crate::theme::caption())
             .color(p.weak),
         );
         ui.add_space(6.0);
@@ -125,7 +125,7 @@ pub fn show(ctx: &egui::Context, p: &Palette) {
                 }
                 ui.label(
                     RichText::new(format!("{} / {total} 枚", index + 1))
-                        .size(15.0)
+                        .size(crate::theme::body())
                         .strong()
                         .color(p.strong),
                 );
@@ -167,12 +167,12 @@ pub fn received_card(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     theme::card(ui, |ui| {
         ui.label(
             RichText::new("📥 QR で受け取った論文")
-                .size(12.5)
+                .size(crate::theme::caption())
                 .color(p.accent),
         );
         ui.label(
             RichText::new(&packet.title)
-                .size(14.5)
+                .size(crate::theme::body())
                 .strong()
                 .color(p.strong),
         );
@@ -180,7 +180,11 @@ pub fn received_card(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         if !packet.authors.is_empty() {
             meta = format!("{meta}・{}", crate::app::authors_line(&packet.authors));
         }
-        ui.label(RichText::new(meta).size(12.0).color(p.weak));
+        ui.label(
+            RichText::new(meta)
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
         if !packet.tags.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 for t in &packet.tags {
@@ -194,7 +198,7 @@ pub fn received_card(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                     "📝 {}",
                     paper_reader_shared::note::note_preview(&packet.note, 80)
                 ))
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.text),
             );
         }

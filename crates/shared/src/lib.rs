@@ -7,6 +7,7 @@ pub mod chrome;
 pub mod citations;
 mod cite;
 pub mod dashboard;
+pub mod design;
 mod formula;
 pub mod group;
 pub mod group_link;

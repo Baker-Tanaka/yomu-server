@@ -46,5 +46,9 @@ pub fn count_label(ui: &mut egui::Ui, p: &Palette, shown: usize, total: usize) {
     } else {
         format!("{shown} / {total} 件（絞り込み中）")
     };
-    ui.label(RichText::new(text).size(12.5).color(p.weak));
+    ui.label(
+        RichText::new(text)
+            .size(crate::theme::caption())
+            .color(p.weak),
+    );
 }

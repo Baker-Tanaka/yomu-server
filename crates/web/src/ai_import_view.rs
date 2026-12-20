@@ -83,7 +83,11 @@ fn lineage_section(this: &crate::state::SharedRef, ui: &mut egui::Ui, p: &Palett
             return;
         }
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("系統図にする論文:").size(12.5).color(p.weak));
+            ui.label(
+                RichText::new("系統図にする論文:")
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
             let label = tree
                 .and_then(|id| trees.iter().find(|t| t.0 == id))
                 .map_or_else(
@@ -109,20 +113,20 @@ fn lineage_section(this: &crate::state::SharedRef, ui: &mut egui::Ui, p: &Palett
                 RichText::new(
                     "論文グラフのツリーに論文を入れると、そのツリーの論文も系統図の対象にできます",
                 )
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.weak),
             );
         }
         egui::CollapsingHeader::new(
             RichText::new("系統図の XML の書き方・ひな形")
-                .size(12.5)
+                .size(crate::theme::caption())
                 .color(p.accent),
         )
         .id_salt("ai_import_lineage_spec")
         .show(ui, |ui| {
             ui.label(
                 RichText::new(paper_reader_shared::lineage::SPEC)
-                    .size(12.0)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
             if theme::subtle_button(ui, "📋 ひな形をコピー").clicked() {
@@ -149,7 +153,7 @@ fn lineage_section(this: &crate::state::SharedRef, ui: &mut egui::Ui, p: &Palett
         if tree.is_some() && ask == LineageAsk::Researched {
             ui.label(
                 RichText::new("このツリーの論文を読み込んでいます…（論文グラフで開いているツリーに切り替えます）")
-                    .size(12.0)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
             if let Some(id) = tree {
@@ -173,7 +177,7 @@ fn file_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, ask: &Linea
             RichText::new(
                 "1. AI の名前と調べものを入れる　2. 出てきたプロンプトをコピーして生成 AI に渡す　3. 返ってきた JSON（PDF を添えるなら manifest.json と PDF の ZIP）を選ぶ",
             )
-            .size(12.0)
+            .size(crate::theme::caption())
             .color(p.weak),
         );
         ui.add_space(6.0);
@@ -209,7 +213,7 @@ fn file_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, ask: &Linea
         if !ready {
             ui.label(
                 RichText::new("AI の名前と調べものを入れると、プロンプトが出ます（取り込んだ論文に消えない印として残ります）")
-                    .size(12.0)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
         } else {
@@ -263,7 +267,12 @@ fn prompt_box(
                 .id_salt(id)
                 .max_height(220.0)
                 .show(ui, |ui| {
-                    ui.label(RichText::new(text).monospace().size(11.5).color(p.text));
+                    ui.label(
+                        RichText::new(text)
+                            .monospace()
+                            .size(crate::theme::caption())
+                            .color(p.text),
+                    );
                 });
         });
     if theme::subtle_button(ui, copy_label).clicked() {
@@ -298,8 +307,16 @@ fn result_view(ui: &mut egui::Ui, p: &Palette) {
                 };
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(mark).color(color));
-                    ui.label(RichText::new(&item.title).size(12.5).color(p.text));
-                    ui.label(RichText::new(&item.message).size(11.5).color(p.weak));
+                    ui.label(
+                        RichText::new(&item.title)
+                            .size(crate::theme::caption())
+                            .color(p.text),
+                    );
+                    ui.label(
+                        RichText::new(&item.message)
+                            .size(crate::theme::caption())
+                            .color(p.weak),
+                    );
                 });
             }
             if let Some(l) = &r.lineage {
@@ -320,7 +337,7 @@ fn result_view(ui: &mut egui::Ui, p: &Palette) {
                 } else {
                     ui.label(
                         RichText::new(format!("🌳 系統図は取り込めませんでした: {}", l.message))
-                            .size(12.5)
+                            .size(crate::theme::caption())
                             .color(p.error),
                     );
                 }
@@ -407,7 +424,7 @@ fn webmcp_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, ask: &Lin
                 "WebMCP に対応したブラウザーでこの画面を開いていると、ブラウザーの AI エージェントが下のツールで論文を調べて取り込めます。\
                  ツールはこのタブのログインのまま動き、トークンは要りません。取り込む・系統図を作る前には、ブラウザーで確かめの画面が出ます",
             )
-            .size(12.0)
+            .size(crate::theme::caption())
             .color(p.weak),
         );
         let (text, color) = match crate::webmcp::status() {
@@ -421,12 +438,29 @@ fn webmcp_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, ask: &Lin
             Status::Failed(e) => (format!("ツールを登録できませんでした: {e}"), p.error),
             Status::Unknown => ("確かめています…".to_string(), p.weak),
         };
-        ui.label(RichText::new(text).size(12.5).color(color));
+        if matches!(crate::webmcp::status(), Status::Unsupported) {
+            crate::theme::notice(ui, &text);
+        } else {
+            ui.label(
+                RichText::new(text)
+                    .size(crate::theme::caption())
+                    .color(color),
+            );
+        }
         ui.add_space(4.0);
         for (name, description) in WEBMCP_TOOLS {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(*name).monospace().size(12.0).color(p.text));
-                ui.label(RichText::new(*description).size(12.0).color(p.weak));
+                ui.label(
+                    RichText::new(*name)
+                        .monospace()
+                        .size(crate::theme::caption())
+                        .color(p.text),
+                );
+                ui.label(
+                    RichText::new(*description)
+                        .size(crate::theme::caption())
+                        .color(p.weak),
+                );
             });
         }
         ui.add_space(8.0);
@@ -438,7 +472,7 @@ fn webmcp_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, ask: &Lin
         };
         ui.label(
             RichText::new("AI エージェントに渡すプロンプト（調べものは上の欄から入ります）")
-                .size(12.5)
+                .size(crate::theme::caption())
                 .color(p.strong),
         );
         prompt_box(

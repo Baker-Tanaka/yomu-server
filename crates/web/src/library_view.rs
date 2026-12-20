@@ -189,7 +189,7 @@ fn sidebar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, view: LibraryView) 
     ui.spacing_mut().item_spacing.y = 2.0;
     ui.label(
         RichText::new("📚 論文ライブラリ")
-            .size(16.0)
+            .size(crate::theme::title())
             .strong()
             .color(p.strong),
     );
@@ -267,11 +267,9 @@ fn mobile_nav(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, view: LibraryVie
                         Some(n) => format!("{} {} {n}", v.icon(), v.label()),
                         None => format!("{} {}", v.icon(), v.label()),
                     };
-                    let text = RichText::new(label).size(13.5).color(if selected {
-                        p.on_accent
-                    } else {
-                        p.text
-                    });
+                    let text = RichText::new(label)
+                        .size(crate::theme::body())
+                        .color(if selected { p.on_accent } else { p.text });
                     let button = egui::Button::new(text)
                         .fill(if selected { p.accent } else { p.card })
                         .stroke(egui::Stroke::new(1.0, p.card_stroke))
@@ -989,7 +987,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
             ui.add_space(6.0);
             ui.label(
                 RichText::new("📚 論文ライブラリ")
-                    .size(16.0)
+                    .size(crate::theme::title())
                     .strong()
                     .color(p.strong),
             );
@@ -1015,20 +1013,32 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
     let view = this.borrow().library.view;
     // 見出し（現在地）と 1 行の説明。スマホは上の切り替えで今の場所が分かるので、見出しは出さず説明だけにする
     if mobile {
-        ui.label(RichText::new(view.description()).size(12.0).color(p.weak));
+        ui.label(
+            RichText::new(view.description())
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
         ui.add_space(6.0);
     } else {
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("論文ライブラリ ›").size(13.0).color(p.weak));
+            ui.label(
+                RichText::new("論文ライブラリ ›")
+                    .size(crate::theme::body())
+                    .color(p.weak),
+            );
             ui.label(
                 RichText::new(format!("{} {}", view.icon(), view.label()))
-                    .size(19.0)
+                    .size(crate::theme::heading())
                     .strong()
                     .color(p.strong),
             );
         });
-        ui.label(RichText::new(view.description()).size(12.5).color(p.weak));
+        ui.label(
+            RichText::new(view.description())
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
         ui.add_space(10.0);
     }
     let (error, notice) = {
@@ -1190,7 +1200,11 @@ fn prompt_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, host: &mut dyn P
         });
     });
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("探す先:").size(13.0).color(p.text));
+        ui.label(
+            RichText::new("探す先:")
+                .size(crate::theme::body())
+                .color(p.text),
+        );
         let mut options = vec![(SearchSource::Arxiv, "arXiv")];
         if openalex {
             options.push((SearchSource::Openalex, "全分野（bioRxiv・学術誌も）"));
@@ -1198,12 +1212,16 @@ fn prompt_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, host: &mut dyn P
         if options.len() > 1 && theme::segmented(ui, &mut source, &options) {
             this.borrow_mut().library.source = source;
         } else if options.len() == 1 {
-            ui.label(RichText::new("arXiv").size(13.0).color(p.text));
+            ui.label(
+                RichText::new("arXiv")
+                    .size(crate::theme::body())
+                    .color(p.text),
+            );
         }
         if text.trim().is_empty() {
             ui.label(
                 RichText::new("文章を入れると「探す」を押せます")
-                    .size(12.5)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
         }
@@ -1224,12 +1242,17 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
     }
     let s = this.borrow();
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("例で探す:").size(13.0).color(p.weak));
+        ui.label(
+            RichText::new("例で探す:")
+                .size(crate::theme::body())
+                .color(p.weak),
+        );
         for ex in EXAMPLES {
-            let button = egui::Button::new(RichText::new(ex).size(13.0).color(p.accent))
-                .fill(p.accent_soft)
-                .corner_radius(egui::CornerRadius::same(14))
-                .min_size(egui::vec2(0.0, 28.0));
+            let button =
+                egui::Button::new(RichText::new(ex).size(crate::theme::body()).color(p.accent))
+                    .fill(p.accent_soft)
+                    .corner_radius(egui::CornerRadius::same(14))
+                    .min_size(egui::vec2(0.0, 28.0));
             if ui.add(button).on_hover_text("この文章で探します").clicked() {
                 actions.push(Action::SearchExample(ex));
             }
@@ -1244,7 +1267,7 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
         theme::card(ui, |ui| {
             ui.label(
                 RichText::new("はじめての方へ: 3 つの手順で読めます")
-                    .size(14.5)
+                    .size(crate::theme::body())
                     .strong()
                     .color(p.strong),
             );
@@ -1260,8 +1283,13 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
                 ),
             ] {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(n).size(14.0).strong().color(p.accent));
-                    ui.label(RichText::new(text).size(13.5).color(p.text));
+                    ui.label(
+                        RichText::new(n)
+                            .size(crate::theme::body())
+                            .strong()
+                            .color(p.accent),
+                    );
+                    ui.label(RichText::new(text).size(crate::theme::body()).color(p.text));
                 });
             }
         });
@@ -1272,10 +1300,7 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
         ui.horizontal(|ui| {
             theme::section_title(ui, title);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add(egui::Button::new(RichText::new("すべて見る →").size(13.0)).frame(false))
-                    .clicked()
-                {
+                if theme::quiet_button(ui, "すべて見る →").clicked() {
                     actions.push(Action::SetView(view));
                 }
             });
@@ -1290,11 +1315,20 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
         theme::card(ui, |ui| {
             let r = ui
                 .add(
-                    egui::Label::new(RichText::new(title).size(14.0).strong().color(p.strong))
-                        .sense(egui::Sense::click()),
+                    egui::Label::new(
+                        RichText::new(title)
+                            .size(crate::theme::body())
+                            .strong()
+                            .color(p.strong),
+                    )
+                    .sense(egui::Sense::click()),
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-            ui.label(RichText::new(meta).size(12.5).color(p.text));
+            ui.label(
+                RichText::new(meta)
+                    .size(crate::theme::caption())
+                    .color(p.text),
+            );
             if r.clicked()
                 && let Some(a) = action
             {
@@ -1308,7 +1342,7 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
     if visited.is_empty() {
         ui.label(
             RichText::new("まだ論文を開いていません")
-                .size(13.0)
+                .size(crate::theme::body())
                 .color(p.weak),
         );
     }
@@ -1333,7 +1367,7 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
     if s.read_later.items.is_empty() {
         ui.label(
             RichText::new("検索結果の「＋ 後で読む」で積めます")
-                .size(13.0)
+                .size(crate::theme::body())
                 .color(p.weak),
         );
     }
@@ -1359,7 +1393,7 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
     if shared.is_empty() {
         ui.label(
             RichText::new("論文を開いて 🔗 →「👥 公開する」で、ほかの人に知らせられます")
-                .size(13.0)
+                .size(crate::theme::body())
                 .color(p.weak),
         );
     }
@@ -1408,12 +1442,9 @@ fn shared_view(
         }
         return;
     }
-    ui.label(
-        RichText::new(
-            "公開を取り消しても、すでに開いた人の手元の論文・PDF は消えません（取り消した後は新しく開けなくなります）",
-        )
-        .size(12.5)
-        .color(p.text),
+    crate::theme::notice(
+        ui,
+        "公開を取り消しても、すでに開いた人の手元の論文・PDF は消えません（取り消した後は新しく開けなくなります）",
     );
     ui.add_space(6.0);
     let query =
@@ -1434,7 +1465,7 @@ fn shared_view(
     if listed.is_empty() {
         ui.label(
             RichText::new("条件に合う論文はありません")
-                .size(13.0)
+                .size(crate::theme::body())
                 .color(p.weak),
         );
     }
@@ -1442,8 +1473,13 @@ fn shared_view(
         theme::card(ui, |ui| {
             let title = ui
                 .add(
-                    egui::Label::new(RichText::new(&e.title).size(15.0).strong().color(p.strong))
-                        .sense(egui::Sense::click()),
+                    egui::Label::new(
+                        RichText::new(&e.title)
+                            .size(crate::theme::body())
+                            .strong()
+                            .color(p.strong),
+                    )
+                    .sense(egui::Sense::click()),
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             if title.clicked() {
@@ -1452,7 +1488,7 @@ fn shared_view(
             if !e.authors.is_empty() {
                 ui.label(
                     RichText::new(crate::app::authors_line(&e.authors))
-                        .size(12.5)
+                        .size(crate::theme::caption())
                         .color(p.text),
                 );
             }
@@ -1472,14 +1508,14 @@ fn shared_view(
                         e.owner,
                         crate::app::format_time(e.created_at)
                     ))
-                    .size(12.5)
+                    .size(crate::theme::caption())
                     .color(p.text),
                 );
             });
             if !e.note.is_empty() {
                 ui.label(
                     RichText::new(format!("💬 {}", e.note))
-                        .size(13.5)
+                        .size(crate::theme::body())
                         .color(p.text),
                 );
             }
@@ -1568,7 +1604,7 @@ fn search_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
                         i + 1,
                         l.source.label()
                     ))
-                    .size(13.0)
+                    .size(crate::theme::body())
                     .color(p.text),
                 );
             } else if done == total {
@@ -1585,7 +1621,7 @@ fn search_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
                         l.source.label()
                     )
                 };
-                ui.label(RichText::new(text).size(13.0).color(p.text));
+                ui.label(RichText::new(text).size(crate::theme::body()).color(p.text));
             }
         });
         ui.horizontal_wrapped(|ui| {
@@ -1640,7 +1676,7 @@ fn search_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
     ui.horizontal_wrapped(|ui| {
         ui.label(
             RichText::new(format!("{} 件", l.hits.len()))
-                .size(14.0)
+                .size(crate::theme::body())
                 .strong()
                 .color(p.strong),
         );
@@ -1703,7 +1739,7 @@ fn investigate_button(ui: &mut egui::Ui, running: bool) -> bool {
     }
     if running {
         ui.spinner();
-        ui.label(RichText::new("AI が読んでいます…").size(13.0));
+        ui.label(RichText::new("AI が読んでいます…").size(crate::theme::body()));
         return false;
     }
     theme::subtle_button(ui, &format!("🔬 AI が上位 {INVESTIGATE_BATCH} 件を読む"))
@@ -1737,7 +1773,7 @@ fn paper_card(
             .add(
                 egui::Label::new(
                     RichText::new(&item.title)
-                        .size(15.0)
+                        .size(crate::theme::body())
                         .strong()
                         .color(p.strong),
                 )
@@ -1766,7 +1802,11 @@ fn paper_card(
             item.venue.as_str()
         };
         meta.push(venue.to_string());
-        ui.label(RichText::new(meta.join("・")).size(12.5).color(p.text));
+        ui.label(
+            RichText::new(meta.join("・"))
+                .size(crate::theme::caption())
+                .color(p.text),
+        );
         if !item.primary_category.is_empty() || !openable {
             ui.horizontal_wrapped(|ui| {
                 if !item.primary_category.is_empty() {
@@ -1788,7 +1828,7 @@ fn paper_card(
                     ui.spinner();
                     ui.label(
                         RichText::new("AI が読む順番を待っています・読んでいます…")
-                            .size(12.5)
+                            .size(crate::theme::caption())
                             .color(p.text),
                     );
                 });
@@ -1797,7 +1837,7 @@ fn paper_card(
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new(format!("AI が読めませんでした: {e}"))
-                            .size(12.5)
+                            .size(crate::theme::caption())
                             .color(p.error),
                     );
                     if theme::subtle_button(ui, "再試行").clicked() {
@@ -1818,7 +1858,7 @@ fn paper_card(
                 } else {
                     clip(&item.summary, 240)
                 };
-                ui.label(RichText::new(text).size(13.5).color(p.text));
+                ui.label(RichText::new(text).size(crate::theme::body()).color(p.text));
                 if ui
                     .add(
                         egui::Button::new(
@@ -1827,7 +1867,7 @@ fn paper_card(
                             } else {
                                 "概要をすべて読む"
                             })
-                            .size(12.5)
+                            .size(crate::theme::caption())
                             .color(p.accent),
                         )
                         .frame(false),
@@ -1838,7 +1878,11 @@ fn paper_card(
                     ui.ctx().data_mut(|d| d.insert_temp(id, open));
                 }
             } else {
-                ui.label(RichText::new(&item.summary).size(13.5).color(p.text));
+                ui.label(
+                    RichText::new(&item.summary)
+                        .size(crate::theme::body())
+                        .color(p.text),
+                );
             }
         }
         ui.horizontal_wrapped(|ui| {
@@ -1847,7 +1891,7 @@ fn paper_card(
                     actions.push(Action::Open(item.id.clone()));
                 }
             } else if !item.link.is_empty() {
-                ui.hyperlink_to(RichText::new("外部のページで開く ↗").size(13.0), &item.link);
+                ui.hyperlink_to(RichText::new("外部のページで開く ↗").size(crate::theme::body()), &item.link);
             }
             if openable && !c.later && theme::subtle_button(ui, "＋ 後で読む").clicked() {
                 actions.push(Action::AddLater(ReadLaterPut {
@@ -1882,7 +1926,7 @@ fn paper_card(
                 }
             }
             // あまり使わない操作は「…」にまとめる
-            ui.menu_button(RichText::new("…").size(15.0), |ui| {
+            ui.menu_button(RichText::new("…").size(crate::theme::body()), |ui| {
                 ui.set_min_width(220.0);
                 if openable
                     && inv.is_none()
@@ -1943,15 +1987,19 @@ fn investigation_view(ui: &mut egui::Ui, p: &Palette, r: &Investigation) {
                 .collect();
             ui.label(
                 RichText::new(format!("関連度 {stars}（AI の調査）"))
-                    .size(12.5)
+                    .size(crate::theme::caption())
                     .strong()
                     .color(p.accent),
             );
-            ui.label(RichText::new(&r.points).size(13.5).color(p.text));
+            ui.label(
+                RichText::new(&r.points)
+                    .size(crate::theme::body())
+                    .color(p.text),
+            );
             if !r.reason.is_empty() {
                 ui.label(
                     RichText::new(format!("関連: {}", r.reason))
-                        .size(12.5)
+                        .size(crate::theme::caption())
                         .color(p.weak),
                 );
             }
@@ -1975,7 +2023,7 @@ pub(crate) fn add_menu(
         let order = tree_order(nodes);
         if !order.is_empty() {
             ui.separator();
-            ui.label(RichText::new("この論文の下に:").size(12.0));
+            ui.label(RichText::new("この論文の下に:").size(crate::theme::caption()));
         }
         egui::ScrollArea::vertical()
             .max_height(320.0)
@@ -2031,7 +2079,11 @@ pub(crate) fn trail_section(
                 return;
             };
             if saved.contains(id) {
-                ui.label(RichText::new("🕸 論文グラフにあり").size(11.5).color(p.ok));
+                ui.label(
+                    RichText::new("🕸 論文グラフにあり")
+                        .size(crate::theme::caption())
+                        .color(p.ok),
+                );
                 return;
             }
             if ui
@@ -2098,7 +2150,7 @@ pub(crate) fn tree_node_card(
             RichText::new(format!(
                 "自動サーチ論文 {suggestions} 本（グラフの点線の先。点を選ぶと調査・追加できます）"
             ))
-            .size(12.5)
+            .size(crate::theme::caption())
             .color(p.accent),
         );
         let pending = l
@@ -2143,7 +2195,11 @@ pub(crate) fn suggestion_card(
         (None, Some(InvState::Done(_))) | (None, None) => None,
         (None, Some(other)) => Some(other),
     };
-    ui.label(RichText::new("自動サーチ論文").size(12.0).color(p.accent));
+    ui.label(
+        RichText::new("自動サーチ論文")
+            .size(crate::theme::caption())
+            .color(p.accent),
+    );
     paper_card(
         ui,
         p,
@@ -2191,13 +2247,17 @@ fn tree_row(
         egui::Stroke::new(1.0, p.card_stroke)
     };
     theme::card_with_stroke(ui, stroke, |ui| {
-        ui.label(RichText::new("保存した論文").size(12.0).color(p.ok));
+        ui.label(
+            RichText::new("保存した論文")
+                .size(crate::theme::caption())
+                .color(p.ok),
+        );
         ui.horizontal(|ui| {
             let title = ui
                 .add(
                     egui::Label::new(
                         RichText::new(&node.title)
-                            .size(14.5)
+                            .size(crate::theme::body())
                             .strong()
                             .color(p.strong),
                     )
@@ -2216,7 +2276,8 @@ fn tree_row(
                 } else {
                     ("👣", "この作業で読み進めた論文")
                 };
-                ui.label(RichText::new(mark).size(13.0)).on_hover_text(tip);
+                ui.label(RichText::new(mark).size(crate::theme::body()))
+                    .on_hover_text(tip);
             }
         });
         ui.horizontal_wrapped(|ui| {
@@ -2226,7 +2287,7 @@ fn tree_row(
                     node.paper_id,
                     crate::app::authors_line(&node.authors)
                 ))
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.weak),
             );
         });
@@ -2249,7 +2310,7 @@ fn tree_row(
             if leaf {
                 if l.auto_running.contains(&node.paper_id) {
                     ui.spinner();
-                    ui.label(RichText::new("自動サーチ中…（LLM と arXiv の順番待ちを含む）").size(12.5).color(p.weak));
+                    ui.label(RichText::new("自動サーチ中…（LLM と arXiv の順番待ちを含む）").size(crate::theme::caption()).color(p.weak));
                 } else if theme::subtle_button(ui, if has_suggestions { "🔍 自動サーチし直す" } else { "🔍 自動サーチ" })
                     .on_hover_text("この論文の題名と概要から LLM が検索キーワードを作り、関連論文を arXiv で探します")
                     .clicked()
@@ -2283,7 +2344,11 @@ fn tree_row(
             }
         });
         if let Some(e) = l.auto_errors.get(&node.paper_id) {
-            ui.label(RichText::new(e).size(12.5).color(p.error));
+            ui.label(
+                RichText::new(e)
+                    .size(crate::theme::caption())
+                    .color(p.error),
+            );
         }
     });
 }
@@ -2300,7 +2365,7 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
     let s = this.borrow();
     ui.label(
         RichText::new("開いたことのある論文です。「論文グラフに追加」で、ほかの論文の下などに入れて整理できます。")
-            .size(12.5)
+            .size(crate::theme::caption())
             .color(p.weak),
     );
     ui.add_space(6.0);
@@ -2329,7 +2394,7 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
                 .add(
                     egui::Label::new(
                         RichText::new(&paper.title)
-                            .size(14.5)
+                            .size(crate::theme::body())
                             .strong()
                             .color(p.strong),
                     )
@@ -2345,7 +2410,7 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
                     paper_reader_shared::paper_source_name(base),
                     crate::app::format_time(paper.last_opened_at)
                 ))
-                .size(12.5)
+                .size(crate::theme::caption())
                 .color(p.text),
             );
             ui.horizontal_wrapped(|ui| {

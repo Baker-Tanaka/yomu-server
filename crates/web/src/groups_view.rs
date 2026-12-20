@@ -116,13 +116,13 @@ fn list(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, groups: &[GroupInfo]) 
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new(format!("👪 {}", g.name))
-                        .size(15.0)
+                        .size(crate::theme::body())
                         .strong()
                         .color(p.strong),
                 );
                 ui.label(
                     RichText::new(format!("{} 人", g.members.len()))
-                        .size(12.5)
+                        .size(crate::theme::caption())
                         .color(p.weak),
                 );
                 if let Some(role) = g.my_role {
@@ -136,7 +136,11 @@ fn list(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, groups: &[GroupInfo]) 
                 .map(|m| m.name.as_str())
                 .collect::<Vec<_>>()
                 .join("・");
-            ui.label(RichText::new(names).size(12.0).color(p.weak));
+            ui.label(
+                RichText::new(names)
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
         });
         if resp.on_hover_text("このグループの画面を開きます").clicked() {
             open_group(this, ui.ctx(), g.id);
@@ -147,7 +151,12 @@ fn list(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, groups: &[GroupInfo]) 
 
 fn section(ui: &mut egui::Ui, p: &Palette, title: &str) {
     ui.add_space(12.0);
-    ui.label(RichText::new(title).size(14.5).strong().color(p.strong));
+    ui.label(
+        RichText::new(title)
+            .size(crate::theme::body())
+            .strong()
+            .color(p.strong),
+    );
     ui.add_space(4.0);
 }
 
@@ -166,7 +175,7 @@ fn group_page(
     ui.horizontal_wrapped(|ui| {
         ui.label(
             RichText::new(format!("👪 {}", g.name))
-                .size(18.0)
+                .size(crate::theme::heading())
                 .strong()
                 .color(p.strong),
         );
@@ -175,7 +184,11 @@ fn group_page(
         }
     });
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("メンバー:").size(12.5).color(p.weak));
+        ui.label(
+            RichText::new("メンバー:")
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
         for m in &g.members {
             let label = if m.role == paper_reader_shared::group::GroupRole::Admin {
                 format!("★ {}", m.name)
@@ -188,7 +201,7 @@ fn group_page(
     if g.can_manage {
         ui.label(
             RichText::new("メンバーの追加・役割の変更は ⚙ の「👥 アカウント管理」でできます")
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
     }
@@ -214,12 +227,23 @@ fn group_page(
     }
     for e in shares {
         theme::card(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new(&e.title).size(14.0).color(p.strong)).wrap());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&e.title)
+                        .size(crate::theme::body())
+                        .color(p.strong),
+                )
+                .wrap(),
+            );
             let mut meta = format!("{}・{}", e.owner, crate::app::format_time(e.created_at));
             if !e.note.is_empty() {
                 meta = format!("{meta}・{}", e.note);
             }
-            ui.label(RichText::new(meta).size(12.0).color(p.weak));
+            ui.label(
+                RichText::new(meta)
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
             if theme::primary_button(ui, "読む", true).clicked() {
                 actions.push(match e.kind {
                     PublishKind::Pdf => Action::OpenSharedPdf(e.ref_id.clone()),
@@ -250,10 +274,14 @@ fn group_page(
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(format!("📁 {}（{} 本）", t.name, t.count))
-                    .size(13.5)
+                    .size(crate::theme::body())
                     .color(p.text),
             );
-            ui.label(RichText::new(&t.owner).size(12.0).color(p.weak));
+            ui.label(
+                RichText::new(&t.owner)
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
             if theme::subtle_button(ui, "🕸 論文グラフで開く").clicked() {
                 crate::lineage_view::set_active(false);
                 crate::tree_bar::select(this, &ctx, t.id);
@@ -278,10 +306,14 @@ fn group_page(
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(format!("🌳 {}（{} 件）", c.title, c.papers))
-                    .size(13.5)
+                    .size(crate::theme::body())
                     .color(p.text),
             );
-            ui.label(RichText::new(&c.owner).size(12.0).color(p.weak));
+            ui.label(
+                RichText::new(&c.owner)
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
             if theme::subtle_button(ui, "開く").clicked() {
                 crate::lineage_view::open_chart(&ctx, c.id);
                 actions.push(Action::SetView(LibraryView::Graph));
@@ -291,7 +323,11 @@ fn group_page(
 }
 
 fn weak(ui: &mut egui::Ui, p: &Palette, text: &str) {
-    ui.label(RichText::new(text).size(12.5).color(p.weak));
+    ui.label(
+        RichText::new(text)
+            .size(crate::theme::caption())
+            .color(p.weak),
+    );
 }
 
 /// リンク集（#107）: 一覧（開く・コピー・消す）と登録の欄。
@@ -322,11 +358,11 @@ fn links_section(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, group: i64) {
         );
     }
     if let Some((ok, m)) = this.borrow().share_message.clone() {
-        ui.label(
-            RichText::new(m)
-                .size(12.5)
-                .color(if ok { p.ok } else { p.error }),
-        );
+        ui.label(RichText::new(m).size(crate::theme::caption()).color(if ok {
+            p.ok
+        } else {
+            p.error
+        }));
     }
     for link in &items {
         theme::card(ui, |ui| {
@@ -334,15 +370,26 @@ fn links_section(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, group: i64) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new(format!("{icon} {}", link.title))
-                        .size(14.0)
+                        .size(crate::theme::body())
                         .strong()
                         .color(p.strong),
                 );
                 theme::chip(ui, kind, p.weak, p.card_stroke.gamma_multiply(0.4));
             });
-            ui.add(egui::Label::new(RichText::new(&link.url).size(12.0).color(p.weak)).wrap());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&link.url)
+                        .size(crate::theme::caption())
+                        .color(p.weak),
+                )
+                .wrap(),
+            );
             if !link.note.is_empty() {
-                ui.label(RichText::new(&link.note).size(12.5).color(p.text));
+                ui.label(
+                    RichText::new(&link.note)
+                        .size(crate::theme::caption())
+                        .color(p.text),
+                );
             }
             ui.horizontal_wrapped(|ui| {
                 if link_open(&link.url) == LinkOpen::Browser {
@@ -355,7 +402,7 @@ fn links_section(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, group: i64) {
                 } else {
                     ui.label(
                         RichText::new("ブラウザーからは開けないので、コピーしてエクスプローラー・Finder・Teams に貼ってください")
-                            .size(12.0)
+                            .size(crate::theme::caption())
                             .color(p.weak),
                     );
                 }
@@ -368,7 +415,7 @@ fn links_section(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, group: i64) {
                         link.added_by,
                         crate::app::format_time(link.created_at)
                     ))
-                    .size(12.0)
+                    .size(crate::theme::caption())
                     .color(p.weak),
                 );
                 if link.can_delete
@@ -431,11 +478,11 @@ fn add_form(ui: &mut egui::Ui, p: &Palette, group: i64) {
                 RichText::new(
                     "https・http の URL、共有フォルダ（\\\\server\\share・smb://・file://）、Teams（msteams:）を登録できます。グループのメンバー全員に見えます",
                 )
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.weak),
             );
             if let Some(e) = &error {
-                ui.label(RichText::new(e).size(12.5).color(p.error));
+                ui.label(RichText::new(e).size(crate::theme::caption()).color(p.error));
             }
             ui.horizontal(|ui| {
                 if theme::primary_button(ui, "＋ 登録", !saving && !form.url.trim().is_empty())

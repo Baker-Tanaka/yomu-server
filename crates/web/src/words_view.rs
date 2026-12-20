@@ -97,7 +97,7 @@ pub fn words_tab(shared: &SharedRef, ui: &mut egui::Ui) {
             group(store.count),
             group(store.max)
         ))
-        .size(12.0)
+        .size(crate::theme::caption())
         .color(if store.near_full() { p.error } else { p.weak }),
     );
     ui.add_space(6.0);
@@ -148,7 +148,7 @@ pub fn words_tab(shared: &SharedRef, ui: &mut egui::Ui) {
 
     egui::CollapsingHeader::new(
         RichText::new("検索回数の少ない語をまとめて削除")
-            .size(13.0)
+            .size(crate::theme::body())
             .color(p.weak),
     )
     .id_salt("words_prune")
@@ -156,13 +156,13 @@ pub fn words_tab(shared: &SharedRef, ui: &mut egui::Ui) {
     .show(ui, |ui| {
         let mut count = shared.borrow().words.prune_count;
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("下位").size(13.5));
+            ui.label(RichText::new("下位").size(crate::theme::body()));
             ui.add(
                 egui::DragValue::new(&mut count)
                     .range(1..=store.count.max(1))
                     .speed(10.0),
             );
-            ui.label(RichText::new("語を").size(13.5));
+            ui.label(RichText::new("語を").size(crate::theme::body()));
             if theme::confirm_delete_button(
                 ui,
                 "words_prune",
@@ -178,7 +178,7 @@ pub fn words_tab(shared: &SharedRef, ui: &mut egui::Ui) {
         });
         ui.label(
             RichText::new("回数が同じなら、最後に引いたのが古い語から消します。自分で登録した語は消しません。")
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
         shared.borrow_mut().words.prune_count = count;
@@ -191,7 +191,11 @@ pub fn words_tab(shared: &SharedRef, ui: &mut egui::Ui) {
     if let Some((ok, msg)) = shared.borrow().words.message.clone() {
         ui.add_space(4.0);
         if ok {
-            ui.label(RichText::new(format!("✓ {msg}")).size(13.0).color(p.ok));
+            ui.label(
+                RichText::new(format!("✓ {msg}"))
+                    .size(crate::theme::body())
+                    .color(p.ok),
+            );
         } else {
             notice(ui, &p, &msg);
         }
@@ -261,7 +265,11 @@ fn word_form(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, busy: bool) {
         {
             let mut s = shared.borrow_mut();
             let w = &mut s.words;
-            ui.label(RichText::new("英単語").size(12.5).color(p.weak));
+            ui.label(
+                RichText::new("英単語")
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
             theme::add_text_edit(
                 ui,
                 egui::TextEdit::singleline(&mut w.form_word)
@@ -270,7 +278,7 @@ fn word_form(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, busy: bool) {
             );
             ui.label(
                 RichText::new("読み（カタカナ・省略可）")
-                    .size(12.5)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
             theme::add_text_edit(
@@ -281,7 +289,7 @@ fn word_form(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, busy: bool) {
             );
             ui.label(
                 RichText::new("訳（1 行に 1 つ、または「、」区切り・省略可）")
-                    .size(12.5)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
             theme::add_text_edit(
@@ -293,7 +301,7 @@ fn word_form(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, busy: bool) {
             );
             ui.label(
                 RichText::new("同じ語がすでにあれば、入力した項目だけを置き換えます。自分で登録した語は自動では削除されません。")
-                    .size(12.0)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
             let can_save = !busy && !w.form_word.trim().is_empty();
@@ -329,7 +337,7 @@ fn word_row(ui: &mut egui::Ui, p: &Palette, item: &WordNote, selected: bool) -> 
                     .then(|| WordAction::Toggle(item.word.clone(), on));
                 ui.label(
                     RichText::new(&item.word)
-                        .size(16.5)
+                        .size(crate::theme::title())
                         .strong()
                         .color(p.strong),
                 );
@@ -337,12 +345,15 @@ fn word_row(ui: &mut egui::Ui, p: &Palette, item: &WordNote, selected: bool) -> 
             },
             |ui| {
                 let edit = ui
-                    .add(egui::Button::new(RichText::new("編集").size(12.5)).frame(false))
+                    .add(
+                        egui::Button::new(RichText::new("編集").size(crate::theme::caption()))
+                            .frame(false),
+                    )
                     .clicked()
                     .then(|| WordAction::Edit(item.clone()));
                 ui.label(
                     RichText::new(format!("{} 回", item.lookup_count))
-                        .size(12.0)
+                        .size(crate::theme::caption())
                         .color(p.weak),
                 );
                 edit
@@ -353,7 +364,7 @@ fn word_row(ui: &mut egui::Ui, p: &Palette, item: &WordNote, selected: bool) -> 
         if item.kana.is_some() || item.is_user() {
             ui.horizontal_wrapped(|ui| {
                 if let Some(kana) = &item.kana {
-                    ui.label(RichText::new(kana).size(13.0).color(p.weak));
+                    ui.label(RichText::new(kana).size(crate::theme::body()).color(p.weak));
                 }
                 if item.is_user() {
                     theme::chip(ui, "自分で登録", p.accent, p.accent_soft);
@@ -379,7 +390,10 @@ fn word_row(ui: &mut egui::Ui, p: &Palette, item: &WordNote, selected: bool) -> 
                     theme::chip(ui, tag, p.sentence, p.sentence_soft)
                         .on_hover_text("辞書に無い語のため、ローカル LLM が推定した訳です");
                 }
-                ui.add(egui::Label::new(RichText::new(text).size(13.5).color(p.text)).truncate());
+                ui.add(
+                    egui::Label::new(RichText::new(text).size(crate::theme::body()).color(p.text))
+                        .truncate(),
+                );
             });
         }
     });
@@ -398,7 +412,7 @@ pub fn store_warning_modal(shared: &SharedRef, ctx: &egui::Context) {
         ui.set_max_width(360.0);
         ui.label(
             RichText::new("単語帳がいっぱいに近づいています")
-                .size(16.0)
+                .size(crate::theme::title())
                 .strong()
                 .color(p.strong),
         );
@@ -409,7 +423,7 @@ pub fn store_warning_modal(shared: &SharedRef, ctx: &egui::Context) {
                 group(store.count),
                 group(store.max)
             ))
-            .size(13.5)
+            .size(crate::theme::body())
             .color(p.text),
         );
         ui.add_space(8.0);
@@ -462,11 +476,22 @@ pub fn ranking_card(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         ui.horizontal(|ui| {
             let arrow = if open { "▼" } else { "▶" };
             if ui
-                .add(egui::Button::new(RichText::new(arrow).size(11.0).color(p.weak)).frame(false))
+                .add(
+                    egui::Button::new(
+                        RichText::new(arrow)
+                            .size(crate::theme::caption())
+                            .color(p.weak),
+                    )
+                    .frame(false),
+                )
                 .clicked()
                 | ui.add(
-                    egui::Label::new(RichText::new("🏆 学習ランキング").size(13.5).color(p.weak))
-                        .sense(egui::Sense::click()),
+                    egui::Label::new(
+                        RichText::new("🏆 学習ランキング")
+                            .size(crate::theme::body())
+                            .color(p.weak),
+                    )
+                    .sense(egui::Sense::click()),
                 )
                 .clicked()
             {
@@ -497,7 +522,7 @@ pub fn ranking_card(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                     "{period}（辞書を引いた回数 {}・解説した英文 {}）",
                     r.lookups, r.sentences
                 ))
-                .size(12.0)
+                .size(crate::theme::caption())
                 .color(p.weak),
             );
             ui.add_space(6.0);
@@ -509,7 +534,7 @@ pub fn ranking_card(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             if confirm {
                 ui.label(
                     RichText::new("今日の 0 時から数え直します。これまでの記録は消えません。")
-                        .size(12.5)
+                        .size(crate::theme::caption())
                         .color(p.text),
                 );
                 ui.horizontal_wrapped(|ui| {
@@ -537,14 +562,14 @@ pub fn ranking_card(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
 fn ranking_words(ui: &mut egui::Ui, p: &Palette, words: &[paper_reader_shared::RankedWord]) {
     ui.label(
         RichText::new("単語（何度も引いた語）")
-            .size(13.0)
+            .size(crate::theme::body())
             .strong()
             .color(p.strong),
     );
     if words.is_empty() {
         ui.label(
             RichText::new("まだありません。本文の単語を選ぶと数えます。")
-                .size(12.5)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
         return;
@@ -553,16 +578,28 @@ fn ranking_words(ui: &mut egui::Ui, p: &Palette, words: &[paper_reader_shared::R
         let w = &words[i];
         ui.horizontal_wrapped(|ui| {
             rank_number(ui, p, i);
-            ui.label(RichText::new(&w.word).size(14.0).strong().color(p.text));
+            ui.label(
+                RichText::new(&w.word)
+                    .size(crate::theme::body())
+                    .strong()
+                    .color(p.text),
+            );
             if let Some(kana) = &w.kana {
-                ui.label(RichText::new(kana).size(11.5).color(p.weak));
+                ui.label(
+                    RichText::new(kana)
+                        .size(crate::theme::caption())
+                        .color(p.weak),
+                );
             }
             theme::chip(ui, &format!("{} 回", w.count), p.word, p.word_soft);
         });
         // 訳は長いので次の行に折り返して出す
         if let Some(m) = &w.meaning {
             ui.indent(("ranking-meaning", i), |ui| {
-                ui.add(egui::Label::new(RichText::new(m).size(12.5).color(p.weak)).wrap());
+                ui.add(
+                    egui::Label::new(RichText::new(m).size(crate::theme::caption()).color(p.weak))
+                        .wrap(),
+                );
             });
         }
     });
@@ -571,14 +608,14 @@ fn ranking_words(ui: &mut egui::Ui, p: &Palette, words: &[paper_reader_shared::R
 fn ranking_grammar(ui: &mut egui::Ui, p: &Palette, grammar: &[paper_reader_shared::RankedGrammar]) {
     ui.label(
         RichText::new("文法（解説した英文によく出た項目）")
-            .size(13.0)
+            .size(crate::theme::body())
             .strong()
             .color(p.strong),
     );
     if grammar.is_empty() {
         ui.label(
             RichText::new("まだありません。英文を解説すると数えます。")
-                .size(12.5)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
         return;
@@ -587,9 +624,18 @@ fn ranking_grammar(ui: &mut egui::Ui, p: &Palette, grammar: &[paper_reader_share
         let g = &grammar[i];
         ui.horizontal_wrapped(|ui| {
             rank_number(ui, p, i);
-            ui.label(RichText::new(&g.name).size(14.0).strong().color(p.text))
-                .on_hover_text(&g.hint);
-            ui.label(RichText::new(&g.category).size(11.5).color(p.weak));
+            ui.label(
+                RichText::new(&g.name)
+                    .size(crate::theme::body())
+                    .strong()
+                    .color(p.text),
+            )
+            .on_hover_text(&g.hint);
+            ui.label(
+                RichText::new(&g.category)
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
             theme::chip(ui, &format!("{} 文", g.count), p.sentence, p.sentence_soft);
         });
     });
@@ -614,7 +660,7 @@ fn ranking_list(
         } else {
             format!("すべて表示（{len} 件）")
         };
-        if ui.small_button(label).clicked() {
+        if crate::theme::secondary_button(ui, &label).clicked() {
             all = !all;
             ui.data_mut(|d| d.insert_temp(id, all));
         }
@@ -625,7 +671,7 @@ fn rank_number(ui: &mut egui::Ui, p: &Palette, i: usize) {
     let color = if i < 3 { p.accent } else { p.weak };
     ui.label(
         RichText::new(format!("{}.", i + 1))
-            .size(13.0)
+            .size(crate::theme::body())
             .strong()
             .color(color),
     );

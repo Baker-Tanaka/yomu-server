@@ -113,7 +113,7 @@ pub fn bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     };
     let cur = trees.iter().find(|t| t.id == current).cloned();
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("📁 ツリー").size(12.5).strong().color(p.strong));
+        ui.label(RichText::new("📁 ツリー").size(crate::theme::caption()).strong().color(p.strong));
         let shown = cur
             .as_ref()
             .map_or("マイツリー".to_string(), label_of);
@@ -162,11 +162,11 @@ pub fn bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     rename(this, ui, &ctx, cur.as_ref());
     sharing(this, ui, p, &ctx, cur.as_ref());
     if let Some((ok, m)) = with(|s| s.message.clone()) {
-        ui.label(
-            RichText::new(m)
-                .size(12.5)
-                .color(if ok { p.ok } else { p.error }),
-        );
+        ui.label(RichText::new(m).size(crate::theme::caption()).color(if ok {
+            p.ok
+        } else {
+            p.error
+        }));
     }
 }
 
@@ -259,7 +259,7 @@ fn sharing(
             RichText::new(
                 "このツリーをメンバーに共有します（読むだけ。論文は自分のものとして残ります）",
             )
-            .size(12.5)
+            .size(crate::theme::caption())
             .color(p.weak),
         );
         let (mut only, mut ids) = with(|s| (s.share_only_groups, s.share_ids.clone()));
@@ -328,7 +328,7 @@ pub fn move_menu(ui: &mut egui::Ui, trees: &[TreeInfo], current: i64) -> Option<
         if trees.iter().all(|t| !t.mine || t.id == current) {
             ui.label(
                 RichText::new("移せるツリーはありません（「＋ 新しいツリー」で作れます）")
-                    .size(12.0),
+                    .size(crate::theme::caption()),
             );
         }
     });

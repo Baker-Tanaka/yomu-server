@@ -126,8 +126,12 @@ fn toolbar(view: &mut View, ui: &mut egui::Ui, p: &Palette, now: f64) {
                     if let Some((eta, tip)) = view.reading.eta(now * 1000.0)
                         && ui.available_width() > ETA_MIN_ROOM
                     {
-                        ui.label(RichText::new(eta).size(12.5).color(p.weak))
-                            .on_hover_text(tip);
+                        ui.label(
+                            RichText::new(eta)
+                                .size(crate::theme::caption())
+                                .color(p.weak),
+                        )
+                        .on_hover_text(tip);
                     }
                     if let Some(e) = &view.error {
                         ui.label(RichText::new(e).small().color(p.error));
@@ -355,7 +359,7 @@ fn draw_pages(
                     r.center(),
                     egui::Align2::CENTER_CENTER,
                     "…",
-                    egui::FontId::proportional(18.0),
+                    egui::FontId::proportional(crate::theme::heading()),
                     p.weak,
                 );
             }

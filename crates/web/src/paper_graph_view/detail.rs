@@ -81,14 +81,14 @@ fn summary_card(ui: &mut egui::Ui, p: &Palette, graph: &PaperGraph) {
             RichText::new(format!(
                 "保存した論文 {tree} 本・自動サーチ論文 {sugg} 本・引用から {cited} 本・出しただけの論文 {seeds} 本"
             ))
-            .size(12.5)
+            .size(crate::theme::caption())
             .color(p.text),
         );
         ui.label(
             RichText::new(
                 "点を選ぶと、ここにその論文の操作（読む・◎ 選ぶ・自動サーチ・親を変える・外す・調査・引用を広げる）が出ます。",
             )
-            .size(12.0)
+            .size(crate::theme::caption())
             .color(p.weak),
         );
     });
@@ -111,22 +111,30 @@ fn other_card(
             (false, true) => "引用されている論文".to_string(),
             (false, false) => format!("引用されている論文 {}", node.label),
         };
-        ui.label(RichText::new(head).size(12.0).color(p.weak));
+        ui.label(
+            RichText::new(head)
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
         ui.label(
             RichText::new(&node.title)
-                .size(15.0)
+                .size(crate::theme::body())
                 .strong()
                 .color(p.strong),
         );
         if !node.text.is_empty() && node.text != node.title {
-            ui.label(RichText::new(&node.text).size(12.5).color(p.text));
+            ui.label(
+                RichText::new(&node.text)
+                    .size(crate::theme::caption())
+                    .color(p.text),
+            );
         }
         ui.label(
             RichText::new(match &node.arxiv_id {
                 Some(id) => format!("arXiv:{id}"),
                 None => "arXiv ID が分かりません（参考文献に書かれていません）".to_string(),
             })
-            .size(12.0)
+            .size(crate::theme::caption())
             .color(p.weak),
         );
         let Some(id) = &node.arxiv_id else {
@@ -160,7 +168,7 @@ fn other_card(
                 }));
             }
             ui.hyperlink_to(
-                RichText::new("arXiv ↗").size(12.5),
+                RichText::new("arXiv ↗").size(crate::theme::caption()),
                 format!("https://arxiv.org/abs/{id}"),
             );
             if seed
@@ -189,7 +197,7 @@ fn citation_card(
         ui.horizontal_wrapped(|ui| {
             if g.resolving.contains(&node.key) {
                 ui.spinner();
-                ui.label(RichText::new("arXiv で探しています…").size(12.5));
+                ui.label(RichText::new("arXiv で探しています…").size(crate::theme::caption()));
             } else if theme::subtle_button(ui, "🔎 arXiv で探す")
                 .on_hover_text(
                     "題名で arXiv を検索し、同じ題名の論文が見つかればつなぎます（引用を広げられるようになります）",
@@ -200,7 +208,11 @@ fn citation_card(
             }
         });
         if let Some(e) = g.errors.get(&node.key) {
-            ui.label(RichText::new(e).size(12.5).color(p.error));
+            ui.label(
+                RichText::new(e)
+                    .size(crate::theme::caption())
+                    .color(p.error),
+            );
         }
         return;
     };
@@ -209,7 +221,7 @@ fn citation_card(
             ui.spinner();
             ui.label(
                 RichText::new("論文を読み込み、参考文献を取り出しています…")
-                    .size(12.5)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
         } else if let Some(r) = g.expanded.get(id) {
@@ -219,7 +231,7 @@ fn citation_card(
                     "引用 {} 本を表示中（うち arXiv の論文 {with_id} 本）",
                     r.citations.len()
                 ))
-                .size(12.5)
+                .size(crate::theme::caption())
                 .color(p.accent),
             );
             if theme::subtle_button(ui, "引用を畳む").clicked() {
@@ -233,7 +245,11 @@ fn citation_card(
         }
     });
     if let Some(e) = g.errors.get(id) {
-        ui.label(RichText::new(e).size(12.5).color(p.error));
+        ui.label(
+            RichText::new(e)
+                .size(crate::theme::caption())
+                .color(p.error),
+        );
     }
 }
 

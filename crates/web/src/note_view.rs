@@ -143,7 +143,7 @@ pub fn note_box(ui: &mut egui::Ui, p: &Palette, key: &str, eager: bool) {
         if ui
             .add(egui::Button::selectable(
                 open,
-                RichText::new(label).size(12.5),
+                RichText::new(label).size(crate::theme::caption()),
             ))
             .on_hover_text("この論文に自分のメモを書きます。共有すると、ほかの人もここで読めます")
             .clicked()
@@ -152,7 +152,11 @@ pub fn note_box(ui: &mut egui::Ui, p: &Palette, key: &str, eager: bool) {
         }
         if !open && let Some(m) = &mine {
             let head = note_preview(&m.body, PREVIEW_CHARS);
-            ui.label(RichText::new(head).size(12.0).color(p.weak));
+            ui.label(
+                RichText::new(head)
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
         }
     });
     if open {
@@ -173,7 +177,11 @@ fn body(ui: &mut egui::Ui, p: &Palette, key: &str) {
     });
     theme::card(ui, |ui| {
         if let Some(err) = &error {
-            ui.label(RichText::new(err).size(12.5).color(p.error));
+            ui.label(
+                RichText::new(err)
+                    .size(crate::theme::caption())
+                    .color(p.error),
+            );
         }
         let Some(data) = data else {
             ui.horizontal(|ui| {
@@ -197,7 +205,7 @@ fn body(ui: &mut egui::Ui, p: &Palette, key: &str) {
             ui.add_space(6.0);
             ui.label(
                 RichText::new(format!("👥 ほかの人の共有メモ（{}）", data.shared.len()))
-                    .size(12.5)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
             for n in &data.shared {
@@ -228,7 +236,7 @@ fn mine_view(
     ui.horizontal_wrapped(|ui| {
         ui.label(
             RichText::new("自分のメモ")
-                .size(12.5)
+                .size(crate::theme::caption())
                 .strong()
                 .color(p.strong),
         );
@@ -239,7 +247,7 @@ fn mine_view(
         }
         ui.label(
             RichText::new(crate::app::format_time(m.updated_at))
-                .size(11.5)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
     });
@@ -259,7 +267,7 @@ fn mine_view(
         if ui
             .add_enabled(
                 !loading,
-                egui::Button::new(RichText::new(share_label).size(12.5)),
+                egui::Button::new(RichText::new(share_label).size(crate::theme::caption())),
             )
             .on_hover_text("共有すると、ログインしている全員がこの論文のメモの欄で読めます")
             .clicked()
@@ -344,7 +352,7 @@ fn editor(
         }
         ui.label(
             RichText::new(format!("{} / {MAX_NOTE_CHARS}", text.chars().count()))
-                .size(11.5)
+                .size(crate::theme::caption())
                 .color(p.weak),
         );
     });
@@ -356,7 +364,7 @@ fn toolbar(ui: &mut egui::Ui, edit_id: egui::Id, text: &mut String) {
     for action in MdAction::ALL {
         let (label, tip) = md_button(action);
         if ui
-            .add(egui::Button::new(RichText::new(label).size(12.5)).small())
+            .add(egui::Button::new(RichText::new(label).size(crate::theme::caption())).small())
             .on_hover_text(tip)
             .clicked()
         {
@@ -409,12 +417,12 @@ fn shared_note(ui: &mut egui::Ui, p: &Palette, n: &PaperNote) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new(format!("👤 {}", n.author))
-                        .size(12.5)
+                        .size(crate::theme::caption())
                         .strong(),
                 );
                 ui.label(
                     RichText::new(crate::app::format_time(n.updated_at))
-                        .size(11.5)
+                        .size(crate::theme::caption())
                         .color(p.weak),
                 );
             });

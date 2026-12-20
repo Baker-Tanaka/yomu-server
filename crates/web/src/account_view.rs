@@ -145,7 +145,7 @@ pub fn login_screen(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
     ui.vertical_centered(|ui| {
         ui.label(
             RichText::new("論文リーダー")
-                .size(20.0)
+                .size(crate::theme::heading())
                 .strong()
                 .color(p.strong),
         );

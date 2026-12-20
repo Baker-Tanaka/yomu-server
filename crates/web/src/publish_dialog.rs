@@ -34,7 +34,7 @@ pub fn show(this: &SharedRef, ctx: &egui::Context, p: &Palette) {
         ui.set_width((screen - 48.0).clamp(240.0, 440.0));
         ui.label(
             RichText::new("👥 公開する")
-                .size(15.0)
+                .size(crate::theme::body())
                 .strong()
                 .color(p.strong),
         );
@@ -44,14 +44,14 @@ pub fn show(this: &SharedRef, ctx: &egui::Context, p: &Palette) {
         };
         ui.label(
             RichText::new(format!("{what}: {}", req.title))
-                .size(13.0)
+                .size(crate::theme::body())
                 .color(p.text),
         );
         ui.label(
             RichText::new(
                 "論文ライブラリの「共有された論文」に、あなたの名前で並べます。あとで取り消せます",
             )
-            .size(12.0)
+            .size(crate::theme::caption())
             .color(p.weak),
         );
         ui.add_space(6.0);
@@ -59,12 +59,16 @@ pub fn show(this: &SharedRef, ctx: &egui::Context, p: &Palette) {
         if crate::members_view::cached_groups().is_empty() {
             ui.label(
                 RichText::new("公開の範囲: このサーバーにログインできる全員")
-                    .size(12.0)
+                    .size(crate::theme::caption())
                     .color(p.weak),
             );
         }
         ui.add_space(4.0);
-        ui.label(RichText::new("ひとこと（任意）").size(12.0).color(p.weak));
+        ui.label(
+            RichText::new("ひとこと（任意）")
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
         ui.add(
             egui::TextEdit::singleline(&mut req.note)
                 .char_limit(NOTE_MAX_CHARS)

@@ -38,7 +38,17 @@ impl SettingsPage {
             Self::Issue => "\u{E5F4} 不具合・要望",
             Self::Members => "\u{E4D6} アカウント管理",
             Self::Experimental => "\u{E79E} 実験",
-            Self::About => "ℹ このアプリについて",
+            Self::About => "\u{E2CE} このアプリについて",
+        }
+    }
+
+    /// 一覧の見出し（自分・データ・管理・その他）
+    fn group(self) -> &'static str {
+        match self {
+            Self::Account | Self::Display | Self::Features => "自分",
+            Self::Knowledge | Self::Issue => "データ",
+            Self::Members => "管理",
+            Self::Experimental | Self::About => "その他",
         }
     }
 
@@ -62,8 +72,8 @@ impl App {
         let feedback = matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.feedback);
         [
             SettingsPage::Account,
-            SettingsPage::Features,
             SettingsPage::Display,
+            SettingsPage::Features,
             SettingsPage::Knowledge,
             SettingsPage::Issue,
             SettingsPage::Members,
@@ -93,7 +103,12 @@ impl App {
                 |ui| {
                     ui.set_width(NAV_WIDTH);
                     ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
+                    let mut group = "";
                     for page in &pages {
+                        if page.group() != group {
+                            group = page.group();
+                            theme::nav_heading(ui, group);
+                        }
                         let selected = *page == current;
                         let text = RichText::new(page.title())
                             .size(crate::theme::body())
@@ -127,7 +142,12 @@ impl App {
             self.settings_page_body(ui, p, page);
             return;
         }
+        let mut group = "";
         for page in pages {
+            if page.group() != group {
+                group = page.group();
+                theme::nav_heading(ui, group);
+            }
             let resp = theme::card_button(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
@@ -151,7 +171,7 @@ impl App {
                     });
                 });
             });
-            if resp.clicked() {
+            if theme::named(resp, page.title()).clicked() {
                 self.settings_page = Some(*page);
             }
             ui.add_space(6.0);
@@ -186,13 +206,20 @@ impl App {
     fn auto_explain_setting(&mut self, ui: &mut egui::Ui) {
         let mut s = self.shared.borrow_mut();
         let mut auto = s.auto_explain;
-        let a = ui
-            .checkbox(&mut auto.sentences, "英文・数式を選んだら、すぐに解説する")
-            .changed();
-        let b = ui
-            .checkbox(&mut auto.words, "単語を選んだら、AI の解説も始める")
-            .on_hover_text("辞書の訳はいつでもすぐ出ます。オンにすると AI の解説も毎回始めます")
-            .changed();
+        let a = theme::switch_row(
+            ui,
+            &mut auto.sentences,
+            "英文・数式を選んだら、すぐに解説する",
+            None,
+        )
+        .changed();
+        let b = theme::switch_row(
+            ui,
+            &mut auto.words,
+            "単語を選んだら、AI の解説も始める",
+            Some("辞書の訳はいつでもすぐ出ます。オンにすると AI の解説も毎回始めます"),
+        )
+        .changed();
         if a || b {
             s.set_auto_explain(auto);
         }
@@ -206,34 +233,31 @@ impl App {
         let english = s.features.english;
         let mut slash = s.show_slash;
         if english
-            && ui
-                .checkbox(&mut slash, "スラッシュリーディングを表示する")
-                .on_hover_text(
-                    "英文の解説に、意味のまとまりごとの区切り（/）と語順どおりの直訳を付けます",
-                )
-                .changed()
+            && theme::switch_row(
+                ui,
+                &mut slash,
+                "スラッシュリーディングを表示する",
+                Some("英文の解説に、意味のまとまりごとの区切り（/）と語順どおりの直訳を付けます"),
+            )
+            .changed()
         {
             s.set_show_slash(slash);
         }
         let mut kana = s.show_kana;
         if english
-            && ui
-                .checkbox(&mut kana, "単語の読みをカタカナで表示する")
-            .on_hover_text(
-                "ローカル LLM が発音をカタカナで推定します（一度推定した語は単語帳に保存され、次からはすぐ出ます）",
-            )
-            .changed()
+            && theme::switch_row(ui, &mut kana, "単語の読みをカタカナで表示する", Some("ローカル LLM が発音をカタカナで推定します（一度推定した語は単語帳に保存され、次からはすぐ出ます）")).changed()
         {
             s.set_show_kana(kana);
         }
         let mut recent = s.show_recent;
         if english
-            && ui
-                .checkbox(&mut recent, "直近の単語のメモを表示する")
-                .on_hover_text(
-                    "本文の上の 1 行に、最近引いた 10 語と訳を出します（このブラウザにだけ保存）",
-                )
-                .changed()
+            && theme::switch_row(
+                ui,
+                &mut recent,
+                "直近の単語のメモを表示する",
+                Some("本文の上の 1 行に、最近引いた 10 語と訳を出します（このブラウザにだけ保存）"),
+            )
+            .changed()
         {
             s.set_show_recent(recent);
         }
@@ -244,23 +268,13 @@ impl App {
         drop(s);
         if crate::touch_select::is_touch_device() {
             let mut app_select = crate::touch_select::setting();
-            if ui
-                .checkbox(&mut app_select, "長押しはアプリのメニューだけ出す")
-                .on_hover_text(
-                    "本文の長押しで単語を選び、ドラッグかつまみで範囲を広げます。端末標準の「コピー・調べる」のメニューは出ません。オフにすると端末標準の選択に戻ります",
-                )
-                .changed()
+            if theme::switch_row(ui, &mut app_select, "長押しはアプリのメニューだけ出す", Some("本文の長押しで単語を選び、ドラッグかつまみで範囲を広げます。端末標準の「コピー・調べる」のメニューは出ません。オフにすると端末標準の選択に戻ります")).changed()
             {
                 crate::touch_select::set_setting(app_select);
             }
         }
         let mut start_library = crate::library_view::start_with_library();
-        if ui
-            .checkbox(&mut start_library, "起動時に論文ライブラリを開く")
-            .on_hover_text(
-                "アプリを開いたときに、リーダーではなく論文ライブラリ（\u{E758}）の画面から始めます（このブラウザにだけ保存）。共有リンクで開いたときは論文を開きます",
-            )
-            .changed()
+        if theme::switch_row(ui, &mut start_library, "起動時に論文ライブラリを開く", Some("アプリを開いたときに、リーダーではなく論文ライブラリ（\u{E758}）の画面から始めます（このブラウザにだけ保存）。共有リンクで開いたときは論文を開きます")).changed()
         {
             crate::library_view::set_start_with_library(start_library);
         }
@@ -332,12 +346,7 @@ impl App {
     fn experimental_settings(&mut self, ui: &mut egui::Ui) {
         let local_on = self.shared.borrow().local.enabled;
         let mut on = local_on;
-        if ui
-            .checkbox(&mut on, "\u{E79E} 実験: 端末で LLM を動かす")
-            .on_hover_text(
-                "この端末の GPU（WebGPU）で小さな LLM を動かし、Mac の LLM と比べます。オンにするとモデル（数百 MB〜1.4 GB）を Mac からダウンロードします",
-            )
-            .changed()
+        if theme::switch_row(ui, &mut on, "\u{E79E} 実験: 端末で LLM を動かす", Some("この端末の GPU（WebGPU）で小さな LLM を動かし、Mac の LLM と比べます。オンにするとモデル（数百 MB〜1.4 GB）を Mac からダウンロードします")).changed()
         {
             crate::local_llm::set_enabled(&self.shared, ui.ctx(), on);
         }
@@ -400,12 +409,7 @@ impl App {
             .color(p.weak),
         );
         let mut guided = features.guided;
-        if ui
-            .checkbox(&mut guided, "\u{E63A} 補助輪モード（英語が苦手な方・初めての方向け）")
-            .on_hover_text(
-                "操作の案内を多めに出します。オンにすると「選択したら自動で解説」とスラッシュリーディングもオンにします",
-            )
-            .changed()
+        if theme::switch_row(ui, &mut guided, "\u{E63A} 補助輪モード（英語が苦手な方・初めての方向け）", Some("操作の案内を多めに出します。オンにすると「選択したら自動で解説」とスラッシュリーディングもオンにします")).changed()
         {
             features.guided = guided;
             state::set_features(&self.shared, ui.ctx(), features.clone());
@@ -428,49 +432,60 @@ impl App {
         ];
         let order = features.priority.clone();
         let mut changed = false;
+        let mut moved: Option<(usize, usize)> = None;
+        ui.label(
+            RichText::new("左のつまみ（⠿）をドラッグして、優先順を並べ替えます")
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
         for (i, f) in order.iter().copied().enumerate() {
-            ui.horizontal(|ui| {
+            let hint = match f {
+                paper_reader_shared::Feature::English => hints[0],
+                paper_reader_shared::Feature::Formula => hints[1],
+                paper_reader_shared::Feature::Academic => hints[2],
+            };
+            let row = ui.horizontal(|ui| {
+                let handle = ui
+                    .dnd_drag_source(ui.make_persistent_id(("feature_order", i)), i, |ui| {
+                        ui.label(
+                            RichText::new(format!("⠿ {}.", i + 1))
+                                .size(crate::theme::title())
+                                .color(p.weak),
+                        );
+                    })
+                    .response
+                    .on_hover_cursor(egui::CursorIcon::Grab)
+                    .on_hover_text("ドラッグして並べ替え");
                 let mut on = features.enabled(f);
-                let hint = match f {
-                    paper_reader_shared::Feature::English => hints[0],
-                    paper_reader_shared::Feature::Formula => hints[1],
-                    paper_reader_shared::Feature::Academic => hints[2],
-                };
-                ui.label(RichText::new(format!("{}.", i + 1)).color(p.weak));
-                if ui
-                    .checkbox(&mut on, f.label())
-                    .on_hover_text(hint)
-                    .changed()
-                {
+                if theme::switch_row(ui, &mut on, f.label(), Some(hint)).changed() {
                     features.set_enabled(f, on);
                     changed = true;
                 }
-                if ui
-                    .add_enabled(i > 0, egui::Button::new("↑").small())
-                    .on_hover_text("優先順を上げる")
-                    .clicked()
-                {
-                    features.priority.swap(i, i - 1);
-                    changed = true;
-                }
-                if ui
-                    .add_enabled(i + 1 < order.len(), egui::Button::new("↓").small())
-                    .on_hover_text("優先順を下げる")
-                    .clicked()
-                {
-                    features.priority.swap(i, i + 1);
-                    changed = true;
-                }
+                handle
             });
+            // 行の上で指（マウス）を離したら、その位置へ動かす
+            let over = row.response.union(row.inner);
+            if let Some(from) = over.dnd_release_payload::<usize>() {
+                moved = Some((*from, i));
+            }
+            if over
+                .dnd_hover_payload::<usize>()
+                .is_some_and(|from| *from != i)
+            {
+                ui.painter().hline(
+                    over.rect.x_range(),
+                    over.rect.top(),
+                    egui::Stroke::new(2.0, p.accent),
+                );
+            }
+        }
+        if let Some((from, to)) = moved {
+            features = features.with_priority_moved(from, to);
+            changed = true;
         }
         ui.add_space(6.0);
         let mut search_llm = features.search_llm;
-        if ui
-            .checkbox(&mut search_llm, "\u{E30C} 論文検索で LLM を使う")
-            .on_hover_text(
-                "論文ライブラリの AI 検索（検索キーワード作り）・自動サーチ・自動調査で LLM を使います",
-            )
-            .changed()
+        if theme::switch_row(ui, &mut search_llm, "\u{E30C} 論文検索で LLM を使う", Some("論文ライブラリの AI 検索（検索キーワード作り）・自動サーチ・自動調査で LLM を使います")).changed()
         {
             features.search_llm = search_llm;
             changed = true;

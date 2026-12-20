@@ -163,6 +163,23 @@ pub trait PageHost {
     fn feedback_button(&mut self, ui: &mut egui::Ui);
 }
 
+/// サイドバーの一番上の行: 読んでいる論文の題名（長ければ省く）。開いていなければ「読む画面」。
+fn reading_label(this: &SharedRef) -> String {
+    const MAX_CHARS: usize = 18;
+    let s = this.borrow();
+    match &s.paper {
+        crate::state::PaperStatus::Loaded { title, .. } if !title.trim().is_empty() => {
+            let t: String = title.chars().take(MAX_CHARS).collect();
+            if title.chars().count() > MAX_CHARS {
+                format!("{t}…")
+            } else {
+                t
+            }
+        }
+        _ => "読む画面".to_string(),
+    }
+}
+
 /// PC のサイドバーの幅
 const NAV_WIDTH: f32 = 196.0;
 
@@ -193,14 +210,16 @@ fn sidebar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, view: LibraryView) 
             .strong()
             .color(p.strong),
     );
-    ui.add_space(2.0);
-    if theme::subtle_button(ui, "← 読む画面に戻る")
+    // 一番上は「読んでいる論文」（別のボタンにせず、メニューの 1 行にする）
+    let reading = reading_label(this);
+    ui.add_space(4.0);
+    theme::nav_heading(ui, "読む");
+    if theme::nav_item(ui, "\u{E0E6}", &reading, None, false)
         .on_hover_text("論文を読む画面に戻ります（Esc）")
         .clicked()
     {
         close(this, &ctx);
     }
-    ui.add_space(6.0);
     let mut chosen = None;
     let mut group = "";
     for v in LibraryView::ALL {
@@ -250,43 +269,63 @@ pub fn set_view(this: &SharedRef, ctx: &egui::Context, v: LibraryView) {
 
 /// スマホの切り替え（折り返して全部見せる。横にはみ出さない）。
 fn mobile_nav(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, view: LibraryView) {
+    // 2 段にする: 上は群（ホーム・探す・マイ論文・共有・整理）、下はその群の画面。
+    // 11 個を 1 行に並べて横にスクロールすると、端が切れて何があるか分からないため
     let ctx = ui.ctx().clone();
+    let group_of = |v: LibraryView| {
+        if v.group().is_empty() {
+            "ホーム"
+        } else {
+            v.group()
+        }
+    };
+    let groups: Vec<&'static str> = {
+        let mut g: Vec<&'static str> = Vec::new();
+        for v in LibraryView::ALL {
+            let name = group_of(v);
+            if !g.contains(&name) {
+                g.push(name);
+            }
+        }
+        g
+    };
+    let current = group_of(view);
+    let mut picked = current;
+    let options: Vec<(&'static str, &str)> = groups.iter().map(|g| (*g, *g)).collect();
     let mut chosen = None;
-    // 1 行に並べて横にスクロールする（折り返すと 4 行になり、一覧が画面の半分しか使えないため）
-    let shown_id = egui::Id::unique("library-mobile-nav-shown");
-    let scroll_to_selected = ctx.data(|d| d.get_temp::<LibraryView>(shown_id)) != Some(view);
-    egui::ScrollArea::horizontal()
-        .id_salt("library-mobile-nav")
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                for v in LibraryView::ALL {
-                    let selected = v == view;
-                    let label = match view_count(this, v).filter(|&n| n > 0) {
-                        Some(n) => format!("{} {} {n}", v.icon(), v.label()),
-                        None => format!("{} {}", v.icon(), v.label()),
-                    };
-                    let text = RichText::new(label)
-                        .size(crate::theme::body())
-                        .color(if selected { p.on_accent } else { p.text });
-                    let button = egui::Button::new(text)
-                        .fill(if selected { p.accent } else { p.card })
-                        .stroke(egui::Stroke::new(1.0, p.card_stroke))
-                        .corner_radius(egui::CornerRadius::same(16))
-                        .min_size(egui::vec2(0.0, 36.0));
-                    let resp = ui.add(button);
-                    // 選んでいるものが見えるよう、切り替わったときだけ寄せる
-                    if selected && scroll_to_selected {
-                        resp.scroll_to_me(Some(egui::Align::Center));
-                    }
-                    if resp.clicked() && !selected {
-                        chosen = Some(v);
-                    }
+    if theme::segmented(ui, &mut picked, &options) && picked != current {
+        chosen = LibraryView::ALL
+            .into_iter()
+            .find(|v| group_of(*v) == picked);
+    }
+    let in_group: Vec<LibraryView> = LibraryView::ALL
+        .into_iter()
+        .filter(|v| group_of(*v) == current)
+        .collect();
+    if in_group.len() > 1 {
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+            for v in in_group {
+                let selected = v == view;
+                let label = match view_count(this, v).filter(|&n| n > 0) {
+                    Some(n) => format!("{} {} {n}", v.icon(), v.label()),
+                    None => format!("{} {}", v.icon(), v.label()),
+                };
+                let text = RichText::new(label)
+                    .size(crate::theme::body())
+                    .color(if selected { p.on_accent } else { p.text });
+                let button = egui::Button::new(text)
+                    .fill(if selected { p.accent } else { p.card })
+                    .stroke(egui::Stroke::new(1.0, p.card_stroke))
+                    .corner_radius(egui::CornerRadius::same(16))
+                    .min_size(egui::vec2(0.0, theme::min_touch()));
+                if ui.add(button).clicked() && !selected {
+                    chosen = Some(v);
                 }
-            });
+            }
         });
-    ctx.data_mut(|d| d.insert_temp(shown_id, view));
+    }
     if let Some(v) = chosen {
         set_view(this, &ctx, v);
     }

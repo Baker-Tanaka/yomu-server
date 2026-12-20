@@ -122,7 +122,7 @@ const RIBBON_HTML: &str = r#"
   <button type="button" data-action="feedback" id="ribbon-feedback" hidden title="不具合・要望を書く（自分のアカウントで Issue にします）" aria-label="不具合・要望を書く"><span class="ph" aria-hidden="true">&#xE16C;</span></button>
 </div>
 <div class="chrome-ribbon-bottom">
-  <button type="button" data-action="theme" id="ribbon-theme">◐</button>
+  <button type="button" data-action="theme" id="ribbon-theme">&#xE18C;</button>
   <button type="button" data-action="settings" title="設定" aria-label="設定"><span class="ph" aria-hidden="true">&#xE272;</span></button>
 </div>
 "#;

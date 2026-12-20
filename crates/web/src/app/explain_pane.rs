@@ -611,8 +611,9 @@ impl PaperReaderApp {
         };
         let count = list.as_ref().map_or(0, |l| l.items.len());
         let header = match &list {
-            Some(l) => format!("\u{E758} 知識（RAG） {count} / {} 件", l.max),
-            None => "\u{E758} 知識（RAG）".to_string(),
+            // 見出し（知識（RAG））はこの上にあるので、ここは件数だけにする
+            Some(l) => format!("登録した知識 {count} / {} 件", l.max),
+            None => "登録した知識".to_string(),
         };
         let mut open = self.knowledge_open;
         let arrow = if open { "⏷" } else { "⏵" };

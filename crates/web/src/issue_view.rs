@@ -296,13 +296,15 @@ fn account_row(
 fn token_help(provider: IssueProvider, gitlab_url: &str) -> String {
     match provider {
         IssueProvider::Github => {
-            "① で開くページは Issues: Read and write・90 日で埋めてあります。Repository access で\
-             送り先のリポジトリだけを選んで「Generate token」を押し、出たトークンをコピーして ② を押してください"
+            "① で開くページは、Issue の読み書き（Issues: Read and write）と期限 90 日を入れてあります。\
+             リポジトリの範囲（Repository access）で送り先のリポジトリだけを選び、\
+             トークンを作るボタン（Generate token）を押して、出たトークンをコピーして ② を押してください"
                 .into()
         }
         IssueProvider::Gitlab => format!(
-            "① で開く {gitlab_url} のページは api スコープで埋めてあります（送り先のプロジェクトで Reporter 以上が要ります）。\
-             「Create token」を押し、出たトークンをコピーして ② を押してください"
+            "① で開く {gitlab_url} のページは、api の権限（api スコープ）を入れてあります\
+             （送り先のプロジェクトで報告者（Reporter）以上の役割が要ります）。\
+             トークンを作るボタン（Create token）を押し、出たトークンをコピーして ② を押してください"
         ),
     }
 }

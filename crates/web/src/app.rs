@@ -120,7 +120,7 @@ impl Default for ModalSize {
 
 /// 設定を開くボタン。目立ちすぎないよう、枠のない弱い色にする。
 fn gear_button(ui: &mut egui::Ui, p: &Palette) -> bool {
-    ui.add(
+    let response = ui.add(
         egui::Button::new(
             RichText::new("\u{E272}")
                 .size(crate::theme::heading())
@@ -128,9 +128,10 @@ fn gear_button(ui: &mut egui::Ui, p: &Palette) -> bool {
         )
         .frame(false)
         .min_size(egui::vec2(GEAR_WIDTH, 28.0)),
-    )
-    .on_hover_text("設定（不具合・要望もここから書けます）")
-    .clicked()
+    );
+    theme::named(response, "設定")
+        .on_hover_text("設定（不具合・要望もここから書けます）")
+        .clicked()
 }
 
 impl PaperReaderApp {
@@ -374,19 +375,33 @@ impl PaperReaderApp {
                     return;
                 }
                 ui.spacing_mut().item_spacing.x = 4.0;
+                // 見出しには読むのに使うもの（道すじ・付箋・共有・ライブラリ・LLM の状態）だけを並べ、
+                // 配色と不具合・要望は「…」にまとめる（アイコンが 6 つ並ぶと、どれも同じ重さに見えるため）。
+                // ⚙ は、見出しを隠すときにも押せるように下のタブの右端に置く
                 let (icon, tip) = self.theme_toggle_label();
-                if theme::subtle_button(ui, icon).on_hover_text(tip).clicked() {
+                let feedback = self.feedback_enabled();
+                let mut cycle = false;
+                theme::more_menu(ui, |ui| {
+                    if ui
+                        .button(format!("{icon} 配色を切り替える"))
+                        .on_hover_text(tip)
+                        .clicked()
+                    {
+                        cycle = true;
+                        ui.close();
+                    }
+                    if feedback && ui.button("\u{E16C} 不具合・要望を書く").clicked() {
+                        state::request_feedback(&self.shared, ui.ctx());
+                        ui.close();
+                    }
+                });
+                if cycle {
                     self.cycle_theme(ui.ctx());
-                }
-                // スマホの ⚙ は、見出しを隠すときにも押せるように下のタブの右端に置く
-                // 💬 も浮かぶボタンにせず見出しに置く（解説のシートを上げると中身に重なるため）
-                if self.feedback_enabled() {
-                    feedback_button(ui, &self.shared);
                 }
                 self.trail_buttons(ui, &p);
                 self.bookmark_menu(ui, &p);
                 self.share_menu(ui, &p);
-                if theme::subtle_button(ui, "\u{E758}")
+                if theme::named(theme::subtle_button(ui, "\u{E758}"), "論文ライブラリ")
                     .on_hover_text(LIBRARY_HINT)
                     .clicked()
                 {
@@ -407,22 +422,23 @@ impl PaperReaderApp {
             )
         };
         if count >= 2 {
-            ui.menu_button(RichText::new("\u{E39C}").size(crate::theme::body()), |ui| {
-                ui.set_min_width(280.0);
-                ui.label(RichText::new("\u{E39C} 読み進めた道すじ").strong());
-                crate::trail_view::legend(ui, p);
-                ui.separator();
-                let clicked = {
-                    let s = self.shared.borrow();
-                    crate::trail_view::tree(ui, p, &s.trail, |_, _| {})
-                };
-                if let Some(i) = clicked {
-                    state::trail_jump(&self.shared, ui.ctx(), i);
-                    ui.close();
-                }
-            })
-            .response
-            .on_hover_text("読み進めた道すじ");
+            let response = ui
+                .menu_button(RichText::new("\u{E39C}").size(crate::theme::body()), |ui| {
+                    ui.set_min_width(280.0);
+                    ui.label(RichText::new("\u{E39C} 読み進めた道すじ").strong());
+                    crate::trail_view::legend(ui, p);
+                    ui.separator();
+                    let clicked = {
+                        let s = self.shared.borrow();
+                        crate::trail_view::tree(ui, p, &s.trail, |_, _| {})
+                    };
+                    if let Some(i) = clicked {
+                        state::trail_jump(&self.shared, ui.ctx(), i);
+                        ui.close();
+                    }
+                })
+                .response;
+            theme::named(response, "読み進めた道すじ").on_hover_text("読み進めた道すじ");
         }
         if let Some(title) = back
             && theme::subtle_button(ui, "←")
@@ -436,7 +452,7 @@ impl PaperReaderApp {
     /// テーマの切り替えボタンの記号と説明（押すと 自動 → ライト → ダーク → 自動）。
     fn theme_toggle_label(&self) -> (&'static str, &'static str) {
         match self.theme {
-            dom::ThemeChoice::System => ("◐", "テーマ: 自動（OS の設定）。クリックでライトに"),
+            dom::ThemeChoice::System => ("\u{E18C}", "テーマ: 自動（OS の設定）。クリックでライトに"),
             dom::ThemeChoice::Light => ("\u{E472}", "テーマ: ライト。クリックでダークに"),
             dom::ThemeChoice::Dark => ("\u{E330}", "テーマ: ダーク。クリックで自動（OS の設定）に"),
         }
@@ -558,13 +574,14 @@ impl PaperReaderApp {
         } else {
             icon.color(p.weak)
         };
-        ui.menu_button(icon, |ui| {
-            if self.bookmark_body(ui, p, &bookmark, &error) {
-                ui.close();
-            }
-        })
-        .response
-        .on_hover_text(if bookmark.is_some() {
+        let response = ui
+            .menu_button(icon, |ui| {
+                if self.bookmark_body(ui, p, &bookmark, &error) {
+                    ui.close();
+                }
+            })
+            .response;
+        theme::named(response, "付箋").on_hover_text(if bookmark.is_some() {
             "付箋（貼ってあります）"
         } else {
             "付箋を貼る"
@@ -646,13 +663,14 @@ impl PaperReaderApp {
         let icon = RichText::new("\u{E2E2}")
             .size(crate::theme::body())
             .color(p.weak);
-        ui.menu_button(icon, |ui| {
-            if self.share_body(ui, p, pdf, &message) {
-                ui.close();
-            }
-        })
-        .response
-        .on_hover_text("共有（リンクをコピー）");
+        let response = ui
+            .menu_button(icon, |ui| {
+                if self.share_body(ui, p, pdf, &message) {
+                    ui.close();
+                }
+            })
+            .response;
+        theme::named(response, "共有").on_hover_text("共有（リンクをコピー）");
     }
 
     /// 共有のメニューの中身（スマホの見出しの 🔗 と、PC のヘッダーの 🔗 で共通）。閉じてよければ true。
@@ -2248,7 +2266,7 @@ impl crate::library_view::PageHost for LibraryHost<'_> {
 
 /// スマホの見出しの 💬（不具合・要望を書く）。
 fn feedback_button(ui: &mut egui::Ui, shared: &SharedRef) {
-    if theme::subtle_button(ui, "\u{E16C}")
+    if theme::named(theme::subtle_button(ui, "\u{E16C}"), "不具合・要望を書く")
         .on_hover_text("不具合・要望を書く（Issue にします）")
         .clicked()
     {
@@ -2352,7 +2370,7 @@ impl PaperReaderApp {
             .rect_filled(
                 ctx.content_rect(),
                 0.0,
-                egui::Color32::from_black_alpha(110),
+                egui::Color32::from_black_alpha(if mobile { 170 } else { 110 }),
             );
         let content_h = size.content_h;
         let resp = egui::Modal::new(id)
@@ -2370,8 +2388,14 @@ impl PaperReaderApp {
                 let header_top = ui.cursor().top();
                 header(self, ui, &p);
                 let header_h = ui.cursor().top() - header_top;
-                // 中身の高さ（前の描画で測ったもの）に合わせ、画面に収まらなければスクロールする
-                let h = content_h.clamp(120.0, (max_h - header_h).max(120.0));
+                // 中身の高さ（前の描画で測ったもの）に合わせ、画面に収まらなければスクロールする。
+                // スマホは画面いっぱいのページにする（中身が短いと下に元の画面が透けて見え、どこまでが設定か分かりにくい）
+                let full = (max_h - header_h).max(120.0);
+                let h = if mobile {
+                    full
+                } else {
+                    content_h.clamp(120.0, full)
+                };
                 egui::ScrollArea::vertical()
                     .min_scrolled_height(h)
                     .max_height(h)
@@ -3442,8 +3466,9 @@ fn speak_button(ui: &mut egui::Ui, p: &Palette, word: &str) {
     }
     // スマホでは指で押しやすいよう大きめに
     let size = if dom::is_mobile() { 19.0 } else { 16.0 };
-    if ui
-        .add(egui::Button::new(RichText::new("\u{E44A}").size(size).color(p.accent)).frame(false))
+    let response = ui
+        .add(egui::Button::new(RichText::new("\u{E44A}").size(size).color(p.accent)).frame(false));
+    if theme::named(response, "発音を聞く")
         .on_hover_text("発音を聞く（端末の音声合成）")
         .clicked()
     {

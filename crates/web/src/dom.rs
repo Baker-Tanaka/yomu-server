@@ -620,7 +620,7 @@ const SHEET_PEEK_SELECTED_PX: f64 = 156.0;
 /// シートを全体にしたときに上に残す本文の高さ
 const SHEET_FULL_GAP_PX: f64 = 64.0;
 /// シートのつまみの高さ（paper.css の #splitter と合わせる）
-const SPLITTER_PX: f64 = 26.0;
+const SPLITTER_PX: f64 = 40.0;
 
 /// シートの高さの上限（つまみと、上に残す本文の分を引く）。
 fn sheet_max(layout_h: f64) -> f64 {

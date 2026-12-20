@@ -575,7 +575,8 @@ body.resizing #paper, body.resizing #explain-pane {
 
   /* シートのつまみ（上辺の角を丸め、中央に持ち手を出す） */
   #splitter {
-    flex: 0 0 26px;
+    /* 指で掴みやすいよう、見た目ごと 40px にする（前は 26px で、上に見えない当たり判定を足していた） */
+    flex: 0 0 40px;
     margin: 0;
     position: relative;
     cursor: grab;
@@ -588,22 +589,14 @@ body.resizing #paper, body.resizing #explain-pane {
     content: "";
     position: absolute;
     left: 50%;
-    top: 9px;
+    top: 14px;
     width: 48px;
     height: 6px;
     margin-left: -24px;
     border-radius: 3px;
     background: var(--scroll);
   }
-  /* 指で掴みやすいよう、当たり判定を上に広げる（見た目の高さ 26px + 上 18px = 44px） */
-  #splitter::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: -18px;
-    bottom: 0;
-  }
+  /* 本文の最終行に重ならないよう、当たり判定は上に広げない（40px + 下のシートの見出しで足りる） */
   #splitter:hover, #splitter:focus-visible, body.resizing #splitter {
     background: var(--pane-bg);
   }
@@ -617,8 +610,8 @@ body.resizing #paper, body.resizing #explain-pane {
     min-height: 0;
     padding-bottom: env(safe-area-inset-bottom);
     box-sizing: border-box;
-    /* 「全体」でも、つまみ（26px）が上の安全領域（#top-edge の帯）に入らないようにする */
-    max-height: calc(100% - 26px - env(safe-area-inset-top));
+    /* 「全体」でも、つまみ（40px）が上の安全領域（#top-edge の帯）に入らないようにする */
+    max-height: calc(100% - 40px - env(safe-area-inset-top));
   }
   /* 指を離したら決まった高さまでなめらかに動かす（ドラッグ中は指に追従） */
   body:not(.resizing) #explain-pane {
@@ -645,6 +638,17 @@ body.resizing #paper, body.resizing #explain-pane {
   #paper .ltx_bibblock, #paper .ltx_bibitem, #paper a.ltx_url { overflow-wrap: anywhere; }
   /* シートを全体まで上げたら、上に少しだけ残る本文に目次のボタンを重ねない（#75） */
   body[data-sheet="full"] #toc-button, body[data-sheet="full"] #toc-panel { display: none; }
+  /* 目次のボタンは小さく・半透明にし、本文に重なっても下の字が読めるようにする */
+  #toc-button {
+    right: 8px;
+    bottom: 8px;
+    padding: 3px 9px;
+    font-size: 12px;
+    opacity: 0.78;
+    background: color-mix(in srgb, var(--abstract-bg) 70%, transparent);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+  }
   /* 脚注の吹き出しは画面幅に収める */
   #paper .ltx_note:hover .ltx_note_outer { width: 80vw; max-width: 80vw; left: -10vw; }
 

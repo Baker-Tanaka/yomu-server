@@ -355,18 +355,83 @@ pub fn danger_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     )
 }
 
+/// アイコンだけのボタンに、読み上げとテスト用の名前を付ける（アイコンの文字は名前から外れるため）。
+pub fn named(response: egui::Response, name: &str) -> egui::Response {
+    let enabled = response.enabled();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    response
+}
+
 /// カードの「…」（あまり使わない操作と、破壊的な操作をまとめる）。行の最後に置く。
 pub fn more_menu(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     let p = palette(ui.ctx());
-    ui.menu_button(
-        RichText::new("…").size(title()).strong().color(p.text),
-        |ui| {
-            ui.set_min_width(220.0);
-            add(ui);
-        },
-    )
-    .response
-    .on_hover_text("ほかの操作");
+    let response = ui
+        .menu_button(
+            RichText::new("…").size(title()).strong().color(p.text),
+            |ui| {
+                ui.set_min_width(220.0);
+                add(ui);
+            },
+        )
+        .response;
+    named(response, "ほかの操作").on_hover_text("ほかの操作");
+}
+
+/// 設定の 1 行（名前・説明・右端のスイッチ）。行のどこを押しても切り替わる。
+/// 変わったら `changed()` が true の Response を返す。
+pub fn switch_row(
+    ui: &mut egui::Ui,
+    on: &mut bool,
+    label: &str,
+    desc: Option<&str>,
+) -> egui::Response {
+    let p = palette(ui.ctx());
+    let width = ui.available_width();
+    let id = ui.next_auto_id();
+    let mut response = egui::Frame::new()
+        .inner_margin(Margin::symmetric(6, 6))
+        .corner_radius(CornerRadius::same(8))
+        .show(ui, |ui| {
+            ui.set_width(width - 12.0);
+            ui.set_min_height(min_touch() - 12.0);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width((width - 80.0).max(120.0));
+                    ui.label(RichText::new(label).size(body()).color(p.strong));
+                    if let Some(d) = desc {
+                        ui.label(RichText::new(d).size(caption()).color(p.weak));
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(Vec2::new(40.0, 24.0), egui::Sense::hover());
+                    let t = ui.ctx().animate_bool(id.with("switch"), *on);
+                    let track = if *on { p.accent } else { p.faint };
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::same(12), track);
+                    let x = egui::lerp(rect.left() + 12.0..=rect.right() - 12.0, t);
+                    ui.painter()
+                        .circle_filled(egui::pos2(x, rect.center().y), 9.0, p.card);
+                });
+            });
+        })
+        .response
+        .interact(egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.hovered() {
+        ui.painter().rect_filled(
+            response.rect,
+            CornerRadius::same(8),
+            p.accent_soft.gamma_multiply(0.35),
+        );
+    }
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let state = *on;
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, state, label));
+    response
 }
 
 /// 空の画面（アイコン・一文・次にすること）。ボタンが押されたら true。

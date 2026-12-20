@@ -657,6 +657,18 @@ impl Default for FeatureSettings {
 }
 
 impl FeatureSettings {
+    /// 優先順の `from` 番目を `to` 番目へ動かした設定（画面でドラッグして並べ替える）。
+    /// 範囲の外なら変えない。
+    pub fn with_priority_moved(&self, from: usize, to: usize) -> Self {
+        let mut out = self.clone();
+        if from == to || from >= out.priority.len() || to >= out.priority.len() {
+            return out;
+        }
+        let item = out.priority.remove(from);
+        out.priority.insert(to, item);
+        out
+    }
+
     pub fn enabled(&self, f: Feature) -> bool {
         match f {
             Feature::English => self.english,
@@ -1454,6 +1466,41 @@ pub fn classify_paste(raw: &str) -> Option<Pasted> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moving_priority_down_shifts_the_ones_between_up() {
+        let f = FeatureSettings::default();
+        let before = f.priority.clone();
+        let moved = f.with_priority_moved(0, 2);
+        assert_eq!(moved.priority, vec![before[1], before[2], before[0]]);
+    }
+
+    #[test]
+    fn moving_priority_up_shifts_the_ones_between_down() {
+        let f = FeatureSettings::default();
+        let before = f.priority.clone();
+        let moved = f.with_priority_moved(2, 0);
+        assert_eq!(moved.priority, vec![before[2], before[0], before[1]]);
+    }
+
+    #[test]
+    fn moving_priority_out_of_range_or_to_itself_changes_nothing() {
+        let f = FeatureSettings::default();
+        assert_eq!(f.with_priority_moved(1, 1), f);
+        assert_eq!(f.with_priority_moved(5, 0), f);
+        assert_eq!(f.with_priority_moved(0, 9), f);
+    }
+
+    #[test]
+    fn moving_priority_keeps_the_other_settings() {
+        let f = FeatureSettings {
+            academic: false,
+            ..FeatureSettings::default()
+        };
+        let moved = f.with_priority_moved(0, 1);
+        assert!(!moved.academic);
+        assert_eq!(moved.english, f.english);
+    }
 
     #[test]
     fn classify_paste_splits_papers_and_text() {

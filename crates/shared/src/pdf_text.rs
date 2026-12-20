@@ -273,6 +273,22 @@ pub fn find_text(glyphs: &[TextGlyph], query: &str) -> Option<(usize, usize)> {
     Some((a, b.max(a)))
 }
 
+/// `a`..=`b` の文字を囲む枠（ページの座標）`(x0, y0, x1, y1)`。範囲に文字が無ければ None。
+/// 選択のメニュー（HTML の本文と同じ `#selection-menu`）を、選んだ範囲のそばに出すのに使う。
+pub fn bounds_of(glyphs: &[TextGlyph], a: usize, b: usize) -> Option<(f32, f32, f32, f32)> {
+    todo!("{} {a} {b}", glyphs.len())
+}
+
+/// 右クリックした文字 `hit` から選ぶ範囲。今の選択 `current`（両端を含む）の中ならそのまま、外ならその語。
+/// HTML の本文（ブラウザーは右クリックで語を選ぶ）と同じく、右クリックで選択のメニューを出すため。
+pub fn secondary_click_range(
+    glyphs: &[TextGlyph],
+    current: Option<(usize, usize)>,
+    hit: usize,
+) -> (usize, usize) {
+    todo!("{} {current:?} {hit}", glyphs.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -474,5 +490,36 @@ mod tests {
         assert_eq!(find_text(&g, "absent"), None);
         assert_eq!(find_text(&g, "  "), None);
         assert_eq!(find_text(&[], "x"), None);
+    }
+
+    #[test]
+    fn bounds_cover_every_glyph_in_the_range_across_lines() {
+        let mut glyphs = line("ab", 0.0, 10.0);
+        glyphs.extend(line("cd", 20.0, 0.0));
+        // 逆向きに選んでも同じ
+        assert_eq!(bounds_of(&glyphs, 3, 0), Some((0.0, 0.0, 20.0, 30.0)));
+        assert_eq!(bounds_of(&glyphs, 1, 1), Some((15.0, 0.0, 20.0, 10.0)));
+    }
+
+    #[test]
+    fn bounds_clamp_to_the_glyphs_and_are_none_when_empty() {
+        let glyphs = line("ab", 0.0, 0.0);
+        assert_eq!(bounds_of(&glyphs, 1, 99), Some((5.0, 0.0, 10.0, 10.0)));
+        assert_eq!(bounds_of(&glyphs, 5, 9), None);
+        assert_eq!(bounds_of(&[], 0, 0), None);
+    }
+
+    #[test]
+    fn right_click_inside_the_selection_keeps_it() {
+        let glyphs = line("hello world", 0.0, 0.0);
+        // 「hello wo」を選んでいて、その中を右クリック
+        assert_eq!(secondary_click_range(&glyphs, Some((6, 0)), 3), (6, 0));
+    }
+
+    #[test]
+    fn right_click_outside_the_selection_picks_the_word() {
+        let glyphs = line("hello world", 0.0, 0.0);
+        assert_eq!(secondary_click_range(&glyphs, Some((0, 1)), 7), (5, 9));
+        assert_eq!(secondary_click_range(&glyphs, None, 2), (0, 4));
     }
 }

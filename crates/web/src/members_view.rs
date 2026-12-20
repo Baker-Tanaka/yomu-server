@@ -196,10 +196,10 @@ fn nav(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette, admin: bool, groups: &
     let sel = with(|s| s.sel);
     let mut chosen = None;
     if admin {
-        if item(ui, p, sel == Sel::Dashboard, "📊 ダッシュボード") {
+        if item(ui, p, sel == Sel::Dashboard, "\u{E150} ダッシュボード") {
             chosen = Some(Sel::Dashboard);
         }
-        if item(ui, p, sel == Sel::Backup, "💾 バックアップ") {
+        if item(ui, p, sel == Sel::Backup, "\u{E248} バックアップ") {
             chosen = Some(Sel::Backup);
         }
         heading(ui, p, "メンバー");
@@ -209,7 +209,7 @@ fn nav(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette, admin: bool, groups: &
                 ui,
                 p,
                 sel == Sel::Member(u.id),
-                &format!("👤 {}{mark}", u.name),
+                &format!("\u{E4C2} {}{mark}", u.name),
             ) {
                 chosen = Some(Sel::Member(u.id));
             }
@@ -224,7 +224,7 @@ fn nav(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette, admin: bool, groups: &
             ui,
             p,
             sel == Sel::Group(g.id),
-            &format!("👥 {}（{}）", g.name, g.members.len()),
+            &format!("\u{E4D6} {}（{}）", g.name, g.members.len()),
         ) {
             chosen = Some(Sel::Group(g.id));
         }
@@ -255,10 +255,12 @@ fn nav_compact(
     admin: bool,
     groups: &GroupsResponse,
 ) {
-    egui::CollapsingHeader::new(RichText::new("📋 メンバー・グループ").size(crate::theme::body()))
-        .id_salt("members_nav")
-        .default_open(with(|s| s.sel == Sel::Start))
-        .show(ui, |ui| nav(acct, ui, p, admin, groups));
+    egui::CollapsingHeader::new(
+        RichText::new("\u{E198} メンバー・グループ").size(crate::theme::body()),
+    )
+    .id_salt("members_nav")
+    .default_open(with(|s| s.sel == Sel::Start))
+    .show(ui, |ui| nav(acct, ui, p, admin, groups));
 }
 
 fn detail(
@@ -291,7 +293,7 @@ fn detail(
 }
 
 fn start(ui: &mut egui::Ui, p: &Palette, admin: bool) {
-    theme::section_title(ui, "👥 アカウント管理");
+    theme::section_title(ui, "\u{E4D6} アカウント管理");
     ui.label(
         RichText::new(if admin {
             format!(
@@ -326,7 +328,7 @@ fn member_detail(
         ui.label(RichText::new("この利用者は見つかりません").color(p.weak));
         return;
     };
-    theme::section_title(ui, &format!("👤 {}", user.name));
+    theme::section_title(ui, &format!("\u{E4C2} {}", user.name));
     ui.horizontal_wrapped(|ui| {
         if user.admin {
             theme::chip(ui, WEB_ADMIN_LABEL, p.accent, p.accent_soft);
@@ -341,9 +343,9 @@ fn member_detail(
                 .iter()
                 .any(|m| m.user_id == id && m.role == GroupRole::Admin);
             let label = if admin {
-                format!("👥 {}（{GROUP_ADMIN_LABEL}）", g.name)
+                format!("\u{E4D6} {}（{GROUP_ADMIN_LABEL}）", g.name)
             } else {
-                format!("👥 {}", g.name)
+                format!("\u{E4D6} {}", g.name)
             };
             theme::chip(ui, &label, p.ok, p.ok.gamma_multiply(0.12));
         }
@@ -413,15 +415,15 @@ fn group_detail(
         }
         None => {
             ui.horizontal_wrapped(|ui| {
-                theme::section_title(ui, &format!("👥 {}", g.name));
-                if g.can_manage && theme::subtle_button(ui, "✏ 名前").clicked() {
+                theme::section_title(ui, &format!("\u{E4D6} {}", g.name));
+                if g.can_manage && theme::subtle_button(ui, "\u{E3B4} 名前").clicked() {
                     with(|s| s.rename = Some((g.id, g.name.clone())));
                 }
                 if web_admin
                     && theme::confirm_delete_button(
                         ui,
                         ("group_delete", g.id),
-                        "🗑 グループを消す",
+                        "\u{E4A6} グループを消す",
                         "グループを消します。このグループだけに公開した論文は取り消され、このグループだけに共有したツリーは自分だけに戻ります（全員には見せません）。",
                         true,
                     )
@@ -444,7 +446,7 @@ fn group_detail(
     ui.add_space(6.0);
     for m in &g.members {
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(format!("👤 {}", m.name)).color(p.strong));
+            ui.label(RichText::new(format!("\u{E4C2} {}", m.name)).color(p.strong));
             if m.web_admin {
                 theme::chip(ui, WEB_ADMIN_LABEL, p.accent, p.accent_soft);
             }
@@ -550,7 +552,7 @@ fn backup_page(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
     if with(|s| s.backup.is_none() && !s.backup_loading) {
         load_backup(ctx);
     }
-    theme::section_title(ui, "💾 バックアップ");
+    theme::section_title(ui, "\u{E248} バックアップ");
     ui.label(
         RichText::new(
             "毎日、決めた時刻（日本時間）に、データベース（論文・PDF・メモ・利用者など全部）を 1 つのファイルとして書き出します。\
@@ -589,7 +591,7 @@ fn backup_page(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
             if theme::primary_button(ui, "設定を保存", changed && !busy).clicked() {
                 send_backup(ctx, BackupCall::Save(edit.clone()));
             }
-            if theme::subtle_button(ui, "💾 今すぐバックアップ").clicked() && !busy {
+            if theme::subtle_button(ui, "\u{E248} 今すぐバックアップ").clicked() && !busy {
                 send_backup(ctx, BackupCall::Run);
             }
             if busy {
@@ -743,7 +745,7 @@ pub fn scope_picker(
     let own: Vec<&GroupInfo> = groups.iter().collect();
     if own.is_empty() {
         ui.label(
-            RichText::new("入っているグループがありません。「👥 アカウント管理」でグループに入れてもらってください")
+            RichText::new("入っているグループがありません。「\u{E4D6} アカウント管理」でグループに入れてもらってください")
                 .size(crate::theme::caption())
                 .color(p.weak),
         );
@@ -754,7 +756,10 @@ pub fn scope_picker(
         for g in own {
             let mut on = ids.contains(&g.id);
             if ui
-                .checkbox(&mut on, format!("👥 {}（{} 人）", g.name, g.members.len()))
+                .checkbox(
+                    &mut on,
+                    format!("\u{E4D6} {}（{} 人）", g.name, g.members.len()),
+                )
                 .changed()
             {
                 if on {

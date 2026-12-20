@@ -255,7 +255,7 @@ fn account_row(
         {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
-        if theme::primary_button(ui, "② 📋 クリップボードから登録", !busy)
+        if theme::primary_button(ui, "② \u{E198} クリップボードから登録", !busy)
             .on_hover_text("コピーしたトークンを読み取って、そのまま登録します（画面には出しません）")
             .clicked()
         {
@@ -360,7 +360,7 @@ fn tracker_form(ui: &mut egui::Ui, p: &Palette, panel: &mut IssuePanel) -> Optio
         "Issue をこのサーバーの DB に保存する（送り先には送らない）",
     )
     .on_hover_text(
-        "保存した Issue は 💬 の一覧で見られ、「📤 QR で書き出す」で別の Yomu サーバーへ運んで、そこから GitHub・GitLab に送れます",
+        "保存した Issue は \u{E16C} の一覧で見られ、「\u{EAF0} QR で書き出す」で別の Yomu サーバーへ運んで、そこから GitHub・GitLab に送れます",
     );
     let problem = tracker_problem(panel);
     if let Some(e) = &problem {

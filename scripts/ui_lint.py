@@ -47,6 +47,10 @@ CSS_WIDTH = re.compile(r"(?<![-\w])(?:min-)?width\s*:\s*(\d+)px")
 STR_LIT = re.compile(r'"((?:[^"\\]|\\.)*)"')
 PROSE = re.compile(r"^[A-Za-z][A-Za-z']*(?: [A-Za-z0-9'&]+)+[.!?…]?$")
 UNWRAP = re.compile(r"\.(?:unwrap|expect)\(")
+# ★ ☆（評価の星）は文字として使う
+EMOJI = re.compile("[\U0001F300-\U0001FAFF\u2600-\u2604\u2607-\u26FF]")
+# アプリの名前（固有名詞なので英字のままでよい）
+BRAND = {"Yomu"}
 HTML_TEXT = re.compile(r"(?:aria-label|title|placeholder)=\"([^\"]+)\"|>([^<>{}]*[A-Za-z][^<>{}]*)<")
 
 
@@ -106,6 +110,8 @@ def missing_glyphs(text: str, chars: set[int] | None) -> str:
 
 
 def english_only(s: str) -> bool:
+    if s.strip() in BRAND:
+        return False
     if JA.search(s) or not re.search(r"[A-Za-z]{2,}", s):
         return False
     if "{" in s:  # format! の部品（{} の中身）だけのものは対象外
@@ -176,6 +182,8 @@ def lint(files: dict[str, list[tuple[int, str]]]) -> list[str]:
                         if t not in flagged and PROSE.match(t) and english_only(t):
                             out.append(f"en-text? {where}: \"{t[:60]}\" が英語だけ（画面に出るなら日本語に。要確認）")
                 for m in STR_LIT.finditer(code):
+                    if EMOJI.search(m.group(1)):
+                        out.append(f"emoji {where}: 絵文字のアイコン。Phosphor の文字（\\u{{E...}}、assets/fonts/Phosphor-NOTICE.txt）を使う")
                     miss = missing_glyphs(m.group(1), glyphs)
                     if miss:
                         out.append(f"font-glyph {where}: フォントのサブセットに無い文字「{miss}」（egui では □ になる。"

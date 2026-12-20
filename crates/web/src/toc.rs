@@ -210,7 +210,7 @@ fn update() {
         let _ = bar.set_attribute("aria-valuenow", &percent.to_string());
     }
     if let Some(button) = by_id(BUTTON_ID) {
-        let label = format!("☰ 目次 {percent}%");
+        let label = format!("\u{E2F0} 目次 {percent}%");
         if button.text_content().as_deref() != Some(label.as_str()) {
             button.set_text_content(Some(&label));
         }

@@ -33,7 +33,7 @@ pub fn show(this: &SharedRef, ctx: &egui::Context, p: &Palette) {
         let screen = ui.ctx().content_rect().width();
         ui.set_width((screen - 48.0).clamp(240.0, 440.0));
         ui.label(
-            RichText::new("👥 公開する")
+            RichText::new("\u{E4D6} 公開する")
                 .size(crate::theme::body())
                 .strong()
                 .color(p.strong),
@@ -77,7 +77,7 @@ pub fn show(this: &SharedRef, ctx: &egui::Context, p: &Palette) {
         );
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if theme::primary_button(ui, "👥 公開する", scope_ok).clicked() {
+            if theme::primary_button(ui, "\u{E4D6} 公開する", scope_ok).clicked() {
                 let mut out = req.clone();
                 out.groups = groups.clone();
                 out.listed = true;

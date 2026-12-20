@@ -34,10 +34,8 @@ use crate::theme::{self, Palette};
 
 /// タブの余白を詰める幅（これより狭いと、いつもの余白では 5 つのタブが入らない）
 const NARROW_TABS_WIDTH: f32 = 340.0;
-/// ヘッダーの副題（for arXiv）を出すのに要る、題名の右の残り幅
 /// ⚙ のボタンの幅
 const GEAR_WIDTH: f32 = 36.0;
-const SUBTITLE_MIN_WIDTH: f32 = 56.0;
 const LIBRARY_HINT: &str =
     "論文ライブラリ（AI 検索・論文グラフ・自動サーチ・見た論文）を全画面で開きます";
 /// スマホ用の下端のタブの高さと、文字を小さくするタブの幅
@@ -124,7 +122,7 @@ impl Default for ModalSize {
 fn gear_button(ui: &mut egui::Ui, p: &Palette) -> bool {
     ui.add(
         egui::Button::new(
-            RichText::new("⚙")
+            RichText::new("\u{E272}")
                 .size(crate::theme::heading())
                 .color(p.weak),
         )
@@ -356,19 +354,11 @@ impl PaperReaderApp {
                 return;
             }
             ui.label(
-                RichText::new("論文リーダー")
+                RichText::new("Yomu")
                     .size(crate::theme::title())
                     .strong()
                     .color(p.strong),
             );
-            // 中途半端に省略するくらいなら出さない
-            if !mobile && ui.available_width() >= SUBTITLE_MIN_WIDTH {
-                ui.label(
-                    RichText::new("for arXiv")
-                        .size(crate::theme::caption())
-                        .color(p.weak),
-                );
-            }
         };
         egui::Sides::new()
             .shrink_left()
@@ -396,7 +386,7 @@ impl PaperReaderApp {
                 self.trail_buttons(ui, &p);
                 self.bookmark_menu(ui, &p);
                 self.share_menu(ui, &p);
-                if theme::subtle_button(ui, "📚")
+                if theme::subtle_button(ui, "\u{E758}")
                     .on_hover_text(LIBRARY_HINT)
                     .clicked()
                 {
@@ -417,9 +407,9 @@ impl PaperReaderApp {
             )
         };
         if count >= 2 {
-            ui.menu_button(RichText::new("🌿").size(crate::theme::body()), |ui| {
+            ui.menu_button(RichText::new("\u{E39C}").size(crate::theme::body()), |ui| {
                 ui.set_min_width(280.0);
-                ui.label(RichText::new("🌿 読み進めた道すじ").strong());
+                ui.label(RichText::new("\u{E39C} 読み進めた道すじ").strong());
                 crate::trail_view::legend(ui, p);
                 ui.separator();
                 let clicked = {
@@ -447,8 +437,8 @@ impl PaperReaderApp {
     fn theme_toggle_label(&self) -> (&'static str, &'static str) {
         match self.theme {
             dom::ThemeChoice::System => ("◐", "テーマ: 自動（OS の設定）。クリックでライトに"),
-            dom::ThemeChoice::Light => ("☀", "テーマ: ライト。クリックでダークに"),
-            dom::ThemeChoice::Dark => ("☾", "テーマ: ダーク。クリックで自動（OS の設定）に"),
+            dom::ThemeChoice::Light => ("\u{E472}", "テーマ: ライト。クリックでダークに"),
+            dom::ThemeChoice::Dark => ("\u{E330}", "テーマ: ダーク。クリックで自動（OS の設定）に"),
         }
     }
 
@@ -562,7 +552,7 @@ impl PaperReaderApp {
         if !has_paper {
             return;
         }
-        let icon = RichText::new("📌").size(crate::theme::body());
+        let icon = RichText::new("\u{E3E2}").size(crate::theme::body());
         let icon = if bookmark.is_some() {
             icon.color(theme::BOOKMARK)
         } else {
@@ -605,9 +595,9 @@ impl PaperReaderApp {
             }
         }
         let label = if bookmark.is_some() {
-            "📌 ここに貼り直す"
+            "\u{E3E2} ここに貼り直す"
         } else {
-            "📌 ここまで読んだ（付箋を貼る）"
+            "\u{E3E2} ここまで読んだ（付箋を貼る）"
         };
         if ui
             .button(label)
@@ -653,7 +643,9 @@ impl PaperReaderApp {
         if !has_paper {
             return;
         }
-        let icon = RichText::new("🔗").size(crate::theme::body()).color(p.weak);
+        let icon = RichText::new("\u{E2E2}")
+            .size(crate::theme::body())
+            .color(p.weak);
         ui.menu_button(icon, |ui| {
             if self.share_body(ui, p, pdf, &message) {
                 ui.close();
@@ -680,17 +672,17 @@ impl PaperReaderApp {
             None => &[
                 (
                     state::ShareKind::Position,
-                    "📍 読んでいる位置のリンク",
+                    "\u{E316} 読んでいる位置のリンク",
                     "本文で選択している段落、無ければ画面のいちばん上の段落を開くリンク。このサーバーにログインできる人が開けます",
                 ),
                 (
                     state::ShareKind::Paper,
-                    "📄 この論文のリンク",
+                    "\u{E23A} この論文のリンク",
                     "この論文をこのアプリで開くリンク。このサーバーにログインできる人が開けます",
                 ),
                 (
                     state::ShareKind::Source,
-                    "🌐 元の論文の URL",
+                    "\u{E288} 元の論文の URL",
                     "arXiv などの論文のページの URL。アプリを使わない人にも送れます",
                 ),
             ],
@@ -698,17 +690,17 @@ impl PaperReaderApp {
             Some(true) => &[
                 (
                     state::ShareKind::Position,
-                    "📍 読んでいるページのリンク",
-                    "画面のいちばん上のページを開くリンク。このサーバーにログインできる人が開け、開いた人の「📄 PDF」にも加わります",
+                    "\u{E316} 読んでいるページのリンク",
+                    "画面のいちばん上のページを開くリンク。このサーバーにログインできる人が開け、開いた人の「\u{E23A} PDF」にも加わります",
                 ),
                 (
                     state::ShareKind::Paper,
-                    "📄 この論文のリンク",
+                    "\u{E23A} この論文のリンク",
                     "この論文をこのアプリで開くリンク。このサーバーにログインできる人が開けます",
                 ),
                 (
                     state::ShareKind::Source,
-                    "🌐 元の論文の URL",
+                    "\u{E288} 元の論文の URL",
                     "論文のページの URL。アプリを使わない人にも送れます",
                 ),
             ],
@@ -716,13 +708,13 @@ impl PaperReaderApp {
             Some(false) => &[
                 (
                     state::ShareKind::Position,
-                    "📍 読んでいるページのリンク",
-                    "画面のいちばん上のページを開くリンク。リンクを開いた人（このサーバーにログインできる人）の「📄 PDF」にこの PDF が加わります",
+                    "\u{E316} 読んでいるページのリンク",
+                    "画面のいちばん上のページを開くリンク。リンクを開いた人（このサーバーにログインできる人）の「\u{E23A} PDF」にこの PDF が加わります",
                 ),
                 (
                     state::ShareKind::Paper,
-                    "📄 この PDF のリンク",
-                    "この PDF をこのアプリで開くリンク。リンクを開いた人（このサーバーにログインできる人）の「📄 PDF」にこの PDF が加わります",
+                    "\u{E23A} この PDF のリンク",
+                    "この PDF をこのアプリで開くリンク。リンクを開いた人（このサーバーにログインできる人）の「\u{E23A} PDF」にこの PDF が加わります",
                 ),
             ],
         };
@@ -741,9 +733,9 @@ impl PaperReaderApp {
         // 論文の QR（#95）: 論文のリンクを QR にして見せる（HTML の論文だけ。PDF はそのサーバーにしか無い）
         if pdf.is_none()
             && ui
-                .button("📱 QR で見せる")
+                .button("\u{E1E0} QR で見せる")
                 .on_hover_text(
-                    "この論文（ID・題名と、あなたのタグ・メモ）を QR にして見せます。別の Yomu の「論文」タブの「📷 QR で論文を開く」で読むと、その Yomu に登録できます",
+                    "この論文（ID・題名と、あなたのタグ・メモ）を QR にして見せます。別の Yomu の「論文」タブの「\u{E10E} QR で論文を開く」で読むと、その Yomu に登録できます",
                 )
                 .clicked()
         {
@@ -755,7 +747,7 @@ impl PaperReaderApp {
         // 公開の範囲（#101）: 入っているグループがあれば、全員かグループだけを選べる
         let (groups, scope_ok) = crate::members_view::share_scope(ui, p);
         if ui
-            .add_enabled(scope_ok, egui::Button::new("👥 公開する"))
+            .add_enabled(scope_ok, egui::Button::new("\u{E4D6} 公開する"))
             .on_hover_text(
                 "論文ライブラリの「共有された論文」に、あなたの名前で並べます。範囲に選んだ人（選ばなければこのサーバーにログインできる全員）が開けます。あとで取り消せます",
             )
@@ -794,7 +786,7 @@ impl PaperReaderApp {
             return;
         };
         ui.separator();
-        ui.label(RichText::new("✂ 選んだ所を引用（リンクつき）").strong());
+        ui.label(RichText::new("\u{EAE0} 選んだ所を引用（リンクつき）").strong());
         ui.label(
             RichText::new(format!(
                 "「{}」",
@@ -806,17 +798,17 @@ impl PaperReaderApp {
         let items = [
             (
                 CiteFormat::Plain,
-                "📋 引用文とリンク（Word・PowerPoint）",
+                "\u{E198} 引用文とリンク（Word・PowerPoint）",
                 "“引用文” — 題名 と、選んだ所を開くリンクの 3 行をコピーします",
             ),
             (
                 CiteFormat::Markdown,
-                "📝 Markdown の引用",
+                "\u{E34C} Markdown の引用",
                 "> 引用文 と — [題名](リンク) をコピーします",
             ),
             (
                 CiteFormat::Link,
-                "🔗 選んだ所のリンクだけ",
+                "\u{E2E2} 選んだ所のリンクだけ",
                 "開くと選んだ所へ移り、その文字に印を付けるリンクをコピーします",
             ),
         ];
@@ -1216,7 +1208,7 @@ impl PaperReaderApp {
                         [34.0, 34.0],
                         egui::Button::selectable(
                             web_on,
-                            RichText::new("🌐").size(crate::theme::title()),
+                            RichText::new("\u{E288}").size(crate::theme::title()),
                         ),
                     )
                     .on_hover_text(if web_on {
@@ -1293,7 +1285,7 @@ impl PaperReaderApp {
             }
             if searching {
                 ui.label(
-                    RichText::new("🌐 Web 検索オン: 選んだ語と質問を ollama.com に送って検索し、出典つきで答えます")
+                    RichText::new("\u{E288} Web 検索オン: 選んだ語と質問を ollama.com に送って検索し、出典つきで答えます")
                         .size(crate::theme::caption())
                         .color(p.weak),
                 );
@@ -1652,9 +1644,9 @@ impl PaperReaderApp {
             "後で読む".to_string()
         };
         crate::paper_qr::received_card(&self.shared, ui, &p);
-        if theme::subtle_button(ui, "📷 QR で論文を開く")
+        if theme::subtle_button(ui, "\u{E10E} QR で論文を開く")
             .on_hover_text(
-                "別の Yomu の共有（🔗）の「📱 QR で見せる」で出した QR を、カメラで続けて読みます。論文と、送った人のタグ・メモを受け取れます",
+                "別の Yomu の共有（\u{E2E2}）の「\u{E1E0} QR で見せる」で出した QR を、カメラで続けて読みます。論文と、送った人のタグ・メモを受け取れます",
             )
             .clicked()
         {
@@ -1667,7 +1659,7 @@ impl PaperReaderApp {
             &mut new_view,
             &[
                 (SearchView::Later, later_label.as_str()),
-                (SearchView::Pdf, "📄 PDF"),
+                (SearchView::Pdf, "\u{E23A} PDF"),
             ],
         ) {
             let mut s = self.shared.borrow_mut();
@@ -2211,7 +2203,7 @@ pub fn guide_line(ui: &mut egui::Ui, p: &Palette, text: &str) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(
-                RichText::new(format!("🔰 {text}"))
+                RichText::new(format!("\u{E63A} {text}"))
                     .size(crate::theme::body())
                     .color(p.text),
             );
@@ -2256,7 +2248,7 @@ impl crate::library_view::PageHost for LibraryHost<'_> {
 
 /// スマホの見出しの 💬（不具合・要望を書く）。
 fn feedback_button(ui: &mut egui::Ui, shared: &SharedRef) {
-    if theme::subtle_button(ui, "💬")
+    if theme::subtle_button(ui, "\u{E16C}")
         .on_hover_text("不具合・要望を書く（Issue にします）")
         .clicked()
     {
@@ -2836,7 +2828,8 @@ fn issue_destination(meta: Option<&FeedbackMeta>) -> String {
             t.provider.label()
         ),
         None if meta.is_some() => {
-            "Issue の送り先が設定されていません（Webアプリのアドミンが ⚙ で設定します）。".into()
+            "Issue の送り先が設定されていません（Webアプリのアドミンが \u{E272} で設定します）。"
+                .into()
         }
         None => "Issue の送り先を確かめています…".into(),
     }
@@ -2846,11 +2839,11 @@ fn issue_destination(meta: Option<&FeedbackMeta>) -> String {
 fn cannot_issue_reason(meta: Option<&FeedbackMeta>) -> String {
     match meta.and_then(|m| m.tracker.as_ref()) {
         Some(t) => format!(
-            "Issue を作るには、⚙ のアカウントで自分の {} のアカウントを登録してください",
+            "Issue を作るには、\u{E272} のアカウントで自分の {} のアカウントを登録してください",
             t.provider.label()
         ),
         None => {
-            "Issue の送り先が設定されていないので送れません（Webアプリのアドミンが ⚙ で設定します）"
+            "Issue の送り先が設定されていないので送れません（Webアプリのアドミンが \u{E272} で設定します）"
                 .into()
         }
     }
@@ -2937,7 +2930,7 @@ fn empty_explain(
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(
-                        RichText::new("🔰 まずはここから")
+                        RichText::new("\u{E63A} まずはここから")
                             .size(crate::theme::body())
                             .strong()
                             .color(p.accent),
@@ -3054,7 +3047,7 @@ const ANSWER_BUBBLE_WIDTH: f32 = 0.94;
 fn sources_view(ui: &mut egui::Ui, p: &Palette, sources: &[paper_reader_shared::WebSource]) {
     ui.add_space(2.0);
     ui.label(
-        RichText::new("🌐 Web 検索の出典")
+        RichText::new("\u{E288} Web 検索の出典")
             .size(crate::theme::caption())
             .color(p.weak),
     );
@@ -3258,7 +3251,7 @@ fn history_row(ui: &mut egui::Ui, p: &Palette, entry: &HistoryEntry) -> Option<H
             );
             if entry.has_explanation {
                 ui.label(
-                    RichText::new("✓ 解説あり")
+                    RichText::new("\u{E182} 解説あり")
                         .size(crate::theme::caption())
                         .color(p.ok),
                 );
@@ -3450,7 +3443,7 @@ fn speak_button(ui: &mut egui::Ui, p: &Palette, word: &str) {
     // スマホでは指で押しやすいよう大きめに
     let size = if dom::is_mobile() { 19.0 } else { 16.0 };
     if ui
-        .add(egui::Button::new(RichText::new("🔊").size(size).color(p.accent)).frame(false))
+        .add(egui::Button::new(RichText::new("\u{E44A}").size(size).color(p.accent)).frame(false))
         .on_hover_text("発音を聞く（端末の音声合成）")
         .clicked()
     {
@@ -3596,6 +3589,9 @@ fn set_theme(ctx: &egui::Context, theme: dom::ThemeChoice) {
     });
 }
 
+/// アイコンのフォントの名前
+const ICON_FONT: &str = "phosphor";
+
 /// Noto Sans JP を追加して日本語を表示できるようにする。
 pub(crate) fn install_fonts(ctx: &egui::Context) {
     const NAME: &str = "noto_sans_jp";
@@ -3606,11 +3602,24 @@ pub(crate) fn install_fonts(ctx: &egui::Context) {
             "../assets/fonts/NotoSansJP-Regular.otf"
         ))),
     );
+    // アイコン（Phosphor の Regular を、使うものだけに絞ったもの。assets/fonts/Phosphor-NOTICE.txt）。
+    // 私用領域の文字なので、ほかのフォントの字と重ならない
+    fonts.font_data.insert(
+        ICON_FONT.to_owned(),
+        Arc::new(
+            egui::FontData::from_static(include_bytes!("../assets/fonts/Phosphor-subset.ttf"))
+                .tweak(egui::FontTweak {
+                    y_offset_factor: 0.08,
+                    ..Default::default()
+                }),
+        ),
+    );
     // 既定の欧文フォントの次に置き、和文はこちらで表示する
     if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
         list.insert(1.min(list.len()), NAME.to_owned());
         // 数式の記号（⟨ ∼ ⊤ など）は、同梱の等幅フォントにだけあるものがある
         list.push("Hack".to_owned());
+        list.push(ICON_FONT.to_owned());
     }
     if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
         list.push(NAME.to_owned());
@@ -3857,7 +3866,28 @@ fn paper_row(
                 );
             }
         });
-        ui.horizontal(|ui| {
+        // 状態（付箋・保存済み）は操作の行とは分け、狭い画面でも右にはみ出さないようにする
+        if paper.bookmarked || paper.cached {
+            ui.horizontal_wrapped(|ui| {
+                if paper.bookmarked {
+                    ui.label(
+                        RichText::new("\u{E3E2} 付箋あり")
+                            .size(crate::theme::caption())
+                            .color(theme::BOOKMARK),
+                    )
+                    .on_hover_text("開くと付箋の位置から表示します");
+                }
+                if paper.cached {
+                    ui.label(
+                        RichText::new("\u{E182} Mac に保存済み")
+                            .size(crate::theme::caption())
+                            .color(p.ok),
+                    )
+                    .on_hover_text("arXiv にアクセスせずに開けます（図は一度表示したものを保存）");
+                }
+            });
+        }
+        ui.horizontal_wrapped(|ui| {
             if is_open {
                 theme::chip(ui, "表示中", p.ok, p.ok.gamma_multiply(0.15));
             } else if theme::primary_button(ui, "開く", true).clicked() {
@@ -3871,21 +3901,9 @@ fn paper_row(
             {
                 crate::mylib_view::mine_button(ui, p, &paper.id, &paper.title, &[]);
             }
-            if paper.bookmarked {
-                ui.label(
-                    RichText::new("📌 付箋あり")
-                        .size(crate::theme::caption())
-                        .color(theme::BOOKMARK),
-                )
-                .on_hover_text("開くと付箋の位置から表示します");
-            }
-            if paper.cached {
-                ui.label(RichText::new("✓ Mac に保存済み").size(crate::theme::caption()).color(p.ok))
-                    .on_hover_text("arXiv にアクセスせずに開けます（図は一度表示したものを保存）");
-            }
             if manage {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.menu_button(RichText::new("…").color(p.weak), |ui| {
+                {
+                    theme::more_menu(ui, |ui| {
                         if ui.button("一覧から外す").clicked() {
                             action = Some(PaperAction::Remove {
                                 id: paper.id.clone(),
@@ -3912,7 +3930,7 @@ fn paper_row(
                                 .color(p.weak),
                         );
                     });
-                });
+                }
             }
         });
     });

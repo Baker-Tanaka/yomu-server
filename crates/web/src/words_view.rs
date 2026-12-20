@@ -192,7 +192,7 @@ pub fn words_tab(shared: &SharedRef, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         if ok {
             ui.label(
-                RichText::new(format!("✓ {msg}"))
+                RichText::new(format!("\u{E182} {msg}"))
                     .size(crate::theme::body())
                     .color(p.ok),
             );
@@ -487,7 +487,7 @@ pub fn ranking_card(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                 .clicked()
                 | ui.add(
                     egui::Label::new(
-                        RichText::new("🏆 学習ランキング")
+                        RichText::new("\u{E67E} 学習ランキング")
                             .size(crate::theme::body())
                             .color(p.weak),
                     )

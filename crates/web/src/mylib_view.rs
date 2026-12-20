@@ -219,13 +219,13 @@ pub fn mine_button(
     if saved {
         theme::chip(
             ui,
-            "⭐ マイライブラリにあり",
+            "\u{E46A} マイライブラリにあり",
             p.ok,
             p.ok.gamma_multiply(0.15),
         );
         return;
     }
-    if theme::subtle_button(ui, "⭐ マイライブラリ")
+    if theme::subtle_button(ui, "\u{E46A} マイライブラリ")
         .on_hover_text("自分だけの一覧に登録します（共有はしません）。タグを付けて整理できます")
         .clicked()
     {
@@ -261,7 +261,7 @@ pub fn tag_row(ui: &mut egui::Ui, p: &Palette, key: &str) {
             for o in &origins {
                 theme::chip(
                     ui,
-                    &format!("✨ {}・{}", o.ai, o.purpose),
+                    &format!("\u{E6A2} {}・{}", o.ai, o.purpose),
                     p.ok,
                     p.ok.gamma_multiply(0.12),
                 )
@@ -305,9 +305,9 @@ pub fn tag_row(ui: &mut egui::Ui, p: &Palette, key: &str) {
             });
         }
         let label = if tags.is_empty() {
-            "🏷 タグを付ける"
+            "\u{E478} タグを付ける"
         } else {
-            "🏷 編集"
+            "\u{E478} 編集"
         };
         if theme::subtle_button(ui, label).clicked() {
             with(|m| m.editing = Some((key.to_string(), String::new(), tags.clone())));
@@ -497,7 +497,7 @@ fn filter_bar(ui: &mut egui::Ui, p: &Palette, data: &MyLibraryResponse) {
     let hidden = data.tags.len() - visible.len();
     ui.horizontal_wrapped(|ui| {
         ui.label(
-            RichText::new("🏷 タグで絞る:")
+            RichText::new("\u{E478} タグで絞る:")
                 .size(crate::theme::caption())
                 .color(p.weak),
         );
@@ -574,9 +574,9 @@ fn note_card(ui: &mut egui::Ui, p: &Palette, name: &str, description: &str) {
                         .color(p.accent),
                 );
                 let label = if description.is_empty() {
-                    "📝 説明を書く"
+                    "\u{E34C} 説明を書く"
                 } else {
-                    "📝 説明を直す"
+                    "\u{E34C} 説明を直す"
                 };
                 if editing.is_none() && theme::subtle_button(ui, label).clicked() {
                     with(|m| m.note_edit = Some((name.to_string(), description.to_string())));
@@ -617,7 +617,7 @@ fn note_card(ui: &mut egui::Ui, p: &Palette, name: &str, description: &str) {
                 None if description.is_empty() => {
                     ui.label(
                         RichText::new(
-                            "説明はまだありません。「📝 説明を書く」で、このタグの意味を残せます",
+                            "説明はまだありません。「\u{E34C} 説明を書く」で、このタグの意味を残せます",
                         )
                         .size(crate::theme::caption())
                         .color(p.weak),
@@ -658,8 +658,8 @@ pub fn mine_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         &mut tab,
         &[
             (MineTab::All, "すべて"),
-            (MineTab::Groups, "👪 共有グループ"),
-            (MineTab::Ai, "✨ AI から取り込み"),
+            (MineTab::Groups, "\u{E68E} 共有グループ"),
+            (MineTab::Ai, "\u{E6A2} AI から取り込み"),
         ],
     );
     with(|m| m.tab = tab);
@@ -682,7 +682,7 @@ fn ai_tab(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, data: &MyLibraryResp
     let batches = origin_batches(&data.origins);
     if batches.is_empty() {
         ui.label(
-            RichText::new("生成 AI から取り込んだ論文はまだありません。論文ライブラリの「✨ AI から取り込む」で取り込めます。")
+            RichText::new("生成 AI から取り込んだ論文はまだありません。論文ライブラリの「\u{E6A2} AI から取り込む」で取り込めます。")
                 .color(p.text),
         );
         return;
@@ -707,7 +707,7 @@ fn ai_tab(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, data: &MyLibraryResp
             let on = pick
                 .as_ref()
                 .is_some_and(|(a, pu)| *a == b.ai && *pu == b.purpose);
-            if pick_chip(ui, p, &format!("✨ {} {}", b.label(), b.count), on) {
+            if pick_chip(ui, p, &format!("\u{E6A2} {} {}", b.label(), b.count), on) {
                 pick = Some((b.ai.clone(), b.purpose.clone()));
             }
         }
@@ -756,14 +756,14 @@ fn groups_tab(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             pick = None;
         }
         for g in &groups {
-            if pick_chip(ui, p, &format!("👪 {}", g.name), pick == Some(g.id)) {
+            if pick_chip(ui, p, &format!("\u{E68E} {}", g.name), pick == Some(g.id)) {
                 pick = Some(g.id);
             }
         }
     });
     with(|m| m.group_pick = pick);
     if let Some(g) = pick
-        && theme::subtle_button(ui, "👪 このグループの画面（リンク集など）").clicked()
+        && theme::subtle_button(ui, "\u{E68E} このグループの画面（リンク集など）").clicked()
     {
         crate::groups_view::open_group(this, ui.ctx(), g);
     }
@@ -796,7 +796,7 @@ fn groups_tab(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     if all.is_empty() {
         ui.label(
             RichText::new(
-                "まだありません。論文の「👥 公開する…」で範囲にグループを選ぶと、ここに並びます",
+                "まだありません。論文の「\u{E4D6} 公開する…」で範囲にグループを選ぶと、ここに並びます",
             )
             .size(crate::theme::caption())
             .color(p.weak),
@@ -824,7 +824,7 @@ fn groups_tab(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             );
             ui.horizontal_wrapped(|ui| {
                 for g in &e.groups {
-                    theme::chip(ui, &format!("👪 {g}"), p.accent, p.accent_soft);
+                    theme::chip(ui, &format!("\u{E68E} {g}"), p.accent, p.accent_soft);
                 }
             });
             let key = share_key(e);
@@ -864,12 +864,15 @@ fn all_tab(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, data: &MyLibraryRes
     article_form(ui, p);
     ui.add_space(8.0);
     if data.items.is_empty() {
-        ui.label(
-            RichText::new(
-                "まだ登録した論文・記事はありません。検索結果・共有された論文・読んでいる論文の「⭐ マイライブラリ」か、上の欄でネット記事の URL から登録できます（共有はしません）。",
-            )
-            .color(p.text),
-        );
+        if theme::empty_state(
+            ui,
+            "\u{E46A}",
+            "読んだ論文や記事をまとめておけます",
+            "検索結果・共有された論文・読んでいる論文の「\u{E46A} マイライブラリ」か、上の欄の記事の URL で登録します（共有はしません）",
+            Some("論文を探す →"),
+        ) {
+            crate::library_view::set_view(this, ui.ctx(), crate::library_view::LibraryView::Search);
+        }
         return;
     }
     let query = crate::list_search::field(ui, p, "mine", "題名・著者・タグ・メモで探す");
@@ -912,7 +915,7 @@ fn item_card(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, item: &MyLibraryI
             );
             let mut meta = crate::app::format_time(item.added_at);
             if !item.url.is_empty() {
-                meta = format!("🌐 {}・登録 {meta}", article_host(&item.url));
+                meta = format!("\u{E288} {}・登録 {meta}", article_host(&item.url));
             } else if !item.authors.is_empty() {
                 let mut a = item
                     .authors
@@ -943,19 +946,22 @@ fn item_card(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, item: &MyLibraryI
                 if theme::primary_button(ui, label, true).clicked() {
                     open_item(this, ui.ctx(), item);
                 }
-                if theme::confirm_delete_button(
-                    ui,
-                    ("mylib_remove", item.paper_id.as_str()),
-                    "外す",
-                    "マイライブラリから外します（付けたタグは残ります）",
-                    true,
-                ) {
-                    let id = item.paper_id.clone();
-                    send(
-                        ui.ctx(),
-                        async move { crate::api::delete_my_library(&id).await },
-                    );
-                }
+                theme::more_menu(ui, |ui| {
+                    if theme::confirm_delete_button(
+                        ui,
+                        ("mylib_remove", item.paper_id.as_str()),
+                        "マイライブラリから外す",
+                        "付けたタグは残ります",
+                        true,
+                    ) {
+                        let id = item.paper_id.clone();
+                        send(
+                            ui.ctx(),
+                            async move { crate::api::delete_my_library(&id).await },
+                        );
+                        ui.close();
+                    }
+                });
             });
         });
     }
@@ -968,11 +974,12 @@ pub fn tags_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         return;
     };
     if data.tags.is_empty() {
-        ui.label(
-            RichText::new(
-                "まだタグがありません。マイライブラリや共有された論文の「🏷 タグを付ける」で付けられます。",
-            )
-            .color(p.text),
+        theme::empty_state(
+            ui,
+            "\u{E478}",
+            "まだタグがありません",
+            "マイライブラリや共有された論文の「\u{E478} タグを付ける」で付けられます",
+            None,
         );
         return;
     }
@@ -1002,13 +1009,13 @@ pub fn tags_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             let title = if item.url.is_empty() {
                 item.title.clone()
             } else {
-                format!("🌐 {}", item.title)
+                format!("\u{E288} {}", item.title)
             };
             rows.push((key.clone(), title, Some(Open::Item(item.clone()))));
         } else if let Some(e) = shares.iter().find(|e| share_key(e) == *key) {
             let open = (e.kind == paper_reader_shared::publish::PublishKind::Paper)
                 .then(|| Open::Paper(e.ref_id.clone()));
-            rows.push((key.clone(), format!("👥 {}", e.title), open));
+            rows.push((key.clone(), format!("\u{E4D6} {}", e.title), open));
         }
     }
     ui.add_space(6.0);
@@ -1084,7 +1091,7 @@ fn article_form(ui: &mut egui::Ui, p: &Palette) {
     let mut submit = false;
     theme::card(ui, |ui| {
         ui.label(
-            RichText::new("🌐 ネット記事を登録")
+            RichText::new("\u{E288} ネット記事を登録")
                 .size(crate::theme::body())
                 .strong()
                 .color(p.strong),

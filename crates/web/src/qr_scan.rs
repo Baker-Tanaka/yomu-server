@@ -34,7 +34,7 @@ const TICK_MS: i32 = 200;
 const SCAN_WIDTH: u32 = 640;
 
 const ROOT_HTML: &str = r#"<div class="qs-bar">
-  <span class="qs-title">📷 QR から Issue を取り込む</span>
+  <span class="qs-title"><span class="ph" aria-hidden="true">&#xE10E;</span> QR から Issue を取り込む</span>
   <button type="button" class="qs-close" aria-label="読み取りをやめる">✕ やめる</button>
 </div>
 <video class="qs-video" playsinline muted autoplay></video>
@@ -86,9 +86,9 @@ fn start_mode(ctx: &eframe::egui::Context, paper: bool) {
     });
     if let Some(t) = root.query_selector(".qs-title").ok().flatten() {
         t.set_text_content(Some(if paper {
-            "📷 QR で論文を開く"
+            "\u{E10E} QR で論文を開く"
         } else {
-            "📷 QR から Issue を取り込む"
+            "\u{E10E} QR から Issue を取り込む"
         }));
     }
     set_status("カメラを準備しています…", 0.0);

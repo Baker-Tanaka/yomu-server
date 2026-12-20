@@ -98,7 +98,7 @@ thread_local! {
 }
 
 const HEADER_HTML: &str = r#"
-<div class="chrome-brand"><span class="chrome-logo">読</span><b>論文リーダー</b><small>for arXiv</small></div>
+<div class="chrome-brand"><span class="chrome-logo">読</span><b>Yomu</b></div>
 <button type="button" data-action="back" id="chrome-back" hidden>←</button>
 <div class="chrome-title" id="chrome-title"></div>
 <div class="chrome-tools">
@@ -107,23 +107,23 @@ const HEADER_HTML: &str = r#"
     <button type="button" data-action="font-reset" id="chrome-font-level" title="論文の文字の大きさ（押すと既定に戻す）">100%</button>
     <button type="button" data-action="font-up" title="論文の文字を大きく" aria-label="論文の文字を大きく">A＋</button>
   </span>
-  <button type="button" data-action="trail" id="chrome-trail" hidden title="読み進めた道すじ" aria-label="読み進めた道すじ">🌿</button>
-  <button type="button" data-action="bookmark" id="chrome-bookmark" hidden>📌</button>
-  <button type="button" data-action="share" id="chrome-share" hidden title="共有（リンクをコピー）" aria-label="共有（リンクをコピー）">🔗</button>
+  <button type="button" data-action="trail" id="chrome-trail" hidden title="読み進めた道すじ" aria-label="読み進めた道すじ"><span class="ph" aria-hidden="true">&#xE39C;</span></button>
+  <button type="button" data-action="bookmark" id="chrome-bookmark" hidden><span class="ph" aria-hidden="true">&#xE3E2;</span></button>
+  <button type="button" data-action="share" id="chrome-share" hidden title="共有（リンクをコピー）" aria-label="共有（リンクをコピー）"><span class="ph" aria-hidden="true">&#xE2E2;</span></button>
   <button type="button" data-action="llm" id="chrome-llm" class="chrome-llm"><i></i><span>確認中</span></button>
 </div>
 "#;
 
 const RIBBON_HTML: &str = r#"
 <div class="chrome-ribbon-top">
-  <button type="button" data-action="search" id="ribbon-search" title="論文を開く（URL・arXiv ID。キーワードは論文ライブラリで探します）・後で読む・PDF" aria-label="論文を開く">📖</button>
-  <button type="button" data-action="library" id="ribbon-library" title="論文ライブラリ（探す・後で読む・論文グラフ）" aria-label="論文ライブラリ">📚</button>
-  <button type="button" data-action="palette" id="ribbon-palette" title="コマンドパレット（⌘K / Ctrl+K）: 操作・節・論文を文字で絞り込んで実行" aria-label="コマンドパレット">⌨</button>
-  <button type="button" data-action="feedback" id="ribbon-feedback" hidden title="不具合・要望を書く（自分のアカウントで Issue にします）" aria-label="不具合・要望を書く">💬</button>
+  <button type="button" data-action="search" id="ribbon-search" title="論文を開く（URL・arXiv ID。キーワードは論文ライブラリで探します）・後で読む・PDF" aria-label="論文を開く"><span class="ph" aria-hidden="true">&#xE0E6;</span></button>
+  <button type="button" data-action="library" id="ribbon-library" title="論文ライブラリ（探す・後で読む・論文グラフ）" aria-label="論文ライブラリ"><span class="ph" aria-hidden="true">&#xE758;</span></button>
+  <button type="button" data-action="palette" id="ribbon-palette" title="コマンドパレット（⌘K / Ctrl+K）: 操作・節・論文を文字で絞り込んで実行" aria-label="コマンドパレット"><span class="ph" aria-hidden="true">&#xE2D8;</span></button>
+  <button type="button" data-action="feedback" id="ribbon-feedback" hidden title="不具合・要望を書く（自分のアカウントで Issue にします）" aria-label="不具合・要望を書く"><span class="ph" aria-hidden="true">&#xE16C;</span></button>
 </div>
 <div class="chrome-ribbon-bottom">
   <button type="button" data-action="theme" id="ribbon-theme">◐</button>
-  <button type="button" data-action="settings" title="設定" aria-label="設定">⚙</button>
+  <button type="button" data-action="settings" title="設定" aria-label="設定"><span class="ph" aria-hidden="true">&#xE272;</span></button>
 </div>
 "#;
 
@@ -264,7 +264,7 @@ pub fn sync(view: &ChromeView) {
     if let Some(t) = by_id("chrome-trail") {
         // 2 本以上読み進めたら出す
         set_hidden(&t, view.trail_count < 2);
-        t.set_text_content(Some(&format!("🌿 {}", view.trail_count)));
+        t.set_text_content(Some(&format!("\u{E39C} {}", view.trail_count)));
     }
     if let Some(llm) = by_id("chrome-llm") {
         let (level, text, detail) = &view.llm;

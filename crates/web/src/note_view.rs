@@ -135,10 +135,10 @@ pub fn note_box(ui: &mut egui::Ui, p: &Palette, key: &str, eager: bool) {
     });
     ui.horizontal_wrapped(|ui| {
         let label = match (&mine, shared_count) {
-            (Some(_), 0) => "📝 メモ".to_string(),
-            (Some(_), n) => format!("📝 メモ・共有 {n}"),
-            (None, 0) => "📝 メモを書く".to_string(),
-            (None, n) => format!("📝 共有メモ {n}"),
+            (Some(_), 0) => "\u{E34C} メモ".to_string(),
+            (Some(_), n) => format!("\u{E34C} メモ・共有 {n}"),
+            (None, 0) => "\u{E34C} メモを書く".to_string(),
+            (None, n) => format!("\u{E34C} 共有メモ {n}"),
         };
         if ui
             .add(egui::Button::selectable(
@@ -204,9 +204,12 @@ fn body(ui: &mut egui::Ui, p: &Palette, key: &str) {
         if !data.shared.is_empty() {
             ui.add_space(6.0);
             ui.label(
-                RichText::new(format!("👥 ほかの人の共有メモ（{}）", data.shared.len()))
-                    .size(crate::theme::caption())
-                    .color(p.weak),
+                RichText::new(format!(
+                    "\u{E4D6} ほかの人の共有メモ（{}）",
+                    data.shared.len()
+                ))
+                .size(crate::theme::caption())
+                .color(p.weak),
             );
             for n in &data.shared {
                 shared_note(ui, p, n);
@@ -225,7 +228,7 @@ fn mine_view(
     ctx: &egui::Context,
 ) {
     let Some(m) = mine else {
-        if theme::subtle_button(ui, "✏ メモを書く").clicked() {
+        if theme::subtle_button(ui, "\u{E3B4} メモを書く").clicked() {
             with(key, |e| {
                 e.draft = Some((String::new(), false));
                 e.preview = false;
@@ -253,7 +256,7 @@ fn mine_view(
     });
     markdown(ui, ("note_mine", key), &m.body);
     ui.horizontal(|ui| {
-        if theme::subtle_button(ui, "✏ 直す").clicked() {
+        if theme::subtle_button(ui, "\u{E3B4} 直す").clicked() {
             with(key, |e| {
                 e.draft = Some((m.body.clone(), m.shared));
                 e.preview = false;
@@ -262,7 +265,7 @@ fn mine_view(
         let share_label = if m.shared {
             "共有をやめる"
         } else {
-            "👥 共有する"
+            "\u{E4D6} 共有する"
         };
         if ui
             .add_enabled(
@@ -277,7 +280,7 @@ fn mine_view(
         if theme::confirm_delete_button(
             ui,
             ("note_delete", key),
-            "🗑 消す",
+            "\u{E4A6} 消す",
             "このメモを消します（共有していたら、ほかの人からも見えなくなります）。",
             !loading,
         ) {
@@ -300,8 +303,11 @@ fn editor(
     let edit_id = egui::Id::unique(("note_edit", key));
     ui.horizontal_wrapped(|ui| {
         let mut show = preview;
-        if theme::segmented(ui, &mut show, &[(false, "✏ 書く"), (true, "👁 プレビュー")])
-        {
+        if theme::segmented(
+            ui,
+            &mut show,
+            &[(false, "\u{E3B4} 書く"), (true, "\u{E220} プレビュー")],
+        ) {
             with(key, |e| e.preview = show);
         }
         if !preview {
@@ -335,7 +341,10 @@ fn editor(
                 .char_limit(MAX_NOTE_CHARS),
         );
     }
-    ui.checkbox(shared, "👥 共有する（ログインしている全員が読めます）");
+    ui.checkbox(
+        shared,
+        "\u{E4D6} 共有する（ログインしている全員が読めます）",
+    );
     ui.horizontal(|ui| {
         let blank = text.trim().is_empty();
         if theme::primary_button(ui, "保存", !loading && !blank).clicked() {
@@ -402,7 +411,7 @@ fn md_button(action: MdAction) -> (&'static str, &'static str) {
         MdAction::Numbered => ("1.", "番号付きの箇条書き（1. ）"),
         MdAction::Quote => ("引用", "引用（> ）"),
         MdAction::Code => ("</>", "コード（`文字`）"),
-        MdAction::Link => ("🔗", "リンク（[文字](https://…)）"),
+        MdAction::Link => ("\u{E2E2}", "リンク（[文字](https://…)）"),
     }
 }
 
@@ -416,7 +425,7 @@ fn shared_note(ui: &mut egui::Ui, p: &Palette, n: &PaperNote) {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.label(
-                    RichText::new(format!("👤 {}", n.author))
+                    RichText::new(format!("\u{E4C2} {}", n.author))
                         .size(crate::theme::caption())
                         .strong(),
                 );

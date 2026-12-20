@@ -63,9 +63,9 @@ pub fn section(ui: &mut egui::Ui, p: &Palette, meta: Option<&FeedbackMeta>, admi
     }
     import_card(ui, p, meta);
     ui.horizontal_wrapped(|ui| {
-        if theme::subtle_button(ui, "📷 QR から取り込む")
+        if theme::subtle_button(ui, "\u{E10E} QR から取り込む")
             .on_hover_text(
-                "別の Yomu サーバーで「📤 QR で書き出す」を押した画面の QR を、カメラで続けて読みます（iPhone で使う前提）",
+                "別の Yomu サーバーで「\u{EAF0} QR で書き出す」を押した画面の QR を、カメラで続けて読みます（iPhone で使う前提）",
             )
             .clicked()
         {
@@ -160,8 +160,8 @@ fn stored_row(
                 );
             });
         ui.horizontal_wrapped(|ui| {
-            if theme::primary_button(ui, "📤 QR で書き出す", true)
-                .on_hover_text("この Issue を小分けにした QR を順に見せます。別の Yomu サーバーの「📷 QR から取り込む」で読みます")
+            if theme::primary_button(ui, "\u{EAF0} QR で書き出す", true)
+                .on_hover_text("この Issue を小分けにした QR を順に見せます。別の Yomu サーバーの「\u{E10E} QR から取り込む」で読みます")
                 .clicked()
             {
                 open_export(item);
@@ -289,11 +289,11 @@ fn export_modal(ctx: &egui::Context, p: &Palette) {
         // スマホでは画面の端に付かないよう、画面の幅から余白を引く
         let screen = ui.ctx().content_rect().width();
         ui.set_max_width((screen - 64.0).clamp(200.0, QR_MAX + 40.0));
-        ui.label(RichText::new("📤 QR で書き出す").size(crate::theme::body()).strong().color(p.strong));
+        ui.label(RichText::new("\u{EAF0} QR で書き出す").size(crate::theme::body()).strong().color(p.strong));
         ui.label(RichText::new(&title).size(crate::theme::caption()).color(p.text));
         ui.label(
             RichText::new(
-                "取り込む側の 💬 の「📷 QR から取り込む」で、この QR を順に読んでください。全部そろうと取り込めます（同じ QR を何度読んでも大丈夫です）。",
+                "取り込む側の \u{E16C} の「\u{E10E} QR から取り込む」で、この QR を順に読んでください。全部そろうと取り込めます（同じ QR を何度読んでも大丈夫です）。",
             )
             .size(crate::theme::caption())
             .color(p.weak),
@@ -389,7 +389,7 @@ fn import_card(ui: &mut egui::Ui, p: &Palette, meta: Option<&FeedbackMeta>) {
     let ctx = ui.ctx().clone();
     theme::card(ui, |ui| {
         ui.label(
-            RichText::new("📷 取り込んだ Issue")
+            RichText::new("\u{E10E} 取り込んだ Issue")
                 .size(crate::theme::caption())
                 .color(p.accent),
         );
@@ -463,7 +463,7 @@ fn import_card(ui: &mut egui::Ui, p: &Palette, meta: Option<&FeedbackMeta>) {
             }
             if tracker.is_none() {
                 ui.label(
-                    RichText::new("このサーバーには Issue の送り先がありません（Webアプリのアドミンが ⚙ で設定します）")
+                    RichText::new("このサーバーには Issue の送り先がありません（Webアプリのアドミンが \u{E272} で設定します）")
                         .size(crate::theme::caption())
                         .color(p.weak),
                 );

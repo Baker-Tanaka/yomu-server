@@ -1390,7 +1390,7 @@ pub fn set_explain_style(this: &SharedRef, ctx: &egui::Context, style: ExplainSt
 
 /// 選択に使える機能がすべてオフのときの知らせ。
 pub const FEATURES_OFF_MESSAGE: &str =
-    "この選択に使える機能はオフです（⚙ の「機能のオン・オフと優先順」でオンにできます）";
+    "この選択に使える機能はオフです（\u{E272} の「機能のオン・オフと優先順」でオンにできます）";
 
 /// 機能の設定をサーバーから読む（ログイン後に 1 回）。読めなければ既定（すべてオン）のまま動く。
 pub fn ensure_features(this: &SharedRef, ctx: &egui::Context) {
@@ -2209,7 +2209,7 @@ pub(crate) fn copy_to_clipboard(this: &SharedRef, ctx: &egui::Context, text: Str
     wasm_bindgen_futures::spawn_local(async move {
         let ok = wasm_bindgen_futures::JsFuture::from(promise).await.is_ok();
         this.borrow_mut().share_message = Some(if ok {
-            (true, "✓ コピーしました".into())
+            (true, "\u{E182} コピーしました".into())
         } else {
             (false, "コピーできません".into())
         });

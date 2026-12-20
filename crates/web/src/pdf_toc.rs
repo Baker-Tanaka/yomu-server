@@ -106,11 +106,11 @@ impl Reading {
     /// 「☰ 目次」のボタンと一覧。項目を押したら移る先（ページは 1 から, ページの中の点）。
     pub(crate) fn menu(&self, ui: &mut egui::Ui, p: &Palette, now_ms: f64) -> Option<(u32, f32)> {
         let mut jump = None;
-        ui.menu_button("☰ 目次", |ui| {
+        ui.menu_button("\u{E2F0} 目次", |ui| {
             ui.set_min_width(260.0);
             if let Some((eta, tip)) = self.eta(now_ms) {
                 ui.label(
-                    RichText::new(format!("⏱ {eta}"))
+                    RichText::new(format!("\u{E492} {eta}"))
                         .size(crate::theme::caption())
                         .color(p.accent),
                 );

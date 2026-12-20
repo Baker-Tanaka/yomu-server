@@ -198,7 +198,7 @@ fn citation_card(
             if g.resolving.contains(&node.key) {
                 ui.spinner();
                 ui.label(RichText::new("arXiv で探しています…").size(crate::theme::caption()));
-            } else if theme::subtle_button(ui, "🔎 arXiv で探す")
+            } else if theme::subtle_button(ui, "\u{E30C} arXiv で探す")
                 .on_hover_text(
                     "題名で arXiv を検索し、同じ題名の論文が見つかればつなぎます（引用を広げられるようになります）",
                 )
@@ -237,7 +237,7 @@ fn citation_card(
             if theme::subtle_button(ui, "引用を畳む").clicked() {
                 *op = Some(Op::Collapse(id.clone()));
             }
-        } else if theme::primary_button(ui, "🕸 引用を広げる", true)
+        } else if theme::primary_button(ui, "\u{EB58} 引用を広げる", true)
             .on_hover_text("この論文を読み込み、参考文献をグラフの外側に広げます")
             .clicked()
         {
@@ -341,7 +341,7 @@ pub fn save_png(this: &SharedRef, only_picked: bool) -> (bool, String) {
         "paper-graph"
     };
     let name = paper_reader_shared::tree_image::file_name(kind, &crate::tree_png::today());
-    match crate::tree_png::save_graph("🕸 論文グラフ", &nodes, &edges, &name) {
+    match crate::tree_png::save_graph("\u{EB58} 論文グラフ", &nodes, &edges, &name) {
         Ok(()) => (true, format!("画像を保存しました（{name}）")),
         Err(e) => (false, e),
     }

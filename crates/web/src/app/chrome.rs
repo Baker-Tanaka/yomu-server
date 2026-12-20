@@ -186,7 +186,7 @@ impl App {
                         }
                         HeaderMenu::Trail => {
                             ui.set_min_width(320.0);
-                            ui.label(egui::RichText::new("🌿 読み進めた道すじ").strong());
+                            ui.label(egui::RichText::new("\u{E39C} 読み進めた道すじ").strong());
                             crate::trail_view::legend(ui, &p);
                             ui.separator();
                             let clicked = egui::ScrollArea::vertical()

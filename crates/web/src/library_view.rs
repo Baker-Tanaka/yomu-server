@@ -72,17 +72,17 @@ impl LibraryView {
 
     fn icon(self) -> &'static str {
         match self {
-            LibraryView::Home => "🏠",
-            LibraryView::Search => "🔎",
-            LibraryView::Later => "📥",
-            LibraryView::Visited => "🕘",
-            LibraryView::Pdf => "📄",
-            LibraryView::Shared => "👥",
-            LibraryView::Graph => "🕸",
-            LibraryView::Mine => "⭐",
-            LibraryView::Tags => "🏷",
-            LibraryView::Import => "✨",
-            LibraryView::Groups => "👪",
+            LibraryView::Home => "\u{E2C2}",
+            LibraryView::Search => "\u{E30C}",
+            LibraryView::Later => "\u{E010}",
+            LibraryView::Visited => "\u{E1A0}",
+            LibraryView::Pdf => "\u{E23A}",
+            LibraryView::Shared => "\u{E4D6}",
+            LibraryView::Graph => "\u{EB58}",
+            LibraryView::Mine => "\u{E46A}",
+            LibraryView::Tags => "\u{E478}",
+            LibraryView::Import => "\u{E6A2}",
+            LibraryView::Groups => "\u{E68E}",
         }
     }
 
@@ -120,7 +120,7 @@ impl LibraryView {
             }
             LibraryView::Graph => {
                 "保存した論文の親子・引用・自動サーチ論文を 1 つのグラフで見て、たどって広げ、整理します\
-                 （🌿 読み進めた道すじは保存しない別のものです）"
+                 （\u{E39C} 読み進めた道すじは保存しない別のものです）"
             }
             LibraryView::Mine => {
                 "共有せずに自分だけの一覧に登録した論文。タグ（説明つき）を付けて整理し、タグで絞れます"
@@ -159,7 +159,7 @@ pub trait PageHost {
     fn read_later(&mut self, ui: &mut egui::Ui);
     /// 管理者か（共有の取り消しを出す）
     fn is_admin(&self) -> bool;
-    /// スマホの見出しの 💬（使えるときだけ出す）
+    /// スマホの見出しの \u{E16C}（使えるときだけ出す）
     fn feedback_button(&mut self, ui: &mut egui::Ui);
 }
 
@@ -188,7 +188,7 @@ fn sidebar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, view: LibraryView) 
     let ctx = ui.ctx().clone();
     ui.spacing_mut().item_spacing.y = 2.0;
     ui.label(
-        RichText::new("📚 論文ライブラリ")
+        RichText::new("\u{E758} 論文ライブラリ")
             .size(crate::theme::title())
             .strong()
             .color(p.strong),
@@ -986,7 +986,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
             }
             ui.add_space(6.0);
             ui.label(
-                RichText::new("📚 論文ライブラリ")
+                RichText::new("\u{E758} 論文ライブラリ")
                     .size(crate::theme::title())
                     .strong()
                     .color(p.strong),
@@ -1012,13 +1012,11 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
     }
     let view = this.borrow().library.view;
     // 見出し（現在地）と 1 行の説明。スマホは上の切り替えで今の場所が分かるので、見出しは出さず説明だけにする
+    // 画面の説明は初めて来たときだけ出す（毎回の灰色の一行は、慣れると中身を埋もれさせる）
+    let guided = this.borrow().features.guided;
+    let tip_key = format!("library.{view:?}");
     if mobile {
-        ui.label(
-            RichText::new(view.description())
-                .size(crate::theme::caption())
-                .color(p.weak),
-        );
-        ui.add_space(6.0);
+        theme::first_time_tip(ui, &tip_key, view.description(), guided);
     } else {
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
@@ -1034,12 +1032,8 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
                     .color(p.strong),
             );
         });
-        ui.label(
-            RichText::new(view.description())
-                .size(crate::theme::caption())
-                .color(p.weak),
-        );
-        ui.add_space(10.0);
+        ui.add_space(8.0);
+        theme::first_time_tip(ui, &tip_key, view.description(), guided);
     }
     let (error, notice) = {
         let s = this.borrow();
@@ -1119,7 +1113,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
             Action::Investigate(_) | Action::InvestigateTop(_) if !search_llm_on() => {
                 this.borrow_mut().share_message = Some((
                     false,
-                    "論文検索の LLM がオフなので、自動調査は使えません（⚙ でオンにできます）"
+                    "論文検索の LLM がオフなので、自動調査は使えません（\u{E272} でオンにできます）"
                         .into(),
                 ));
             }
@@ -1190,7 +1184,7 @@ fn prompt_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, host: &mut dyn P
             } else {
                 "入力した語でそのまま探します（論文検索の LLM はオフ）"
             };
-            if theme::primary_button(ui, "🔎 探す", !text.trim().is_empty() && !busy)
+            if theme::primary_button(ui, "\u{E30C} 探す", !text.trim().is_empty() && !busy)
                 .on_hover_text(hint)
                 .on_disabled_hover_text(hint)
                 .clicked()
@@ -1216,13 +1210,6 @@ fn prompt_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, host: &mut dyn P
                 RichText::new("arXiv")
                     .size(crate::theme::body())
                     .color(p.text),
-            );
-        }
-        if text.trim().is_empty() {
-            ui.label(
-                RichText::new("文章を入れると「探す」を押せます")
-                    .size(crate::theme::caption())
-                    .color(p.weak),
             );
         }
     });
@@ -1338,7 +1325,7 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
         ui.add_space(4.0);
     };
 
-    section(ui, "🕘 続きから", LibraryView::Visited, actions);
+    section(ui, "\u{E1A0} 続きから", LibraryView::Visited, actions);
     if visited.is_empty() {
         ui.label(
             RichText::new("まだ論文を開いていません")
@@ -1349,7 +1336,7 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
     for paper in &visited {
         let mut meta = crate::app::format_time(paper.last_opened_at);
         if paper.bookmarked {
-            meta.push_str("・📌 付箋の位置から");
+            meta.push_str("・\u{E3E2} 付箋の位置から");
         }
         let action = paper_reader_shared::pdf::pdf_id_of(&paper.id)
             .is_none()
@@ -1360,16 +1347,20 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
 
     section(
         ui,
-        &format!("📥 後で読む（{}）", s.read_later.items.len()),
+        &format!("\u{E010} 後で読む（{}）", s.read_later.items.len()),
         LibraryView::Later,
         actions,
     );
-    if s.read_later.items.is_empty() {
-        ui.label(
-            RichText::new("検索結果の「＋ 後で読む」で積めます")
-                .size(crate::theme::body())
-                .color(p.weak),
-        );
+    if s.read_later.items.is_empty()
+        && theme::empty_state(
+            ui,
+            "\u{E010}",
+            "気になった論文を積んでおけます",
+            "検索結果の「＋ 後で読む」で、ここに積みます",
+            Some("論文を探す →"),
+        )
+    {
+        actions.push(Action::SetView(LibraryView::Search));
     }
     for item in s.read_later.items.iter().take(3) {
         row(
@@ -1389,12 +1380,19 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
         .filter(|e| e.listed)
         .take(3)
         .collect();
-    section(ui, "👥 新しく共有された論文", LibraryView::Shared, actions);
+    section(
+        ui,
+        "\u{E4D6} 新しく共有された論文",
+        LibraryView::Shared,
+        actions,
+    );
     if shared.is_empty() {
         ui.label(
-            RichText::new("論文を開いて 🔗 →「👥 公開する」で、ほかの人に知らせられます")
-                .size(crate::theme::body())
-                .color(p.weak),
+            RichText::new(
+                "論文を開いて \u{E2E2} →「\u{E4D6} 公開する」で、ほかの人に知らせられます",
+            )
+            .size(crate::theme::body())
+            .color(p.weak),
         );
     }
     for e in shared {
@@ -1433,11 +1431,12 @@ fn shared_view(
         if l.shares_loading {
             ui.spinner();
         } else {
-            ui.label(
-                RichText::new(
-                    "まだ共有された論文はありません。論文を開いて 🔗 →「👥 公開する」を選ぶと、ここに並びます。",
-                )
-                .color(p.text),
+            theme::empty_state(
+                ui,
+                "\u{E4D6}",
+                "まだ共有された論文はありません",
+                "論文を開いて \u{E2E2} →「\u{E4D6} 公開する」を選ぶと、ここに並びます",
+                None,
             );
         }
         return;
@@ -1500,7 +1499,12 @@ fn shared_view(
                 theme::chip(ui, kind, p.accent, p.accent_soft);
                 // グループだけに公開したものは、そのグループの名前を出す（#101）
                 for g in &e.groups {
-                    theme::chip(ui, &format!("👥 {g}"), p.ok, p.ok.gamma_multiply(0.12));
+                    theme::chip(
+                        ui,
+                        &format!("\u{E4D6} {g}"),
+                        p.ok,
+                        p.ok.gamma_multiply(0.12),
+                    );
                 }
                 ui.label(
                     RichText::new(format!(
@@ -1514,7 +1518,7 @@ fn shared_view(
             });
             if !e.note.is_empty() {
                 ui.label(
-                    RichText::new(format!("💬 {}", e.note))
+                    RichText::new(format!("\u{E16C} {}", e.note))
                         .size(crate::theme::body())
                         .color(p.text),
                 );
@@ -1536,20 +1540,24 @@ fn shared_view(
                 if e.kind == PublishKind::Paper {
                     crate::mylib_view::mine_button(ui, p, &e.ref_id, &e.title, &e.authors);
                 }
-                if (e.mine || admin)
-                    && theme::confirm_delete_button(
-                        ui,
-                        ("unpublish", e.id),
-                        if e.mine {
-                            "公開を取り消す"
-                        } else {
-                            "公開を取り消す（Webアプリのアドミン）"
-                        },
-                        "一覧から外し、新しく開けないようにします。",
-                        true,
-                    )
-                {
-                    actions.push(Action::Unpublish(e.id));
+                // 破壊的な操作は「…」の中（ほかの操作と並べると押し間違えやすい）
+                if e.mine || admin {
+                    theme::more_menu(ui, |ui| {
+                        if theme::confirm_delete_button(
+                            ui,
+                            ("unpublish", e.id),
+                            if e.mine {
+                                "公開を取り消す"
+                            } else {
+                                "公開を取り消す（Webアプリのアドミン）"
+                            },
+                            "一覧から外し、新しく開けないようにします。",
+                            true,
+                        ) {
+                            actions.push(Action::Unpublish(e.id));
+                            ui.close();
+                        }
+                    });
                 }
             });
             // 自分のタグ（#73。共有しても自分にだけ見える）
@@ -1569,12 +1577,13 @@ fn search_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
         ui.add_space(6.0);
     }
     if l.prompt.is_empty() {
-        ui.label(
-            RichText::new(
-                "見つけた論文は「読む」で開き、「＋ 後で読む」で積み、「論文グラフ」で論文どうしの親子・引用を見て整理できます。\
-                 「AI が上位を読む」を押すと、LLM が上位の論文の概要を読んで関連度と要点をまとめます。",
-            )
-            .color(p.text),
+        let guided = s.features.guided;
+        theme::first_time_tip(
+            ui,
+            "library.search-help",
+            "見つけた論文は「読む」で開き、「＋ 後で読む」で積み、「論文グラフ」で論文どうしの親子・引用を見て整理できます。\
+             「AI が上位を読む」を押すと、LLM が上位の論文の概要を読んで関連度と要点をまとめます。",
+            guided,
         );
         return;
     }
@@ -1742,7 +1751,7 @@ fn investigate_button(ui: &mut egui::Ui, running: bool) -> bool {
         ui.label(RichText::new("AI が読んでいます…").size(crate::theme::body()));
         return false;
     }
-    theme::subtle_button(ui, &format!("🔬 AI が上位 {INVESTIGATE_BATCH} 件を読む"))
+    theme::subtle_button(ui, &format!("\u{E79E} AI が上位 {INVESTIGATE_BATCH} 件を読む"))
         .on_hover_text("LLM が論文の概要（abstract）を読み、関連度（★）・要点・関連の理由をまとめます。押すたびに次の論文を読みます")
         .clicked()
 }
@@ -1919,20 +1928,19 @@ fn paper_card(
                             Some(&parent.paper_id),
                         )));
                     }
-                    if let Some(parent) = add_menu(ui, "🕸 論文グラフへ ▾", c.nodes, &HashSet::new())
+                    if let Some(parent) = add_menu(ui, "\u{EB58} 論文グラフへ ▾", c.nodes, &HashSet::new())
                     {
                         actions.push(Action::AddToTree(put_from_item(item, parent.as_deref())));
                     }
                 }
             }
             // あまり使わない操作は「…」にまとめる
-            ui.menu_button(RichText::new("…").size(crate::theme::body()), |ui| {
-                ui.set_min_width(220.0);
+            theme::more_menu(ui, |ui| {
                 if openable
                     && inv.is_none()
                     && search_llm_on()
                     && ui
-                        .button("🔬 AI がこの論文を読む")
+                        .button("\u{E79E} AI がこの論文を読む")
                         .on_hover_text("LLM が概要を読んで関連度と要点をまとめます")
                         .clicked()
                 {
@@ -1941,7 +1949,7 @@ fn paper_card(
                 }
                 if openable
                     && ui
-                        .button("👥 公開する…")
+                        .button("\u{E4D6} 公開する…")
                         .on_hover_text("「共有された論文」に並べます。全員か、選んだ共有グループだけに公開できます")
                         .clicked()
                 {
@@ -2064,7 +2072,7 @@ pub(crate) fn trail_section(
     theme::card(ui, |ui| {
         ui.label(
             RichText::new(format!(
-                "🌿 読み進めた道すじ（{} 本。保存しない）",
+                "\u{E39C} 読み進めた道すじ（{} 本。保存しない）",
                 trail.nodes().len()
             ))
             .strong()
@@ -2080,7 +2088,7 @@ pub(crate) fn trail_section(
             };
             if saved.contains(id) {
                 ui.label(
-                    RichText::new("🕸 論文グラフにあり")
+                    RichText::new("\u{EB58} 論文グラフにあり")
                         .size(crate::theme::caption())
                         .color(p.ok),
                 );
@@ -2272,9 +2280,9 @@ fn tree_row(
             // この作業で読み進めた論文には印（引用から読み進めたなら 📎 も）
             if let Some(via_citation) = visited {
                 let (mark, tip) = if via_citation {
-                    ("👣📎", "この作業で、引用から読み進めた論文")
+                    ("\u{EA88}\u{E39A}", "この作業で、引用から読み進めた論文")
                 } else {
-                    ("👣", "この作業で読み進めた論文")
+                    ("\u{EA88}", "この作業で読み進めた論文")
                 };
                 ui.label(RichText::new(mark).size(crate::theme::body()))
                     .on_hover_text(tip);
@@ -2311,7 +2319,7 @@ fn tree_row(
                 if l.auto_running.contains(&node.paper_id) {
                     ui.spinner();
                     ui.label(RichText::new("自動サーチ中…（LLM と arXiv の順番待ちを含む）").size(crate::theme::caption()).color(p.weak));
-                } else if theme::subtle_button(ui, if has_suggestions { "🔍 自動サーチし直す" } else { "🔍 自動サーチ" })
+                } else if theme::subtle_button(ui, if has_suggestions { "\u{E30C} 自動サーチし直す" } else { "\u{E30C} 自動サーチ" })
                     .on_hover_text("この論文の題名と概要から LLM が検索キーワードを作り、関連論文を arXiv で探します")
                     .clicked()
                 {
@@ -2420,7 +2428,7 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
                 // #82: 見た論文をマイライブラリに登録する
                 crate::mylib_view::mine_button(ui, p, base, &paper.title, &[]);
                 if ui
-                    .button("👥 公開する…")
+                    .button("\u{E4D6} 公開する…")
                     .on_hover_text("「共有された論文」に並べます。全員か、選んだ共有グループだけに公開できます")
                     .clicked()
                 {
@@ -2454,7 +2462,8 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
     }
     if shown == 0 {
         ui.label(
-            RichText::new("まだ論文を開いていません（PDF は「📄 PDF」にあります）。").color(p.text),
+            RichText::new("まだ論文を開いていません（PDF は「\u{E23A} PDF」にあります）。")
+                .color(p.text),
         );
     }
 }

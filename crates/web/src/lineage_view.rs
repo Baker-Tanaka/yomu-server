@@ -108,7 +108,7 @@ pub fn mode_switch(ui: &mut egui::Ui) {
     if theme::segmented(
         ui,
         &mut active,
-        &[(false, "🕸 論文グラフ"), (true, "🌳 系統図")],
+        &[(false, "\u{EB58} 論文グラフ"), (true, "\u{E67C} 系統図")],
     ) {
         set_active(active);
         if active {
@@ -252,7 +252,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<
 fn empty_help(ui: &mut egui::Ui, p: &Palette) {
     ui.label(
         RichText::new(
-            "まだ系統図はありません。上の「✨ ローカル LLM で今のツリーから作る」「📂 XML を読み込む」「📋 XML を貼り付けて作る」で作るか、論文ライブラリの「✨ AI から取り込む」で生成 AI に作らせられます（系統図も作らせる、にレ点）。",
+            "まだ系統図はありません。上の「\u{E6A2} ローカル LLM で今のツリーから作る」「\u{E256} XML を読み込む」「\u{E198} XML を貼り付けて作る」で作るか、論文ライブラリの「\u{E6A2} AI から取り込む」で生成 AI に作らせられます（系統図も作らせる、にレ点）。",
         )
         .color(p.text),
     );
@@ -279,7 +279,7 @@ fn chooser(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, list: &[LineageInfo
                     }
                 }
             });
-        if theme::subtle_button(ui, "📂 XML を読み込む")
+        if theme::subtle_button(ui, "\u{E256} XML を読み込む")
             .on_hover_text("系統図の XML ファイルを選んで、新しい系統図にします")
             .clicked()
             && let Err(e) = pick_xml(&ctx)
@@ -302,7 +302,7 @@ fn chooser(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, list: &[LineageInfo
         };
         let generating = with(|s| s.generating);
         if count > 0
-            && theme::subtle_button(ui, "✨ ローカル LLM で今のツリーから作る")
+            && theme::subtle_button(ui, "\u{E6A2} ローカル LLM で今のツリーから作る")
                 .on_hover_text(format!(
                     "論文グラフのツリー「{tree_name}」の論文（{count} 本）から、この Mac の LLM が系統・省略名・関係を考えて系統図を作ります。\
                      年月は arXiv の ID から、実機での確かめは「未確認」にします。数分かかることがあります"
@@ -324,12 +324,12 @@ fn chooser(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, list: &[LineageInfo
     let mine = current
         .and_then(|c| list.iter().find(|x| x.id == c))
         .is_some_and(|c| c.mine);
-    egui::CollapsingHeader::new(RichText::new("📋 XML を貼り付けて作る").color(p.accent))
+    egui::CollapsingHeader::new(RichText::new("\u{E198} XML を貼り付けて作る").color(p.accent))
         .id_salt("lineage_paste")
         .show(ui, |ui| {
             ui.label(
                 RichText::new(
-                    "XML の書き方・ひな形と、生成 AI に作らせるプロンプトは、論文ライブラリの「✨ AI から取り込む」にあります（🌳 系統図も作らせる、にレ点）",
+                    "XML の書き方・ひな形と、生成 AI に作らせるプロンプトは、論文ライブラリの「\u{E6A2} AI から取り込む」にあります（\u{E67C} 系統図も作らせる、にレ点）",
                 )
                 .size(crate::theme::caption())
                 .color(p.weak),
@@ -374,7 +374,7 @@ fn chooser(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, list: &[LineageInfo
 }
 
 fn info_label(c: &LineageInfo) -> String {
-    let mut s = format!("🌳 {}（{} 件）", c.title, c.papers);
+    let mut s = format!("\u{E67C} {}（{} 件）", c.title, c.papers);
     if !c.mine {
         s = format!("{s}・{} さん", c.owner);
     } else if c.shared {
@@ -595,13 +595,13 @@ fn toolbar(ui: &mut egui::Ui, p: &Palette, d: &LineageDetail) {
         {
             with(|s| s.zoom = (zoom * ZOOM_STEP).min(MAX_ZOOM));
         }
-        if theme::subtle_button(ui, "🖼 SVG で保存")
+        if theme::subtle_button(ui, "\u{E2CA} SVG で保存")
             .on_hover_text("今の表示（絞り込み・選択を含む）を SVG の画像にして保存します")
             .clicked()
         {
             save_svg(d);
         }
-        if theme::subtle_button(ui, "📄 XML で保存")
+        if theme::subtle_button(ui, "\u{E23A} XML で保存")
             .on_hover_text("この系統図の XML を保存します（直して読み込み直せます）")
             .clicked()
         {
@@ -1120,7 +1120,7 @@ fn selected_card(ui: &mut egui::Ui, p: &Palette, chart: &LineageChart, actions: 
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             if !paper.arxiv.is_empty() {
-                if theme::primary_button(ui, "📖 読む", true)
+                if theme::primary_button(ui, "\u{E0E6} 読む", true)
                     .on_hover_text("この論文をこのアプリで開きます")
                     .clicked()
                 {
@@ -1208,7 +1208,7 @@ fn relation_row(ui: &mut egui::Ui, p: &Palette, chart: &LineageChart, i: usize, 
 fn share_box(ui: &mut egui::Ui, p: &Palette, info: &LineageInfo) {
     let ctx = ui.ctx().clone();
     crate::members_view::ensure_groups(&ctx);
-    egui::CollapsingHeader::new(RichText::new("👥 この系統図を共有する").color(p.accent))
+    egui::CollapsingHeader::new(RichText::new("\u{E4D6} この系統図を共有する").color(p.accent))
         .id_salt(("lineage_share", info.id))
         .show(ui, |ui| {
             let (mut on, mut only, mut ids) =

@@ -169,7 +169,7 @@ pub fn set_paper_html(html: &str, title: &str) {
     }
     crate::toc::refresh();
     if let Some(doc) = document() {
-        doc.set_title(&format!("{title} - 論文リーダー"));
+        doc.set_title(&format!("{title} - Yomu"));
     }
 }
 

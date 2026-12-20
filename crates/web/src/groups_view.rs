@@ -103,19 +103,21 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<
 
 fn list(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, groups: &[GroupInfo]) {
     if groups.is_empty() {
-        ui.label(
-            RichText::new(
-                "入っている共有グループはありません。Webアプリのアドミンかグループの管理者に、「👥 アカウント管理」でグループに入れてもらってください。",
-            )
-            .color(p.text),
+        crate::theme::empty_state(
+            ui,
+            "\u{E68E}",
+            "グループに入ると、メンバーだけに共有できます",
+            "Webアプリのアドミンかグループの管理者に、\u{E272} の「アカウント管理」でグループに入れてもらってください",
+            None,
         );
+        let _ = (this, p);
         return;
     }
     for g in groups {
         let resp = theme::card_button(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(
-                    RichText::new(format!("👪 {}", g.name))
+                    RichText::new(format!("\u{E68E} {}", g.name))
                         .size(crate::theme::body())
                         .strong()
                         .color(p.strong),
@@ -174,7 +176,7 @@ fn group_page(
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         ui.label(
-            RichText::new(format!("👪 {}", g.name))
+            RichText::new(format!("\u{E68E} {}", g.name))
                 .size(crate::theme::heading())
                 .strong()
                 .color(p.strong),
@@ -200,16 +202,18 @@ fn group_page(
     });
     if g.can_manage {
         ui.label(
-            RichText::new("メンバーの追加・役割の変更は ⚙ の「👥 アカウント管理」でできます")
-                .size(crate::theme::caption())
-                .color(p.weak),
+            RichText::new(
+                "メンバーの追加・役割の変更は \u{E272} の「\u{E4D6} アカウント管理」でできます",
+            )
+            .size(crate::theme::caption())
+            .color(p.weak),
         );
     }
 
-    section(ui, p, "🔗 リンク集");
+    section(ui, p, "\u{E2E2} リンク集");
     links_section(this, ui, p, g.id);
 
-    section(ui, p, "📄 このグループに公開された論文");
+    section(ui, p, "\u{E23A} このグループに公開された論文");
     let shares: Vec<_> = this
         .borrow()
         .library
@@ -222,7 +226,7 @@ fn group_page(
         weak(
             ui,
             p,
-            "まだありません。論文の「👥 公開する…」で範囲にこのグループを選ぶと、ここに並びます",
+            "まだありません。論文の「\u{E4D6} 公開する…」で範囲にこのグループを選ぶと、ここに並びます",
         );
     }
     for e in shares {
@@ -254,7 +258,7 @@ fn group_page(
         ui.add_space(4.0);
     }
 
-    section(ui, p, "📁 このグループに共有された論文グラフのツリー");
+    section(ui, p, "\u{E24A} このグループに共有された論文グラフのツリー");
     let trees: Vec<_> = this
         .borrow()
         .library
@@ -267,13 +271,13 @@ fn group_page(
         weak(
             ui,
             p,
-            "まだありません。論文グラフの「📁 ツリー」の共有で、範囲にこのグループを選ぶと並びます",
+            "まだありません。論文グラフの「\u{E24A} ツリー」の共有で、範囲にこのグループを選ぶと並びます",
         );
     }
     for t in trees {
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new(format!("📁 {}（{} 本）", t.name, t.count))
+                RichText::new(format!("\u{E24A} {}（{} 本）", t.name, t.count))
                     .size(crate::theme::body())
                     .color(p.text),
             );
@@ -282,7 +286,7 @@ fn group_page(
                     .size(crate::theme::caption())
                     .color(p.weak),
             );
-            if theme::subtle_button(ui, "🕸 論文グラフで開く").clicked() {
+            if theme::subtle_button(ui, "\u{EB58} 論文グラフで開く").clicked() {
                 crate::lineage_view::set_active(false);
                 crate::tree_bar::select(this, &ctx, t.id);
                 actions.push(Action::SetView(LibraryView::Graph));
@@ -290,7 +294,7 @@ fn group_page(
         });
     }
 
-    section(ui, p, "🌳 このグループに共有された系統図");
+    section(ui, p, "\u{E67C} このグループに共有された系統図");
     let charts: Vec<_> = crate::lineage_view::cached_list(&ctx)
         .into_iter()
         .filter(|c| c.shared && in_group(&c.groups, Some(g.id)))
@@ -299,13 +303,13 @@ fn group_page(
         weak(
             ui,
             p,
-            "まだありません。論文グラフの「🌳 系統図」の共有で、範囲にこのグループを選ぶと並びます",
+            "まだありません。論文グラフの「\u{E67C} 系統図」の共有で、範囲にこのグループを選ぶと並びます",
         );
     }
     for c in charts {
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new(format!("🌳 {}（{} 件）", c.title, c.papers))
+                RichText::new(format!("\u{E67C} {}（{} 件）", c.title, c.papers))
                     .size(crate::theme::body())
                     .color(p.text),
             );
@@ -406,7 +410,7 @@ fn links_section(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, group: i64) {
                             .color(p.weak),
                     );
                 }
-                if theme::subtle_button(ui, "📋 コピー").clicked() {
+                if theme::subtle_button(ui, "\u{E198} コピー").clicked() {
                     crate::state::copy_to_clipboard(this, &ctx, link.url.clone());
                 }
                 ui.label(

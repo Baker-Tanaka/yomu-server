@@ -94,7 +94,7 @@ pub fn show(ctx: &egui::Context, p: &Palette) {
         let screen = ui.ctx().content_rect().width();
         ui.set_max_width((screen - 64.0).clamp(200.0, QR_MAX + 40.0));
         ui.label(
-            RichText::new("📱 論文を QR で渡す")
+            RichText::new("\u{E1E0} 論文を QR で渡す")
                 .size(crate::theme::body())
                 .strong()
                 .color(p.strong),
@@ -102,7 +102,7 @@ pub fn show(ctx: &egui::Context, p: &Palette) {
         ui.label(RichText::new(&title).size(crate::theme::caption()).color(p.text));
         ui.label(
             RichText::new(
-                "受け取る側の Yomu の「論文」タブの「📷 QR で論文を開く」で、この QR を読んでください。論文の ID・題名と、あなたのタグ・メモが渡ります（同じ QR を何度読んでも大丈夫です）。",
+                "受け取る側の Yomu の「論文」タブの「\u{E10E} QR で論文を開く」で、この QR を読んでください。論文の ID・題名と、あなたのタグ・メモが渡ります（同じ QR を何度読んでも大丈夫です）。",
             )
             .size(crate::theme::caption())
             .color(p.weak),
@@ -166,7 +166,7 @@ pub fn received_card(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     };
     theme::card(ui, |ui| {
         ui.label(
-            RichText::new("📥 QR で受け取った論文")
+            RichText::new("\u{E010} QR で受け取った論文")
                 .size(crate::theme::caption())
                 .color(p.accent),
         );
@@ -195,7 +195,7 @@ pub fn received_card(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         if !packet.note.is_empty() {
             ui.label(
                 RichText::new(format!(
-                    "📝 {}",
+                    "\u{E34C} {}",
                     paper_reader_shared::note::note_preview(&packet.note, 80)
                 ))
                 .size(crate::theme::caption())
@@ -203,7 +203,7 @@ pub fn received_card(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             );
         }
         ui.horizontal_wrapped(|ui| {
-            if theme::primary_button(ui, "⭐ マイライブラリに登録（タグ・メモも）", !saving)
+            if theme::primary_button(ui, "\u{E46A} マイライブラリに登録（タグ・メモも）", !saving)
                 .on_hover_text(
                     "マイライブラリに登録し、タグは今のタグに足し、メモはまだ書いていなければ入れます（自分だけのメモ）",
                 )
@@ -211,7 +211,7 @@ pub fn received_card(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             {
                 save(ui.ctx(), this, packet.clone());
             }
-            if theme::subtle_button(ui, "📖 開く").clicked() {
+            if theme::subtle_button(ui, "\u{E0E6} 開く").clicked() {
                 crate::state::open_by_id(this, ui.ctx(), &packet.id);
             }
             if theme::subtle_button(ui, "捨てる").clicked() {

@@ -1,4 +1,4 @@
-//! 論文ライブラリの「🕸 論文グラフ」（#81）: 論文ツリー（保存した親子）と引用グラフと自動サーチ論文を、1 枚のグラフにまとめる。
+//! 論文ライブラリの「\u{EB58} 論文グラフ」（#81）: 論文ツリー（保存した親子）と引用グラフと自動サーチ論文を、1 枚のグラフにまとめる。
 //!
 //! - 線は 3 種類: 保存した親子（太い緑）・引用（細い灰）・自動サーチ（点線）。組み立ては shared の `paper_graph`
 //! - 点は 4 種類: 保存した論文（緑の輪）・加えた論文（読んでいる論文など）・自動サーチ論文（白抜き）・参考文献にだけ出る論文
@@ -390,7 +390,7 @@ pub fn header(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Ve
                 fit = true;
             }
             if !l.nodes.is_empty()
-                && theme::subtle_button(ui, "🔗 コピー（Markdown）")
+                && theme::subtle_button(ui, "\u{E2E2} コピー（Markdown）")
                     .on_hover_text(
                         "保存した論文の親子を、題名に arXiv のリンクを付けた入れ子のリストにしてコピーします",
                     )
@@ -398,7 +398,7 @@ pub fn header(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Ve
             {
                 actions.push(Action::CopyTree);
             }
-            if theme::subtle_button(ui, "🖼 PNG で保存")
+            if theme::subtle_button(ui, "\u{E2CA} PNG で保存")
                 .on_hover_text(
                     "今のグラフを画像（PNG）にして保存します。点を選んでいれば、ほかを薄くした図になります",
                 )
@@ -412,7 +412,7 @@ pub fn header(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Ve
                 .as_ref()
                 .map_or(0, |b| l.graph.picks.iter().filter(|k| b.graph.index_of(k).is_some()).count());
             if picks > 0
-                && theme::subtle_button(ui, &format!("🖼 選んだ {picks} 本を PNG"))
+                && theme::subtle_button(ui, &format!("\u{E2CA} 選んだ {picks} 本を PNG"))
                     .on_hover_text("選んだ論文と、そのあいだの線だけを画像（PNG）にして保存します")
                     .clicked()
             {
@@ -476,7 +476,7 @@ fn pick_bar(ui: &mut egui::Ui, p: &Palette, g: &GraphState, multi: &mut bool, cl
     ui.horizontal_wrapped(|ui| {
         ui.toggle_value(
             multi,
-            RichText::new("☑ 複数選ぶ").size(crate::theme::caption()),
+            RichText::new("\u{E186} 複数選ぶ").size(crate::theme::caption()),
         )
         .on_hover_text(
             "オンにすると、点を押すたびに選ぶ論文を足します（もう一度押すと外します）。\
@@ -523,7 +523,7 @@ fn legend(ui: &mut egui::Ui, p: &Palette) {
     }
     ui.label(
         RichText::new(
-            "点を選ぶと、下にその論文の操作が出ます（「🕸 引用を広げる」で参考文献を外側に）。\
+            "点を選ぶと、下にその論文の操作が出ます（「\u{EB58} 引用を広げる」で参考文献を外側に）。\
              点はつかんで動かせ、何もないところのドラッグで移動、ピンチ・ホイールで拡大縮小。",
         )
         .size(crate::theme::caption())

@@ -107,7 +107,7 @@ pub(super) fn zoom_controls(
     let buttons: [(&str, &str); 3] = [
         ("＋", "拡大（ホイール・ピンチでも）"),
         ("−", "縮小"),
-        ("⛶", "全体を表示"),
+        ("\u{E1D0}", "全体を表示"),
     ];
     for (k, (label, tip)) in buttons.into_iter().enumerate() {
         let min = rect.right_bottom()

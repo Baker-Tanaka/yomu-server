@@ -355,6 +355,81 @@ pub fn danger_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     )
 }
 
+/// カードの「…」（あまり使わない操作と、破壊的な操作をまとめる）。行の最後に置く。
+pub fn more_menu(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let p = palette(ui.ctx());
+    ui.menu_button(
+        RichText::new("…").size(title()).strong().color(p.text),
+        |ui| {
+            ui.set_min_width(220.0);
+            add(ui);
+        },
+    )
+    .response
+    .on_hover_text("ほかの操作");
+}
+
+/// 空の画面（アイコン・一文・次にすること）。ボタンが押されたら true。
+pub fn empty_state(
+    ui: &mut egui::Ui,
+    icon: &str,
+    title: &str,
+    hint: &str,
+    action: Option<&str>,
+) -> bool {
+    let p = palette(ui.ctx());
+    let mut clicked = false;
+    ui.add_space(20.0);
+    ui.vertical_centered(|ui| {
+        ui.set_max_width(440.0_f32.min(ui.available_width()));
+        ui.label(RichText::new(icon).size(display() + 10.0).color(p.weak));
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(title)
+                .size(title_size())
+                .strong()
+                .color(p.strong),
+        );
+        if !hint.is_empty() {
+            ui.label(RichText::new(hint).size(body()).color(p.weak));
+        }
+        if let Some(label) = action {
+            ui.add_space(8.0);
+            clicked = primary_button(ui, label, true).clicked();
+        }
+    });
+    ui.add_space(20.0);
+    clicked
+}
+
+fn title_size() -> f32 {
+    title()
+}
+
+/// 初めて来た画面だけに出す説明（「わかった」で閉じると、この端末では二度と出さない）。
+/// 補助輪モードのとき（`always`）は閉じるボタンを出さず、いつも出す。
+pub fn first_time_tip(ui: &mut egui::Ui, key: &str, text: &str, always: bool) {
+    let storage_key = format!("paper-reader.tip.{key}");
+    if !always && crate::dom::load_bool(&storage_key, false) {
+        return;
+    }
+    let p = palette(ui.ctx());
+    egui::Frame::new()
+        .fill(p.accent_soft)
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(text).size(body()).color(p.text));
+                if !always && quiet_button(ui, "わかった").clicked() {
+                    crate::dom::save_bool(&storage_key, true);
+                }
+            });
+        });
+    ui.add_space(8.0);
+}
+
 /// 注意の帯（消えない・公開される・設定が足りない など）。小さな灰色の文ではなく、色の付いた帯で出す。
 pub fn notice(ui: &mut egui::Ui, text: &str) {
     let p = palette(ui.ctx());
@@ -471,7 +546,8 @@ pub fn segmented<T: PartialEq + Copy>(
         .inner_margin(Margin::same(3))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            ui.horizontal(|ui| {
+            // 狭い画面では折り返す（横に並べたままだと、画面より広くなって中身ごと右が切れる）
+            ui.horizontal_wrapped(|ui| {
                 for (opt, label) in options {
                     let selected = *value == *opt;
                     let text = if selected {

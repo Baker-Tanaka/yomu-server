@@ -41,7 +41,7 @@ pub fn issue_list(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, ctx: &egui::
     if !list.authenticated && list.page > 0 {
         ui.label(
             RichText::new(
-                "認証なしで読みました（⚙ でアカウントを登録すると非公開のリポジトリも見られます）",
+                "認証なしで読みました（\u{E272} でアカウントを登録すると非公開のリポジトリも見られます）",
             )
             .size(crate::theme::caption())
             .color(p.weak),
@@ -115,7 +115,7 @@ fn issue_row(ui: &mut egui::Ui, p: &Palette, item: &IssueSummary) {
                 let date = item.created_at.get(..10).unwrap_or(&item.created_at);
                 let mut meta = format!("{date}  {}", item.author);
                 if item.comments > 0 {
-                    meta.push_str(&format!("  💬 {}", item.comments));
+                    meta.push_str(&format!("  \u{E16C} {}", item.comments));
                 }
                 ui.label(
                     RichText::new(meta)

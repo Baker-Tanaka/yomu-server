@@ -31,13 +31,13 @@ pub(super) enum SettingsPage {
 impl SettingsPage {
     fn title(self) -> &'static str {
         match self {
-            Self::Account => "👤 アカウント",
-            Self::Features => "🔧 機能",
-            Self::Display => "🎨 表示と操作",
-            Self::Knowledge => "📚 知識（RAG）",
-            Self::Issue => "🐞 不具合・要望",
-            Self::Members => "👥 アカウント管理",
-            Self::Experimental => "🔬 実験",
+            Self::Account => "\u{E4C2} アカウント",
+            Self::Features => "\u{E5D4} 機能",
+            Self::Display => "\u{E6C8} 表示と操作",
+            Self::Knowledge => "\u{E758} 知識（RAG）",
+            Self::Issue => "\u{E5F4} 不具合・要望",
+            Self::Members => "\u{E4D6} アカウント管理",
+            Self::Experimental => "\u{E79E} 実験",
             Self::About => "ℹ このアプリについて",
         }
     }
@@ -258,7 +258,7 @@ impl App {
         if ui
             .checkbox(&mut start_library, "起動時に論文ライブラリを開く")
             .on_hover_text(
-                "アプリを開いたときに、リーダーではなく論文ライブラリ（📚）の画面から始めます（このブラウザにだけ保存）。共有リンクで開いたときは論文を開きます",
+                "アプリを開いたときに、リーダーではなく論文ライブラリ（\u{E758}）の画面から始めます（このブラウザにだけ保存）。共有リンクで開いたときは論文を開きます",
             )
             .changed()
         {
@@ -315,7 +315,7 @@ impl App {
 
     /// 不具合・要望: Issue のアカウント・送り先と、書く画面への入口。
     fn issue_settings(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        if theme::primary_button(ui, "💬 不具合・要望を書く…", true)
+        if theme::primary_button(ui, "\u{E16C} 不具合・要望を書く…", true)
             .on_hover_text("自分のアカウントで、設定した送り先に Issue を作ります（送る前に内容を確認できます）")
             .clicked()
         {
@@ -333,7 +333,7 @@ impl App {
         let local_on = self.shared.borrow().local.enabled;
         let mut on = local_on;
         if ui
-            .checkbox(&mut on, "🔬 実験: 端末で LLM を動かす")
+            .checkbox(&mut on, "\u{E79E} 実験: 端末で LLM を動かす")
             .on_hover_text(
                 "この端末の GPU（WebGPU）で小さな LLM を動かし、Mac の LLM と比べます。オンにするとモデル（数百 MB〜1.4 GB）を Mac からダウンロードします",
             )
@@ -366,7 +366,7 @@ impl App {
         if !self.is_mobile()
             && self.open_palette.is_some()
             && ui
-                .button("⌨ コマンドパレット（⌘K / Ctrl+K）")
+                .button("\u{E2D8} コマンドパレット（⌘K / Ctrl+K）")
                 .on_hover_text("操作・節・論文を文字で絞り込んで実行します")
                 .clicked()
         {
@@ -401,7 +401,7 @@ impl App {
         );
         let mut guided = features.guided;
         if ui
-            .checkbox(&mut guided, "🔰 補助輪モード（英語が苦手な方・初めての方向け）")
+            .checkbox(&mut guided, "\u{E63A} 補助輪モード（英語が苦手な方・初めての方向け）")
             .on_hover_text(
                 "操作の案内を多めに出します。オンにすると「選択したら自動で解説」とスラッシュリーディングもオンにします",
             )
@@ -466,7 +466,7 @@ impl App {
         ui.add_space(6.0);
         let mut search_llm = features.search_llm;
         if ui
-            .checkbox(&mut search_llm, "🔎 論文検索で LLM を使う")
+            .checkbox(&mut search_llm, "\u{E30C} 論文検索で LLM を使う")
             .on_hover_text(
                 "論文ライブラリの AI 検索（検索キーワード作り）・自動サーチ・自動調査で LLM を使います",
             )

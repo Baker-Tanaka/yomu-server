@@ -75,9 +75,9 @@ fn lineage_section(this: &crate::state::SharedRef, ui: &mut egui::Ui, p: &Palett
         .collect();
     let mut ask = LineageAsk::Off;
     theme::card(ui, |ui| {
-        ui.checkbox(&mut on, "🌳 系統図（XML）も作らせる")
+        ui.checkbox(&mut on, "\u{E67C} 系統図（XML）も作らせる")
             .on_hover_text(
-                "下のプロンプトに系統図の XML の書き方を足し、論文の系譜を作らせます。取り込むと「🕸 論文グラフ」→「🌳 系統図」に入ります。外すと論文だけを調べさせます",
+                "下のプロンプトに系統図の XML の書き方を足し、論文の系譜を作らせます。取り込むと「\u{EB58} 論文グラフ」→「\u{E67C} 系統図」に入ります。外すと論文だけを調べさせます",
             );
         if !on {
             return;
@@ -129,7 +129,7 @@ fn lineage_section(this: &crate::state::SharedRef, ui: &mut egui::Ui, p: &Palett
                     .size(crate::theme::caption())
                     .color(p.weak),
             );
-            if theme::subtle_button(ui, "📋 ひな形をコピー").clicked() {
+            if theme::subtle_button(ui, "\u{E198} ひな形をコピー").clicked() {
                 ctx.copy_text(paper_reader_shared::lineage::TEMPLATE_XML.to_string());
             }
         });
@@ -172,7 +172,7 @@ fn lineage_section(this: &crate::state::SharedRef, ui: &mut egui::Ui, p: &Palett
 
 fn file_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, ask: &LineageAsk) {
     theme::card(ui, |ui| {
-        theme::section_title(ui, "📄 生成 AI の結果（JSON・ZIP）を取り込む");
+        theme::section_title(ui, "\u{E23A} 生成 AI の結果（JSON・ZIP）を取り込む");
         ui.label(
             RichText::new(
                 "1. AI の名前と調べものを入れる　2. 出てきたプロンプトをコピーして生成 AI に渡す　3. 返ってきた JSON（PDF を添えるなら manifest.json と PDF の ZIP）を選ぶ",
@@ -224,13 +224,13 @@ fn file_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, ask: &Linea
                 ctx,
                 "ai_import_prompt",
                 &prompt,
-                "📋 プロンプトをコピー",
+                "\u{E198} プロンプトをコピー",
             );
         }
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             let busy = with(|v| v.busy);
-            if theme::primary_button(ui, "📂 JSON・ZIP を選んで取り込む", !busy)
+            if theme::primary_button(ui, "\u{E256} JSON・ZIP を選んで取り込む", !busy)
                 .on_hover_text(
                     "生成 AI が出した JSON か、manifest.json と PDF をまとめた ZIP を選びます",
                 )
@@ -292,7 +292,7 @@ fn result_view(ui: &mut egui::Ui, p: &Palette) {
         Ok(r) => {
             ui.label(
                 RichText::new(format!(
-                    "{} 件を取り込みました（{} 件中）。マイライブラリ・PDF で、✨ の印つきで見られます",
+                    "{} 件を取り込みました（{} 件中）。マイライブラリ・PDF で、\u{E6A2} の印つきで見られます",
                     r.imported,
                     r.items.len()
                 ))
@@ -324,11 +324,11 @@ fn result_view(ui: &mut egui::Ui, p: &Palette) {
                 if l.ok {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
-                            RichText::new(format!("🌳 系統図「{}」を作りました", l.title))
+                            RichText::new(format!("\u{E67C} 系統図「{}」を作りました", l.title))
                                 .color(p.ok),
                         );
                         if let Some(id) = l.id
-                            && theme::subtle_button(ui, "🌳 系統図を見る").clicked()
+                            && theme::subtle_button(ui, "\u{E67C} 系統図を見る").clicked()
                         {
                             crate::lineage_view::open_chart(ui.ctx(), id);
                             OPEN_GRAPH.with(|c| c.set(true));
@@ -336,9 +336,12 @@ fn result_view(ui: &mut egui::Ui, p: &Palette) {
                     });
                 } else {
                     ui.label(
-                        RichText::new(format!("🌳 系統図は取り込めませんでした: {}", l.message))
-                            .size(crate::theme::caption())
-                            .color(p.error),
+                        RichText::new(format!(
+                            "\u{E67C} 系統図は取り込めませんでした: {}",
+                            l.message
+                        ))
+                        .size(crate::theme::caption())
+                        .color(p.error),
                     );
                 }
             }
@@ -418,7 +421,10 @@ fn pick_file(ctx: &egui::Context) -> Result<(), String> {
 fn webmcp_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, ask: &LineageAsk) {
     use crate::webmcp::Status;
     theme::card(ui, |ui| {
-        theme::section_title(ui, "🌐 ブラウザーの AI エージェントと連携する（WebMCP）");
+        theme::section_title(
+            ui,
+            "\u{E288} ブラウザーの AI エージェントと連携する（WebMCP）",
+        );
         ui.label(
             RichText::new(
                 "WebMCP に対応したブラウザーでこの画面を開いていると、ブラウザーの AI エージェントが下のツールで論文を調べて取り込めます。\
@@ -481,7 +487,7 @@ fn webmcp_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, ask: &Lin
             ctx,
             "ai_import_webmcp",
             &webmcp_prompt(&purpose, ask),
-            "📋 AI エージェント用のプロンプトをコピー",
+            "\u{E198} AI エージェント用のプロンプトをコピー",
         );
     });
 }

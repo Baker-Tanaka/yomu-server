@@ -159,7 +159,7 @@ impl PaperReaderApp {
         let ctx = ui.ctx().clone();
         theme::card(ui, |ui| {
             ui.horizontal(|ui| {
-                theme::section_title(ui, "🧪 端末の LLM（実験）");
+                theme::section_title(ui, "\u{E7A0} 端末の LLM（実験）");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if theme::subtle_button(ui, "オフ")
                         .on_hover_text("実験モードをオフにして、モデルをメモリから外します（ダウンロードしたモデルは端末に残ります）")
@@ -494,9 +494,9 @@ impl PaperReaderApp {
             if can_chat && !chat_open {
                 ui.add_space(6.0);
                 let label = if chat_turns == 0 {
-                    "💬 続けて質問する"
+                    "\u{E16C} 続けて質問する"
                 } else {
-                    "💬 会話の続きを表示"
+                    "\u{E16C} 会話の続きを表示"
                 };
                 if theme::primary_button(ui, label, true)
                     .on_hover_text("この解説について、AI に続けて質問できます")
@@ -533,7 +533,7 @@ impl PaperReaderApp {
                     RichText::new("選んだらすぐ解説").size(crate::theme::body()),
                 )
                 .on_hover_text(
-                    "英文・数式を選んだら、押さなくても解説を始めます（⚙ でも変えられます）",
+                    "英文・数式を選んだら、押さなくても解説を始めます（\u{E272} でも変えられます）",
                 )
                 .changed()
             {
@@ -552,11 +552,11 @@ impl PaperReaderApp {
             return;
         }
         ui.label(
-            RichText::new(format!("📚 参考にした知識: {}", terms.join("、")))
+            RichText::new(format!("\u{E758} 参考にした知識: {}", terms.join("、")))
                 .size(crate::theme::caption())
                 .color(p.weak),
         )
-        .on_hover_text("登録した知識のうち、この対象に近いものを AI に添えました（⚙ の「知識」で確認・削除できます）");
+        .on_hover_text("登録した知識のうち、この対象に近いものを AI に添えました（\u{E272} の「知識」で確認・削除できます）");
     }
 
     /// 「📚 知識に登録」と、その結果。
@@ -565,7 +565,7 @@ impl PaperReaderApp {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| match &phase {
             state::KnowledgeAddPhase::Idle | state::KnowledgeAddPhase::Error(_) => {
-                if theme::subtle_button(ui, "📚 知識に登録")
+                if theme::subtle_button(ui, "\u{E758} 知識に登録")
                     .on_hover_text(
                         "この解説から AI が用語と要点を整理して保存し、あとの解説・質問で近い内容のときに参考にします",
                     )
@@ -587,7 +587,7 @@ impl PaperReaderApp {
             }
             state::KnowledgeAddPhase::Added(term) => {
                 ui.label(
-                    RichText::new(format!("📚 「{term}」を知識に登録しました"))
+                    RichText::new(format!("\u{E758} 「{term}」を知識に登録しました"))
                         .size(crate::theme::caption())
                         .color(p.ok),
                 );
@@ -611,8 +611,8 @@ impl PaperReaderApp {
         };
         let count = list.as_ref().map_or(0, |l| l.items.len());
         let header = match &list {
-            Some(l) => format!("📚 知識（RAG） {count} / {} 件", l.max),
-            None => "📚 知識（RAG）".to_string(),
+            Some(l) => format!("\u{E758} 知識（RAG） {count} / {} 件", l.max),
+            None => "\u{E758} 知識（RAG）".to_string(),
         };
         let mut open = self.knowledge_open;
         let arrow = if open { "⏷" } else { "⏵" };
@@ -646,7 +646,7 @@ impl PaperReaderApp {
                 if list.items.is_empty() {
                     ui.label(
                         RichText::new(
-                            "まだありません。解説の下の「📚 知識に登録」で、AI が用語と要点を整理して保存します",
+                            "まだありません。解説の下の「\u{E758} 知識に登録」で、AI が用語と要点を整理して保存します",
                         )
                         .size(crate::theme::caption())
                         .color(p.weak),

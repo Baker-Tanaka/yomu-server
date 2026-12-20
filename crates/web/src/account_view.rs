@@ -1,4 +1,4 @@
-//! アカウント: ログイン・初期設定の画面と、⚙ のアカウント・利用者の管理。
+//! アカウント: ログイン・初期設定の画面と、\u{E272} のアカウント・利用者の管理。
 //!
 //! ログインに成功したとき・ログアウトしたときは、ページを読み直して画面の状態を作り直す
 //! （前の利用者の単語帳・付箋などを画面に残さないため）。
@@ -69,7 +69,7 @@ pub struct Account {
     form: LoginForm,
     password: PasswordForm,
     users: UsersAdmin,
-    /// ⚙ の Issue のアカウント・送り先
+    /// \u{E272} の Issue のアカウント・送り先
     pub issue: crate::issue_view::IssuePanel,
 }
 
@@ -144,10 +144,15 @@ pub fn login_screen(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
     ui.add_space(24.0);
     ui.vertical_centered(|ui| {
         ui.label(
-            RichText::new("論文リーダー")
+            RichText::new("Yomu")
                 .size(crate::theme::heading())
                 .strong()
                 .color(p.strong),
+        );
+        ui.label(
+            RichText::new("英語論文を読むためのアプリ")
+                .size(crate::theme::body())
+                .color(p.weak),
         );
     });
     ui.add_space(16.0);
@@ -177,7 +182,7 @@ pub fn login_screen(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
             ui.label(
                 RichText::new(
                     "まだ利用者がいません。最初のWebアプリのアドミンの利用者名とパスワードを決めてください。\
-                     Webアプリのアドミンは ⚙ から利用者を追加できます（これまでの単語帳・付箋などは、\
+                     Webアプリのアドミンは \u{E272} から利用者を追加できます（これまでの単語帳・付箋などは、\
                      利用者を追加するときに引き継ぐ先を選べます）。",
                 )
                 .color(p.text),
@@ -294,15 +299,15 @@ fn submit_login(acct: &AccountRef, ctx: &egui::Context, req: LoginRequest, setup
     });
 }
 
-// ───────────── ⚙ のアカウント ─────────────
+// ───────────── \u{E272} のアカウント ─────────────
 
-/// ⚙ の「アカウント」の欄。管理者には利用者の管理も出す。
+/// \u{E272} の「アカウント」の欄。管理者には利用者の管理も出す。
 pub fn settings_section(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
     let Phase::LoggedIn(user) = acct.borrow().phase.clone() else {
         return;
     };
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("👤").color(p.weak));
+        ui.label(RichText::new("\u{E4C2}").color(p.weak));
         ui.label(RichText::new(&user.name).strong().color(p.strong));
         if user.admin {
             theme::chip(ui, "Webアプリのアドミン", p.accent, p.accent_soft);
@@ -315,7 +320,7 @@ pub fn settings_section(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
         }
     });
     password_form(acct, ui, p);
-    // 利用者の管理は「👥 アカウント管理」に移した（#102）
+    // 利用者の管理は「\u{E4D6} アカウント管理」に移した（#102）
 }
 
 fn password_form(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {

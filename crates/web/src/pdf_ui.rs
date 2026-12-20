@@ -605,7 +605,7 @@ fn menu(view: &mut View, ctx: &egui::Context, p: &Palette, events: &mut Vec<Even
                             }
                             close = true;
                         }
-                        if theme::subtle_button(ui, "🔗 引用")
+                        if theme::subtle_button(ui, "\u{E2E2} 引用")
                             .on_hover_text(
                                 "選んだ文字と、このページのこの文字を開くリンクをコピーします（Word・PowerPoint・Markdown に貼れます）",
                             )

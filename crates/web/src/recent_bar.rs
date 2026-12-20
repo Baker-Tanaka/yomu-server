@@ -83,7 +83,7 @@ fn build(items: &[RecentWord], active: Option<&str>, words_changed: bool) -> Opt
     let label = element(&doc, "span", "recent-label", "最近の単語")?;
     let _ = label.set_attribute(
         "title",
-        "最近引いた単語（このブラウザにだけ保存。⚙ で非表示・消去）",
+        "最近引いた単語（このブラウザにだけ保存。\u{E272} で非表示・消去）",
     );
     bar.append_child(&label).ok()?;
     for item in items {

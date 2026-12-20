@@ -90,7 +90,7 @@ pub fn show(ui: &mut egui::Ui, p: &Palette) {
 
 fn access_card(ui: &mut egui::Ui, p: &Palette, data: &DashboardResponse) {
     theme::card(ui, |ui| {
-        theme::section_title(ui, "👥 利用者ごとのアクセス数");
+        theme::section_title(ui, "\u{E4D6} 利用者ごとのアクセス数");
         if let Some(since) = data.since_day {
             ui.label(
                 RichText::new(format!("{} から数えています", day_label(since)))
@@ -215,7 +215,7 @@ fn bar_with(
 fn storage_card(ui: &mut egui::Ui, p: &Palette, data: &DashboardResponse) {
     let s = &data.storage;
     theme::card(ui, |ui| {
-        theme::section_title(ui, "💾 データベースの使用量");
+        theme::section_title(ui, "\u{E248} データベースの使用量");
         ui.horizontal_wrapped(|ui| {
             stat(ui, p, "DB のファイル", &format_bytes(s.db_bytes));
             stat(ui, p, "うち空き", &format_bytes(s.free_bytes));

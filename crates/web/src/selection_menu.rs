@@ -201,7 +201,7 @@ fn copy(text: &str) {
             set_copy_label(
                 &menu,
                 if ok {
-                    "✓ コピーしました"
+                    "\u{E182} コピーしました"
                 } else {
                     "コピーできません"
                 },
@@ -229,14 +229,14 @@ fn build(doc: &Document) -> Option<Element> {
     let _ = menu.set_attribute("hidden", "");
     let mut buttons = vec![
         ("explain", "解説する"),
-        ("bookmark", "📌 付箋"),
+        ("bookmark", "\u{E3E2} 付箋"),
         ("copy", "コピー"),
-        ("quote", "🔗 引用"),
+        ("quote", "\u{E2E2} 引用"),
     ];
     if dom::can_speak() {
-        buttons.push(("speak", "🔊 発音"));
+        buttons.push(("speak", "\u{E44A} 発音"));
     }
-    buttons.push(("search", "🔍 検索"));
+    buttons.push(("search", "\u{E30C} 検索"));
     for (action, label) in buttons {
         let button = doc.create_element("button").ok()?;
         let _ = button.set_attribute("type", "button");

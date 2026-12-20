@@ -113,7 +113,7 @@ pub fn bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     };
     let cur = trees.iter().find(|t| t.id == current).cloned();
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("📁 ツリー").size(crate::theme::caption()).strong().color(p.strong));
+        ui.label(RichText::new("\u{E24A} ツリー").size(crate::theme::caption()).strong().color(p.strong));
         let shown = cur
             .as_ref()
             .map_or("マイツリー".to_string(), label_of);
@@ -131,10 +131,10 @@ pub fn bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             with(|s| s.creating = !s.creating);
         }
         if let Some(t) = cur.as_ref().filter(|t| t.mine && t.id != DEFAULT_TREE_ID) {
-            if theme::subtle_button(ui, "✏ 名前").clicked() {
+            if theme::subtle_button(ui, "\u{E3B4} 名前").clicked() {
                 with(|s| s.rename = Some(t.name.clone()));
             }
-            let label = if t.shared { "👥 共有中" } else { "👥 共有" };
+            let label = if t.shared { "\u{E4D6} 共有中" } else { "\u{E4D6} 共有" };
             if theme::subtle_button(ui, label).clicked() {
                 with(|s| {
                     s.share_open = !s.share_open;
@@ -145,7 +145,7 @@ pub fn bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             if theme::confirm_delete_button(
                 ui,
                 ("tree_delete", t.id),
-                "🗑 消す",
+                "\u{E4A6} 消す",
                 "このツリーを消します。中の論文は「マイツリー」に移ります（論文は消えません）。共有も終わります。",
                 true,
             ) {
@@ -155,7 +155,7 @@ pub fn bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             }
         }
         if read_only {
-            theme::chip(ui, &format!("👥 {owner} さんのツリー（読むだけ）"), p.accent, p.accent_soft);
+            theme::chip(ui, &format!("\u{E4D6} {owner} さんのツリー（読むだけ）"), p.accent, p.accent_soft);
         }
     });
     creating(this, ui, p, &ctx);
@@ -172,10 +172,10 @@ pub fn bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
 
 fn label_of(t: &TreeInfo) -> String {
     if t.mine {
-        let mark = if t.shared { " 👥" } else { "" };
+        let mark = if t.shared { " \u{E4D6}" } else { "" };
         format!("{}（{}）{mark}", t.name, t.count)
     } else {
-        format!("👥 {}（{} さん・{}）", t.name, t.owner, t.count)
+        format!("\u{E4D6} {}（{} さん・{}）", t.name, t.owner, t.count)
     }
 }
 
@@ -318,7 +318,7 @@ fn sharing(
 /// 論文のカードの「📁 ツリーへ移す ▾」。選んだツリーの番号を返す（自分のツリーだけ。いま見ているツリーは除く）。
 pub fn move_menu(ui: &mut egui::Ui, trees: &[TreeInfo], current: i64) -> Option<i64> {
     let mut chosen = None;
-    ui.menu_button("📁 ツリーへ移す ▾", |ui| {
+    ui.menu_button("\u{E24A} ツリーへ移す ▾", |ui| {
         for t in trees.iter().filter(|t| t.mine && t.id != current) {
             if ui.button(&t.name).clicked() {
                 chosen = Some(t.id);

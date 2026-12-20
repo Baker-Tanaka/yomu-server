@@ -1,6 +1,7 @@
 # deploy/docker/Dockerfile のビルドに送らないもの（秘密の値・データ・ビルドの成果物）
 .env
 target
+vendor/*/target
 crates/web/dist
 mydata
 **/__pycache__

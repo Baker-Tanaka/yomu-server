@@ -894,6 +894,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "egui_a11y_bridge"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "egui_commonmark"
 version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2666,6 +2678,7 @@ name = "paper-reader-web"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "egui_a11y_bridge",
  "egui_commonmark",
  "js-sys",
  "log",

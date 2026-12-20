@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "code-review-graph": {
+      "type": "stdio",
+      "command": "sh",
+      "args": [
+        "-c",
+        "exec \"$HOME/.local/bin/code-review-graph\" serve --auto-watch"
+      ]
+    }
+  }
+}

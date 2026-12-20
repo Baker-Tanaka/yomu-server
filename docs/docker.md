@@ -23,7 +23,7 @@ Mac の手順・ファイルは何も変わりません。
 ## 始め方
 
 ```sh
-git clone <このリポジトリ> paper-reader && cd paper-reader
+git clone --recurse-submodules <このリポジトリ> paper-reader && cd paper-reader   # vendor/egui-web-skills（submodule）も要る
 mkdir -p data && sudo chown -R 1000:1000 data
 
 # 1. ビルドして起動（初回は Rust のビルドに時間がかかります）

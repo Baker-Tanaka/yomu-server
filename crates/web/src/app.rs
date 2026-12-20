@@ -134,6 +134,12 @@ impl PaperReaderApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_fonts(&cc.egui_ctx);
         theme::install(&cc.egui_ctx);
+        // ?a11y=1 のときだけ（テスト・AI エージェントがボタンを名前で押すため。ふだんは木を作らない）
+        if crate::dom::a11y_requested()
+            && let Err(e) = egui_a11y_bridge::web::expose(&cc.egui_ctx, "__egui_a11y")
+        {
+            log::error!("AccessKit の窓口を作れません: {e:?}");
+        }
 
         let shared: SharedRef = Rc::new(RefCell::new(Shared::new()));
         // 共有リンク（/?paper=...）で開いたら、ログインしてから開く
@@ -861,6 +867,11 @@ impl PaperReaderApp {
         } else {
             text
         };
+        let name = if text.is_empty() {
+            "LLM".to_string()
+        } else {
+            text.clone()
+        };
         // 丸 + 文言の角丸ラベルを、内容の大きさぴったりに描く
         let galley = ui
             .painter()
@@ -871,6 +882,7 @@ impl PaperReaderApp {
             egui::vec2(9.0 + 8.0 + 5.0 + galley.size().x + 10.0, 24.0)
         };
         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
         let painter = ui.painter();
         painter.rect_filled(rect, 12.0, color.gamma_multiply(0.14));
         painter.circle_filled(egui::pos2(rect.left() + 13.0, rect.center().y), 4.0, color);
@@ -1497,6 +1509,9 @@ impl PaperReaderApp {
                     egui::vec2(width, BOTTOM_TAB_HEIGHT),
                     egui::Sense::click(),
                 );
+                resp.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Tab, true, selected, label)
+                });
                 let painter = ui.painter();
                 if selected {
                     painter.rect_filled(rect.shrink2(egui::vec2(3.0, 2.0)), 10.0, p.accent_soft);

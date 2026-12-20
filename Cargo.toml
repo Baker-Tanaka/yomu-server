@@ -2,6 +2,8 @@
 resolver = "3"
 members = ["crates/shared", "crates/server", "crates/web", "crates/pdf-worker", "scripts/import_dict"]
 default-members = ["crates/shared", "crates/server", "scripts/import_dict"]
+# vendor/egui-web-skills は別リポジトリ（git submodule）で、自分の workspace を持つ
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"

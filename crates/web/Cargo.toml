@@ -15,6 +15,8 @@ wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
 js-sys = "0.3.107"
 log = "0.4.35"
+# ?a11y=1 のときだけ、画面のウィジェットの木（AccessKit）を window.__egui_a11y に出す（テスト・AI エージェント用。git submodule）
+egui_a11y_bridge = { path = "../../vendor/egui-web-skills/crates/egui_a11y_bridge" }
 # Issue を QR で運ぶ（#80）: 書き出しは qrcode、iPhone のカメラでの読み取りは rqrr（どちらも純粋な Rust。画像の crate は入れない）
 qrcode = { version = "0.15.0", default-features = false }
 rqrr = { version = "0.11.0", default-features = false }

@@ -22,3 +22,5 @@ mydata/
 /.claude/settings.local.json
 /.claude/scripts/
 /.claude/hooks/
+# Added by code-review-graph
+.code-review-graph/

@@ -1421,6 +1421,26 @@ pub fn write_clipboard(text: &str) -> Option<js_sys::Promise> {
     Some(window.navigator().clipboard().write_text(text))
 }
 
+/// 画面のウィジェットの木（AccessKit）を JS に出すか。URL の `?a11y=1` で決め、同じタブの読み直しでも続くように sessionStorage に覚える。
+pub fn a11y_requested() -> bool {
+    const KEY: &str = "egui_a11y";
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let storage = window.session_storage().ok().flatten();
+    let from_url = window
+        .location()
+        .search()
+        .is_ok_and(|s| paper_reader_shared::share::a11y_requested(&s));
+    if from_url {
+        if let Some(st) = &storage {
+            let _ = st.set_item(KEY, "1");
+        }
+        return true;
+    }
+    storage.is_some_and(|st| st.get_item(KEY).ok().flatten().as_deref() == Some("1"))
+}
+
 /// 開いた URL が共有リンク（`/?paper=...`）なら、その中身。
 /// アドレス欄からは、論文を開くときに [`clear_share_link`] で消す（ログインでページを読み直しても残るように）。
 pub fn share_link() -> Option<paper_reader_shared::share::ShareTarget> {

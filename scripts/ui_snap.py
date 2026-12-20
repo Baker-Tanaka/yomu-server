@@ -27,7 +27,14 @@
      {"drag": [100, 200], "to": [300, 200], "in": "#pdf_canvas"}, // 押したまま動かす（モバイルでは指）
      {"wheel": -100, "at": [300, 300], "in": "#pdf_canvas", "ctrl": true}, // ホイール（ctrl で拡大縮小）
      {"long_press": [120, 200], "in": "#pdf_canvas", "to": [260, 200]},   // 指で長押し（to まで広げる）
-     {"eval": "document.title"}                   // 結果を報告に書く（300 字まで）
+     {"eval": "document.title"},                  // 結果を報告に書く（300 字まで）
+     // egui のウィジェットを役割と名前で操作する（AccessKit。a11y_ の手順があれば URL に a11y=1 を足す。
+     // 問い合わせの形は vendor/egui-web-skills の SKILL.md。座標がずれても壊れない）
+     {"a11y_click": {"role": "Button", "name": "論文グラフ"}},
+     {"a11y_type": {"text": "調べもの"}, "text": "脚ロボット"},
+     {"a11y_key": "Enter"},
+     {"a11y_wait": {"name": "系統図"}, "timeout": 10000},
+     {"a11y_outline": true}                        // 画面のウィジェットの一覧を報告に書く
    ]}
 """
 
@@ -396,7 +403,7 @@ def one_run(base: str, token: str, sc: dict, view: str, theme: str, out: Path) -
             c.call("Network.setCookie", {"name": "pr_session", "value": token, "url": base,
                                          "httpOnly": True, "sameSite": "Strict"})
         t0 = time.time()
-        c.call("Page.navigate", {"url": base + sc.get("path", "/")})
+        c.call("Page.navigate", {"url": base + with_a11y(sc)})
         # eframe が起動して canvas を CSS の大きさに合わせたら準備完了（最初は既定の幅 300）
         ready = wait_js(c, "(()=>{const e=document.getElementById('egui_canvas');if(!e)return false;"
                         "const w=Math.round(e.getBoundingClientRect().width*devicePixelRatio);"
@@ -555,6 +562,8 @@ def do_step(c: CDP, step: dict, mobile: bool, out: Path, res: dict, view: str, t
                 c.pump(0.03)
         c.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
         c.pump(step.get("after", 500) / 1000)
+    elif any(k.startswith("a11y_") for k in step):
+        a11y_step(c, step, res)
     elif "eval" in step:
         val = c.eval(step["eval"])
         res["evals"].append(f"{step['eval'][:60]} → {json.dumps(val, ensure_ascii=False)[:300]}")
@@ -562,6 +571,49 @@ def do_step(c: CDP, step: dict, mobile: bool, out: Path, res: dict, view: str, t
         shot(c, step, mobile, out, res, view, theme)
     else:
         raise RuntimeError("知らない手順")
+
+
+# ───────────── egui の AccessKit（vendor/egui-web-skills の egui_a11y_bridge が window.__egui_a11y に出す） ─────────────
+
+A11Y = "window.__egui_a11y"
+
+
+def with_a11y(sc: dict) -> str:
+    """a11y_ の手順があれば、画面に AccessKit の窓口を作らせる（?a11y=1）。"""
+    path = sc.get("path", "/")
+    if any(k.startswith("a11y_") for s in sc.get("steps", []) for k in s) and "a11y=1" not in path:
+        path += ("&" if "?" in path else "?") + "a11y=1"
+    return path
+
+
+def a11y_act(c: CDP, cmd: dict) -> None:
+    wait_js(c, f"!!({A11Y}&&{A11Y}.snapshot().nodes.length)", 20)
+    r = c.eval(f"{A11Y}.act({json.dumps(cmd, ensure_ascii=False)})")
+    if not r or not r.get("ok"):
+        raise RuntimeError((r or {}).get("error", "AccessKit の窓口が無い（?a11y=1 で開いたか）"))
+    # 命令が画面に届いたフレームまで待つ
+    if not wait_js(c, f"{A11Y}.frame()>={r['until']}", 10):
+        raise RuntimeError("画面が描き直されない")
+    c.pump(0.1)
+
+
+def a11y_step(c: CDP, step: dict, res: dict) -> None:
+    if "a11y_click" in step:
+        a11y_act(c, {"action": "click", "target": step["a11y_click"]})
+    elif "a11y_type" in step:
+        a11y_act(c, {"action": "type", "target": step["a11y_type"], "text": step["text"],
+                     "replace": step.get("replace", True)})
+    elif "a11y_key" in step:
+        a11y_act(c, {"action": "key", "key": step["a11y_key"], "modifiers": step.get("modifiers", [])})
+    elif "a11y_wait" in step:
+        q = json.dumps(step["a11y_wait"], ensure_ascii=False)
+        if not wait_js(c, f"(({A11Y}&&{A11Y}.find({q}))||[]).length>0", step.get("timeout", 10000) / 1000):
+            raise RuntimeError(f"待っても出てこない: {q}")
+    elif "a11y_outline" in step:
+        wait_js(c, f"!!({A11Y}&&{A11Y}.snapshot().nodes.length)", 20)
+        res["evals"].append("a11y_outline →\n" + (c.eval(f"{A11Y}.outline()") or "")[:4000])
+    else:
+        raise RuntimeError("知らない a11y_ の手順")
 
 
 def shot(c: CDP, step: dict, mobile: bool, out: Path, res: dict, view: str, theme: str) -> None:

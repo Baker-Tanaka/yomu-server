@@ -228,7 +228,7 @@ pub fn card_with_stroke<R>(
 /// 押せる角丸のカード（カード全体が押せる。指の位置が分かるよう、ポインタの形を変える）。
 pub fn card_button(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> egui::Response {
     let p = palette(ui.ctx());
-    egui::Frame::new()
+    let response = egui::Frame::new()
         .fill(p.card)
         .stroke(Stroke::new(1.0, p.card_stroke))
         .corner_radius(CornerRadius::same(12))
@@ -239,7 +239,10 @@ pub fn card_button(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> egui::
         })
         .response
         .interact(egui::Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    // 名前は中の文字から取れるので、押せるボタンであることだけを伝える
+    response.widget_info(|| egui::WidgetInfo::new(egui::Role::Button));
+    response
 }
 
 /// 小さな角丸のラベル（「単語」「cs.CL」など）。
@@ -457,6 +460,8 @@ pub fn nav_item(
     let p = palette(ui.ctx());
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), egui::Sense::click());
+    // 自前で描くので、役割と名前を AccessKit に伝える（読み上げと、名前で押すテスト用。egui_a11y_bridge）
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
     let painter = ui.painter();
     if selected {
         painter.rect_filled(rect, CornerRadius::same(7), p.accent_soft);

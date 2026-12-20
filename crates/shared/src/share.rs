@@ -140,6 +140,15 @@ pub fn share_query(target: &ShareTarget) -> String {
     q
 }
 
+/// 開いた URL に `a11y=1` があるか。あれば画面のウィジェットの木（AccessKit）を `window.__egui_a11y` に出す
+/// （テストと AI エージェントが、座標ではなく役割と名前でボタンを押すため。vendor/egui-web-skills）。
+pub fn a11y_requested(search: &str) -> bool {
+    search
+        .trim_start_matches('?')
+        .split('&')
+        .any(|pair| pair == "a11y=1")
+}
+
 /// `location.search`（先頭の `?` はあってもなくてもよい）から共有リンクを読む。`paper` が無ければ None。
 /// 位置は、段落の番号が読めたときだけ。ハッシュは 16 進 8 桁でなければ捨てる。
 pub fn parse_share_query(search: &str) -> Option<ShareTarget> {
@@ -526,5 +535,17 @@ mod tests {
         );
         assert_eq!(paper_from_scan("YOMU1:abc"), None);
         assert_eq!(paper_from_scan(""), None);
+    }
+
+    #[test]
+    fn the_a11y_bridge_is_asked_for_only_by_a11y_1() {
+        assert!(a11y_requested("?a11y=1"));
+        assert!(a11y_requested(
+            "?paper=https%3A%2F%2Farxiv.org%2Fabs%2F1&a11y=1"
+        ));
+        assert!(!a11y_requested(""));
+        assert!(!a11y_requested("?a11y=0"));
+        assert!(!a11y_requested("?a11y"));
+        assert!(!a11y_requested("?xa11y=1"));
     }
 }

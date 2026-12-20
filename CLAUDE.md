@@ -35,6 +35,8 @@ paper-reader/（このリポジトリのルート）
 ├─ data/                 # 辞書の元データ, SQLite ファイル（git 管理外）
 ├─ scripts/              # 辞書インポートなど。ui_*.py は UI レビュー用の撮影・差分・点検（docs/ui-review.md）
 ├─ .claude/              # ECC（下の「開発の進め方」）と、このアプリ専用の skills/（ui-review・pentest）・agents/（ui-*: /ui-review、sec-*: /pentest）
+├─ vendor/egui-web-skills/ # git submodule（OSS にする予定）: egui の AccessKit の木を JS に出す egui_a11y_bridge（画面は ?a11y=1 のときだけ使う）・
+│                          # 役割と名前でボタンを押す道具・スキル egui-web-testing（.claude/skills から参照）。自分の workspace を持つ（ルートの exclude）
 ├─ security/             # ペネトレーションテスト（標的の起動・smoke・静的検査・ZAP・範囲を守るフック。結果は security/out/（git 管理外）。docs/security-testing.md）
 └─ deploy/               # launchd plist, 起動スクリプト。docker/ は Linux サーバー向けの任意の Docker（docs/docker.md）
 
@@ -188,6 +190,9 @@ Claude Code には ECC（github.com/affaan-m/ECC）から、このプロジェ�
 - skills・commands・agents・rules は ECC から選んだ Markdown だけをコミットしている。hooks は Mac ごとに `scripts/setup_ecc.sh` で入れる
   （Node 18 以上が要る。版はスクリプトの ECC_REF で固定。生成物の .claude/scripts/・hooks/・ecc/・settings.local.json は git 管理外）
 - hooks のプロファイルは .claude/settings.json の `ECC_HOOK_PROFILE=minimal`（standard にすると編集・危ないコマンドの前に確認を求める）
+- 影響の範囲を調べる code-review-graph（コードの関係の索引を MCP で渡す。.mcp.json で `serve --auto-watch`）は Mac ごとに
+  `scripts/setup_code_review_graph.sh` で入れる（索引の .code-review-graph/ は git 管理外）。使い方は skills の review-changes・explore-codebase・
+  debug-issue・refactor-safely。索引は場所を絞るためのもので、変える前には必ずコードとテストを読む
 - 部品を足すときは target/ecc-src（setup_ecc.sh が clone する）から、そのディレクトリ・ファイルだけを .claude/ にコピーする。
   インストーラの `--skills`・`--profile` は無関係な skills・全言語の rules まで入るので使わない
 

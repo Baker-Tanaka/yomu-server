@@ -84,7 +84,7 @@ flowchart LR
 必要なもの: Mac、[rustup](https://rustup.rs)、[Homebrew](https://brew.sh)、モデル用の空き容量（約 6GB）
 
 ```sh
-git clone https://github.com/Baker-Tanaka/yomu-server.git
+git clone --recurse-submodules https://github.com/Baker-Tanaka/yomu-server.git
 cd yomu-server
 
 # 必要なツール

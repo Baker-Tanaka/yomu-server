@@ -22,7 +22,11 @@ Claude Code では `/ui-review`（[.claude/skills/ui-review](../.claude/skills/u
 | `ui_diff.py` | 前後の PNG を画素で比べ、変わった範囲（16px の升目をまとめた矩形）だけを before / after の組で切り出す | 変わっていない画面は見せない。変わった所だけの小さい画像になる（例: ラベル 1 つの変更なら 128x72） |
 | `ui_lint.py` | main からの差分で足した行だけを点検: 英語だけの文言、egui のフォントで描けない文字（□ になる）、theme.rs 以外での色の直書き、11 未満の文字、スマホではみ出す固定幅、wasm での unwrap | コードを広く読まずに、機械で分かることを先に拾う |
 
-シナリオの書き方は `scripts/ui_snap.py` の先頭にあります。既定は [scripts/ui_scenarios/basic.json](../scripts/ui_scenarios/basic.json)（ライブラリ・論文を開く・語の選択・文の選択を desktop と mobile で）。
+シナリオの書き方は `scripts/ui_snap.py` の先頭にあります。
+egui のボタン・入力欄は、座標の代わりに役割と名前でも操作できます（`a11y_click`・`a11y_type`・`a11y_key`・`a11y_wait`・`a11y_outline`）。
+画面を `?a11y=1` で開くと、egui の AccessKit の木を `window.__egui_a11y` に出します（[vendor/egui-web-skills](../vendor/egui-web-skills)。git submodule。使い方は `.claude/skills/egui-web-testing`）。
+自前で描いた押せる部品は、`response.widget_info(...)` で役割と名前を付けてください（付けないと `Unknown` になり、名前で押せません）。
+検索欄など DOM の `<input>` を重ねた入力欄は木に入らないので、ふつうのセレクターで操作します。既定は [scripts/ui_scenarios/basic.json](../scripts/ui_scenarios/basic.json)（ライブラリ・論文を開く・語の選択・文の選択を desktop と mobile で）。
 ビューは desktop（1440×900）・laptop（1280×720）・mobile（390×844）と、iPhone 15 の Safari の縦の表示域に合わせた iphone15（393×659。ツールバーとアドレスバーを除いた高さ）。
 
 ## 手で使う

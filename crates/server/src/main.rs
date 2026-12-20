@@ -347,6 +347,7 @@ fn router(state: AppState, config: &Config) -> Router {
             post(pdfs::post_rename).delete(pdfs::delete_pdf),
         )
         .route("/pdfs/{id}/file", get(pdfs::get_file))
+        .route("/pdfs/{id}/open", post(pdfs::post_open))
         .route("/pdfs/shared/{key}", post(pdfs::post_import_shared))
         .merge(optional_routes(config))
         .route("/auth/me", get(auth::get_me))

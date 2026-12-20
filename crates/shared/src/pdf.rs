@@ -49,6 +49,13 @@ pub struct PdfListResponse {
     pub file_max_bytes: i64,
 }
 
+/// `POST /api/pdfs/{id}/open` の応答（開いたことを見た論文に残し、付箋を返す）
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PdfOpenResponse {
+    #[serde(default)]
+    pub bookmark: Option<crate::Bookmark>,
+}
+
 /// `POST /api/pdfs/{id}` — 題名を変える
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PdfRename {
@@ -71,9 +78,23 @@ pub fn pdf_id_of(paper_id: &str) -> Option<i64> {
         .filter(|n: &i64| *n > 0)
 }
 
+/// 一覧に出す論文の出どころ（PDF なら「PDF」、ほかは「arXiv:<ID>」）。
+pub fn paper_label(paper_id: &str) -> String {
+    let _ = paper_id;
+    todo!()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn labels_pdfs_as_pdf_and_others_by_id() {
+        assert_eq!(paper_label("pdf-4"), "PDF");
+        assert_eq!(paper_label("2406.01152"), "arXiv:2406.01152");
+        // pdf- で始まっても番号でなければ論文 ID として出す
+        assert_eq!(paper_label("pdf-x"), "arXiv:pdf-x");
+    }
 
     #[test]
     fn pdf_ids() {

@@ -25,6 +25,7 @@ mod palette;
 pub mod paper_graph;
 pub mod paper_packet;
 pub mod pdf;
+pub mod pdf_bookmark;
 pub mod pdf_outline;
 pub mod pdf_render;
 pub mod pdf_text;

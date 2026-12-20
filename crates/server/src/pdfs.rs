@@ -423,6 +423,45 @@ pub async fn get_file(
     Ok(resp)
 }
 
+/// `POST /api/pdfs/{id}/open` の本文。`source_url` は論文の URL から開いたときのその URL。
+#[derive(Debug, Default, Deserialize)]
+pub struct OpenBody {
+    #[serde(default)]
+    pub source_url: Option<String>,
+}
+
+/// 見た論文に残す、PDF の出どころの URL。許可したサイトの https の論文の URL だけを使う（ほかは捨てる）。
+pub fn visit_source(url: Option<&str>, allowed_hosts: &[String]) -> Option<String> {
+    let _ = (url, allowed_hosts);
+    todo!()
+}
+
+/// PDF を開いたことを見た論文に残し（HTML の論文と同じ一覧。#113）、その PDF の付箋を返す（#112）。
+/// 自分の PDF でなければ NotFound。`source_url` が無ければ、前に残した出どころを保つ。
+pub async fn record_open(
+    pool: &SqlitePool,
+    uid: i64,
+    id: i64,
+    source_url: Option<&str>,
+) -> AppResult<Option<paper_reader_shared::Bookmark>> {
+    let _ = (pool, uid, id, source_url);
+    todo!()
+}
+
+/// `POST /api/pdfs/{id}/open` body: `{ source_url? }` — 開いたことを残し、付箋を返す。
+pub async fn post_open(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+    body: Result<Json<OpenBody>, JsonRejection>,
+) -> AppResult<Json<paper_reader_shared::pdf::PdfOpenResponse>> {
+    let Json(req) =
+        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let source = visit_source(req.source_url.as_deref(), &state.config.allowed_hosts);
+    let bookmark = record_open(&state.db, user.id, id, source.as_deref()).await?;
+    Ok(Json(paper_reader_shared::pdf::PdfOpenResponse { bookmark }))
+}
+
 /// `POST /api/pdfs/{id}` body: `{ title }` — 題名を変える。
 pub async fn post_rename(
     State(state): State<AppState>,
@@ -552,6 +591,100 @@ mod tests {
         let sha = sha256_hex(body.clone()).await.unwrap();
         let name = format!("{}.pdf", &sha[..8]);
         store_with_sha(pool, uid, "t".into(), name, body, &sha, fetched, 25).await
+    }
+
+    fn hosts() -> Vec<String> {
+        ["arxiv.org", "chemrxiv.org", "www.biorxiv.org"]
+            .iter()
+            .map(|h| h.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn visit_source_keeps_only_allowed_https_paper_urls() {
+        let h = hosts();
+        assert_eq!(
+            visit_source(Some("https://arxiv.org/abs/2406.01152"), &h).as_deref(),
+            Some("https://arxiv.org/abs/2406.01152")
+        );
+        assert_eq!(visit_source(Some("http://arxiv.org/abs/2406.01152"), &h), None);
+        assert_eq!(visit_source(Some("https://evil.example/abs/1"), &h), None);
+        assert_eq!(visit_source(Some("javascript:alert(1)"), &h), None);
+        assert_eq!(visit_source(Some(""), &h), None);
+        assert_eq!(visit_source(None, &h), None);
+    }
+
+    async fn visits(pool: &SqlitePool, uid: i64) -> Vec<paper_reader_shared::RecentPaper> {
+        crate::db::list_visits(pool, uid, 50).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn opening_a_pdf_records_it_in_visited_papers() {
+        let pool = test_pool().await;
+        let pdf = put(&pool, 1, b"%PDF-open-", false).await.unwrap();
+        let src = "https://arxiv.org/abs/2406.01152";
+        record_open(&pool, 1, pdf.id, Some(src)).await.unwrap();
+        let v = visits(&pool, 1).await;
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].id, pdf.paper_id());
+        assert_eq!(v[0].title, pdf.title);
+        assert_eq!(v[0].source_url, src);
+        assert_eq!(v[0].open_count, 1);
+        // 見た論文から開き直す（出どころは分からない）: 前の出どころを保ち、回数を数える
+        record_open(&pool, 1, pdf.id, None).await.unwrap();
+        let v = visits(&pool, 1).await;
+        assert_eq!(v[0].source_url, src);
+        assert_eq!(v[0].open_count, 2);
+        // ほかの人の一覧には出ない
+        assert!(visits(&pool, 2).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_uploaded_pdf_without_a_source_points_at_its_file() {
+        let pool = test_pool().await;
+        let pdf = put(&pool, 1, b"%PDF-upl--", false).await.unwrap();
+        record_open(&pool, 1, pdf.id, None).await.unwrap();
+        assert_eq!(visits(&pool, 1).await[0].source_url, pdf.file_url());
+    }
+
+    #[tokio::test]
+    async fn someone_elses_pdf_cannot_be_opened_or_recorded() {
+        let pool = test_pool().await;
+        let pdf = put(&pool, 1, b"%PDF-priv-", false).await.unwrap();
+        let err = record_open(&pool, 2, pdf.id, None).await.unwrap_err();
+        assert!(matches!(err, AppError::NotFound(_)));
+        assert!(visits(&pool, 2).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn opening_returns_the_pdf_bookmark() {
+        let pool = test_pool().await;
+        let pdf = put(&pool, 1, b"%PDF-bm---", false).await.unwrap();
+        assert_eq!(record_open(&pool, 1, pdf.id, None).await.unwrap(), None);
+        crate::db::put_bookmark(&pool, 1, &pdf.paper_id(), 3, 120, "Intro")
+            .await
+            .unwrap();
+        let b = record_open(&pool, 1, pdf.id, None).await.unwrap().unwrap();
+        assert_eq!((b.block, b.offset, b.snippet.as_str()), (3, 120, "Intro"));
+        // ほかの人の付箋は返さない
+        let other = put(&pool, 2, b"%PDF-bm---", false).await.unwrap();
+        assert_eq!(record_open(&pool, 2, other.id, None).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_pdf_removes_its_visit_and_bookmark() {
+        let pool = test_pool().await;
+        let pdf = put(&pool, 1, b"%PDF-del--", false).await.unwrap();
+        record_open(&pool, 1, pdf.id, None).await.unwrap();
+        crate::db::put_bookmark(&pool, 1, &pdf.paper_id(), 1, 0, "x")
+            .await
+            .unwrap();
+        assert!(remove(&pool, 1, pdf.id).await.unwrap());
+        assert!(visits(&pool, 1).await.is_empty());
+        assert_eq!(
+            crate::db::get_bookmark(&pool, 1, &pdf.paper_id()).await.unwrap(),
+            None
+        );
     }
 
     #[tokio::test]

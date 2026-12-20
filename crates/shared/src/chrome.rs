@@ -124,13 +124,13 @@ mod tests {
                 share: true
             }
         );
-        // PDF は付箋と文字の大きさを使えない（拡大は PDF の道具の行）
+        // PDF は文字の大きさを使えない（拡大は PDF の道具の行）。付箋はページと位置で貼れる（#112）
         let pdf = header_model(false, Some(PaperKind::Pdf));
         assert_eq!(
             pdf,
             HeaderModel {
                 font_size: false,
-                bookmark: false,
+                bookmark: true,
                 share: true
             }
         );

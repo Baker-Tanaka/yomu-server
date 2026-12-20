@@ -2,6 +2,7 @@
 
 pub mod account;
 pub mod ai_import;
+pub mod auto_explain;
 pub mod backup;
 pub mod chrome;
 pub mod citations;

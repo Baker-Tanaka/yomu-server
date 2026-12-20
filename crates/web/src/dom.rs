@@ -1285,6 +1285,19 @@ pub fn load_bool(key: &str, default: bool) -> bool {
         .unwrap_or(default)
 }
 
+/// localStorage に保存した文字列の設定（無ければ None）。
+pub fn load_string(key: &str) -> Option<String> {
+    web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|s| s.get_item(key).ok().flatten())
+}
+
+pub fn save_string(key: &str, value: &str) {
+    if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+        let _ = storage.set_item(key, value);
+    }
+}
+
 pub fn save_bool(key: &str, value: bool) {
     if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
         let _ = storage.set_item(key, if value { "true" } else { "false" });

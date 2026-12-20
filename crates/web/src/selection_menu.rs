@@ -248,6 +248,22 @@ fn build(doc: &Document) -> Option<Element> {
     Some(menu)
 }
 
+/// 浮かぶメニューの「解説する」を出すか（選んだらすぐ解説する設定なら、同じ操作が 2 か所にならないよう隠す）。
+pub fn show_explain(visible: bool) {
+    let Some(button) = document().and_then(|d| {
+        d.query_selector(&format!("#{MENU_ID} [{ACTION_ATTR}=\"explain\"]"))
+            .ok()
+            .flatten()
+    }) else {
+        return;
+    };
+    if visible {
+        let _ = button.remove_attribute("hidden");
+    } else {
+        let _ = button.set_attribute("hidden", "");
+    }
+}
+
 /// メニューが対象にしている語・文。
 pub fn current_text() -> String {
     TEXT.with(|t| t.borrow().clone())

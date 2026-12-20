@@ -186,8 +186,15 @@ impl App {
     fn auto_explain_setting(&mut self, ui: &mut egui::Ui) {
         let mut s = self.shared.borrow_mut();
         let mut auto = s.auto_explain;
-        if ui.checkbox(&mut auto, "選択したら自動で解説").changed() {
-            s.auto_explain = auto;
+        let a = ui
+            .checkbox(&mut auto.sentences, "英文・数式を選んだら、すぐに解説する")
+            .changed();
+        let b = ui
+            .checkbox(&mut auto.words, "単語を選んだら、AI の解説も始める")
+            .on_hover_text("辞書の訳はいつでもすぐ出ます。オンにすると AI の解説も毎回始めます")
+            .changed();
+        if a || b {
+            s.set_auto_explain(auto);
         }
     }
 

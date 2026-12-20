@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use eframe::egui;
+use paper_reader_shared::auto_explain::{AutoExplain, LlmReadiness, should_auto_explain};
 use paper_reader_shared::issue::{IssueCreated, IssueStateFilter, IssueSummary};
 use paper_reader_shared::{
     ChatMessage, ChatRequest, ChatRole, DictResponse, ExplainRequest, ExplainStyle, ExplainTag,
@@ -363,6 +364,8 @@ impl Default for Feedback {
 const SHOW_KANA_KEY: &str = "paper-reader.show-kana";
 /// スラッシュリーディングを表示するかの設定を保存する localStorage のキー
 const SHOW_SLASH_KEY: &str = "paper-reader.show-slash";
+/// 自動で解説するか（AutoExplain::encode）
+const AUTO_EXPLAIN_KEY: &str = "paper-reader.auto-explain";
 
 /// 履歴の読み込み状態。
 #[derive(Debug, Clone, Default)]
@@ -484,8 +487,8 @@ pub struct Shared {
     store_warning_dismissed: bool,
     pub explain: Explain,
     pub health: HealthStatus,
-    /// 選択を確定したら自動で解説する（既定は手動）
-    pub auto_explain: bool,
+    /// 選択を確定したら自動で解説する（既定は英文・数式だけ自動）
+    pub auto_explain: AutoExplain,
     /// 選択ごとに増える番号。古い選択に対する辞書の応答を捨てるために使う
     selection_seq: u64,
     pub history: HistoryStatus,
@@ -548,6 +551,9 @@ impl Shared {
             recent: crate::recent::RecentWords::load(),
             show_recent: dom::load_bool(crate::recent::SHOW_KEY, true),
             show_slash: dom::load_bool(SHOW_SLASH_KEY, true),
+            auto_explain: dom::load_string(AUTO_EXPLAIN_KEY)
+                .and_then(|v| AutoExplain::decode(&v))
+                .unwrap_or_default(),
             local: crate::local_llm::LocalLlm::load_settings(),
             words: Words {
                 stale: true,
@@ -570,6 +576,32 @@ impl Shared {
             },
             ..Self::default()
         }
+    }
+
+    pub fn set_auto_explain(&mut self, value: AutoExplain) {
+        self.auto_explain = value;
+        dom::save_string(AUTO_EXPLAIN_KEY, &value.encode());
+    }
+
+    /// 自動で解説してよいかに関わる、LLM の状態。
+    pub fn llm_readiness(&self) -> LlmReadiness {
+        match &self.health {
+            HealthStatus::Ok(h) if h.llm == Some(false) || h.model_available == Some(false) => {
+                LlmReadiness::Unavailable
+            }
+            HealthStatus::Ok(h) if h.llm == Some(true) => LlmReadiness::Ready,
+            _ => LlmReadiness::Unknown,
+        }
+    }
+
+    /// この種類の選択で、押さなくても解説を始めるか。
+    pub fn should_auto_explain(&self, mode: Mode) -> bool {
+        should_auto_explain(
+            self.auto_explain,
+            mode,
+            self.features.default_style(mode).is_some(),
+            self.llm_readiness(),
+        )
     }
 
     pub fn set_show_slash(&mut self, on: bool) {
@@ -631,21 +663,16 @@ impl Shared {
 /// 本文での新しい選択を反映する。単語なら辞書を引いて履歴に残し、自動解説が有効なら解説も始める。
 /// 英語・数式・学術のうちオフの機能は、選択しても動かさない（英語がオフなら辞書も引かない）。
 pub fn on_select(this: &SharedRef, ctx: &egui::Context, info: SelectionInfo) {
-    let (english, any_feature) = {
-        let s = this.borrow();
-        (
-            s.features.english,
-            s.features.default_style(info.mode).is_some(),
-        )
-    };
+    let english = this.borrow().features.english;
     if info.mode == Mode::Word && english {
         record_history(this, ctx, &info, Vec::new());
     }
     let auto = {
         let mut s = this.borrow_mut();
         s.tab = Tab::Explain;
-        s.auto_explain && any_feature
+        s.should_auto_explain(info.mode)
     };
+    crate::selection_menu::show_explain(!auto);
     // スマホでは選んでいる間はシートを上げない（つまみで範囲を調整している本文が隠れるため）。
     // 開いていたら「少し」に下げ、上の小さな表示（単語は和訳、英文は「解説する」）にする
     if dom::is_mobile() && dom::sheet() > dom::Sheet::Peek {
@@ -716,10 +743,7 @@ pub fn on_paste(this: &SharedRef, ctx: &egui::Context, raw: &str) {
     let (english, auto) = {
         let mut s = this.borrow_mut();
         s.tab = Tab::Explain;
-        (
-            s.features.english,
-            s.auto_explain && s.features.default_style(mode).is_some(),
-        )
+        (s.features.english, s.should_auto_explain(mode))
     };
     if mode == Mode::Word && english {
         record_history(this, ctx, &info, Vec::new());
@@ -1404,7 +1428,7 @@ pub fn set_features(this: &SharedRef, ctx: &egui::Context, features: FeatureSett
         // 補助輪モードをオンにしたら、選んだらすぐ解説し、英文はスラッシュリーディングも付ける
         // （あとから個別にオフにできる）
         if features.guided && !s.features.guided {
-            s.auto_explain = true;
+            s.set_auto_explain(AutoExplain::GUIDED);
             s.set_show_slash(true);
         }
         s.features = features.clone();

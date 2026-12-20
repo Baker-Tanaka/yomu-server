@@ -791,6 +791,15 @@ pub async fn fetch_pdfs() -> Result<paper_reader_shared::pdf::PdfListResponse, S
     get_json("/api/pdfs").await
 }
 
+/// PDF を開いたことを見た論文に残し（#113）、その PDF の付箋を受け取る（#112）。
+pub async fn record_pdf_open(
+    id: i64,
+    source_url: Option<String>,
+) -> Result<paper_reader_shared::pdf::PdfOpenResponse, String> {
+    let body = serde_json::json!({ "source_url": source_url });
+    post_json(&format!("/api/pdfs/{id}/open"), Some(&body)).await
+}
+
 pub async fn rename_pdf(id: i64, title: &str) -> Result<paper_reader_shared::pdf::PdfItem, String> {
     let req = paper_reader_shared::pdf::PdfRename {
         title: title.to_string(),

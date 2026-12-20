@@ -560,9 +560,8 @@ impl PaperReaderApp {
         let (has_paper, bookmark, error) = {
             let s = self.shared.borrow();
             (
-                // PDF の文字のレイヤーは段落の番号を持たないので、付箋は arXiv の論文だけ
-                s.paper_ref()
-                    .is_some_and(|(id, _)| paper_reader_shared::pdf::pdf_id_of(&id).is_none()),
+                // PDF はページとページの中の位置で貼る（#112）
+                s.paper_ref().is_some(),
                 s.bookmark.clone(),
                 s.bookmark_error.clone(),
             )
@@ -621,7 +620,7 @@ impl PaperReaderApp {
         if ui
             .button(label)
             .on_hover_text(
-                "本文で選択している段落、無ければ画面のいちばん上の段落に貼ります。次に開くとそこから表示します",
+                "本文で選択している段落（PDF は行）、無ければ画面のいちばん上に貼ります。次に開くとそこから表示します",
             )
             .clicked()
         {
@@ -1451,10 +1450,22 @@ impl PaperReaderApp {
                 // タグとメモは「タグ・メモ」で開く
                 ui.add_space(6.0);
                 let is_pdf = paper_reader_shared::pdf::pdf_id_of(&id).is_some();
-                let key = paper_reader_shared::library::arxiv_base_id(&id)
-                    .unwrap_or(&id)
-                    .to_string();
+                // PDF のタグ・メモは共有キー（中身の SHA-256）に付ける（HTML の論文と同じく使えるように）
+                let pdf_share = self.shared.borrow().current_pdf_share();
+                let pdf_key = pdf_share
+                    .as_ref()
+                    .filter(|(_, key, _)| paper_reader_shared::pdf::is_share_key(key))
+                    .map(|(_, key, _)| paper_reader_shared::mylib::pdf_tag_key(key));
+                // 論文のサイトから取ってきた PDF なら、その論文のページ
+                let pdf_source = pdf_share.and_then(|(_, _, url)| url);
+                let key = match &pdf_key {
+                    Some(k) => k.clone(),
+                    None => paper_reader_shared::library::arxiv_base_id(&id)
+                        .unwrap_or(&id)
+                        .to_string(),
+                };
                 let openable = paper_reader_shared::is_openable_paper_id(&key);
+                let taggable = openable || pdf_key.is_some();
                 let open_id = ui.make_persistent_id(("paper_strip_open", &key));
                 let mut open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
                 ui.horizontal_wrapped(|ui| {
@@ -1466,6 +1477,8 @@ impl PaperReaderApp {
                     theme::chip(ui, &chip, p.accent, p.accent_soft).on_hover_text(title.clone());
                     if openable {
                         crate::mylib_view::mine_button(ui, &p, &id, &title, &[]);
+                    }
+                    if taggable {
                         let label = if open {
                             "タグ・メモ ▴"
                         } else {
@@ -1476,11 +1489,9 @@ impl PaperReaderApp {
                             ui.data_mut(|d| d.insert_temp(open_id, open));
                         }
                     }
-                    if !is_pdf {
-                        ui.hyperlink_to(
-                            RichText::new("原文 ↗").size(crate::theme::body()),
-                            source_url,
-                        );
+                    let original = if is_pdf { pdf_source } else { Some(source_url) };
+                    if let Some(url) = original {
+                        ui.hyperlink_to(RichText::new("原文 ↗").size(crate::theme::body()), url);
                     }
                     if theme::quiet_button(ui, "別の論文を開く")
                         .on_hover_text("「論文」タブに切り替えて、URL・ID の欄を出します")
@@ -1490,7 +1501,7 @@ impl PaperReaderApp {
                         self.focus_input = true;
                     }
                 });
-                if openable && open {
+                if taggable && open {
                     theme::card(ui, |ui| {
                         crate::mylib_view::tag_row(ui, &p, &key);
                         crate::note_view::note_box(ui, &p, &key, true);
@@ -1776,7 +1787,7 @@ impl PaperReaderApp {
         }
         match action {
             Some((ReadLaterAction::Open, id)) => {
-                state::open_paper(&self.shared, &ctx, paper_reader_shared::paper_open_url(&id));
+                state::open_by_id(&self.shared, &ctx, &id);
             }
             Some((ReadLaterAction::Remove, id)) => {
                 state::remove_read_later(&self.shared, &ctx, id);
@@ -1854,7 +1865,7 @@ impl PaperReaderApp {
         }
         match action {
             Some(PaperAction::Open(id)) => {
-                state::open_paper(&self.shared, &ctx, paper_reader_shared::paper_open_url(&id));
+                state::open_by_id(&self.shared, &ctx, &id);
             }
             Some(PaperAction::Remove { id, purge }) => {
                 state::delete_recent_paper(&self.shared, &ctx, id, purge);
@@ -1964,7 +1975,7 @@ impl PaperReaderApp {
             }
             Some(HistoryAction::Delete(id)) => state::delete_history_entry(&self.shared, &ctx, id),
             Some(HistoryAction::OpenPaper(id)) => {
-                state::open_paper(&self.shared, &ctx, paper_reader_shared::paper_open_url(&id));
+                state::open_by_id(&self.shared, &ctx, &id);
             }
             None => {}
         }
@@ -3863,7 +3874,7 @@ fn paper_row(
         }
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new(format!("arXiv:{}", paper.id))
+                RichText::new(paper_reader_shared::pdf::paper_label(&paper.id))
                     .size(crate::theme::caption())
                     .color(p.weak),
             );

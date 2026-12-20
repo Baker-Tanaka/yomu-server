@@ -511,7 +511,8 @@ pub fn open_graph(this: &SharedRef, ctx: &egui::Context, id: &str, title: &str) 
 /// 論文を開いて、読む画面に戻る（arXiv・bioRxiv・medRxiv・ChemRxiv）。
 fn open_paper(this: &SharedRef, ctx: &egui::Context, id: &str) {
     close(this, ctx);
-    state::open_paper(this, ctx, paper_reader_shared::paper_open_url(id));
+    // PDF（pdf-<番号>）は自分の PDF から開く（#113）
+    state::open_by_id(this, ctx, id);
 }
 
 /// 共有された論文を読み直す。
@@ -1377,10 +1378,14 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
         if paper.bookmarked {
             meta.push_str("・\u{E3E2} 付箋の位置から");
         }
-        let action = paper_reader_shared::pdf::pdf_id_of(&paper.id)
-            .is_none()
-            .then(|| Action::Open(paper.id.clone()));
-        row(ui, &paper.title, meta, action, actions);
+        // PDF（pdf-<番号>）も open_by_id が自分の PDF から開く（#113）
+        row(
+            ui,
+            &paper.title,
+            meta,
+            Some(Action::Open(paper.id.clone())),
+            actions,
+        );
     }
     ui.add_space(8.0);
 

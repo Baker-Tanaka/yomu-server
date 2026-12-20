@@ -18,20 +18,51 @@ pub struct PdfSpot {
 
 /// 貼る付箋の本文を作る。
 pub fn to_put(paper_id: &str, spot: PdfSpot, snippet: &str) -> BookmarkPut {
-    let _ = (paper_id, spot, snippet);
-    todo!()
+    let y = if spot.y.is_finite() {
+        spot.y.max(0.0)
+    } else {
+        0.0
+    };
+    BookmarkPut {
+        paper_id: paper_id.to_string(),
+        block: spot.page.max(1),
+        offset: y.round() as u32,
+        snippet: snippet.to_string(),
+    }
 }
 
 /// 保存した付箋を、`page_count` ページの PDF の位置に戻す。ページが無ければ None（別の PDF・版が変わった）。
 pub fn spot_of(bookmark: &Bookmark, page_count: u32) -> Option<PdfSpot> {
-    let _ = (bookmark, page_count);
-    todo!()
+    (1..=page_count)
+        .contains(&bookmark.block)
+        .then_some(PdfSpot {
+            page: bookmark.block,
+            y: bookmark.offset as f32,
+        })
 }
 
 /// 付箋の書き出し: `y` より下（その行を含む）の最初の行の文字。文字が無ければ「p. <page>」。
 pub fn snippet_at(glyphs: &[TextGlyph], page: u32, y: f32) -> String {
-    let _ = (glyphs, page, y, MAX_BOOKMARK_SNIPPET_CHARS);
-    todo!()
+    // その位置を含む行（下端が位置より下）のうち、いちばん上の行
+    let line_top = glyphs
+        .iter()
+        .filter(|g| g.y1 > y && !g.text.trim().is_empty())
+        .map(|g| g.y0)
+        .min_by(f32::total_cmp);
+    let Some(top) = line_top else {
+        return format!("p. {page}");
+    };
+    let mut line: Vec<&TextGlyph> = glyphs
+        .iter()
+        .filter(|g| (g.center_y() - (top + g.height() / 2.0)).abs() <= g.height().max(1.0) / 2.0)
+        .collect();
+    line.sort_by(|a, b| a.x0.total_cmp(&b.x0));
+    let text: String = line.iter().map(|g| g.text.as_str()).collect();
+    let text = crate::normalize_whitespace(&text);
+    if text.is_empty() {
+        return format!("p. {page}");
+    }
+    text.chars().take(MAX_BOOKMARK_SNIPPET_CHARS).collect()
 }
 
 #[cfg(test)]
@@ -70,7 +101,15 @@ mod tests {
     fn put_clamps_negative_and_non_finite_positions_to_the_page_top() {
         assert_eq!(to_put("pdf-1", PdfSpot { page: 1, y: -8.0 }, "").offset, 0);
         assert_eq!(
-            to_put("pdf-1", PdfSpot { page: 1, y: f32::NAN }, "").offset,
+            to_put(
+                "pdf-1",
+                PdfSpot {
+                    page: 1,
+                    y: f32::NAN
+                },
+                ""
+            )
+            .offset,
             0
         );
         // ページ 0 は無いので 1 にする

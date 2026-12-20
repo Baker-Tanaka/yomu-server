@@ -80,8 +80,11 @@ pub fn pdf_id_of(paper_id: &str) -> Option<i64> {
 
 /// 一覧に出す論文の出どころ（PDF なら「PDF」、ほかは「arXiv:<ID>」）。
 pub fn paper_label(paper_id: &str) -> String {
-    let _ = paper_id;
-    todo!()
+    if pdf_id_of(paper_id).is_some() {
+        "PDF".to_string()
+    } else {
+        format!("arXiv:{paper_id}")
+    }
 }
 
 #[cfg(test)]

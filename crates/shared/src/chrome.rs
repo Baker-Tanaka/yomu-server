@@ -41,7 +41,7 @@ impl RibbonSide {
 pub enum PaperKind {
     /// arXiv などの HTML（付箋・文字の大きさが使える）
     Html,
-    /// アップロードした PDF（付箋は使えない。拡大は PDF の道具の行で）
+    /// アップロードした PDF（文字の大きさの代わりに、PDF の道具の行で拡大する）
     Pdf,
 }
 
@@ -58,7 +58,8 @@ pub fn header_model(library_open: bool, paper: Option<PaperKind>) -> HeaderModel
     match (library_open, paper) {
         (false, Some(kind)) => HeaderModel {
             font_size: kind == PaperKind::Html,
-            bookmark: kind == PaperKind::Html,
+            // PDF の付箋はページとページの中の位置で貼る（#112）
+            bookmark: true,
             share: true,
         },
         _ => HeaderModel::default(),

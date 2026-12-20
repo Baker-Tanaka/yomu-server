@@ -432,8 +432,13 @@ pub struct OpenBody {
 
 /// 見た論文に残す、PDF の出どころの URL。許可したサイトの https の論文の URL だけを使う（ほかは捨てる）。
 pub fn visit_source(url: Option<&str>, allowed_hosts: &[String]) -> Option<String> {
-    let _ = (url, allowed_hosts);
-    todo!()
+    let url = url?.trim();
+    if url.is_empty() || !url.starts_with("https://") {
+        return None;
+    }
+    crate::preprints::parse_source(url, allowed_hosts)
+        .ok()
+        .map(|_| url.to_string())
 }
 
 /// PDF を開いたことを見た論文に残し（HTML の論文と同じ一覧。#113）、その PDF の付箋を返す（#112）。
@@ -444,8 +449,27 @@ pub async fn record_open(
     id: i64,
     source_url: Option<&str>,
 ) -> AppResult<Option<paper_reader_shared::Bookmark>> {
-    let _ = (pool, uid, id, source_url);
-    todo!()
+    let Some(item) = get_item(pool, uid, id).await? else {
+        return Err(AppError::NotFound("その PDF はありません".into()));
+    };
+    let paper_id = item.paper_id();
+    let now = now_secs();
+    sqlx::query(
+        "INSERT INTO paper_visits (user_id, paper_id, title, source_url, first_opened_at, last_opened_at, open_count)
+         VALUES (?1, ?2, ?3, COALESCE(?4, ?5), ?6, ?6, 1)
+         ON CONFLICT(user_id, paper_id) DO UPDATE SET title = excluded.title,
+           source_url = COALESCE(?4, paper_visits.source_url),
+           last_opened_at = excluded.last_opened_at, open_count = paper_visits.open_count + 1",
+    )
+    .bind(uid)
+    .bind(&paper_id)
+    .bind(&item.title)
+    .bind(source_url)
+    .bind(item.file_url())
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(crate::db::get_bookmark(pool, uid, &paper_id).await?)
 }
 
 /// `POST /api/pdfs/{id}/open` body: `{ source_url? }` — 開いたことを残し、付箋を返す。
@@ -521,6 +545,18 @@ async fn remove(pool: &SqlitePool, uid: i64, id: i64) -> sqlx::Result<bool> {
     let Some(sha) = sha else {
         return Ok(false);
     };
+    // 消した PDF は開けないので、見た論文と付箋からも外す（#113）
+    let paper_id = format!("{}{id}", paper_reader_shared::pdf::PDF_PAPER_PREFIX);
+    for sql in [
+        "DELETE FROM paper_visits WHERE user_id = ? AND paper_id = ?",
+        "DELETE FROM paper_bookmarks WHERE user_id = ? AND paper_id = ?",
+    ] {
+        sqlx::query(sql)
+            .bind(uid)
+            .bind(&paper_id)
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query(
         "UPDATE shares SET revoked_at = ?, revoked_by = ?
          WHERE owner_id = ? AND kind = 'pdf' AND ref_id = ? AND revoked_at IS NULL",
@@ -607,7 +643,10 @@ mod tests {
             visit_source(Some("https://arxiv.org/abs/2406.01152"), &h).as_deref(),
             Some("https://arxiv.org/abs/2406.01152")
         );
-        assert_eq!(visit_source(Some("http://arxiv.org/abs/2406.01152"), &h), None);
+        assert_eq!(
+            visit_source(Some("http://arxiv.org/abs/2406.01152"), &h),
+            None
+        );
         assert_eq!(visit_source(Some("https://evil.example/abs/1"), &h), None);
         assert_eq!(visit_source(Some("javascript:alert(1)"), &h), None);
         assert_eq!(visit_source(Some(""), &h), None);
@@ -682,7 +721,9 @@ mod tests {
         assert!(remove(&pool, 1, pdf.id).await.unwrap());
         assert!(visits(&pool, 1).await.is_empty());
         assert_eq!(
-            crate::db::get_bookmark(&pool, 1, &pdf.paper_id()).await.unwrap(),
+            crate::db::get_bookmark(&pool, 1, &pdf.paper_id())
+                .await
+                .unwrap(),
             None
         );
     }

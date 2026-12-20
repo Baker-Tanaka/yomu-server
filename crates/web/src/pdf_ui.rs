@@ -21,6 +21,9 @@ const ZOOM_SPEED: f32 = 0.27;
 const TOUCH_SLOP: f32 = 8.0;
 /// 決めたスクロールの位置を当て続けるフレーム数（最初のフレームは前の大きさで切り詰められるため）
 const OFFSET_FRAMES: u8 = 2;
+/// 付箋の印の幅の半分と高さ（画面の px）
+const BOOKMARK_MARK_W: f32 = 4.0;
+const BOOKMARK_MARK_H: f32 = 18.0;
 
 /// PDF を開いていないとき（開いている途中）。
 pub fn blank(ui: &mut egui::Ui) {
@@ -363,6 +366,15 @@ fn draw_pages(
                     p.weak,
                 );
             }
+        }
+        // 付箋（#112）: ページの左端に、貼った位置の印
+        if let Some(spot) = view.bookmark.filter(|b| b.page as usize == i + 1) {
+            let y = r.top() + spot.y * scale;
+            let mark = Rect::from_min_max(
+                Pos2::new(r.left() - BOOKMARK_MARK_W, y),
+                Pos2::new(r.left() + BOOKMARK_MARK_W, y + BOOKMARK_MARK_H),
+            );
+            painter.rect_filled(mark, 2.0, theme::BOOKMARK);
         }
     }
     view.current_page = current.unwrap_or(view.pages.len() as u32);

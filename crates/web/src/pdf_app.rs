@@ -13,6 +13,7 @@
 use std::cell::{Cell, RefCell};
 
 use eframe::egui;
+use paper_reader_shared::pdf_bookmark::PdfSpot;
 use paper_reader_shared::pdf_render::{ImageBox, PageSize, TextGlyph, WorkerRequest, capped_scale};
 use paper_reader_shared::zoom::{clamp_zoom, parse_saved_zoom};
 use wasm_bindgen::JsCast;
@@ -170,6 +171,8 @@ pub(crate) struct View {
     pub reading: crate::pdf_toc::Reading,
     /// 共有リンクの引用（#93）: 文字が届いたら、このページ（0 から）でこの文字を探して選ぶ
     pub pending_quote: Option<(usize, String)>,
+    /// 付箋（#112）の位置。ページの左に印を出す
+    pub bookmark: Option<PdfSpot>,
     pub error: Option<String>,
     /// 前の描画の表示の範囲（画面の座標）・スクロールの位置・倍率（拡大の中心を求める）
     pub last_inner: egui::Rect,
@@ -220,6 +223,7 @@ impl View {
             scroll_to_point: None,
             reading: crate::pdf_toc::Reading::default(),
             pending_quote: None,
+            bookmark: None,
             error: None,
             last_inner: egui::Rect::NOTHING,
             last_offset: egui::Vec2::ZERO,
@@ -519,6 +523,57 @@ pub fn find_quote(page: u32, quote: String) {
             let page = page.clamp(1, view.pages.len() as u32);
             view.pending_quote = Some((page as usize - 1, quote));
             view.scroll_to_page = Some(page);
+        }
+    });
+    repaint();
+}
+
+/// 付箋を貼る位置と書き出し（#112）: 選んでいる文字（`use_selection` のとき）の行、無ければ画面のいちばん上の位置。
+/// PDF を表示していなければ None。
+pub fn reading_spot(use_selection: bool) -> Option<(PdfSpot, String)> {
+    VIEW.with(|v| {
+        let v = v.try_borrow().ok()?;
+        let view = v.as_ref()?;
+        let selected = use_selection.then_some(view.sel).flatten().and_then(|sel| {
+            let g = view.glyphs(sel.page)?.get(sel.a.min(sel.b))?;
+            Some(PdfSpot {
+                page: sel.page as u32 + 1,
+                y: g.y0,
+            })
+        });
+        let spot = selected.unwrap_or_else(|| {
+            let i = view.current_page.clamp(1, view.pages.len().max(1) as u32) as usize - 1;
+            let height = view.pages.get(i).map_or(0.0, |p| p.height);
+            PdfSpot {
+                page: i as u32 + 1,
+                y: view.page_frac * height,
+            }
+        });
+        let glyphs = view.glyphs(spot.page as usize - 1).unwrap_or(&[]);
+        let snippet = paper_reader_shared::pdf_bookmark::snippet_at(glyphs, spot.page, spot.y);
+        Some((spot, snippet))
+    })
+}
+
+/// ページ数（PDF を表示していなければ 0）。
+pub fn page_count() -> u32 {
+    VIEW.with(|v| {
+        v.borrow()
+            .as_ref()
+            .map_or(0, |view| view.pages.len() as u32)
+    })
+}
+
+/// 付箋の印を出す（None で消す）。`scroll` ならその位置まで移る。
+pub fn show_bookmark(spot: Option<PdfSpot>, scroll: bool) {
+    VIEW.with(|v| {
+        if let Ok(mut view) = v.try_borrow_mut()
+            && let Some(view) = view.as_mut()
+        {
+            view.bookmark = spot;
+            if scroll && let Some(spot) = spot {
+                view.scroll_to_point = Some((spot.page, spot.y));
+            }
         }
     });
     repaint();

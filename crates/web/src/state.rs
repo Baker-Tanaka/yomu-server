@@ -1724,6 +1724,10 @@ pub fn place_bookmark(this: &SharedRef, ctx: &egui::Context) {
     };
     // 本文の選択を覚えていても、アプリ側で解除していれば使わない
     let use_selection = this.borrow().selection.is_some();
+    if paper_reader_shared::pdf::pdf_id_of(&paper_id).is_some() {
+        place_pdf_bookmark(this, ctx, &paper_id, use_selection);
+        return;
+    }
     let Some(dom::ReadingLine {
         block,
         offset,
@@ -1762,12 +1766,57 @@ pub fn place_bookmark(this: &SharedRef, ctx: &egui::Context) {
     });
 }
 
+/// PDF に付箋を貼る（#112）: 選んでいる文字の行、無ければ画面のいちばん上の位置。
+fn place_pdf_bookmark(this: &SharedRef, ctx: &egui::Context, paper_id: &str, use_selection: bool) {
+    let Some((spot, snippet)) = crate::pdf_app::reading_spot(use_selection) else {
+        this.borrow_mut().bookmark_error = Some("付箋を貼る位置が見つかりません".into());
+        return;
+    };
+    let req = paper_reader_shared::pdf_bookmark::to_put(paper_id, spot, &snippet);
+    crate::pdf_app::show_bookmark(Some(spot), false);
+    let prev = {
+        let mut s = this.borrow_mut();
+        s.bookmark_error = None;
+        s.papers_stale = true;
+        s.bookmark.replace(paper_reader_shared::Bookmark {
+            block: req.block,
+            offset: req.offset,
+            snippet: req.snippet.clone(),
+            updated_at: (js_sys::Date::now() / 1000.0) as i64,
+        })
+    };
+    ctx.request_repaint();
+    let this = this.clone();
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(e) = crate::api::put_bookmark(&req).await {
+            restore_bookmark(&this, prev, format!("付箋を保存できません: {e}"));
+            ctx.request_repaint();
+        }
+    });
+}
+
+/// 表示中の論文が PDF か。
+fn showing_pdf(s: &Shared) -> bool {
+    s.paper_ref()
+        .is_some_and(|(id, _)| paper_reader_shared::pdf::pdf_id_of(&id).is_some())
+}
+
 /// 付箋の位置まで移る。
 pub fn jump_to_bookmark(this: &SharedRef) {
     let mut s = this.borrow_mut();
     let Some(b) = &s.bookmark else {
         return;
     };
+    if showing_pdf(&s) {
+        let spot = paper_reader_shared::pdf_bookmark::spot_of(b, crate::pdf_app::page_count());
+        if spot.is_none() {
+            s.bookmark_error =
+                Some("付箋のページが見つかりません（PDF が変わった可能性があります）".into());
+        }
+        crate::pdf_app::show_bookmark(spot, true);
+        return;
+    }
     if !dom::show_bookmark(b.block, b.offset, &b.snippet, dom::BookmarkScroll::Smooth) {
         s.bookmark_error =
             Some("付箋の行が見つかりません（論文の版が変わった可能性があります）".into());
@@ -1780,6 +1829,7 @@ pub fn remove_bookmark(this: &SharedRef, ctx: &egui::Context) {
         return;
     };
     dom::clear_bookmark();
+    crate::pdf_app::show_bookmark(None, false);
     let prev = {
         let mut s = this.borrow_mut();
         s.bookmark_error = None;
@@ -1800,11 +1850,18 @@ pub fn remove_bookmark(this: &SharedRef, ctx: &egui::Context) {
 /// 保存に失敗した付箋の操作を元に戻す。
 fn restore_bookmark(this: &SharedRef, prev: Option<paper_reader_shared::Bookmark>, error: String) {
     let mut s = this.borrow_mut();
-    match &prev {
-        Some(b) => {
-            dom::show_bookmark(b.block, b.offset, &b.snippet, dom::BookmarkScroll::None);
+    if showing_pdf(&s) {
+        let spot = prev.as_ref().and_then(|b| {
+            paper_reader_shared::pdf_bookmark::spot_of(b, crate::pdf_app::page_count())
+        });
+        crate::pdf_app::show_bookmark(spot, false);
+    } else {
+        match &prev {
+            Some(b) => {
+                dom::show_bookmark(b.block, b.offset, &b.snippet, dom::BookmarkScroll::None);
+            }
+            None => dom::clear_bookmark(),
         }
-        None => dom::clear_bookmark(),
     }
     s.bookmark = prev;
     s.bookmark_error = Some(error);
@@ -1846,46 +1903,77 @@ fn open_pdf_at(
         // 前の論文の選択・付箋の印などを片付けてから描く
         dom::set_paper_html("", &item.title);
         let result = crate::pdf_app::open(&item.file_url()).await;
-        let mut s = this.borrow_mut();
-        match result {
-            Ok(_) => {
-                if let Some(page) = page {
-                    crate::pdf_app::scroll_to_page(page);
+        {
+            let mut s = this.borrow_mut();
+            match result {
+                Ok(_) => {
+                    if let Some(page) = page {
+                        crate::pdf_app::scroll_to_page(page);
+                    }
+                    // 選んだ範囲のリンク（#93）: そのページでその文字を探して選ぶ
+                    if !quote.is_empty() {
+                        crate::pdf_app::find_quote(page.unwrap_or(1), quote);
+                    }
+                    s.pdf_share = Some((item.id, item.share_key.clone(), paper_url.clone()));
+                    s.bookmark = None;
+                    s.bookmark_error = None;
+                    s.papers_stale = true;
+                    s.selection = None;
+                    s.dict = DictStatus::Idle;
+                    s.abort_dict_ai();
+                    s.selection_seq += 1;
+                    s.explain.reset();
+                    s.history_stale = true;
+                    s.tab = Tab::Explain;
+                    if dom::is_mobile() {
+                        dom::set_sheet(dom::Sheet::Peek);
+                    }
+                    let via = std::mem::take(&mut s.trail_via_citation);
+                    s.trail.arrive(&item.paper_id(), &item.title, via);
+                    s.paper = PaperStatus::Loaded {
+                        id: item.paper_id(),
+                        source_url: paper_url.clone().unwrap_or_else(|| item.file_url()),
+                        title: item.title.clone(),
+                    };
                 }
-                // 選んだ範囲のリンク（#93）: そのページでその文字を探して選ぶ
-                if !quote.is_empty() {
-                    crate::pdf_app::find_quote(page.unwrap_or(1), quote);
+                Err(e) => {
+                    // 開けなかった: 道すじで向かっていた先と「引用から」の印を捨てる（次に開く論文に持ち越さない）
+                    s.trail.cancel_pending();
+                    s.trail_via_citation = false;
+                    s.paper = PaperStatus::Error(e);
+                    ctx.request_repaint();
+                    return;
                 }
-                s.pdf_share = Some((item.id, item.share_key.clone(), paper_url));
-                s.bookmark = None;
-                s.bookmark_error = None;
-                s.selection = None;
-                s.dict = DictStatus::Idle;
-                s.abort_dict_ai();
-                s.selection_seq += 1;
-                s.explain.reset();
-                s.history_stale = true;
-                s.tab = Tab::Explain;
-                if dom::is_mobile() {
-                    dom::set_sheet(dom::Sheet::Peek);
-                }
-                let via = std::mem::take(&mut s.trail_via_citation);
-                s.trail.arrive(&item.paper_id(), &item.title, via);
-                s.paper = PaperStatus::Loaded {
-                    id: item.paper_id(),
-                    source_url: item.file_url(),
-                    title: item.title,
-                };
-            }
-            Err(e) => {
-                // 開けなかった: 道すじで向かっていた先と「引用から」の印を捨てる（次に開く論文に持ち越さない）
-                s.trail.cancel_pending();
-                s.trail_via_citation = false;
-                s.paper = PaperStatus::Error(e);
             }
         }
         ctx.request_repaint();
+        // 見た論文に残し（#113）、付箋があればその位置へ移る（#112。共有リンクの位置があればそちらを優先し、付箋は印だけ）
+        let jump = page.is_none();
+        let recorded = crate::api::record_pdf_open(item.id, paper_url).await;
+        let mut s = this.borrow_mut();
+        if s.paper_ref().map(|(id, _)| id) != Some(item.paper_id()) {
+            return;
+        }
+        s.papers_stale = true;
+        match recorded {
+            Ok(r) => apply_pdf_bookmark(&mut s, r.bookmark, jump),
+            Err(e) => log::warn!("PDF を見た論文に残せません: {e}"),
+        }
+        ctx.request_repaint();
     });
+}
+
+/// 開いた PDF の付箋を印にし、`jump` ならその位置へ移る。ページが無ければ（別の版など）知らせる。
+fn apply_pdf_bookmark(s: &mut Shared, bookmark: Option<paper_reader_shared::Bookmark>, jump: bool) {
+    let spot = bookmark
+        .as_ref()
+        .and_then(|b| paper_reader_shared::pdf_bookmark::spot_of(b, crate::pdf_app::page_count()));
+    if bookmark.is_some() && spot.is_none() {
+        s.bookmark_error =
+            Some("付箋のページが見つかりません（PDF が変わった可能性があります）".into());
+    }
+    crate::pdf_app::show_bookmark(spot, jump);
+    s.bookmark = bookmark;
 }
 
 /// 共有リンクで開いた論文があれば開く（ログインしてから 1 度だけ）。

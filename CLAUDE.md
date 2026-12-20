@@ -149,10 +149,11 @@ GET  /api/health                … サーバーと LLM ランタイムの疎通
 GET  /api/auth/me / POST /api/auth/login / POST /api/auth/logout / POST /api/auth/setup / POST /api/auth/password
                                  … アカウント（ID とパスワード、Cookie のセッション）。setup は利用者が 0 人のときに最初のWebアプリのアドミンを作る
                                    （tailnet の利用者と Mac 上からだけ）
-GET  /api/pdfs / POST /api/pdfs?name= / GET /api/pdfs/{id}/file / POST /api/pdfs/{id} / DELETE /api/pdfs/{id}
+GET  /api/pdfs / POST /api/pdfs?name= / GET /api/pdfs/{id}/file / POST /api/pdfs/{id} / DELETE /api/pdfs/{id} / POST /api/pdfs/{id}/open
                                  … アップロードした PDF の一覧・アップロード（本文に PDF をそのまま）・中身・題名の変更・削除。
                                    本人だけが見られる。画面は Rust の hayro（crates/pdf-worker、Web Worker の wasm）で描き、
                                    左ペインの 2 つ目の egui（#pdf_canvas）に出す。文字の位置も hayro で取り出し、選択は egui で行う
+                                   open は開いたことを見た論文に残し（#113）、その PDF の付箋（ページとページの中の位置。#112）を返す
 POST /api/pdfs/shared/{key}     … PDF の共有リンク（/?pdf=<共有キー = 中身の SHA-256>&p=<ページ>）を開いた人の PDF に、その PDF を加えて返す
 GET  /api/users / POST /api/users / POST /api/users/{id} / DELETE /api/users/{id}
                                  … 利用者の管理（Webアプリのアドミンだけ）。追加のときに、アカウントを作る前のデータ（user_id = 0）を引き継がせられる

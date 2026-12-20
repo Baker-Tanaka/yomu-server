@@ -52,13 +52,16 @@ pub fn snippet_at(glyphs: &[TextGlyph], page: u32, y: f32) -> String {
     let Some(top) = line_top else {
         return format!("p. {page}");
     };
-    let mut line: Vec<&TextGlyph> = glyphs
-        .iter()
-        .filter(|g| (g.center_y() - (top + g.height() / 2.0)).abs() <= g.height().max(1.0) / 2.0)
-        .collect();
-    line.sort_by(|a, b| a.x0.total_cmp(&b.x0));
-    let text: String = line.iter().map(|g| g.text.as_str()).collect();
-    let text = crate::normalize_whitespace(&text);
+    // その行の文字（取り出した順）。語の間の空白は pdf_text の組み立てに任せる
+    let on_line = |g: &TextGlyph| {
+        (g.center_y() - (top + g.height() / 2.0)).abs() <= g.height().max(1.0) / 2.0
+    };
+    let first = glyphs.iter().position(on_line);
+    let last = glyphs.iter().rposition(on_line);
+    let (Some(first), Some(last)) = (first, last) else {
+        return format!("p. {page}");
+    };
+    let text = crate::pdf_text::text_of(glyphs, first, last);
     if text.is_empty() {
         return format!("p. {page}");
     }
@@ -144,6 +147,13 @@ mod tests {
         // 行の途中（行の上端より下）でも、その行から
         assert_eq!(snippet_at(&glyphs, 1, 55.0), "Nex");
         assert_eq!(snippet_at(&glyphs, 1, 0.0), "Ab");
+    }
+
+    #[test]
+    fn snippet_keeps_the_space_between_words() {
+        // 語の間が空いている（実際の PDF の見出し「OmniVLA-RL A PREPRINT」で、空白が落ちていた）
+        let glyphs = vec![g("A", 0.0, 10.0), g("B", 40.0, 10.0)];
+        assert_eq!(snippet_at(&glyphs, 1, 0.0), "A B");
     }
 
     #[test]

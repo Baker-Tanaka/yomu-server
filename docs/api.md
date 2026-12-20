@@ -81,7 +81,14 @@
 
 画面は Rust の hayro（`crates/pdf-worker`。Web Worker で動く wasm で、PDF を開くまで読み込まない）でページを描き、
 左ペインの 2 つ目の egui（`#pdf_canvas`）に出します。文字と位置も hayro で取り出し、語・文の選択は egui で行います（選んだものは本文の選択と同じく解説ペインへ）。
-表示中の論文の ID は `pdf-<id>` で、履歴にもこの ID で残ります。付箋は PDF では使えません。
+表示中の論文の ID は `pdf-<id>` で、履歴・見た論文・付箋にもこの ID で残ります。
+- `POST /api/pdfs/{id}/open` body: `{ source_url? }` → `{ bookmark? }`（#112・#113。画面が PDF を開いたときに呼ぶ。自分の PDF でなければ 404）
+  - 見た論文（`paper_visits`）に `pdf-<id>` を残す（HTML の論文と同じ一覧に出て、そこから開ける）。`source_url` は論文の URL から開いたときのその URL で、
+    ALLOWED_HOSTS の https の論文の URL だけを使い、ほかは捨てる（無ければ前に残した URL を保ち、初めてなら `/api/pdfs/{id}/file`）
+  - その PDF の付箋を返す。PDF の付箋は `block` = ページ（1 から）、`offset` = ページの上端からの位置（点）で、画面はページの左に印を出し、開くとそこへ移る
+    （`crates/shared/src/pdf_bookmark.rs`。共有リンクのページがあればそちらへ移り、付箋は印だけ）
+  - PDF を消すと、その PDF の見た論文と付箋も消す
+- PDF のタグ・メモは共有キー（`pdf:<共有キー>`）に付ける（HTML の論文の右ペインと同じ「タグ・メモ」）
 目次と残りの読書時間（#91）は、最初のページを描いたあとに Worker が全ページ（400 ページまで）の文字から見出しとページごとの語数を数えて作ります
 （`WorkerRequest::Outline`。`crates/shared/src/pdf_outline.rs`）。暗くして描くときは、ページの中の画像の枠を除いて明るさを反転します（#92。`darken_except`）。
 

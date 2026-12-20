@@ -260,7 +260,8 @@ fn pages(
             .checked_sub(1)
             .and_then(|i| view.tops.get(i))
     {
-        let at = (top + y - PAD_PT).max(0.0) * scale;
+        // ページの頭の近くなら、ページへ移るときと同じ位置（前のページの下端を見せず、ページの番号がずれない）
+        let at = (top + y - PAD_PT).max(top - PAD_PT / 2.0).max(0.0) * scale;
         view.scroll_offset = Some(Vec2::new(view.last_offset.x, at));
         view.offset_frames = OFFSET_FRAMES;
     }

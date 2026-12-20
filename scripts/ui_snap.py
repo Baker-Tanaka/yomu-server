@@ -23,6 +23,7 @@
      {"shot": "explain", "clip": "#explain-pane"},
      {"click": [120, 40], "in": "#egui_canvas"}, // 座標は CSS px（in の要素の左上から）。モバイルではタップ
      {"click": "#splitter"},                      // セレクター
+     {"click": [300, 400], "in": "#pdf_canvas", "right": true}, // 右クリック（PC だけ）
      {"key": "e"}, {"type": "transformer"}, {"scroll": 600, "in": "#paper"},
      {"drag": [100, 200], "to": [300, 200], "in": "#pdf_canvas"}, // 押したまま動かす（モバイルでは指）
      {"wheel": -100, "at": [300, 300], "in": "#pdf_canvas", "ctrl": true}, // ホイール（ctrl で拡大縮小）
@@ -454,7 +455,7 @@ def point(c: CDP, step: dict, key: str) -> tuple[float, float]:
     return r["x"] + r["w"] / 2, r["y"] + r["h"] / 2
 
 
-def click(c: CDP, x: float, y: float, mobile: bool, count: int = 1) -> None:
+def click(c: CDP, x: float, y: float, mobile: bool, count: int = 1, button: str = "left") -> None:
     for n in range(1, count + 1):
         if mobile:
             tp = [{"x": x, "y": y}]
@@ -463,7 +464,7 @@ def click(c: CDP, x: float, y: float, mobile: bool, count: int = 1) -> None:
         else:
             for t in ("mousePressed", "mouseReleased"):
                 c.call("Input.dispatchMouseEvent",
-                       {"type": t, "x": x, "y": y, "button": "left", "clickCount": n})
+                       {"type": t, "x": x, "y": y, "button": button, "clickCount": n})
         c.pump(0.05)
 
 
@@ -478,7 +479,8 @@ def do_step(c: CDP, step: dict, mobile: bool, out: Path, res: dict, view: str, t
         x, y = point(c, step, "click")
         if not mobile:
             c.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
-        click(c, x, y, mobile, 2 if step.get("dbl") else 1)
+        # "right": true で右クリック（PC だけ）
+        click(c, x, y, mobile, 2 if step.get("dbl") else 1, "right" if step.get("right") else "left")
         c.pump(step.get("after", 300) / 1000)
     elif "hover" in step:
         x, y = point(c, step, "hover")

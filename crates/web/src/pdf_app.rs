@@ -20,7 +20,7 @@ use wasm_bindgen::JsCast;
 
 use crate::dom::{SelectionInfo, Shortcut};
 
-const CANVAS_ID: &str = "pdf_canvas";
+pub(crate) const CANVAS_ID: &str = "pdf_canvas";
 /// PDF を表示しているあいだ body に付ける（#paper を隠し、#pdf_canvas を出す。paper.css）
 const OPEN_CLASS: &str = "pdf-open";
 const ZOOM_KEY: &str = "pdf-zoom";
@@ -149,8 +149,11 @@ pub(crate) struct View {
     pub sel: Option<Sel>,
     /// 解説ペインに渡した選択（同じものを何度も渡さない）
     pub committed: Option<Sel>,
-    /// 選択の近くに出すメニューの位置（画面の座標）
-    pub menu_at: Option<egui::Pos2>,
+    /// 選択の近くにメニュー（HTML の本文と同じ #selection-menu）を出すか
+    pub menu_open: bool,
+    /// メニューを出したか（false なら次の描画で出し直す）と、そのとき寄せた選択の枠（画面の座標。画面の外なら None）
+    pub menu_shown: bool,
+    pub menu_rect: Option<egui::Rect>,
     /// 指で長押しして選んでいる途中（ドラッグでスクロールせず、範囲を広げる）
     pub touch_selecting: bool,
     /// 次の描画で移るページ（1 から）
@@ -212,7 +215,9 @@ impl View {
             next_req: 1,
             sel: None,
             committed: None,
-            menu_at: None,
+            menu_open: false,
+            menu_shown: false,
+            menu_rect: None,
             touch_selecting: false,
             scroll_to_page: None,
             scroll_offset: None,
@@ -485,6 +490,7 @@ pub fn close() {
     let doc = VIEW.with(|v| v.borrow_mut().take().map(|view| view.doc));
     if let Some(doc) = doc {
         crate::pdf_engine::close(doc);
+        crate::selection_menu::hide();
     }
     set_visible(false);
 }
@@ -587,7 +593,7 @@ pub fn clear_selection() {
         {
             view.sel = None;
             view.committed = None;
-            view.menu_at = None;
+            view.menu_open = false;
         }
     });
     repaint();

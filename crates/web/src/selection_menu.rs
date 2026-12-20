@@ -1,5 +1,6 @@
 //! 本文で選択した語・文のすぐそばに出す操作メニュー（`#selection-menu`）。
 //! 解説ペインまで指やマウスを運ばずに、解説・付箋・コピー・発音・Web 検索ができる。
+//! PDF（`#pdf_canvas` の egui）で選んだときも同じメニューを出す（位置は pdf_ui.rs が `place_pdf` で渡す）。
 
 use std::cell::{Cell, RefCell};
 
@@ -40,7 +41,13 @@ thread_local! {
     static HIDE_TIMER: Cell<Option<i32>> = const { Cell::new(None) };
     /// 範囲の調整が落ち着いたら出し直すタイマー（Some の間は隠しておく）
     static SETTLE_TIMER: Cell<Option<i32>> = const { Cell::new(None) };
+    /// PDF で選んでいるとき、その範囲の画面の枠（CSS px。左・上・右・下）。
+    /// 外側の Some は PDF のメニュー、内側の None は選んだ範囲が画面の外
+    static PDF_RECT: Cell<Option<Option<Rect>>> = const { Cell::new(None) };
 }
+
+/// 画面の枠（CSS px。左・上・右・下）
+pub type Rect = (f64, f64, f64, f64);
 
 fn document() -> Option<Document> {
     web_sys::window()?.document()
@@ -55,6 +62,7 @@ fn menu() -> Option<HtmlElement> {
 pub fn hide() {
     cancel_hide();
     cancel_settle();
+    PDF_RECT.set(None);
     if let Some(menu) = menu() {
         let _ = menu.set_attribute("hidden", "");
     }
@@ -112,14 +120,33 @@ fn settle() {
 
 /// 選択が確定した語・文のそばに出す。
 pub fn show(text: &str) {
+    PDF_RECT.set(None);
+    // 数式（LaTeX）は読み上げず、Web でも検索しない
+    let formula = dom::selected_mode() == Some(paper_reader_shared::Mode::Formula);
+    open(text, formula);
+}
+
+/// PDF で選んだ語・文のそばに出す。`rect` は選んだ範囲の画面の枠（CSS px）。
+pub fn show_pdf(text: &str, rect: Option<Rect>) {
+    PDF_RECT.set(Some(rect));
+    open(text, false);
+}
+
+/// PDF のメニューを、選んだ範囲の今の位置に合わせる（スクロール・拡大縮小）。PDF のメニューが出ていなければ何もしない。
+pub fn place_pdf(rect: Option<Rect>) {
+    if PDF_RECT.get().is_some() {
+        PDF_RECT.set(Some(rect));
+        place();
+    }
+}
+
+fn open(text: &str, formula: bool) {
     cancel_hide();
     TEXT.with(|t| *t.borrow_mut() = text.to_string());
     let Some(menu) = menu() else {
         return;
     };
     set_copy_label(&menu, "コピー");
-    // 数式（LaTeX）は読み上げず、Web でも検索しない
-    let formula = dom::selected_mode() == Some(paper_reader_shared::Mode::Formula);
     for action in ["speak", "search"] {
         if let Ok(Some(button)) = menu.query_selector(&format!("[{ACTION_ATTR}=\"{action}\"]")) {
             let _ = button.toggle_attribute_with_force("hidden", formula);
@@ -135,7 +162,8 @@ fn place() {
         return;
     };
     let style = menu.style();
-    let Some(((sel_left, sel_top, sel_right, sel_bottom), area)) = dom::selection_rect() else {
+    let Some(((sel_left, sel_top, sel_right, sel_bottom), area)) = anchor() else {
+        let _ = style.set_property("visibility", "hidden");
         return;
     };
     let visible =
@@ -175,6 +203,19 @@ fn place() {
     };
     let _ = style.set_property("left", &format!("{left:.0}px"));
     let _ = style.set_property("top", &format!("{top:.0}px"));
+}
+
+/// メニューを寄せる選択の枠と、その選択がある領域（本文の #paper か PDF の #pdf_canvas）。
+fn anchor() -> Option<(Rect, web_sys::DomRect)> {
+    match PDF_RECT.get() {
+        Some(rect) => {
+            let area = document()?
+                .get_element_by_id(crate::pdf_app::CANVAS_ID)?
+                .get_bounding_client_rect();
+            Some((rect?, area))
+        }
+        None => dom::selection_rect(),
+    }
 }
 
 fn set_copy_label(menu: &Element, label: &str) {
@@ -329,6 +370,10 @@ pub fn init(on_action: impl Fn(MenuAction) + 'static) -> Result<(), String> {
     on_click.forget();
 
     let on_selectionchange = Closure::<dyn FnMut()>::new(|| {
+        // PDF の選択はブラウザーの選択ではない（閉じるのは pdf_ui.rs が決める）
+        if PDF_RECT.get().is_some() {
+            return;
+        }
         if dom::has_paper_selection() {
             // 範囲を調整している間は追いかける
             cancel_hide();

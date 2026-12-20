@@ -1,9 +1,10 @@
 //! PDF ビューア（pdf_app.rs）の表示と操作: 道具の行・ページ・拡大縮小・文字の選択・選択のメニュー。
 
-use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Vec2};
 use paper_reader_shared::Mode;
 use paper_reader_shared::pdf_text::{
-    context_of, glyph_at, image_at, nearest_glyph, text_of, word_range,
+    bounds_of, context_of, glyph_at, image_at, nearest_glyph, secondary_click_range, text_of,
+    word_range,
 };
 use paper_reader_shared::zoom::{MAX_ZOOM, MIN_ZOOM, step_zoom, zoom_label};
 
@@ -58,7 +59,6 @@ pub fn show(view: &mut View, ui: &mut egui::Ui, events: &mut Vec<Event>) {
     egui::CentralPanel::default_margins()
         .frame(egui::Frame::new().fill(p.bg))
         .show(ui, |ui| pages(view, ui, &p, now, dark, events));
-    menu(view, &ctx, &p, events);
 }
 
 /// 共有リンクの引用（#93）: そのページの文字が届いたら探して選ぶ（見つからなければ何もしない）。
@@ -175,7 +175,7 @@ fn keys(view: &mut View, ctx: &egui::Context, now: f64, events: &mut Vec<Event>)
     if clear {
         view.sel = None;
         view.committed = None;
-        view.menu_at = None;
+        view.menu_open = false;
         events.push(Event::Shortcut(Shortcut::ClearSelection));
     }
 }
@@ -284,6 +284,7 @@ fn pages(
         draw_pages(view, ui, p, &rects, viewport, rect.min, scale, now, dark);
         select(view, ui, &resp, &rects, scale, events);
         draw_selection(view, ui, p, &rects, scale);
+        sync_menu(view, ui, &rects, scale);
     });
     view.last_inner = out.inner_rect;
     view.last_offset = out.state.clamped_offset();
@@ -435,7 +436,7 @@ fn select(
             view.drag_anchor = Some((page, a));
             view.touch_origin = pos;
         }
-        commit(view, rects, scale, events);
+        commit(view, events);
         return;
     }
     // 長押しのあと、指を離すまでドラッグで範囲を広げる
@@ -465,7 +466,7 @@ fn select(
         if !down {
             view.touch_selecting = false;
             view.drag_anchor = None;
-            commit(view, rects, scale, events);
+            commit(view, events);
         }
         ui.ctx().request_repaint();
         return;
@@ -477,7 +478,7 @@ fn select(
     {
         view.drag_anchor = Some((page, i));
         view.sel = Some(Sel { page, a: i, b: i });
-        view.menu_at = None;
+        view.menu_open = false;
     }
     if resp.dragged()
         && let (Some((page, anchor)), Some(at)) = (view.drag_anchor, pos)
@@ -490,7 +491,7 @@ fn select(
         });
     }
     if resp.drag_stopped() && view.drag_anchor.take().is_some() {
-        commit(view, rects, scale, events);
+        commit(view, events);
         return;
     }
     // 画像を押したら拡大して見せる（#71）。画像の上ではポインタを虫眼鏡にする
@@ -511,16 +512,31 @@ fn select(
         view.request_image_zoom(page, b);
         return;
     }
+    // 右クリック: HTML の本文と同じく、その語を選んで（選択の中ならそのまま）メニューを出す
+    if resp.secondary_clicked()
+        && let Some((page, x, y)) = pos.and_then(|at| to_page(rects, at, scale))
+        && let Some(glyphs) = view.glyphs(page)
+        && let Some(i) = glyph_at(glyphs, x, y)
+    {
+        let current = view.sel.filter(|s| s.page == page).map(|s| (s.a, s.b));
+        let (a, b) = secondary_click_range(glyphs, current, i);
+        view.sel = Some(Sel { page, a, b });
+        view.drag_anchor = None;
+        commit(view, events);
+        view.menu_open = true;
+        view.menu_shown = false;
+        return;
+    }
     // 何もない所を押したら選択を外す
     if resp.clicked() && view.sel.is_some() {
         view.sel = None;
         view.committed = None;
-        view.menu_at = None;
+        view.menu_open = false;
     }
 }
 
 /// 選んだ範囲を解説ペインに渡し、近くにメニューを出す（同じ範囲は何度も渡さない）。
-fn commit(view: &mut View, rects: &[Rect], scale: f32, events: &mut Vec<Event>) {
+fn commit(view: &mut View, events: &mut Vec<Event>) {
     let Some(sel) = view.sel else {
         return;
     };
@@ -535,16 +551,68 @@ fn commit(view: &mut View, rects: &[Rect], scale: f32, events: &mut Vec<Event>) 
         return;
     }
     let context = context_of(glyphs, sel.a, sel.b);
-    let last = &glyphs[sel.a.max(sel.b).min(glyphs.len() - 1)];
-    view.menu_at = rects
-        .get(sel.page)
-        .map(|r| r.min + Vec2::new(last.x1, last.y1) * scale + Vec2::new(0.0, 6.0));
+    view.menu_open = true;
+    view.menu_shown = false;
     view.committed = Some(sel);
     events.push(Event::Select(SelectionInfo {
         mode: Mode::detect(&text),
         text,
         context,
     }));
+}
+
+/// 選択のメニュー（HTML の本文と同じ DOM の #selection-menu）を出す・選択に合わせて動かす・閉じる。
+/// DOM に触るのは、出すときと選択の枠が変わったとき（スクロール・拡大縮小）だけ。
+fn sync_menu(view: &mut View, ui: &egui::Ui, rects: &[Rect], scale: f32) {
+    let sel = view
+        .sel
+        .filter(|_| view.menu_open && !view.touch_selecting && view.drag_anchor.is_none());
+    let Some(sel) = sel else {
+        if view.menu_shown {
+            crate::selection_menu::hide();
+            view.menu_shown = false;
+            view.menu_rect = None;
+        }
+        return;
+    };
+    let Some(glyphs) = view.glyphs(sel.page) else {
+        return;
+    };
+    let rect = bounds_of(glyphs, sel.a, sel.b)
+        .zip(rects.get(sel.page))
+        .map(|((x0, y0, x1, y1), r)| {
+            Rect::from_min_max(
+                r.min + Vec2::new(x0, y0) * scale,
+                r.min + Vec2::new(x1, y1) * scale,
+            )
+        })
+        .filter(|r| ui.clip_rect().intersects(*r));
+    if view.menu_shown && rect == view.menu_rect {
+        return;
+    }
+    let css = rect.and_then(|r| to_css(ui.ctx(), r));
+    if view.menu_shown {
+        crate::selection_menu::place_pdf(css);
+    } else {
+        crate::selection_menu::show_pdf(&text_of(glyphs, sel.a, sel.b), css);
+        view.menu_shown = true;
+    }
+    view.menu_rect = rect;
+}
+
+/// egui の画面の座標（点）を、ページの CSS px（`getBoundingClientRect` と同じ）にする。
+fn to_css(ctx: &egui::Context, r: Rect) -> Option<crate::selection_menu::Rect> {
+    let canvas = web_sys::window()?
+        .document()?
+        .get_element_by_id(crate::pdf_app::CANVAS_ID)?
+        .get_bounding_client_rect();
+    let z = f64::from(ctx.zoom_factor());
+    Some((
+        canvas.left() + f64::from(r.min.x) * z,
+        canvas.top() + f64::from(r.min.y) * z,
+        canvas.left() + f64::from(r.max.x) * z,
+        canvas.top() + f64::from(r.max.y) * z,
+    ))
 }
 
 /// 選んだ範囲を色で示す（同じ行の文字はつなげて 1 つの帯に）。
@@ -584,53 +652,5 @@ fn draw_selection(view: &View, ui: &egui::Ui, p: &Palette, rects: &[Rect], scale
     }
     if let Some((x0, y0, x1, y1)) = band {
         painter.rect_filled(to_screen(x0, y0, x1, y1), 2.0, color);
-    }
-}
-
-/// 選択の近くに出す「解説する・コピー」。
-fn menu(view: &mut View, ctx: &egui::Context, p: &Palette, events: &mut Vec<Event>) {
-    let (Some(at), Some(sel)) = (view.menu_at, view.sel) else {
-        return;
-    };
-    if view.touch_selecting || view.drag_anchor.is_some() {
-        return;
-    }
-    let mut close = false;
-    egui::Area::new(egui::Id::unique("pdf_selection_menu"))
-        .order(egui::Order::Foreground)
-        .fixed_pos(at)
-        .constrain(true)
-        .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(p.card)
-                .stroke(Stroke::new(1.0, p.card_stroke))
-                .corner_radius(egui::CornerRadius::same(8))
-                .inner_margin(egui::Margin::same(4))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if theme::primary_button(ui, "解説する", true).clicked() {
-                            events.push(Event::Shortcut(Shortcut::Explain));
-                            close = true;
-                        }
-                        if theme::subtle_button(ui, "コピー").clicked() {
-                            if let Some(glyphs) = view.glyphs(sel.page) {
-                                ctx.copy_text(text_of(glyphs, sel.a, sel.b));
-                            }
-                            close = true;
-                        }
-                        if theme::subtle_button(ui, "\u{E2E2} 引用")
-                            .on_hover_text(
-                                "選んだ文字と、このページのこの文字を開くリンクをコピーします（Word・PowerPoint・Markdown に貼れます）",
-                            )
-                            .clicked()
-                        {
-                            events.push(Event::Shortcut(Shortcut::Quote));
-                            close = true;
-                        }
-                    });
-                });
-        });
-    if close {
-        view.menu_at = None;
     }
 }

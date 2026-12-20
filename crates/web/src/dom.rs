@@ -501,8 +501,6 @@ pub enum Shortcut {
     Explain,
     /// Esc: 選択を解除する
     ClearSelection,
-    /// 選んだ所を引用（引用文とリンク）としてコピーする（#93。PDF の選択のメニューから。キーは無い）
-    Quote,
 }
 
 impl Shortcut {

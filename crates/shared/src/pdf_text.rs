@@ -276,7 +276,13 @@ pub fn find_text(glyphs: &[TextGlyph], query: &str) -> Option<(usize, usize)> {
 /// `a`..=`b` の文字を囲む枠（ページの座標）`(x0, y0, x1, y1)`。範囲に文字が無ければ None。
 /// 選択のメニュー（HTML の本文と同じ `#selection-menu`）を、選んだ範囲のそばに出すのに使う。
 pub fn bounds_of(glyphs: &[TextGlyph], a: usize, b: usize) -> Option<(f32, f32, f32, f32)> {
-    todo!("{} {a} {b}", glyphs.len())
+    let (a, b) = (a.min(b), a.max(b).min(glyphs.len().checked_sub(1)?));
+    glyphs.get(a..=b)?.iter().fold(None, |acc, g| {
+        Some(match acc {
+            None => (g.x0, g.y0, g.x1, g.y1),
+            Some((x0, y0, x1, y1)) => (x0.min(g.x0), y0.min(g.y0), x1.max(g.x1), y1.max(g.y1)),
+        })
+    })
 }
 
 /// 右クリックした文字 `hit` から選ぶ範囲。今の選択 `current`（両端を含む）の中ならそのまま、外ならその語。
@@ -286,7 +292,10 @@ pub fn secondary_click_range(
     current: Option<(usize, usize)>,
     hit: usize,
 ) -> (usize, usize) {
-    todo!("{} {current:?} {hit}", glyphs.len())
+    match current {
+        Some((a, b)) if (a.min(b)..=a.max(b)).contains(&hit) => (a, b),
+        _ => word_range(glyphs, hit),
+    }
 }
 
 #[cfg(test)]

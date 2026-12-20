@@ -65,3 +65,20 @@ python3 scripts/ui_lint.py
   （PDF の文字のレイヤーには参考文献のリンクも数式の構造も無い）。PDF では語・文の選択で解説する
 - 文字の大きさの段階は HTML だけ（PDF は道具の行の拡大縮小）
 - スマホの付箋は、PC と同じ `bookmark_menu` を使う（今回はスマホの撮影はしていない）
+
+## 追記: 選択のメニューを HTML と PDF で同じにする
+
+- 依頼: 「HTML 版と PDF で、右クリックしたときのポップアップの表示が違う。デザインを共通化して」
+- 前: HTML は DOM の `#selection-menu`（濃い角丸・解説する／付箋／コピー／引用／発音／検索）、PDF は egui の白いカード（解説する／コピー／引用）。
+  PDF は右クリックで何もしなかった
+- 今: PDF でも同じ `#selection-menu` を出す（`selection_menu::show_pdf`・`place_pdf`。位置は pdf_ui.rs の `sync_menu` が選んだ範囲の枠を CSS px にして渡し、
+  スクロール・拡大縮小で枠が変わったときだけ DOM に触る）。右クリックは HTML（ブラウザーが語を選ぶ）と同じく、その語を選んで（選択の中ならそのまま）メニューを出す。
+  egui のメニューと、それだけが使っていた `Shortcut::Quote` は消した
+
+| # | 守ること | テスト | RED | GREEN |
+|---|---|---|---|---|
+| 11 | メニューを寄せる枠は選んだ文字すべてを囲む（逆向き・行をまたぐ・範囲の外は丸める・文字が無ければ None） | `pdf_text::tests::bounds_cover_every_glyph_in_the_range_across_lines`・`bounds_clamp_to_the_glyphs_and_are_none_when_empty` | `todo!` で失敗 | passed |
+| 12 | 右クリックは選択の中ならその選択のまま、外ならその語 | `right_click_inside_the_selection_keeps_it`・`right_click_outside_the_selection_picks_the_word` | 同上 | passed |
+
+実機（テストサーバー・ヘッドレス Edge、`target/ui-review/scenarios/pdf-menu.json`、ライト・ダーク）: ドラッグで選ぶと `#selection-menu` が選択の上に出て（付箋・コピー・引用・発音・検索。
+文は「選んだらすぐ解説」で解説するを隠すのも HTML と同じ）、何もない所を押すと閉じ、右クリックで語を選んで「解説する」から出る。ホイールでスクロールするとメニューが選択に付いて動く

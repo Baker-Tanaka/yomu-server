@@ -2511,19 +2511,6 @@ pub fn on_shortcut(this: &SharedRef, ctx: &egui::Context, shortcut: dom::Shortcu
             }
         }
         dom::Shortcut::ClearSelection => clear_selection(this, ctx),
-        dom::Shortcut::Quote => {
-            let quote = crate::pdf_app::selected_quote()
-                .map(|(_, text)| text)
-                .or_else(|| this.borrow().selection.as_ref().map(|s| s.text.clone()));
-            if let Some(quote) = quote {
-                copy_quote(
-                    this,
-                    ctx,
-                    &quote,
-                    paper_reader_shared::share::CiteFormat::Plain,
-                );
-            }
-        }
     }
 }
 

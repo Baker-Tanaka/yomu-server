@@ -532,12 +532,6 @@ mod sample {
                 .iter()
                 .map(|p| format!("({:.0},{:.0})-({:.0},{:.0})", p.x0, p.y0, p.x1, p.y1))
                 .collect();
-            if i == 0 {
-                println!("size {size:?}");
-                for x in g.iter().filter(|g| g.x0 < 50.0).take(14) {
-                    println!("DBG {x:?}");
-                }
-            }
             println!("panels p{}: {}", i + 1, boxes.join(" "));
         }
         for page in [1, 2] {

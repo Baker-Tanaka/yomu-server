@@ -8,6 +8,7 @@
 //!   道具の行の − ＋ と %（幅に合わせる）、Ctrl（⌘）＋ ＋／−／0
 //! - 選択: マウスはドラッグで範囲、ダブルクリックで語。指は長押しで語を選び、そのままドラッグで広げる。
 //!   選んだら解説ペインに渡し（`Hooks::on_select`）、選択の近くに「解説する・コピー」を出す
+//! - 指のダブルタップ: その段を画面の幅に拡大し、払うと読む順に進む（pdf_guide.rs）
 //! - 表示の部分は pdf_ui.rs
 
 use std::cell::{Cell, RefCell};
@@ -28,6 +29,8 @@ const DARK_KEY: &str = "pdf-dark";
 /// ページの周りの余白と、ページの間（点）
 pub(crate) const PAD_PT: f32 = 16.0;
 pub(crate) const GAP_PT: f32 = 14.0;
+/// 決めたスクロールの位置を当て続けるフレーム数（最初のフレームは前の大きさで切り詰められるため）
+const OFFSET_FRAMES: u8 = 2;
 /// 拡大率を変えてから描き直すまで待つ時間（秒）
 pub(crate) const RERENDER_DELAY: f64 = 0.15;
 /// 同時に Worker に頼む描画の数（見えている所から順に）
@@ -186,6 +189,13 @@ pub(crate) struct View {
     pub last_avail_w: f32,
     /// ドラッグで選んでいるときの始まり（ページ, 文字）
     pub drag_anchor: Option<(usize, usize)>,
+    /// ダブルタップの拡大（#114）で読んでいる位置と、次の描画でする操作、指の動き
+    pub guide: Option<crate::pdf_guide::Guide>,
+    pub guide_ask: Option<crate::pdf_guide::Ask>,
+    pub guide_panels: crate::pdf_guide::PanelCache,
+    pub finger: crate::pdf_guide::Finger,
+    /// 指で押した画像（押した時刻, ページ, 枠）。ダブルタップでないと分かってから拡大して見せる
+    pub image_tap: Option<(f64, usize, ImageBox)>,
 }
 
 impl View {
@@ -238,17 +248,34 @@ impl View {
             last_scale: 0.0,
             last_avail_w: 0.0,
             drag_anchor: None,
+            guide: None,
+            guide_ask: None,
+            guide_panels: None,
+            finger: crate::pdf_guide::Finger::default(),
+            image_tap: None,
         }
     }
 
+    /// 拡大率を変え、この端末に覚える。
     pub(crate) fn set_zoom(&mut self, zoom: f32, now: f64) {
+        self.set_zoom_unsaved(zoom, now);
+        save_setting(ZOOM_KEY, &self.zoom.to_string());
+    }
+
+    /// 拡大率を変える（覚えない。ダブルタップの拡大用）。
+    pub(crate) fn set_zoom_unsaved(&mut self, zoom: f32, now: f64) {
         let zoom = clamp_zoom(f64::from(zoom)) as f32;
         if (zoom - self.zoom).abs() < 1e-6 {
             return;
         }
         self.zoom = zoom;
         self.zoom_changed = now;
-        save_setting(ZOOM_KEY, &zoom.to_string());
+    }
+
+    /// 次の描画でスクロールする位置を決める。
+    pub(crate) fn jump(&mut self, offset: egui::Vec2) {
+        self.scroll_offset = Some(offset);
+        self.offset_frames = OFFSET_FRAMES;
     }
 
     pub(crate) fn set_dark(&mut self, dark: Dark) {
@@ -432,7 +459,7 @@ async fn ensure_runner() -> Result<(), String> {
             let _ = c.set_attribute("role", "application");
             let _ = c.set_attribute(
                 "aria-label",
-                "PDF の表示（語はダブルクリック・長押し、範囲はドラッグで選ぶ）",
+                "PDF の表示（語はダブルクリック・長押し、範囲はドラッグで選ぶ。指のダブルタップで段に合わせて拡大）",
             );
             let column = document
                 .get_element_by_id("paper-column")

@@ -2,6 +2,7 @@
 
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Vec2};
 use paper_reader_shared::Mode;
+use paper_reader_shared::pdf_panels::Step;
 use paper_reader_shared::pdf_text::{
     bounds_of, context_of, glyph_at, image_at, nearest_glyph, secondary_click_range, text_of,
     word_range,
@@ -10,6 +11,7 @@ use paper_reader_shared::zoom::{MAX_ZOOM, MIN_ZOOM, step_zoom, zoom_label};
 
 use crate::dom::{SelectionInfo, Shortcut};
 use crate::pdf_app::{Dark, Event, PAD_PT, RERENDER_DELAY, Sel, View};
+use crate::pdf_guide::{self, Ask};
 use crate::theme::{self, Palette};
 
 /// 道具の行に残り時間を出すのに要る、右側の空き（px）
@@ -20,8 +22,8 @@ const SCROLLBAR: f32 = 12.0;
 const ZOOM_SPEED: f32 = 0.27;
 /// 長押しのあと、範囲を広げ始める指の動き（画面の px）
 const TOUCH_SLOP: f32 = 8.0;
-/// 決めたスクロールの位置を当て続けるフレーム数（最初のフレームは前の大きさで切り詰められるため）
-const OFFSET_FRAMES: u8 = 2;
+/// 指で押した画像を拡大して見せるまでの時間（秒。egui のダブルクリックの間隔 0.3 秒より少し長く）
+const IMAGE_TAP_DELAY: f64 = 0.32;
 /// 付箋の印の幅の半分と高さ（画面の px）
 const BOOKMARK_MARK_W: f32 = 4.0;
 const BOOKMARK_MARK_H: f32 = 18.0;
@@ -113,27 +115,12 @@ fn toolbar(view: &mut View, ui: &mut egui::Ui, p: &Palette, now: f64) {
         )
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                let zoom = f64::from(view.zoom);
-                if ui
-                    .add_enabled(zoom > MIN_ZOOM + 1e-6, egui::Button::new("−"))
-                    .on_hover_text("縮小（Ctrl／⌘＋ホイール・ピンチでも）")
-                    .clicked()
-                {
-                    zoom_about(view, step_zoom(zoom, -1) as f32, None, now);
-                }
-                if ui
-                    .button(RichText::new(zoom_label(zoom)).monospace())
-                    .on_hover_text("幅に合わせる")
-                    .clicked()
-                {
-                    zoom_about(view, 1.0, None, now);
-                }
-                if ui
-                    .add_enabled(zoom < MAX_ZOOM - 1e-6, egui::Button::new("＋"))
-                    .on_hover_text("拡大（Ctrl／⌘＋ホイール・ピンチでも）")
-                    .clicked()
-                {
-                    zoom_about(view, step_zoom(zoom, 1) as f32, None, now);
+                match &view.guide {
+                    Some(g) => {
+                        let ends = (g.at_start, g.at_end);
+                        guide_buttons(view, ui, ends);
+                    }
+                    None => zoom_buttons(view, ui, now),
                 }
                 let (label, tip) = view.dark.label();
                 if ui.button(label).on_hover_text(tip).clicked() {
@@ -164,6 +151,56 @@ fn toolbar(view: &mut View, ui: &mut egui::Ui, p: &Palette, now: f64) {
                 });
             });
         });
+}
+
+fn zoom_buttons(view: &mut View, ui: &mut egui::Ui, now: f64) {
+    let zoom = f64::from(view.zoom);
+    if ui
+        .add_enabled(zoom > MIN_ZOOM + 1e-6, egui::Button::new("−"))
+        .on_hover_text("縮小（Ctrl／⌘＋ホイール・ピンチでも）")
+        .clicked()
+    {
+        zoom_about(view, step_zoom(zoom, -1) as f32, None, now);
+    }
+    if ui
+        .button(RichText::new(zoom_label(zoom)).monospace())
+        .on_hover_text("幅に合わせる")
+        .clicked()
+    {
+        zoom_about(view, 1.0, None, now);
+    }
+    if ui
+        .add_enabled(zoom < MAX_ZOOM - 1e-6, egui::Button::new("＋"))
+        .on_hover_text("拡大（Ctrl／⌘＋ホイール・ピンチでも）")
+        .clicked()
+    {
+        zoom_about(view, step_zoom(zoom, 1) as f32, None, now);
+    }
+}
+
+/// ダブルタップの拡大（#114）のあいだ、拡大のボタンの代わりに出す（払う動きをしなくても進めるように）。
+fn guide_buttons(view: &mut View, ui: &mut egui::Ui, (at_start, at_end): (bool, bool)) {
+    if ui
+        .add_enabled(!at_start, egui::Button::new("‹ 前"))
+        .on_hover_text("前の位置へ（右へ払っても）")
+        .clicked()
+    {
+        view.guide_ask = Some(Ask::Move(Step::Prev));
+    }
+    if ui
+        .add_enabled(!at_end, egui::Button::new("次 ›"))
+        .on_hover_text("次の位置へ（左へ払っても）")
+        .clicked()
+    {
+        view.guide_ask = Some(Ask::Move(Step::Next));
+    }
+    if ui
+        .button("戻す")
+        .on_hover_text("元の大きさに戻す（ダブルタップでも）")
+        .clicked()
+    {
+        view.guide_ask = Some(Ask::Leave);
+    }
 }
 
 /// Ctrl（⌘）＋ ＋／−／0、E（解説）、Esc（選択を外す）。PDF の表示に入力しているときだけ届く。
@@ -216,6 +253,9 @@ fn left_edge(view: &View, avail_w: f32, scale: f32) -> f32 {
 
 /// 拡大率を変え、`anchor`（画面の座標。None なら表示の真ん中）の下にある位置を保つようスクロールを決める。
 fn zoom_about(view: &mut View, zoom: f32, anchor: Option<Pos2>, now: f64) {
+    // 自分で拡大率を変えたら、ダブルタップの拡大はやめる（その場所のまま、自由に動かせる）
+    view.guide = None;
+    view.guide_ask = None;
     let old_zoom = view.zoom;
     let old_scale = view.last_scale;
     view.set_zoom(zoom, now);
@@ -231,8 +271,7 @@ fn zoom_about(view: &mut View, zoom: f32, anchor: Option<Pos2>, now: f64) {
     let y_pt = (off.y + anchor.y) / old_scale;
     let x = left_edge(view, avail_w, new_scale) + x_pt * new_scale;
     let y = y_pt * new_scale;
-    view.scroll_offset = Some(Vec2::new((x - anchor.x).max(0.0), (y - anchor.y).max(0.0)));
-    view.offset_frames = OFFSET_FRAMES;
+    view.jump(Vec2::new((x - anchor.x).max(0.0), (y - anchor.y).max(0.0)));
 }
 
 // ───────────── ページ ─────────────
@@ -248,7 +287,6 @@ fn pages(
     let ctx = ui.ctx().clone();
     let avail = ui.available_size();
     let fit = ((avail.x - SCROLLBAR) / (view.max_w + 2.0 * PAD_PT)).max(0.05);
-    let scale = fit * view.zoom;
 
     // Ctrl（⌘）＋ホイール・ピンチ（egui が zoom_delta にまとめる）。ポインタの位置を中心に
     let (zoom_delta, hover) = ctx.input(|i| (i.zoom_delta(), i.pointer.hover_pos()));
@@ -257,6 +295,11 @@ fn pages(
     {
         zoom_about(view, view.zoom * zoom_delta.powf(ZOOM_SPEED), Some(at), now);
     }
+    pdf_guide::follow_finger(view, &ctx, |at| {
+        ctx.layer_id_at(at).is_some_and(|l| l != ui.layer_id())
+    });
+    pdf_guide::update(view, &ctx, avail, fit, now);
+    let scale = fit * view.zoom;
 
     let content = Vec2::new(content_width(view, avail.x, scale), view.total_h * scale);
     let mut area = egui::ScrollArea::both()
@@ -264,7 +307,8 @@ fn pages(
         .auto_shrink([false, false])
         .scroll_source(egui::scroll_area::ScrollSource {
             // 長押しで選んでいる間は、指のドラッグで範囲を広げる（スクロールしない）
-            drag: if view.touch_selecting {
+            // ダブルタップの拡大のあいだは、払う動きで次の位置へ移る
+            drag: if view.touch_selecting || view.guide.is_some() {
                 egui::scroll_area::DragScroll::Never
             } else {
                 egui::scroll_area::DragScroll::OnTouch
@@ -273,8 +317,7 @@ fn pages(
         });
     if let Some(page) = view.scroll_to_page.take() {
         let i = page as usize - 1;
-        view.scroll_offset = Some(Vec2::new(0.0, (view.tops[i] - PAD_PT / 2.0) * scale));
-        view.offset_frames = OFFSET_FRAMES;
+        view.jump(Vec2::new(0.0, (view.tops[i] - PAD_PT / 2.0) * scale));
     }
     // 目次から: 見出しが上端の少し下に来るように
     if let Some((page, y)) = view.scroll_to_point.take()
@@ -284,8 +327,7 @@ fn pages(
     {
         // ページの頭の近くなら、ページへ移るときと同じ位置（前のページの下端を見せず、ページの番号がずれない）
         let at = (top + y - PAD_PT).max(top - PAD_PT / 2.0).max(0.0) * scale;
-        view.scroll_offset = Some(Vec2::new(view.last_offset.x, at));
-        view.offset_frames = OFFSET_FRAMES;
+        view.jump(Vec2::new(view.last_offset.x, at));
     }
     if let Some(offset) = view.scroll_offset {
         area = area.scroll_offset(offset);
@@ -294,6 +336,8 @@ fn pages(
             view.scroll_offset = None;
         }
         ctx.request_repaint();
+    } else if let Some(offset) = pdf_guide::pinned(view) {
+        area = area.scroll_offset(offset);
     }
     let out = area.show_viewport(ui, |ui, viewport| {
         let sense = if crate::touch_select::is_touch_device() {
@@ -308,6 +352,15 @@ fn pages(
         draw_selection(view, ui, p, &rects, scale);
         sync_menu(view, ui, &rects, scale);
     });
+    // 指で押した画像は、ダブルタップでないと分かってから拡大して見せる
+    if let Some((at, page, b)) = view.image_tap {
+        if now - at >= IMAGE_TAP_DELAY {
+            view.image_tap = None;
+            view.request_image_zoom(page, b);
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+    }
     view.last_inner = out.inner_rect;
     view.last_offset = out.state.clamped_offset();
     view.last_scale = scale;
@@ -444,6 +497,19 @@ fn select(
     events: &mut Vec<Event>,
 ) {
     let pos = resp.interact_pointer_pos();
+    let touch = crate::touch_select::is_touch_device();
+    // 指のダブルタップ: その段を画面の幅に拡大する・元に戻す（#114）
+    if touch && resp.double_clicked() {
+        view.image_tap = None;
+        view.guide_ask = if view.guide.is_some() {
+            Some(Ask::Leave)
+        } else {
+            pos.and_then(|at| to_page(rects, at, scale))
+                .map(|(page, x, y)| Ask::Start { page, x, y })
+        };
+        ui.ctx().request_repaint();
+        return;
+    }
     // 語を選ぶ（ダブルクリック・長押し）
     if (resp.double_clicked() || resp.long_touched())
         && let Some((page, x, y)) = pos.and_then(|at| to_page(rects, at, scale))
@@ -531,7 +597,12 @@ fn select(
     if resp.clicked()
         && let Some((page, b)) = pos.and_then(|at| image_under(view, at))
     {
-        view.request_image_zoom(page, b);
+        if touch {
+            view.image_tap = Some((ui.input(|i| i.time), page, b));
+            ui.ctx().request_repaint();
+        } else {
+            view.request_image_zoom(page, b);
+        }
         return;
     }
     // 右クリック: HTML の本文と同じく、その語を選んで（選択の中ならそのまま）メニューを出す

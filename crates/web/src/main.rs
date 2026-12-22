@@ -61,6 +61,7 @@ mod paper_qr;
 mod pdf_app;
 #[cfg(target_arch = "wasm32")]
 mod pdf_engine;
+mod pdf_guide;
 #[cfg(target_arch = "wasm32")]
 mod pdf_toc;
 #[cfg(target_arch = "wasm32")]

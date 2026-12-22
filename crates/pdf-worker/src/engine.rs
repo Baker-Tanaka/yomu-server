@@ -525,6 +525,21 @@ mod sample {
             .map(|p| e.text(1, p).map(|(_, im)| im.len()).unwrap_or(0))
             .collect();
         println!("images per page: {counts:?}");
+        // スマホのダブルタップの拡大（#114）の読む枠
+        for (i, size) in sizes.iter().enumerate() {
+            let (g, im) = e.text(1, i as u32 + 1).unwrap();
+            let boxes: Vec<String> = paper_reader_shared::pdf_panels::panels(&g, &im, *size, 390.0)
+                .iter()
+                .map(|p| format!("({:.0},{:.0})-({:.0},{:.0})", p.x0, p.y0, p.x1, p.y1))
+                .collect();
+            if i == 0 {
+                println!("size {size:?}");
+                for x in g.iter().filter(|g| g.x0 < 50.0).take(14) {
+                    println!("DBG {x:?}");
+                }
+            }
+            println!("panels p{}: {}", i + 1, boxes.join(" "));
+        }
         for page in [1, 2] {
             let t = std::time::Instant::now();
             let (w, h, _) = e.render(1, page, 2.0).unwrap();

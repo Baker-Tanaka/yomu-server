@@ -2,6 +2,7 @@
 //!
 //! ページの文字の並びから「読む枠」（段・段をまたぐ題名や図）を読む順に作り、枠の幅を画面の幅に合わせて、
 //! 上から画面 1 つ分ずつ進む。2 段組なら 左上 → 左下 → 右上 → 右下 の順になる。
+//! 横長のページ（スライド）は、幅に合わせると字が小さすぎるときだけ左右に分ける。
 //! 座標はページの点（左上が原点）。画面に依らない計算だけをここに置く。
 
 use crate::pdf_render::{ImageBox, PageSize, TextGlyph};
@@ -39,12 +40,21 @@ const MIN_COLUMN_W: f32 = 0.2;
 /// 段をまたぐ文字がこれより低く、大きい文字でもなければ、柱（ページの上下の見出し）などとみなして枠にしない（点）
 const THIN: f32 = 20.0;
 const TITLE_RATIO: f32 = 1.3;
+/// 片方の段が図だけなどで並ぶ行が少なくても、幅のある行がこの数以上片側にあり、またぐ行がその 1/5 以下なら 2 段組とみなす
+const MIN_ONE_SIDED: usize = 15;
 /// 題名や図のそばで、段の部分がこれより低ければ（著者名など）まとめて 1 つの枠にする（点）
 const SHORT_COLUMNS: f32 = 60.0;
 /// ページの大部分を覆う画像（スキャンした紙）は、図として扱わない
 const SCAN_AREA: f32 = 0.8;
 /// 文字の無いページを左右に分けるときの重なり（ページの幅に対する割合）
 const HALF_OVERLAP: f32 = 0.03;
+/// 横長のページは、幅に合わせた倍率（点あたりの px）がこれより小さければ左右に分ける
+const SPLIT_BELOW: f32 = 0.7;
+/// 左右に分ける位置を探す範囲と、行の途中で切るときの重なり（枠の幅に対する割合）
+const SPLIT_RANGE: (f32, f32) = (0.4, 0.6);
+const SPLIT_OVERLAP: f32 = 0.04;
+/// 1 行とみなす文字の数の下限（余白の縦書きの印は 1〜2 文字ずつの行になる）
+const MIN_GLYPHS: usize = 3;
 /// 次の画面へは、少なくとも画面の高さのこの割合は進む
 const MIN_ADVANCE: f32 = 0.3;
 /// 払ったとみなす指の動き（px）
@@ -76,8 +86,8 @@ impl Seg {
 
 /// 文字を行（段ごと）の切れ端にまとめる。縦書きの印・1 文字だけのものなど、細いものは除く。
 fn segments(glyphs: &[TextGlyph], page: PageSize) -> Vec<Seg> {
-    let mut out: Vec<Seg> = Vec::new();
-    let mut cur: Option<Seg> = None;
+    let mut out: Vec<(Seg, usize)> = Vec::new();
+    let mut cur: Option<(Seg, usize)> = None;
     for g in glyphs {
         let ok = [g.x0, g.y0, g.x1, g.y1].iter().all(|v| v.is_finite())
             && g.x1 > 0.0
@@ -90,7 +100,7 @@ fn segments(glyphs: &[TextGlyph], page: PageSize) -> Vec<Seg> {
         }
         let h = g.height().max(1.0);
         match &mut cur {
-            Some(s)
+            Some((s, n))
                 if (s.cy() - g.center_y()).abs() < 0.5 * h.max(s.h())
                     && g.x0 - s.x1 < JOIN_GAP * h
                     && s.x0 - g.x1 < JOIN_GAP * h =>
@@ -99,21 +109,25 @@ fn segments(glyphs: &[TextGlyph], page: PageSize) -> Vec<Seg> {
                 s.y0 = s.y0.min(g.y0);
                 s.x1 = s.x1.max(g.x1);
                 s.y1 = s.y1.max(g.y1);
+                *n += g.text.chars().count();
             }
             _ => {
-                out.extend(cur.replace(Seg {
+                let seg = Seg {
                     x0: g.x0,
                     y0: g.y0,
                     x1: g.x1,
                     y1: g.y1,
                     image: false,
-                }));
+                };
+                out.extend(cur.replace((seg, g.text.chars().count())));
             }
         }
     }
     out.extend(cur);
-    out.retain(|s| s.w() > 2.0 * s.h());
-    out
+    out.into_iter()
+        .filter(|(s, n)| *n >= MIN_GLYPHS && s.w() > s.h())
+        .map(|(s, _)| s)
+        .collect()
 }
 
 fn median(mut v: Vec<f32>) -> f32 {
@@ -121,44 +135,44 @@ fn median(mut v: Vec<f32>) -> f32 {
     v.get(v.len() / 2).copied().unwrap_or(0.0)
 }
 
-/// 2 段組なら、段の境目の x。
+/// 2 段組なら、段の境目の x: 幅のある行が左右に並ぶ数から、またぐ行の数を引いて、いちばん多い所の真ん中。
 fn gutter(segs: &[Seg], page: PageSize) -> Option<f32> {
     let (from, to) = (page.width * GUTTER_RANGE.0, page.width * GUTTER_RANGE.1);
-    let crossing = |x: f32| segs.iter().filter(|s| s.x0 < x && s.x1 > x).count();
-    // またぐ行がいちばん少ない所のうち、いちばん長く続く範囲の真ん中
-    let mut best: Option<(usize, usize, f32)> = None; // (またぐ数, 続く長さ, 始まり)
-    let mut run: Option<(usize, usize, f32)> = None;
+    let wide: Vec<&Seg> = segs
+        .iter()
+        .filter(|s| s.w() >= page.width * MIN_COLUMN_W)
+        .collect();
+    let mut best: Option<(i64, usize, f32)> = None; // (点数, 続く長さ, 始まり)
+    let mut run: Option<(i64, usize, f32)> = None;
     for i in 0..=(to - from).max(0.0) as usize {
         let x = from + i as f32;
-        let n = crossing(x);
+        let right: Vec<&&Seg> = wide.iter().filter(|s| s.x0 >= x).collect();
+        let pairs = wide
+            .iter()
+            .filter(|l| l.x1 <= x && right.iter().any(|r| r.y0 < l.y1 && r.y1 > l.y0))
+            .count();
+        let crossing = segs.iter().filter(|s| s.x0 < x && s.x1 > x).count();
+        let one_sided = right.len() + wide.iter().filter(|s| s.x1 <= x).count();
+        let clear = one_sided >= MIN_ONE_SIDED
+            && crossing * 5 <= one_sided
+            && segs.iter().any(|s| s.x1 <= x)
+            && segs.iter().any(|s| s.x0 >= x);
+        if pairs < MIN_PAIRS && !clear {
+            run = None;
+            continue;
+        }
+        let score = pairs as i64 - crossing as i64;
         let r = match run {
-            Some((m, len, start)) if m == n => (m, len + 1, start),
-            _ => (n, 1, x),
+            Some((m, len, start)) if m == score => (m, len + 1, start),
+            _ => (score, 1, x),
         };
         run = Some(r);
-        if best.is_none_or(|b| r.0 < b.0 || (r.0 == b.0 && r.1 > b.1)) {
+        if best.is_none_or(|b| r.0 > b.0 || (r.0 == b.0 && r.1 > b.1)) {
             best = Some(r);
         }
     }
     let (_, len, start) = best?;
-    let x = start + (len - 1) as f32 / 2.0;
-    // 左右に並んだ行が十分あるか
-    let right: Vec<&Seg> = segs.iter().filter(|s| s.x0 >= x).collect();
-    let pairs: Vec<(f32, f32)> = segs
-        .iter()
-        .filter(|s| s.x1 <= x)
-        .filter_map(|l| {
-            right
-                .iter()
-                .find(|r| r.y0 < l.y1 && r.y1 > l.y0)
-                .map(|r| (l.w(), r.w()))
-        })
-        .collect();
-    let wide = page.width * MIN_COLUMN_W;
-    (pairs.len() >= MIN_PAIRS
-        && median(pairs.iter().map(|p| p.0).collect()) >= wide
-        && median(pairs.iter().map(|p| p.1).collect()) >= wide)
-        .then_some(x)
+    Some(start + (len - 1) as f32 / 2.0)
 }
 
 fn panel_of(segs: &[Seg]) -> Option<Panel> {
@@ -211,8 +225,15 @@ fn bands(segs: &[Seg], x: f32) -> Vec<Band> {
         .filter(|s| s.image && s.crosses(x))
         .copied()
         .collect();
+    let across: Vec<Seg> = segs
+        .iter()
+        .filter(|s| !s.image && s.crosses(x))
+        .copied()
+        .collect();
     let full = |s: &Seg| {
         s.crosses(x)
+            // またぐ文字と同じ行のもの（段をまたぐ表の、左右の列）
+            || (!s.image && across.iter().any(|a| s.cy() > a.y0 && s.cy() < a.y1))
             || wide_images
                 .iter()
                 .any(|i| s.cy() > i.y0 && s.cy() < i.y1 && s.x0 >= i.x0 && s.x1 <= i.x1)
@@ -248,19 +269,20 @@ fn bands(segs: &[Seg], x: f32) -> Vec<Band> {
     merge(kept)
 }
 
-/// ページの読む枠を、読む順に返す（必ず 1 つ以上）。
+/// 幅 `view_w`（px）の画面で読むときの、ページの読む枠を、読む順に返す（必ず 1 つ以上）。
 pub fn panels(
     glyphs: &[TextGlyph],
     images: &[ImageBox],
     page: PageSize,
     view_w: f32,
 ) -> Vec<Panel> {
-    let _ = view_w;
     let mut segs = segments(glyphs, page);
     if segs.is_empty() {
         return halves(page);
     }
-    let x = gutter(&segs, page);
+    let landscape = page.width > page.height;
+    // 横長のページ（スライド）は段に分けず、左右に分けるだけにする（細かく分かれすぎるため）
+    let x = (!landscape).then(|| gutter(&segs, page)).flatten();
     segs.extend(
         images
             .iter()
@@ -275,20 +297,60 @@ pub fn panels(
                 s.w() > 0.0 && s.h() > 0.0 && s.w() * s.h() < SCAN_AREA * page.width * page.height
             }),
     );
-    let Some(x) = x else {
-        return panel_of(&segs).into_iter().collect();
+    let groups: Vec<Vec<Seg>> = match x {
+        None => vec![segs],
+        Some(x) => bands(&segs, x)
+            .into_iter()
+            .flat_map(|b| {
+                if b.full {
+                    return [b.segs, Vec::new()];
+                }
+                let (left, right) = b.segs.into_iter().partition(|s| (s.x0 + s.x1) / 2.0 < x);
+                [left, right]
+            })
+            .collect(),
     };
-    bands(&segs, x)
-        .into_iter()
-        .flat_map(|b| {
-            if b.full {
-                return [panel_of(&b.segs), None];
+    groups
+        .iter()
+        .filter_map(|g| panel_of(g).map(|p| (g, p)))
+        .flat_map(|(g, p)| {
+            if landscape && panel_scale(&p, view_w) < SPLIT_BELOW {
+                split(g, &p)
+            } else {
+                vec![p]
             }
-            let (left, right): (Vec<Seg>, Vec<Seg>) =
-                b.segs.into_iter().partition(|s| (s.x0 + s.x1) / 2.0 < x);
-            [panel_of(&left), panel_of(&right)]
         })
-        .flatten()
+        .collect()
+}
+
+/// 枠を左右に分ける。真ん中の近くで、行をいちばん切らない所で切る（切る行があれば、少し重ねる）。
+fn split(segs: &[Seg], p: &Panel) -> Vec<Panel> {
+    let w = p.x1 - p.x0;
+    let (from, to) = (p.x0 + w * SPLIT_RANGE.0, p.x0 + w * SPLIT_RANGE.1);
+    let mid = p.x0 + w / 2.0;
+    let cuts = |x: f32| segs.iter().filter(|s| s.x0 < x && s.x1 > x).count();
+    let (n, x) = (0..=(to - from) as usize)
+        .map(|i| from + i as f32)
+        .map(|x| (cuts(x), x))
+        .min_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then((a.1 - mid).abs().total_cmp(&(b.1 - mid).abs()))
+        })
+        .unwrap_or((1, mid));
+    let over = if n == 0 { 0.0 } else { w * SPLIT_OVERLAP };
+    let clip = |a: f32, b: f32| -> Vec<Seg> {
+        segs.iter()
+            .filter(|s| s.x0 < b && s.x1 > a)
+            .map(|s| Seg {
+                x0: s.x0.max(a),
+                x1: s.x1.min(b),
+                ..*s
+            })
+            .collect()
+    };
+    [clip(p.x0, x + over), clip(x - over, p.x1)]
+        .iter()
+        .filter_map(|g| panel_of(g))
         .collect()
 }
 
@@ -332,6 +394,68 @@ pub fn stops(panel: &Panel, view_h: f32) -> Vec<f32> {
         out.push(top);
     }
     out
+}
+
+/// 止まる位置: 枠の番号と、画面の上端の位置（ページの点）
+pub type Stop = (usize, f32);
+
+/// 画面（幅・高さ、px）を枠の幅に合わせたときに見える高さ（点）。
+pub fn view_height(panel: &Panel, view: (f32, f32)) -> f32 {
+    view.1 / panel_scale(panel, view.0)
+}
+
+/// ページの最初の位置。
+pub fn first_stop(panels: &[Panel]) -> Option<Stop> {
+    panels.first().map(|p| (0, p.y0))
+}
+
+/// 枠 `i` の最後の位置。
+fn end_of(panels: &[Panel], i: usize, view: (f32, f32)) -> Option<Stop> {
+    let p = panels.get(i)?;
+    stops(p, view_height(p, view)).last().map(|y| (i, *y))
+}
+
+/// ページの最後の位置。
+pub fn last_stop(panels: &[Panel], view: (f32, f32)) -> Option<Stop> {
+    end_of(panels, panels.len().checked_sub(1)?, view)
+}
+
+/// 押した点が見える位置。
+pub fn landing(panels: &[Panel], x: f32, y: f32, view: (f32, f32)) -> Option<Stop> {
+    let i = panel_at(panels, x, y)?;
+    let p = &panels[i];
+    let top = stops(p, view_height(p, view))
+        .into_iter()
+        .rfind(|t| *t <= y)
+        .unwrap_or(p.y0);
+    Some((i, top))
+}
+
+/// 1 つ進む・戻る。None ならページの端（次・前のページへ）。
+/// 今の位置は、画面の高さが変わったあと（シートを動かした・回した）でもよい。
+pub fn advance(panels: &[Panel], at: Stop, step: Step, view: (f32, f32)) -> Option<Stop> {
+    const EPS: f32 = 0.5;
+    let (i, top) = at;
+    let p = panels.get(i)?;
+    let h = view_height(p, view);
+    match step {
+        Step::Next => {
+            // 今の位置から下を読む
+            let rest = Panel {
+                y0: top,
+                ..p.clone()
+            };
+            match stops(&rest, h).get(1) {
+                Some(y) => Some((i, *y)),
+                None => panels.get(i + 1).map(|p| (i + 1, p.y0)),
+            }
+        }
+        Step::Prev => stops(p, h)
+            .into_iter()
+            .rfind(|y| *y < top - EPS)
+            .map(|y| (i, y))
+            .or_else(|| end_of(panels, i.checked_sub(1)?, view)),
+    }
 }
 
 /// 点 (x, y) を含む枠（無ければいちばん近い枠）の番号。
@@ -549,6 +673,19 @@ mod tests {
     }
 
     #[test]
+    fn a_column_of_figure_labels_beside_text_is_still_a_column() {
+        // 左の段は図の中の短い文字だけ、右の段は本文
+        let mut g = Vec::new();
+        for i in 0..20 {
+            g.extend(line(120.0, 180.0, 60.0 + i as f32 * 30.0));
+        }
+        g.extend(block(310.0, 550.0, 60.0, 750.0));
+        let p = panels(&g, &[], PAGE, PHONE);
+        assert_eq!(p.len(), 2);
+        assert_eq!(xs(&p[1]), (310.0, 550.0));
+    }
+
+    #[test]
     fn a_slide_is_split_into_left_and_right_on_a_phone() {
         let g = block(40.0, 960.0, 60.0, 560.0);
         let p = panels(&g, &[], SLIDE, PHONE);
@@ -569,6 +706,59 @@ mod tests {
         g.extend(block(540.0, 960.0, 60.0, 90.0));
         let p = panels(&g, &[], SLIDE, PHONE);
         assert_eq!((xs(&p[0]), xs(&p[1])), ((40.0, 440.0), (540.0, 960.0)));
+    }
+
+    #[test]
+    fn a_slide_with_columns_is_only_split_in_two() {
+        // 見出し・図・2 列の箇条書きがあっても、細かく分けない
+        let mut g = block(40.0, 900.0, 40.0, 100.0);
+        g.extend(block(40.0, 440.0, 150.0, 500.0));
+        g.extend(block(540.0, 960.0, 150.0, 500.0));
+        assert_eq!(panels(&g, &[], SLIDE, PHONE).len(), 2);
+    }
+
+    #[test]
+    fn advancing_walks_every_stop_and_back() {
+        let p = panels(&two_columns(60.0), &[], PAGE, PHONE);
+        let view = (PHONE, 600.0); // 1.5 倍くらい → 高さは約 390 点
+        let mut at = first_stop(&p).unwrap();
+        let mut seen = vec![at];
+        while let Some(next) = advance(&p, at, Step::Next, view) {
+            at = next;
+            seen.push(at);
+        }
+        let order: Vec<(usize, bool)> = seen.iter().map(|(i, y)| (*i, *y > 300.0)).collect();
+        assert_eq!(order, vec![(0, false), (0, true), (1, false), (1, true)]);
+        assert_eq!(last_stop(&p, view), Some(at));
+        // 戻ると同じ所を逆に通る
+        let mut back = vec![at];
+        while let Some(prev) = advance(&p, at, Step::Prev, view) {
+            at = prev;
+            back.push(at);
+        }
+        back.reverse();
+        assert_eq!(back, seen);
+    }
+
+    #[test]
+    fn advancing_still_works_after_the_view_changed_height() {
+        // シートを動かして画面の高さが変わり、今の位置がどの止まる位置とも違うとき
+        let p = panels(&two_columns(60.0), &[], PAGE, PHONE);
+        let view = (PHONE, 600.0);
+        assert_eq!(advance(&p, (0, 200.0), Step::Prev, view), Some((0, 60.0)));
+        let (i, y) = advance(&p, (0, 200.0), Step::Next, view).unwrap();
+        assert!(i == 0 && y > 200.0);
+        assert_eq!(advance(&p, (9, 0.0), Step::Next, view), None);
+    }
+
+    #[test]
+    fn a_tap_lands_on_the_stop_that_shows_it() {
+        let p = panels(&two_columns(60.0), &[], PAGE, PHONE);
+        let view = (PHONE, 600.0);
+        assert_eq!(landing(&p, 400.0, 100.0, view), Some((1, 60.0)));
+        let (i, y) = landing(&p, 100.0, 700.0, view).unwrap();
+        assert!(i == 0 && y > 300.0 && y <= 700.0);
+        assert_eq!(landing(&[], 1.0, 1.0, view), None);
     }
 
     #[test]

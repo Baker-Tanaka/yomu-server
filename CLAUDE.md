@@ -194,6 +194,8 @@ Claude Code には ECC（github.com/affaan-m/ECC）から、このプロジェ�
 - 影響の範囲を調べる code-review-graph（コードの関係の索引を MCP で渡す。.mcp.json で `serve --auto-watch`）は Mac ごとに
   `scripts/setup_code_review_graph.sh` で入れる（索引の .code-review-graph/ は git 管理外）。使い方は skills の review-changes・explore-codebase・
   debug-issue・refactor-safely。索引は場所を絞るためのもので、変える前には必ずコードとテストを読む
+- UI のデザインは Impeccable（github.com/pbakaus/impeccable、`/impeccable`。.claude/skills/impeccable と agents/impeccable-*）も使う。製品の前提は PRODUCT.md。
+  フックは Mac ごとに `npx impeccable install --providers=claude --scope=project` で入れる（settings.local.json。setup_ecc.sh を実行すると消えるので、その後に入れ直す）
 - 部品を足すときは target/ecc-src（setup_ecc.sh が clone する）から、そのディレクトリ・ファイルだけを .claude/ にコピーする。
   インストーラの `--skills`・`--profile` は無関係な skills・全言語の rules まで入るので使わない
 

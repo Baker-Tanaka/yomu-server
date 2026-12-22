@@ -35,13 +35,17 @@
   <link data-trunk rel="copy-file" href="assets/fonts/Phosphor-subset.woff2" />
 </head>
 <body>
+  <!-- 読み上げソフト用の表示（a11y.rs）を使うボタン。Tab で来たときだけ見える -->
+  <button id="sr-enable" type="button" class="sr-only">読み上げソフト用の表示を使う</button>
+  <!-- 解説の始まり・終わりなどを読み上げソフトに伝える（画面には出ない） -->
+  <div id="sr-status" class="sr-only" role="status" lang="ja"></div>
   <!-- スマホ用: 画面の上端（ステータスバーの下）を不透明な固定の帯で覆う（paper.css） -->
   <div id="top-edge" aria-hidden="true"></div>
   <div id="layout">
     <div id="paper-column">
       <!-- 直近に引いた単語のメモ（recent_bar.rs が中身を入れる） -->
       <nav id="recent-words" lang="ja" aria-label="最近引いた単語" hidden></nav>
-      <main id="paper" lang="en">
+      <main id="paper" lang="en" tabindex="0" aria-label="論文の本文">
         <div class="paper-placeholder" lang="ja">
           <span class="hero-badge">論文 × ローカル LLM</span>
           <h1>論文を、<br /><span class="accent">その場で読み解く。</span></h1>
@@ -59,7 +63,7 @@
          aria-label="ペインの境界（ドラッグで幅を変更、ダブルクリックで元に戻す）"
          title="ドラッグで幅を変更（ダブルクリックで元に戻す）"></div>
     <aside id="explain-pane">
-      <canvas id="egui_canvas"></canvas>
+      <canvas id="egui_canvas" role="application" aria-label="解説・論文ライブラリ"></canvas>
     </aside>
   </div>
   <!-- どの画面からも不具合・要望を書けるボタン（feedback_fab.rs が出し入れする。ドラッグで動かせる） -->

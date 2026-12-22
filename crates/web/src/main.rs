@@ -1,6 +1,8 @@
 //! paper-reader の右ペイン（egui）。wasm32-unknown-unknown 専用。
 
 #[cfg(target_arch = "wasm32")]
+mod a11y;
+#[cfg(target_arch = "wasm32")]
 mod account_view;
 #[cfg(target_arch = "wasm32")]
 mod ai_import_view;
@@ -33,6 +35,8 @@ mod issue_list_view;
 #[cfg(target_arch = "wasm32")]
 mod issue_qr_view;
 mod issue_view;
+#[cfg(target_arch = "wasm32")]
+mod keyboard;
 #[cfg(target_arch = "wasm32")]
 mod library_view;
 #[cfg(target_arch = "wasm32")]

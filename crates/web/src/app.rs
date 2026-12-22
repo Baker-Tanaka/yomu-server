@@ -30,12 +30,12 @@ use crate::state::{
     HealthStatus, HistoryScope, HistoryStatus, PaperStatus, PapersStatus, SearchView, Shared,
     SharedRef, Tab,
 };
-use crate::theme::{self, Palette};
+use crate::theme::{self, MarkButton as _, Palette};
 
 /// タブの余白を詰める幅（これより狭いと、いつもの余白では 5 つのタブが入らない）
 const NARROW_TABS_WIDTH: f32 = 340.0;
 /// ⚙ のボタンの幅
-const GEAR_WIDTH: f32 = 36.0;
+const GEAR_WIDTH: f32 = 44.0;
 const LIBRARY_HINT: &str =
     "論文ライブラリ（AI 検索・論文グラフ・自動サーチ・見た論文）を全画面で開きます";
 /// スマホ用の下端のタブの高さと、文字を小さくするタブの幅
@@ -85,6 +85,8 @@ pub struct PaperReaderApp {
     settings_return: Option<dom::Sheet>,
     /// スマホ用レイアウトか（画面幅で決まる。変わったら文字の大きさなどを切り替える）
     mobile: Option<bool>,
+    keyboard: crate::keyboard::Keyboard,
+    announced: Announced,
     /// 次の描画で入力欄にフォーカスを移す（「別の論文を開く」を押したとき）
     focus_input: bool,
     /// この描画で重ねた HTML の入力欄。重ねなかった欄は隠す
@@ -138,11 +140,20 @@ impl PaperReaderApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_fonts(&cc.egui_ctx);
         theme::install(&cc.egui_ctx);
+        let text_scale = crate::app_chrome::pane_font_scale();
+        theme::set_text_scale(&cc.egui_ctx, text_scale);
+        crate::app_chrome::apply_pane_font_scale(text_scale);
         // ?a11y=1 のときだけ（テスト・AI エージェントがボタンを名前で押すため。ふだんは木を作らない）
-        if crate::dom::a11y_requested()
-            && let Err(e) = egui_a11y_bridge::web::expose(&cc.egui_ctx, "__egui_a11y")
-        {
-            log::error!("AccessKit の窓口を作れません: {e:?}");
+        let bridge = crate::dom::a11y_requested()
+            .then(|| egui_a11y_bridge::web::expose(&cc.egui_ctx, "__egui_a11y"))
+            .and_then(|r| {
+                r.map_err(|e| log::error!("AccessKit の窓口を作れません: {e:?}"))
+                    .ok()
+            });
+        // 読み上げソフト用の表示（使う人が有効にしたときだけ作る）と、Tab で canvas の外へ出られるようにする監視
+        crate::a11y::register("egui_canvas", &cc.egui_ctx, bridge);
+        if let Err(e) = crate::a11y::init().and_then(|()| crate::keyboard::init()) {
+            log::error!("キーボード・読み上げの対応を用意できません: {e}");
         }
 
         let shared: SharedRef = Rc::new(RefCell::new(Shared::new()));
@@ -320,6 +331,8 @@ impl PaperReaderApp {
             header_menu: None,
             settings_return: None,
             mobile: None,
+            keyboard: crate::keyboard::Keyboard::new(&cc.egui_ctx, "egui_canvas"),
+            announced: Announced::default(),
             focus_input: false,
             placed_inputs: Vec::new(),
             open_palette,
@@ -340,6 +353,12 @@ impl PaperReaderApp {
     }
 
     fn header(&mut self, ui: &mut egui::Ui) {
+        // スマホの見出しは 1 行にアイコンを並べるので、文字を大きくしても入る大きさまでにする
+        let max = if self.is_mobile() { 1.15 } else { f32::MAX };
+        theme::with_text_scale_up_to(max, || self.header_row(ui));
+    }
+
+    fn header_row(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui.ctx());
         let mobile = self.is_mobile();
         // 道すじの「←」「🌿」まで並ぶと幅 393 の画面（iPhone 15）に収まらないので、スマホはロゴも省く（#75）
@@ -375,6 +394,8 @@ impl PaperReaderApp {
                     return;
                 }
                 ui.spacing_mut().item_spacing.x = 4.0;
+                // アイコンだけのメニューのボタンも、幅を 44px にする
+                ui.spacing_mut().button_padding.x = 14.5;
                 // 見出しには読むのに使うもの（道すじ・付箋・共有・ライブラリ・LLM の状態）だけを並べ、
                 // 配色と不具合・要望は「…」にまとめる（アイコンが 6 つ並ぶと、どれも同じ重さに見えるため）。
                 // ⚙ は、見出しを隠すときにも押せるように下のタブの右端に置く
@@ -903,9 +924,19 @@ impl PaperReaderApp {
         let size = if dot_only {
             egui::vec2(26.0, 24.0)
         } else {
-            egui::vec2(9.0 + 8.0 + 5.0 + galley.size().x + 10.0, 24.0)
+            egui::vec2(
+                9.0 + 8.0 + 5.0 + galley.size().x + 10.0,
+                (galley.size().y + 6.0).max(24.0),
+            )
         };
-        let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+        // スマホでは見た目はそのままで、押せる範囲だけを指の大きさにする
+        let hit = if self.is_mobile() {
+            size.max(egui::Vec2::splat(theme::min_touch()))
+        } else {
+            size
+        };
+        let (area, resp) = ui.allocate_exact_size(hit, egui::Sense::click());
+        let rect = egui::Rect::from_center_size(area.center(), size);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
         let painter = ui.painter();
         painter.rect_filled(rect, 12.0, color.gamma_multiply(0.14));
@@ -1080,6 +1111,7 @@ impl PaperReaderApp {
             |ui| {
                 clicked = ui
                     .add(label.truncate().sense(egui::Sense::click()))
+                    .mark_button()
                     .clicked();
             },
             |ui| settings = gear_button(ui, p),
@@ -1126,8 +1158,9 @@ impl PaperReaderApp {
         let mut submit =
             crate::search_input::take_submitted(Field::Search) && !self.input.trim().is_empty();
         ui.horizontal(|ui| {
-            let button_width = 64.0;
-            let size = egui::vec2(ui.available_width() - button_width - 8.0, 34.0);
+            let scale = theme::text_scale();
+            let (button_width, height) = (64.0 * scale, 34.0 * scale);
+            let size = egui::vec2(ui.available_width() - button_width - 8.0, height);
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
             let text = std::mem::take(&mut self.input);
             let placed = self.overlay_input(ui, &p, Field::Search, rect, &text, SEARCH_HINT);
@@ -1136,7 +1169,7 @@ impl PaperReaderApp {
                 crate::search_input::focus(Field::Search);
             }
             ui.scope(|ui| {
-                ui.set_min_size(egui::vec2(button_width, 34.0));
+                ui.set_min_size(egui::vec2(button_width, height));
                 let enabled = !self.input.trim().is_empty() && !(is_paper && loading);
                 if theme::primary_button(ui, label, enabled)
                     .on_hover_text(if is_paper {
@@ -1984,6 +2017,61 @@ impl PaperReaderApp {
 
 impl eframe::App for PaperReaderApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.keyboard.begin(ui);
+        self.page(ui);
+        self.keyboard.end(ui);
+        self.announced.update(&self.shared.borrow());
+    }
+}
+
+/// 読み上げソフトに伝えた、いまの状態（変わったときだけ伝える）。
+#[derive(Default)]
+struct Announced {
+    dict: String,
+    explain: String,
+    chat: String,
+    toast: String,
+}
+
+impl Announced {
+    fn update(&mut self, s: &Shared) {
+        let phase = |phase: &ExplainPhase, what: &str| match phase {
+            ExplainPhase::Idle => String::new(),
+            ExplainPhase::Connecting | ExplainPhase::Streaming => format!("{what}を作っています"),
+            ExplainPhase::Queued => "ほかの解説が終わるのを待っています".to_string(),
+            ExplainPhase::Done => format!("{what}ができました"),
+            ExplainPhase::Error(e) => format!("{what}を作れませんでした: {e}"),
+        };
+        let dict = match &s.dict {
+            DictStatus::Loaded(r) => {
+                let (head, _) = entry_meanings(r);
+                match compact_meanings(r) {
+                    Some(m) => format!("{head}: {m}"),
+                    None => format!("{head}: 辞書に見つかりませんでした"),
+                }
+            }
+            DictStatus::Error(e) => format!("辞書: {e}"),
+            DictStatus::Idle | DictStatus::Loading => String::new(),
+        };
+        let toast = s.toast.as_ref().map(|t| t.text.clone()).unwrap_or_default();
+        for (last, now) in [
+            (&mut self.dict, dict),
+            (&mut self.explain, phase(&s.explain.phase, "解説")),
+            (&mut self.chat, phase(&s.explain.chat.phase, "回答")),
+            (&mut self.toast, toast),
+        ] {
+            if *last != now {
+                if !now.is_empty() {
+                    crate::a11y::announce(&now);
+                }
+                *last = now;
+            }
+        }
+    }
+}
+
+impl PaperReaderApp {
+    fn page(&mut self, ui: &mut egui::Ui) {
         // 解説ペインにフォーカスがあるときのショートカット（論文ペイン側は dom::watch_shortcuts）
         let ctx = ui.ctx().clone();
         // PC 用 ⇄ スマホ用（画面幅で決まる）が変わったら、文字の大きさや押せる範囲を切り替える
@@ -3207,6 +3295,7 @@ fn read_later_row(
                 )
                 .sense(egui::Sense::click()),
             )
+            .mark_button()
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if title.clicked() && !is_open {
             action = Some(ReadLaterAction::Open);
@@ -3324,6 +3413,7 @@ fn history_row(ui: &mut egui::Ui, p: &Palette, entry: &HistoryEntry) -> Option<H
         };
         let resp = ui
             .add(egui::Label::new(text).sense(egui::Sense::click()))
+            .mark_button()
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text("クリックで再表示");
         if resp.clicked() {
@@ -3478,9 +3568,16 @@ fn speak_button(ui: &mut egui::Ui, p: &Palette, word: &str) {
         return;
     }
     // スマホでは指で押しやすいよう大きめに
-    let size = if dom::is_mobile() { 19.0 } else { 16.0 };
-    let response = ui
-        .add(egui::Button::new(RichText::new("\u{E44A}").size(size).color(p.accent)).frame(false));
+    let size = if dom::is_mobile() { 19.0 } else { 16.0 } * theme::text_scale();
+    let response = ui.add(
+        egui::Button::new(RichText::new("\u{E44A}").size(size).color(p.accent))
+            .frame(false)
+            .min_size(egui::Vec2::splat(if dom::is_mobile() {
+                theme::min_touch()
+            } else {
+                24.0
+            })),
+    );
     if theme::named(response, "発音を聞く")
         .on_hover_text("発音を聞く（端末の音声合成）")
         .clicked()
@@ -3868,6 +3965,7 @@ fn paper_row(
                 )
                 .sense(egui::Sense::click()),
             )
+            .mark_button()
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if title.clicked() && !is_open {
             action = Some(PaperAction::Open(paper.id.clone()));

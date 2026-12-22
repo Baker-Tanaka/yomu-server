@@ -149,6 +149,8 @@ pub(crate) struct View {
     pub sel: Option<Sel>,
     /// 解説ペインに渡した選択（同じものを何度も渡さない）
     pub committed: Option<Sel>,
+    /// 読み上げ用に文字を出したページ（1 から。0 なら出していない）
+    pub read_page: u32,
     /// 選択の近くにメニュー（HTML の本文と同じ #selection-menu）を出すか
     pub menu_open: bool,
     /// メニューを出したか（false なら次の描画で出し直す）と、そのとき寄せた選択の枠（画面の座標。画面の外なら None）
@@ -215,6 +217,7 @@ impl View {
             next_req: 1,
             sel: None,
             committed: None,
+            read_page: 0,
             menu_open: false,
             menu_shown: false,
             menu_rect: None,
@@ -426,6 +429,7 @@ async fn ensure_runner() -> Result<(), String> {
                 .create_element("canvas")
                 .map_err(|_| "PDF の表示を用意できません")?;
             c.set_id(CANVAS_ID);
+            let _ = c.set_attribute("role", "application");
             let _ = c.set_attribute(
                 "aria-label",
                 "PDF の表示（語はダブルクリック・長押し、範囲はドラッグで選ぶ）",
@@ -454,7 +458,10 @@ async fn ensure_runner() -> Result<(), String> {
                 // Ctrl＋ ＋／− は画面の文字の大きさではなく PDF の拡大に使う
                 cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
                 CTX.with(|c| *c.borrow_mut() = Some(cc.egui_ctx.clone()));
-                Ok(Box::new(PdfApp))
+                crate::a11y::register(CANVAS_ID, &cc.egui_ctx, None);
+                Ok(Box::new(PdfApp {
+                    keyboard: crate::keyboard::Keyboard::new(&cc.egui_ctx, CANVAS_ID),
+                }))
             }),
         )
         .await
@@ -794,7 +801,9 @@ fn show_image_crop(pixels: &[u8], width: u32, height: u32, scale: f32, b: ImageB
 
 // ───────────── eframe ─────────────
 
-struct PdfApp;
+struct PdfApp {
+    keyboard: crate::keyboard::Keyboard,
+}
 
 impl eframe::App for PdfApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -806,10 +815,12 @@ impl eframe::App for PdfApp {
             ui.ctx().set_theme(theme);
         }
         let mut events = Vec::new();
+        self.keyboard.begin(ui);
         VIEW.with(|v| match v.borrow_mut().as_mut() {
             Some(view) => crate::pdf_ui::show(view, ui, &mut events),
             None => crate::pdf_ui::blank(ui),
         });
+        self.keyboard.end(ui);
         // 解説ペインへは、VIEW を返してから渡す（向こうから clear_selection などが呼ばれても借りられるように）
         HOOKS.with(|h| {
             if let Some(hooks) = h.borrow().as_ref() {

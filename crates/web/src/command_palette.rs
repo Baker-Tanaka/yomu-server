@@ -57,6 +57,7 @@ impl<T: Clone + 'static> Palette<T> {
         };
         input.set_value("");
         root.set_hidden(false);
+        set_input_attr("aria-expanded", Some("true"));
         self.refresh();
         let _ = input.focus();
     }
@@ -65,6 +66,8 @@ impl<T: Clone + 'static> Palette<T> {
         if let Some(root) = by_id::<HtmlElement>(ID) {
             root.set_hidden(true);
         }
+        set_input_attr("aria-expanded", Some("false"));
+        set_input_attr("aria-activedescendant", None);
         if let Some(input) = by_id::<HtmlElement>(INPUT_ID) {
             let _ = input.blur();
         }
@@ -77,6 +80,7 @@ impl<T: Clone + 'static> Palette<T> {
             .unwrap_or_default();
         let items = (self.items)(query.trim());
         self.selected.set(0);
+        set_input_attr("aria-activedescendant", None);
         render(&items);
         *self.shown.borrow_mut() = items;
         self.mark();
@@ -97,6 +101,8 @@ impl<T: Clone + 'static> Palette<T> {
             let on = i as usize == self.selected.get();
             let _ = row.set_attribute("aria-selected", if on { "true" } else { "false" });
             if on {
+                // フォーカスは入力欄のままなので、選んでいる行を読み上げソフトに伝える
+                set_input_attr("aria-activedescendant", Some(&row.id()));
                 let (top, bottom) = (row.offset_top(), row.offset_top() + row.offset_height());
                 if top < list.scroll_top() {
                     list.set_scroll_top(top);
@@ -126,6 +132,15 @@ impl<T: Clone + 'static> Palette<T> {
     }
 }
 
+fn set_input_attr(name: &str, value: Option<&str>) {
+    if let Some(input) = by_id::<Element>(INPUT_ID) {
+        let _ = match value {
+            Some(v) => input.set_attribute(name, v),
+            None => input.remove_attribute(name),
+        };
+    }
+}
+
 fn render<T>(items: &[Item<T>]) -> Option<()> {
     let doc = document()?;
     let list = by_id::<Element>(LIST_ID)?;
@@ -141,6 +156,8 @@ fn render<T>(items: &[Item<T>]) -> Option<()> {
         let row = doc.create_element("button").ok()?;
         let _ = row.set_attribute("type", "button");
         let _ = row.set_attribute("role", "option");
+        row.set_id(&format!("{ID}-item-{i}"));
+        let _ = row.set_attribute("tabindex", "-1");
         let _ = row.set_attribute(INDEX_ATTR, &i.to_string());
         let label = doc.create_element("span").ok()?;
         label.set_class_name("palette-label");
@@ -164,6 +181,7 @@ fn build(doc: &Document) -> Option<(HtmlElement, HtmlInputElement, Element)> {
     dialog.set_class_name("palette-box");
     let _ = dialog.set_attribute("role", "dialog");
     let _ = dialog.set_attribute("aria-label", "コマンドパレット");
+    let _ = dialog.set_attribute("aria-modal", "true");
     let input: HtmlInputElement = doc.create_element("input").ok()?.dyn_into().ok()?;
     input.set_id(INPUT_ID);
     input.set_type("text");
@@ -172,7 +190,11 @@ fn build(doc: &Document) -> Option<(HtmlElement, HtmlInputElement, Element)> {
             "placeholder",
             "操作・節・論文を絞り込む、または arXiv を検索",
         ),
-        ("aria-label", "コマンドパレット"),
+        ("aria-label", "操作・節・論文を絞り込む"),
+        ("role", "combobox"),
+        ("aria-autocomplete", "list"),
+        ("aria-controls", LIST_ID),
+        ("aria-expanded", "false"),
         ("autocapitalize", "off"),
         ("autocomplete", "off"),
         ("spellcheck", "false"),
@@ -182,6 +204,7 @@ fn build(doc: &Document) -> Option<(HtmlElement, HtmlInputElement, Element)> {
     let list = doc.create_element("div").ok()?;
     list.set_id(LIST_ID);
     let _ = list.set_attribute("role", "listbox");
+    let _ = list.set_attribute("aria-label", "候補");
     dialog.append_child(&input).ok()?;
     dialog.append_child(&list).ok()?;
     root.append_child(&dialog).ok()?;

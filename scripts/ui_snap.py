@@ -271,6 +271,8 @@ AUDIT_JS = r"""
   const lum = ([r, g, b]) => { const f = v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; return .2126 * f(r) + .7152 * f(g) + .0722 * f(b); };
   const bgOf = e => { for (; e; e = e.parentElement) { const c = parse(getComputedStyle(e).backgroundColor); if (c && (c.length < 4 || c[3] > .5)) return c; } return [255, 255, 255]; };
   for (const e of all) {
+    // 読み上げソフトにだけ伝える部品（.sr-only・egui の写し）は画面に出ないので見ない
+    if (e.closest('.sr-only, .egui-mirror')) continue;
     const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
     if (r.right > vw + 1 && !e.closest('#paper .ltx_tabular, #paper table, #paper pre') && cs.position !== 'fixed') add('offscreen_x', desc(e) + ' right=' + Math.round(r.right));
     const own = [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim());
@@ -501,7 +503,9 @@ def do_step(c: CDP, step: dict, mobile: bool, out: Path, res: dict, view: str, t
     elif "key" in step:
         k = step["key"]
         for t in ("keyDown", "keyUp"):
-            p = {"type": t, "key": k}
+            p = {"type": t, "key": k, "modifiers": 8 if step.get("shift") else 0}
+            if k == "Tab":  # DOM のフォーカスの移動（ブラウザの既定の動き）には keyCode が要る
+                p.update({"code": "Tab", "windowsVirtualKeyCode": 9})
             if len(k) == 1:
                 p["text" if t == "keyDown" else "unmodifiedText"] = k
             c.call("Input.dispatchKeyEvent", p)

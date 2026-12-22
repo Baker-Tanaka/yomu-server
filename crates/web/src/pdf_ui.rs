@@ -59,6 +59,28 @@ pub fn show(view: &mut View, ui: &mut egui::Ui, events: &mut Vec<Event>) {
     egui::CentralPanel::default_margins()
         .frame(egui::Frame::new().fill(p.bg))
         .show(ui, |ui| pages(view, ui, &p, now, dark, events));
+    read_aloud(view);
+}
+
+/// 読み上げ用の表示を使っているとき、今のページの文字を渡す（ページが変わったときだけ）。
+fn read_aloud(view: &mut View) {
+    if !crate::a11y::active() {
+        view.read_page = 0;
+        return;
+    }
+    let page = view.current_page;
+    let Some(i) = (page as usize).checked_sub(1) else {
+        return;
+    };
+    if view.read_page == page || i >= view.pages.len() {
+        return;
+    }
+    view.ensure_text(i);
+    if let Some(glyphs) = view.glyphs(i) {
+        let text = text_of(glyphs, 0, glyphs.len().saturating_sub(1));
+        crate::a11y::set_pdf_text(page, &text);
+        view.read_page = page;
+    }
 }
 
 /// 共有リンクの引用（#93）: そのページの文字が届いたら探して選ぶ（見つからなければ何もしない）。

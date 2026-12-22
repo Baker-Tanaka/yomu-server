@@ -302,23 +302,10 @@ impl App {
                 crate::app_chrome::set_ribbon_side(side);
             }
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.label("論文の文字の大きさ");
-            let scale = crate::app_chrome::font_scale();
-            if ui.button("A−").on_hover_text("小さく").clicked() {
-                crate::app_chrome::step_font(-1);
-            }
-            if ui
-                .button(format!("{}%", (scale * 100.0).round()))
-                .on_hover_text("既定に戻す")
-                .clicked()
-            {
-                crate::app_chrome::step_font(0);
-            }
-            if ui.button("A＋").on_hover_text("大きく").clicked() {
-                crate::app_chrome::step_font(1);
-            }
-        });
+        if let Some(dir) = font_stepper(ui, "論文の文字の大きさ", crate::app_chrome::font_scale())
+        {
+            crate::app_chrome::step_font(dir);
+        }
         ui.label(
             RichText::new(
                 "arXiv などの HTML の論文に効きます（PDF は PDF の上の道具の行で拡大します）。この端末に保存します",
@@ -326,6 +313,31 @@ impl App {
             .small()
             .color(p.weak),
         );
+        ui.add_space(4.0);
+        if let Some(dir) = font_stepper(
+            ui,
+            "解説の文字の大きさ",
+            crate::app_chrome::pane_font_scale(),
+        ) {
+            crate::app_chrome::step_pane_font(ui.ctx(), dir);
+        }
+        ui.label(
+            RichText::new("解説・論文ライブラリ・設定の文字に効きます。この端末に保存します")
+                .small()
+                .color(p.weak),
+        );
+        ui.add_space(4.0);
+        let mut on = crate::a11y::enabled();
+        if theme::switch_row(
+            ui,
+            &mut on,
+            "読み上げソフトに対応する",
+            Some("VoiceOver などで解説・論文ライブラリ・設定を読めるようにします。使わないときはオフのほうが軽く動きます"),
+        )
+        .changed()
+        {
+            crate::a11y::set_enabled(on);
+        }
         ui.separator();
     }
 
@@ -505,4 +517,30 @@ impl App {
             state::set_features(&self.shared, ui.ctx(), features);
         }
     }
+}
+
+/// 文字の大きさを 1 段ずつ変える行（A− ・今の % ・A＋）。押したら変える向き（0 は既定に戻す）を返す。
+fn font_stepper(ui: &mut egui::Ui, label: &str, scale: f32) -> Option<i32> {
+    let mut dir = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(label);
+        let percent = format!("{}%", (scale * 100.0).round());
+        for (text, name, step) in [
+            ("A−", format!("{label}: 小さく"), -1),
+            (
+                percent.as_str(),
+                format!("{label}: {percent}。押すと既定に戻す"),
+                0,
+            ),
+            ("A＋", format!("{label}: 大きく"), 1),
+        ] {
+            if theme::named(theme::secondary_button(ui, text), &name)
+                .on_hover_text(name)
+                .clicked()
+            {
+                dir = Some(step);
+            }
+        }
+    });
+    dir
 }

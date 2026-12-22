@@ -528,11 +528,14 @@ pub fn watch_shortcuts(on_key: impl Fn(Shortcut) + 'static) -> Result<(), String
             };
             if let Some(active) = doc.active_element() {
                 let tag = active.tag_name();
-                let in_explain_pane = active
-                    .closest(&format!("#{EXPLAIN_PANE_ID}"))
-                    .ok()
-                    .flatten()
-                    .is_some();
+                // 読み上げ用の部品（a11y.rs）は egui の外なので、本文と同じくここで受け取る
+                let mirrored = active.closest(".egui-mirror").ok().flatten().is_some();
+                let in_explain_pane = !mirrored
+                    && active
+                        .closest(&format!("#{EXPLAIN_PANE_ID}"))
+                        .ok()
+                        .flatten()
+                        .is_some();
                 let editable = active
                     .dyn_ref::<HtmlElement>()
                     .is_some_and(|el| el.is_content_editable());

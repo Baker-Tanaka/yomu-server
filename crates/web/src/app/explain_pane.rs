@@ -802,29 +802,14 @@ impl PaperReaderApp {
 
 /// 選んだ文・語の引用（薄い地に左の線）。解説のカードの上に置く。
 pub(super) fn selection_quote(ui: &mut egui::Ui, p: &Palette, add: impl FnOnce(&mut egui::Ui)) {
-    let response = egui::Frame::new()
+    egui::Frame::new()
         .fill(p.accent_soft.gamma_multiply(0.55))
         .corner_radius(egui::CornerRadius::same(10))
-        .inner_margin(egui::Margin {
-            left: 16,
-            right: 12,
-            top: 10,
-            bottom: 10,
-        })
+        .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui);
-        })
-        .response;
-    let r = response.rect;
-    ui.painter().rect_filled(
-        egui::Rect::from_min_max(
-            r.left_top() + egui::vec2(0.0, 6.0),
-            egui::pos2(r.left() + 3.0, r.bottom() - 6.0),
-        ),
-        egui::CornerRadius::same(2),
-        p.accent,
-    );
+        });
 }
 
 /// 解説の最初の文字が届くまでの骨組み（見出しと 2 行分の帯を、ゆっくり明滅させる）。

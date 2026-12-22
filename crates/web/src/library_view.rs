@@ -24,7 +24,7 @@ use paper_reader_shared::{ReadLaterPut, SearchItem, SearchSort, SearchSource};
 
 use crate::dom;
 use crate::state::{self, PapersStatus, SharedRef};
-use crate::theme::{self, Palette};
+use crate::theme::{self, MarkButton as _, Palette};
 
 /// 検索欄の案内
 pub const PROMPT_HINT: &str = "探したい研究を文章で（例: 拡散モデルで分子を生成する研究）。論文の URL・arXiv ID も入れられます";
@@ -1027,7 +1027,8 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
             ui.add_space(6.0);
             ui.label(
                 RichText::new("\u{E758} 論文ライブラリ")
-                    .size(crate::theme::title())
+                    // 「戻る」と 💬 の間の 1 行に収める
+                    .size(theme::with_text_scale_up_to(1.0, theme::title))
                     .strong()
                     .color(p.strong),
             );
@@ -1042,7 +1043,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
         // PC は左のサイドバーで見るものを選び、右に一覧・詳しい情報を出す
         egui::Panel::left("library-nav")
             .resizable(false)
-            .exact_size(NAV_WIDTH)
+            .exact_size(NAV_WIDTH * theme::text_scale().max(1.0))
             .show_separator_line(true)
             .frame(egui::Frame::new().inner_margin(egui::Margin {
                 right: 14,
@@ -1203,9 +1204,10 @@ fn prompt_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, host: &mut dyn P
     };
     let mut submit = crate::search_input::take_submitted(Field::Library) && !text.trim().is_empty();
     ui.horizontal(|ui| {
-        let button_width = 72.0;
+        let scale = theme::text_scale().max(1.0);
+        let (button_width, height) = (72.0 * scale, 36.0 * scale);
         let width = ui.available_width().min(MAX_CONTENT_WIDTH) - button_width - 8.0;
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 36.0), egui::Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
         let hint = if dom::is_mobile() {
             PROMPT_HINT_SHORT
         } else {
@@ -1216,7 +1218,7 @@ fn prompt_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, host: &mut dyn P
             crate::search_input::focus(Field::Library);
         }
         ui.scope(|ui| {
-            ui.set_min_size(egui::vec2(button_width, 36.0));
+            ui.set_min_size(egui::vec2(button_width, height));
             let hint = if text.trim().is_empty() {
                 "文章を入れると押せます"
             } else if search_llm_on() {
@@ -1350,6 +1352,7 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
                     )
                     .sense(egui::Sense::click()),
                 )
+                .mark_button()
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             ui.label(
                 RichText::new(meta)
@@ -1524,6 +1527,7 @@ fn shared_view(
                     )
                     .sense(egui::Sense::click()),
                 )
+                .mark_button()
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             if title.clicked() {
                 actions.push(open_shared_action(e));
@@ -1832,6 +1836,7 @@ fn paper_card(
                 )
                 .sense(egui::Sense::click()),
             )
+            .mark_button()
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if let Some(q) = query {
             title = title.on_hover_text(format!("キーワード「{q}」で見つけました"));
@@ -2316,6 +2321,7 @@ fn tree_row(
                     .sense(egui::Sense::click())
                     .wrap(),
                 )
+                .mark_button()
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text("この論文を開きます");
             if title.clicked() {
@@ -2452,6 +2458,7 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
                     )
                     .sense(egui::Sense::click()),
                 )
+                .mark_button()
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             if title.clicked() {
                 actions.push(Action::Open(base.to_string()));

@@ -23,6 +23,8 @@ pub struct Palette {
     pub weak: Color32,
     /// 飾りの線・無効の部品（文字には使わない）
     pub faint: Color32,
+    /// 部品の形を示す色（オフのスイッチの地など。3:1 以上）
+    pub control: Color32,
     pub accent: Color32,
     /// アクセントの薄い背景（選択中のタブ、チップなど）
     pub accent_soft: Color32,
@@ -63,6 +65,7 @@ const fn from_tokens(c: design::Colors) -> Palette {
         strong: hex(c.strong),
         weak: hex(c.weak),
         faint: hex(c.faint),
+        control: hex(c.control),
         accent: hex(c.accent),
         accent_soft: hex(c.accent_soft),
         on_accent: hex(c.on_accent),
@@ -84,31 +87,63 @@ pub const DARK: Palette = from_tokens(design::DARK);
 thread_local! {
     /// スマホの表示か（set_mobile が決める。文字の段と押せる高さが変わる）
     static MOBILE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 文字の倍率（設定の「解説の文字の大きさ」。1.0 = 既定）
+    static TEXT_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
 }
 
 fn is_mobile() -> bool {
     MOBILE.with(|m| m.get())
 }
 
+fn sized(size: TextSize) -> f32 {
+    design::scaled_text_size(size, is_mobile(), text_scale())
+}
+
+/// 今の文字の倍率。文字に合わせて広げる幅・高さ（サイドバー・入力欄など）にも掛ける。
+pub fn text_scale() -> f32 {
+    TEXT_SCALE.get().min(design::max_pane_scale(is_mobile()))
+}
+
+/// egui の画面の文字の倍率を変える（論文の本文は CSS で別に決める）。
+pub fn set_text_scale(ctx: &egui::Context, scale: f32) {
+    TEXT_SCALE.set(scale);
+    let mobile = is_mobile();
+    ctx.all_styles_mut(|style| apply_text_styles(style, mobile));
+}
+
+/// 幅の決まった 1 行（スマホの見出し）など、大きくしすぎると入らない所だけ、倍率を `max` までにして描く。
+pub fn with_text_scale_up_to<R>(max: f32, add: impl FnOnce() -> R) -> R {
+    let scale = TEXT_SCALE.get();
+    TEXT_SCALE.set(scale.min(max));
+    let r = add();
+    TEXT_SCALE.set(scale);
+    r
+}
+
 /// 文字の段（shared の design::TextSize）。数字を直接書かず、ここの 5 つだけを使う。
 pub fn caption() -> f32 {
-    design::text_size(TextSize::Caption, is_mobile())
+    sized(TextSize::Caption)
 }
 pub fn body() -> f32 {
-    design::text_size(TextSize::Body, is_mobile())
+    sized(TextSize::Body)
 }
 pub fn title() -> f32 {
-    design::text_size(TextSize::Title, is_mobile())
+    sized(TextSize::Title)
 }
 pub fn heading() -> f32 {
-    design::text_size(TextSize::Heading, is_mobile())
+    sized(TextSize::Heading)
 }
 pub fn display() -> f32 {
-    design::text_size(TextSize::Display, is_mobile())
+    sized(TextSize::Display)
 }
 /// 押せる部品の高さの下限
 pub fn min_touch() -> f32 {
     design::min_touch(is_mobile())
+}
+
+/// ボタンの大きさの下限。スマホはアイコンだけのボタンも指で押せる幅にする
+fn min_button() -> Vec2 {
+    Vec2::new(if is_mobile() { min_touch() } else { 0.0 }, min_touch())
 }
 
 pub fn palette(ctx: &egui::Context) -> Palette {
@@ -156,13 +191,14 @@ pub fn set_mobile(ctx: &egui::Context, mobile: bool) {
 
 fn apply_text_styles(style: &mut egui::Style, mobile: bool) {
     for (text_style, font) in style.text_styles.iter_mut() {
-        font.size = design::text_size(
+        font.size = design::scaled_text_size(
             match text_style {
                 TextStyle::Heading => TextSize::Heading,
                 TextStyle::Small => TextSize::Caption,
                 _ => TextSize::Body,
             },
             mobile,
+            text_scale(),
         );
     }
 }
@@ -313,7 +349,7 @@ pub fn primary_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Res
     let button = egui::Button::new(RichText::new(text).color(p.on_accent).strong())
         .fill(p.accent)
         .corner_radius(CornerRadius::same(8))
-        .min_size(Vec2::new(0.0, min_touch()));
+        .min_size(min_button());
     ui.add_enabled(enabled, button)
 }
 
@@ -325,7 +361,7 @@ pub fn secondary_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
             .fill(p.card)
             .stroke(Stroke::new(1.0, p.card_stroke))
             .corner_radius(CornerRadius::same(8))
-            .min_size(Vec2::new(0.0, min_touch())),
+            .min_size(min_button()),
     )
 }
 
@@ -341,7 +377,7 @@ pub fn quiet_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
         egui::Button::new(RichText::new(text).size(body()).color(p.accent))
             .frame_when_inactive(false)
             .corner_radius(CornerRadius::same(8))
-            .min_size(Vec2::new(0.0, min_touch())),
+            .min_size(min_button()),
     )
     .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -353,7 +389,7 @@ pub fn danger_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
         egui::Button::new(RichText::new(text).size(body()).color(p.error))
             .frame_when_inactive(false)
             .corner_radius(CornerRadius::same(8))
-            .min_size(Vec2::new(0.0, min_touch())),
+            .min_size(min_button()),
     )
 }
 
@@ -362,6 +398,18 @@ pub fn named(response: egui::Response, name: &str) -> egui::Response {
     let enabled = response.enabled();
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
     response
+}
+
+/// 押せる文字（論文の題名など）を、読み上げソフトに「ボタン」と伝える（名前は文字のまま）。
+pub trait MarkButton {
+    fn mark_button(self) -> Self;
+}
+
+impl MarkButton for egui::Response {
+    fn mark_button(self) -> Self {
+        self.widget_info(|| egui::WidgetInfo::new(egui::Role::Button));
+        self
+    }
 }
 
 /// カードの「…」（あまり使わない操作と、破壊的な操作をまとめる）。行の最後に置く。
@@ -408,7 +456,7 @@ pub fn switch_row(
                     let (rect, _) =
                         ui.allocate_exact_size(Vec2::new(40.0, 24.0), egui::Sense::hover());
                     let t = ui.ctx().animate_bool(id.with("switch"), *on);
-                    let track = if *on { p.accent } else { p.faint };
+                    let track = if *on { p.accent } else { p.control };
                     ui.painter()
                         .rect_filled(rect, CornerRadius::same(12), track);
                     let x = egui::lerp(rect.left() + 12.0..=rect.right() - 12.0, t);
@@ -585,7 +633,7 @@ pub fn modal_header(
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let button = egui::Button::new(RichText::new("✕").size(heading()).color(p.weak))
                 .frame(false)
-                .min_size(Vec2::splat(36.0));
+                .min_size(Vec2::splat(min_touch().max(36.0)));
             close = ui
                 .add_enabled(can_close, button)
                 .on_hover_text(hover)
@@ -661,8 +709,10 @@ pub fn nav_item(
     selected: bool,
 ) -> egui::Response {
     let p = palette(ui.ctx());
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), (body() * 1.9).max(32.0)),
+        egui::Sense::click(),
+    );
     // 自前で描くので、役割と名前を AccessKit に伝える（読み上げと、名前で押すテスト用。egui_a11y_bridge）
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
     let painter = ui.painter();
@@ -680,7 +730,7 @@ pub fn nav_item(
         if selected { p.accent } else { p.weak },
     );
     painter.text(
-        rect.left_center() + Vec2::new(36.0, 0.0),
+        rect.left_center() + Vec2::new(22.0 + body(), 0.0),
         egui::Align2::LEFT_CENTER,
         label,
         FontId::proportional(body()),

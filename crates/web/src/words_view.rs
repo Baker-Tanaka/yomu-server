@@ -5,7 +5,7 @@ use paper_reader_shared::{WordNote, WordSort, WordSource};
 
 use crate::app::notice;
 use crate::state::{self, SharedRef, Tab, WordsStatus};
-use crate::theme::{self, Palette};
+use crate::theme::{self, MarkButton as _, Palette};
 
 enum WordAction {
     Toggle(String, bool),
@@ -493,6 +493,7 @@ pub fn ranking_card(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                     )
                     .sense(egui::Sense::click()),
                 )
+                .mark_button()
                 .clicked()
             {
                 open = !open;

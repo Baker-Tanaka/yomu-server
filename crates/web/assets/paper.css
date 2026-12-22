@@ -39,6 +39,8 @@
   --hl-bg: #dfe3ff;
   --pane-bg: #f4f2ee;
   /* PC の共通ヘッダーとアイコンバー（app_chrome.rs） */
+  /* 入力欄の枠など、部品の形を示す線（地に 3:1 以上。shared の design::Colors::control と同じ） */
+  --control: #7f848d;
   --chrome-bg: #ebe8e2;
   --chrome-h: 44px;
   --ribbon-w: 44px;
@@ -73,6 +75,7 @@
     --figure-bg: #fff;
     --hl-bg: #3a3f7a;
     --pane-bg: #1a1b1f;
+    --control: #767c87;
     --chrome-bg: #151619;
   }
 }
@@ -103,7 +106,61 @@
   --figure-bg: #fff;
   --hl-bg: #3a3f7a;
   --pane-bg: #1a1b1f;
+  --control: #767c87;
   --chrome-bg: #151619;
+}
+
+/* キーボードで動いているときの枠（egui の画面の枠は keyboard.rs が同じ見た目で描く） */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 画面には出さず、読み上げソフトにだけ伝える。Tab で来た部品は左上に出す */
+.sr-only {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+button.sr-only:focus-visible {
+  top: calc(env(safe-area-inset-top) + 8px);
+  left: 8px;
+  z-index: 100;
+  width: auto;
+  height: auto;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 16px;
+  clip-path: none;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--paper-bg);
+  font: 600 14px -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+}
+
+/* egui の画面と同じ部品の写し（a11y.rs）。canvas と同じ位置に見えないまま重ね、押す操作は canvas に通す */
+.egui-mirror {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.egui-mirror[hidden] { display: none; }
+.egui-mirror > * {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 html, body {
@@ -144,7 +201,10 @@ html, body {
   -webkit-text-size-adjust: 100%;
   scrollbar-width: thin;
   scrollbar-color: var(--scroll) transparent;
+  -webkit-tap-highlight-color: transparent;
 }
+/* 本文は全体がフォーカスを受ける（矢印キーでスクロールする）ので、枠は内側に描く */
+#paper:focus-visible { outline-offset: -2px; }
 #paper::-webkit-scrollbar { width: 10px; }
 #paper::-webkit-scrollbar-thumb {
   background: var(--scroll);
@@ -239,19 +299,19 @@ body.resizing #paper, body.resizing #explain-pane {
   box-sizing: border-box;
   margin: 0;
   padding: 0 10px;
-  border: 1px solid var(--rule);
+  border: 1px solid var(--control);
   border-radius: 8px;
   background: var(--paper-bg);
   color: var(--paper-fg);
   /* 16px より小さいと、iPhone は入力するときに画面を拡大する */
-  font: 16px -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", "Phosphor", sans-serif;
+  font: calc(16px * max(1, var(--pane-font-scale, 1))) -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", "Phosphor", sans-serif;
   text-overflow: ellipsis;
   outline: none;
   -webkit-appearance: none;
   appearance: none;
 }
 .pane-input::placeholder { color: var(--placeholder); }
-.pane-input:focus { border-color: var(--accent); }
+.pane-input:focus { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 
 /* 本文 */
 #paper > * {
@@ -293,7 +353,6 @@ body.resizing #paper, body.resizing #explain-pane {
 }
 #paper .ltx_abstract {
   background: var(--abstract-bg);
-  border-left: 3px solid var(--accent);
   border-radius: 10px;
   padding: 1.1em 1.5em 0.4em;
 }
@@ -309,8 +368,15 @@ body.resizing #paper, body.resizing #explain-pane {
 }
 
 #paper p { margin: 0 0 1em; }
-#paper a { color: var(--link); text-decoration: none; }
-#paper a:hover { text-decoration: underline; text-underline-offset: 0.15em; }
+/* リンクは色だけに頼らず、細い下線でも示す（引用番号が多いので、下線は少し薄くする） */
+#paper a {
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 70%, transparent);
+  text-underline-offset: 0.2em;
+}
+#paper a:hover { text-decoration-thickness: 2px; text-decoration-color: currentColor; }
 
 /* 文法項目のハイライト（解説ペインのチップをクリックしたとき） */
 #paper mark.grammar-hl {
@@ -460,12 +526,7 @@ body.resizing #paper, body.resizing #explain-pane {
   margin: 0.5em 0 0.4em;
   border: none;
 }
-.paper-placeholder .accent {
-  background: linear-gradient(90deg, var(--accent), #c062d6);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
+.paper-placeholder .accent { color: var(--accent); }
 .paper-placeholder .lead { font-size: 1.05em; margin-bottom: 1.8em; }
 .paper-placeholder .steps {
   list-style: none;
@@ -559,7 +620,7 @@ body.resizing #paper, body.resizing #explain-pane {
       6px
       calc(env(safe-area-inset-left) + 12px);
   }
-  #recent-words button { padding: 6px 10px; }
+  #recent-words button { min-height: 44px; align-items: center; padding: 0 12px; }
   #paper {
     /* 下は「目次」のボタン（右下）に最後の行が隠れないよう、ボタンの高さぶん空ける */
     padding: calc(env(safe-area-inset-top) + 14px)
@@ -629,6 +690,15 @@ body.resizing #paper, body.resizing #explain-pane {
   #paper math[display="block"], #paper .ltx_equation, #paper .ltx_equationgroup {
     font-size: 0.95em;
   }
+  /* 文の中の長い数式は折り返せないので、その段落だけを横にスクロールさせる（本文ごと横に動かないように）。
+     左の余白まで広げ、付箋の印が切れないようにする */
+  #paper p:has(> math) {
+    margin-left: -18px;
+    margin-right: -18px;
+    padding: 0 18px;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
   #paper .ltx_title_document { font-size: 1.6em; margin-top: 0.3em; }
   #paper h2 { font-size: 1.25em; }
   #paper h3 { font-size: 1.08em; }
@@ -642,9 +712,10 @@ body.resizing #paper, body.resizing #explain-pane {
   #toc-button {
     right: 8px;
     bottom: 8px;
-    padding: 3px 9px;
-    font-size: 12px;
-    opacity: 0.78;
+    min-height: 44px;
+    padding: 0 14px;
+    font-size: 13px;
+    opacity: 0.85;
     background: color-mix(in srgb, var(--abstract-bg) 70%, transparent);
     -webkit-backdrop-filter: blur(6px);
     backdrop-filter: blur(6px);
@@ -722,7 +793,6 @@ body.resizing #paper, body.resizing #explain-pane {
   color: var(--paper-fg);
   background: transparent;
   border: none;
-  border-left: 3px solid transparent;
   border-radius: 6px;
   padding: 7px 10px;
   cursor: pointer;
@@ -741,7 +811,6 @@ body.resizing #paper, body.resizing #explain-pane {
 #toc-panel button:hover, #toc-panel button:focus-visible { background: var(--abstract-bg); }
 #toc-panel button[aria-current] {
   background: var(--accent-soft);
-  border-left-color: var(--accent);
   color: var(--heading);
   font-weight: 600;
 }
@@ -898,8 +967,17 @@ body.app-select #paper {
 #selection-menu button:hover, #selection-menu button:focus-visible { background: rgba(127, 127, 127, 0.28); }
 #selection-menu button[data-action="explain"] { font-weight: 700; }
 @media (max-width: 800px) {
-  #selection-menu button { font-size: 14px; padding: 10px 9px; }
+  /* 幅 360px の画面でも 1 行に収め、入らなければ折り返す（端のボタンが画面の外に切れないように） */
+  #selection-menu {
+    box-sizing: border-box;
+    max-width: calc(100vw - 16px);
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0;
+  }
+  #selection-menu button { min-width: 44px; min-height: 44px; font-size: 13.5px; padding: 0 6px; }
 }
+#selection-menu button:focus-visible { outline-color: currentColor; outline-offset: -2px; }
 @keyframes pop-in {
   from { opacity: 0; transform: translateY(-3px); }
   to { opacity: 1; transform: none; }
@@ -1007,6 +1085,7 @@ body.app-select #paper {
   background: var(--paper-bg);
 }
 body.pdf-open #paper { display: none; }
+body:not(.pdf-open) #pdf-text { display: none; }
 body.pdf-open #pdf_canvas { display: block; }
 @media (max-width: 800px) {
   /* ノッチ・Dynamic Island を避ける（本文の #paper と同じ） */
@@ -1174,8 +1253,12 @@ body.chrome.ribbon-right #feedback-fab { right: calc(var(--ribbon-w) + 12px); }
 .chrome-llm[data-level="error"] { color: var(--error); }
 #app-ribbon > div { display: flex; flex-direction: column; gap: 6px; align-items: center; }
 #app-ribbon button { width: 34px; height: 34px; padding: 0; font-size: 17px; }
-#app-ribbon button[aria-pressed="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
-body.ribbon-right #app-ribbon button[aria-pressed="true"] { box-shadow: inset -3px 0 0 var(--accent); }
+/* 地の色だけだと淡くて分かりにくいので、枠とアイコンの色でも示す */
+#app-ribbon button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
 @media (max-width: 800px) {
   /* スマホはシートの見出しと下のタブのまま（JS が出さないが、幅が変わった直後のために） */
   body.chrome #app-header, body.chrome #app-ribbon { display: none; }
@@ -1269,6 +1352,7 @@ body.chrome.ribbon-right #image-viewer.docked { left: 0; right: var(--ribbon-w);
   box-sizing: border-box;
 }
 @media (max-width: 800px) {
+  .image-viewer-bar button { min-width: 44px; height: 44px; }
   .image-viewer-hint { display: none; }
 }
 

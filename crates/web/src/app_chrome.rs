@@ -21,6 +21,7 @@ const VISIBLE_CLASS: &str = "chrome";
 const RIGHT_CLASS: &str = "ribbon-right";
 const SIDE_KEY: &str = "paper-reader.ribbon-side";
 const FONT_KEY: &str = "paper-reader.paper-font-scale";
+const PANE_FONT_KEY: &str = "paper-reader.pane-font-scale";
 const ACTION_ATTR: &str = "data-action";
 
 /// 枠のボタン。
@@ -327,6 +328,29 @@ pub fn step_font(dir: i32) -> f32 {
     save(FONT_KEY, &next.to_string());
     apply_font_scale(next);
     next
+}
+
+/// 解説・論文ライブラリ・設定（egui の画面）の文字の倍率。
+pub fn pane_font_scale() -> f32 {
+    let max = paper_reader_shared::design::max_pane_scale(crate::dom::is_mobile());
+    parse_font_scale(load(PANE_FONT_KEY).as_deref()).min(max)
+}
+
+/// egui の画面の文字を 1 段変える（0 なら既定に戻す）。
+pub fn step_pane_font(ctx: &egui::Context, dir: i32) {
+    let next = step_font_scale(pane_font_scale(), dir);
+    save(PANE_FONT_KEY, &next.to_string());
+    crate::theme::set_text_scale(ctx, next);
+    apply_pane_font_scale(next);
+}
+
+/// egui の画面に重ねる入力欄（DOM）の文字も同じ倍率にする。
+pub fn apply_pane_font_scale(scale: f32) {
+    if let Some(pane) = by_id("explain-pane") {
+        let _ = pane
+            .style()
+            .set_property("--pane-font-scale", &scale.to_string());
+    }
 }
 
 fn apply_font_scale(scale: f32) {

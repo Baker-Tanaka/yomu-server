@@ -48,8 +48,112 @@ pub struct Item {
 }
 
 /// 部品の木から、DOM に作るものを画面の順に取り出す。
+///
+/// - 名前の無い押せる部品（カードなど）は、枠の中の文字を名前にする
+/// - 部品の名前と同じ文字が枠の中にあれば、二度読まないように外す
 pub fn build(nodes: &[Node]) -> Vec<Item> {
-    todo!("{}", nodes.len())
+    let mut used = vec![false; nodes.len()];
+    let mut items: Vec<Option<Item>> = nodes
+        .iter()
+        .map(|n| Some((kind_of(n)?, n.rect?)))
+        .zip(nodes)
+        .map(|(found, n)| {
+            let (kind, rect) = found?;
+            Some(Item {
+                id: n.id.clone(),
+                kind,
+                label: own_label(n, kind),
+                rect,
+                disabled: n.disabled,
+                checked: n.checked,
+                selected: n.selected,
+                expanded: n.expanded,
+            })
+        })
+        .collect();
+    for i in 0..nodes.len() {
+        let Some((kind, rect, own)) = items[i]
+            .as_ref()
+            .map(|it| (it.kind, it.rect, it.label.clone()))
+        else {
+            continue;
+        };
+        if kind == Kind::Text {
+            continue;
+        }
+        let mut inside: Vec<String> = Vec::new();
+        for (j, item) in items.iter().enumerate() {
+            let Some(text) = item
+                .as_ref()
+                .filter(|t| j != i && t.kind == Kind::Text && contains(rect, t.rect))
+            else {
+                continue;
+            };
+            if own.is_empty() || own.contains(text.label.as_str()) {
+                used[j] = true;
+                if own.is_empty() && !text.label.is_empty() {
+                    inside.push(text.label.clone());
+                }
+            }
+        }
+        if own.is_empty()
+            && let Some(item) = items[i].as_mut()
+        {
+            item.label = if inside.is_empty() {
+                text_of(nodes[i].description.as_deref()).to_string()
+            } else {
+                inside.join(" ")
+            };
+        }
+    }
+    items
+        .into_iter()
+        .zip(used)
+        .filter_map(|(item, used)| item.filter(|it| !used && !it.label.is_empty()))
+        .collect()
+}
+
+fn text_of(s: Option<&str>) -> &str {
+    s.unwrap_or_default().trim()
+}
+
+fn kind_of(n: &Node) -> Option<Kind> {
+    match n.role.as_str() {
+        "TextInput" | "MultilineTextInput" => Some(Kind::TextInput),
+        "CheckBox" | "Switch" | "RadioButton" => Some(Kind::CheckBox),
+        "Button" | "Link" | "ComboBox" => Some(Kind::Button),
+        // 文字を選べるラベルは egui では「押せる」と出るので、押せるかどうかでは決めない
+        "Label" => Some(Kind::Text),
+        // 画面の全体・スクロールの領域など、名前の無い入れ物は押せても出さない
+        _ if n.clickable && !n.name.trim().is_empty() => Some(Kind::Button),
+        _ => None,
+    }
+}
+
+fn own_label(n: &Node, kind: Kind) -> String {
+    let name = n.name.trim();
+    if kind != Kind::TextInput {
+        // 押せる文字（役割だけボタンにしたもの）は、文字が値に入っている
+        return if name.is_empty() {
+            text_of(n.value.as_deref()).to_string()
+        } else {
+            name.to_string()
+        };
+    }
+    let name = [name, text_of(n.placeholder.as_deref()), "入力欄"]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or_default();
+    match text_of(n.value.as_deref()) {
+        "" => name.to_string(),
+        value => format!("{name}: {value}"),
+    }
+}
+
+/// `inner` の真ん中が `outer` の中にあるか。
+fn contains(outer: Rect, inner: Rect) -> bool {
+    let (x, y) = (inner[0] + inner[2] / 2.0, inner[1] + inner[3] / 2.0);
+    (outer[0]..=outer[0] + outer[2]).contains(&x) && (outer[1]..=outer[1] + outer[3]).contains(&y)
 }
 
 #[cfg(test)]
@@ -106,7 +210,12 @@ mod tests {
         let items = build(&[
             switch,
             node("2", "Label", "英語", [6.0, 6.0, 60.0, 16.0]),
-            node("3", "Label", "和訳と文法を出します", [6.0, 26.0, 200.0, 14.0]),
+            node(
+                "3",
+                "Label",
+                "和訳と文法を出します",
+                [6.0, 26.0, 200.0, 14.0],
+            ),
         ]);
         assert_eq!(
             labels(&items),
@@ -143,14 +252,23 @@ mod tests {
     }
 
     #[test]
-    fn clickable_text_is_a_button_and_nodes_without_a_place_are_skipped() {
-        let mut title = node("1", "Label", "論文の題名", [0.0, 0.0, 200.0, 16.0]);
-        title.clickable = true;
+    fn selectable_text_stays_text_even_though_egui_calls_it_clickable() {
+        let mut text = node("1", "Label", "単語 → 辞書の訳", [0.0, 0.0, 200.0, 16.0]);
+        text.clickable = true;
+        assert_eq!(labels(&build(&[text])), [(Kind::Text, "単語 → 辞書の訳")]);
+    }
+
+    #[test]
+    fn a_title_marked_as_a_button_is_named_by_its_text() {
+        let mut title = node("1", "Button", "", [0.0, 0.0, 200.0, 16.0]);
+        title.value = Some("論文の題名".into());
+        assert_eq!(labels(&build(&[title])), [(Kind::Button, "論文の題名")]);
+    }
+
+    #[test]
+    fn nodes_without_a_place_are_skipped() {
         let mut hidden = node("2", "Button", "見えない", [0.0; 4]);
         hidden.rect = None;
-        assert_eq!(
-            labels(&build(&[title, hidden])),
-            [(Kind::Button, "論文の題名")]
-        );
+        assert!(build(&[hidden]).is_empty());
     }
 }

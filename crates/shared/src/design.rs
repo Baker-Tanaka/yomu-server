@@ -44,7 +44,7 @@ pub const LIGHT: Colors = Colors {
     strong: 0x14171c,
     weak: 0x5f6570,
     faint: 0xa3a7ae,
-    control: 0xa3a7ae,
+    control: 0x7f848d,
     accent: 0x4f5bd5,
     accent_soft: 0xe7e9fb,
     on_accent: 0xffffff,
@@ -67,7 +67,7 @@ pub const DARK: Colors = Colors {
     strong: 0xf3f4f6,
     weak: 0x9aa0aa,
     faint: 0x5c616b,
-    control: 0x5c616b,
+    control: 0x767c87,
     accent: 0x8c96ff,
     accent_soft: 0x2e3156,
     on_accent: 0x15162a,
@@ -114,9 +114,24 @@ pub fn text_size(size: TextSize, mobile: bool) -> f32 {
     if mobile { base + 1.0 } else { base }
 }
 
+/// 文字の倍率の範囲（chrome::FONT_SCALES の両端）
+pub const MIN_TEXT_SCALE: f32 = 0.85;
+pub const MAX_TEXT_SCALE: f32 = 2.0;
+
+/// egui の画面の文字の倍率の上限。スマホは幅が狭く 1 行に入る字が少なくなりすぎるので 150% まで
+/// （それより大きくするときは、指で広げて拡大できる）
+pub fn max_pane_scale(mobile: bool) -> f32 {
+    if mobile { 1.5 } else { MAX_TEXT_SCALE }
+}
+
 /// 利用者が選んだ倍率（1.0 = 既定）をかけた文字の大きさ（px）。
 pub fn scaled_text_size(size: TextSize, mobile: bool, scale: f32) -> f32 {
-    todo!("{size:?} {mobile} {scale}")
+    let scale = if scale.is_finite() {
+        scale.clamp(MIN_TEXT_SCALE, MAX_TEXT_SCALE)
+    } else {
+        1.0
+    };
+    text_size(size, mobile) * scale
 }
 
 /// 0xRRGGBB の相対輝度（WCAG 2.x）。

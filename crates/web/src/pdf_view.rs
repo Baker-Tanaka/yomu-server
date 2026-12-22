@@ -10,7 +10,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Document, HtmlElement, HtmlInputElement};
 
 use crate::state::SharedRef;
-use crate::theme::{self, Palette};
+use crate::theme::{self, MarkButton as _, Palette};
 
 #[derive(Default)]
 struct ListState {
@@ -319,6 +319,7 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                         egui::Label::new(RichText::new(&item.title).strong().color(p.strong))
                             .sense(egui::Sense::click()),
                     )
+                    .mark_button()
                     .on_hover_text("開く")
                     .clicked()
                 {

@@ -20,6 +20,8 @@ pub struct Colors {
     pub weak: u32,
     /// 飾りの線・無効の部品だけに使う（文字には使わない）
     pub faint: u32,
+    /// 部品の形を示す色（オフのスイッチの地など）。背景とカードの両方に 3:1 以上（WCAG 1.4.11）
+    pub control: u32,
     pub accent: u32,
     pub accent_soft: u32,
     pub on_accent: u32,
@@ -42,6 +44,7 @@ pub const LIGHT: Colors = Colors {
     strong: 0x14171c,
     weak: 0x5f6570,
     faint: 0xa3a7ae,
+    control: 0xa3a7ae,
     accent: 0x4f5bd5,
     accent_soft: 0xe7e9fb,
     on_accent: 0xffffff,
@@ -64,6 +67,7 @@ pub const DARK: Colors = Colors {
     strong: 0xf3f4f6,
     weak: 0x9aa0aa,
     faint: 0x5c616b,
+    control: 0x5c616b,
     accent: 0x8c96ff,
     accent_soft: 0x2e3156,
     on_accent: 0x15162a,
@@ -110,6 +114,11 @@ pub fn text_size(size: TextSize, mobile: bool) -> f32 {
     if mobile { base + 1.0 } else { base }
 }
 
+/// 利用者が選んだ倍率（1.0 = 既定）をかけた文字の大きさ（px）。
+pub fn scaled_text_size(size: TextSize, mobile: bool, scale: f32) -> f32 {
+    todo!("{size:?} {mobile} {scale}")
+}
+
 /// 0xRRGGBB の相対輝度（WCAG 2.x）。
 pub fn luminance(rgb: u32) -> f64 {
     let channel = |shift: u32| {
@@ -129,6 +138,9 @@ pub fn contrast(a: u32, b: u32) -> f64 {
     let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
     (hi + 0.05) / (lo + 0.05)
 }
+
+/// 部品の形・状態に要るコントラスト比（WCAG 1.4.11）
+pub const MIN_CONTROL_CONTRAST: f64 = 3.0;
 
 /// 小さい文字に要るコントラスト比（WCAG AA）
 pub const MIN_TEXT_CONTRAST: f64 = 4.5;
@@ -233,5 +245,28 @@ mod tests {
     fn touch_targets_are_32_on_pc_and_44_on_mobile() {
         assert_eq!(min_touch(false), 32.0);
         assert_eq!(min_touch(true), 44.0);
+    }
+
+    #[test]
+    fn control_shapes_meet_3_to_1_on_bg_and_card_in_both_themes() {
+        for (name, c) in [("light", LIGHT), ("dark", DARK)] {
+            for (bg_name, bg) in [("bg", c.bg), ("card", c.card)] {
+                let r = contrast(c.control, bg);
+                assert!(
+                    r >= MIN_CONTROL_CONTRAST,
+                    "{name}: control on {bg_name} = {r:.2}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn text_scale_multiplies_every_step_and_ignores_broken_values() {
+        for s in ALL {
+            assert_eq!(scaled_text_size(s, false, 1.0), text_size(s, false));
+            assert_eq!(scaled_text_size(s, true, 2.0), text_size(s, true) * 2.0);
+            assert_eq!(scaled_text_size(s, false, f32::NAN), text_size(s, false));
+            assert_eq!(scaled_text_size(s, false, 9.0), text_size(s, false) * 2.0);
+        }
     }
 }

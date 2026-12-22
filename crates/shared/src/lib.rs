@@ -1,5 +1,6 @@
 //! server と web の両方で使う API の型。
 
+pub mod a11y_mirror;
 pub mod account;
 pub mod ai_import;
 pub mod auto_explain;

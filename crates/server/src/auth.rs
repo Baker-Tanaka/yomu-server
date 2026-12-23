@@ -338,6 +338,7 @@ const PERSONAL_TABLES: &[&str] = &[
     "paper_bookmarks",
     "read_later",
     "paper_visits",
+    "paper_visit_days",
     "history",
     "word_lookups",
     "ranking_state",

@@ -4,10 +4,11 @@
 //! 取得先は /api/paper と同じく ALLOWED_HOSTS の https に限り、さらに `/html/` 以下（論文の HTML 版）に限る。
 
 use axum::Json;
-use axum::extract::rejection::QueryRejection;
+use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use paper_reader_shared::cleanup::{DeletePapersRequest, DeletePapersResponse, MAX_DELETE_PAPERS};
 use paper_reader_shared::{DeletePaperQuery, RecentPaper, RecentPapersResponse};
 use serde::Deserialize;
 use url::Url;
@@ -19,20 +20,31 @@ use crate::error::{AppError, AppResult};
 
 /// 一覧で返す最大件数
 const LIST_LIMIT: i64 = 300;
+/// 整理の画面（`?all=true`。#118）で返す最大件数。あまり開いていない古い論文まで出す
+const ALL_LIMIT: i64 = 5000;
 /// 図 1 枚の上限サイズ
 const MAX_ASSET_BYTES: usize = 15 * 1024 * 1024;
 /// 図を配信するパス
 pub const ASSET_PATH: &str = "/api/paper-asset";
 
+#[derive(Debug, Default, Deserialize)]
+pub struct PapersQuery {
+    #[serde(default)]
+    pub all: bool,
+}
+
 pub async fn get_papers(
     State(state): State<AppState>,
     user: crate::auth::CurrentUser,
+    query: Result<Query<PapersQuery>, QueryRejection>,
 ) -> AppResult<Json<RecentPapersResponse>> {
-    let papers = db::list_visits(&state.db, user.id, LIST_LIMIT * 2)
+    let Query(q) = query.map_err(|e| AppError::BadRequest(format!("クエリが不正です: {e}")))?;
+    let limit = if q.all { ALL_LIMIT } else { LIST_LIMIT };
+    let papers = db::list_visits(&state.db, user.id, limit * 2)
         .await
         .map_err(|e| AppError::Internal(e.into()))?;
     let mut papers = merge_versions(papers);
-    papers.truncate(LIST_LIMIT as usize);
+    papers.truncate(limit as usize);
     let bookmarked = db::bookmarked_papers(&state.db, user.id)
         .await
         .map_err(|e| AppError::Internal(e.into()))?;
@@ -65,10 +77,41 @@ pub async fn delete_paper(
     }
 }
 
+/// `POST /api/papers/delete` — 選んだ論文をまとめて見た論文から外す（#118）。
+pub async fn post_delete(
+    State(state): State<AppState>,
+    user: crate::auth::CurrentUser,
+    body: Result<Json<DeletePapersRequest>, JsonRejection>,
+) -> AppResult<Json<DeletePapersResponse>> {
+    let Json(req) =
+        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let ids = check_delete_ids(&req.ids)?;
+    let deleted = db::delete_visits(&state.db, user.id, &ids, req.purge)
+        .await
+        .map_err(|e| AppError::Internal(e.into()))?;
+    Ok(Json(DeletePapersResponse { deleted }))
+}
+
 /// まとめて外す論文の ID を確かめ、空白と重なりを除く。
 pub fn check_delete_ids(ids: &[String]) -> AppResult<Vec<String>> {
-    let _ = ids;
-    todo!("ID の確かめ")
+    if ids.is_empty() {
+        return Err(AppError::BadRequest("論文を選んでください".into()));
+    }
+    if ids.len() > MAX_DELETE_PAPERS {
+        return Err(AppError::BadRequest(format!(
+            "一度に外せるのは {MAX_DELETE_PAPERS} 件までです"
+        )));
+    }
+    let mut out: Vec<String> = Vec::with_capacity(ids.len());
+    for id in ids.iter().map(|id| id.trim()) {
+        if !is_valid_paper_id(id) {
+            return Err(AppError::BadRequest("論文 ID が不正です".into()));
+        }
+        if !out.iter().any(|x| x == id) {
+            out.push(id.to_string());
+        }
+    }
+    Ok(out)
 }
 
 /// 論文 ID として使える文字だけか（英数字と . - /、64 文字まで。LIKE の特殊文字も含まない）。
@@ -93,6 +136,9 @@ pub fn merge_versions(papers: Vec<RecentPaper>) -> Vec<RecentPaper> {
                 q.open_count += p.open_count;
                 q.word_count += p.word_count;
                 q.sentence_count += p.sentence_count;
+                for (sum, n) in q.recent_opens.iter_mut().zip(p.recent_opens) {
+                    *sum += n;
+                }
                 q.cached |= p.cached && q.id == p.id;
             }
             None => out.push(p),
@@ -367,6 +413,16 @@ mod tests {
         assert_eq!(arxiv::base_id("hep-th/9901001v2"), "hep-th/9901001");
     }
 
+    async fn test_pool() -> SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        pool
+    }
+
     async fn open_at(pool: &SqlitePool, uid: i64, id: &str, at: i64) {
         db::record_visit_at(
             pool,
@@ -387,7 +443,7 @@ mod tests {
 
     #[tokio::test]
     async fn recent_opens_count_only_the_days_in_each_period() {
-        let pool = db::connect("sqlite::memory:").await.unwrap();
+        let pool = test_pool().await;
         for days_ago in [0, 0, 10, 60, 200] {
             open_at(&pool, 1, "2401.00001", NOW - days_ago * DAY).await;
         }
@@ -400,7 +456,7 @@ mod tests {
 
     #[tokio::test]
     async fn bulk_delete_removes_versions_bookmarks_and_counts_of_that_user_only() {
-        let pool = db::connect("sqlite::memory:").await.unwrap();
+        let pool = test_pool().await;
         for id in ["2401.00001", "2401.00001v2", "2401.00002", "pdf-3"] {
             open_at(&pool, 1, id, NOW).await;
         }

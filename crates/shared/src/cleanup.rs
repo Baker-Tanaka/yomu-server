@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::RecentPaper;
+use crate::listing::matches_query;
 
 /// 「直近」の日数（`RecentPaper::recent_opens` の並び）。
 pub const RECENT_DAYS: [i64; 3] = [7, 30, 90];
@@ -54,8 +55,13 @@ pub struct DeletePapersResponse {
 
 /// 期間のうちに開いた回数。
 pub fn opens_in(paper: &RecentPaper, period: Period) -> i64 {
-    let _ = (paper, period);
-    todo!("期間の回数")
+    let [week, month, quarter] = paper.recent_opens;
+    match period {
+        Period::Week => week,
+        Period::Month => month,
+        Period::Quarter => quarter,
+        Period::All => paper.open_count,
+    }
 }
 
 /// 条件に合う論文を、開いた回数の少ない順（同じなら最後に開いたのが古い順）に並べる。
@@ -65,20 +71,41 @@ pub fn low_read<'a>(
     filter: &CleanupFilter,
     tags_of: impl Fn(&str) -> Vec<String>,
 ) -> Vec<&'a RecentPaper> {
-    let _ = (papers, filter, &tags_of);
-    todo!("絞り込み")
+    let mut out: Vec<&RecentPaper> = papers
+        .iter()
+        .filter(|p| opens_in(p, filter.period) <= filter.max_opens)
+        .filter(|p| {
+            let tags = tags_of(&p.id);
+            let lower: Vec<String> = tags.iter().map(|t| t.to_lowercase()).collect();
+            filter
+                .tags
+                .iter()
+                .all(|t| lower.contains(&t.to_lowercase()))
+                && matches_query(&[&p.title, &p.id, &tags.join(" ")], &filter.query)
+        })
+        .collect();
+    out.sort_by_key(|p| (opens_in(p, filter.period), p.last_opened_at));
+    out
 }
 
 /// 「すべて選ぶ」: 見えているものがすべて選んであれば見えている分を外し、そうでなければすべて選ぶ。
 pub fn toggle_all(selected: &BTreeSet<String>, visible: &[&str]) -> BTreeSet<String> {
-    let _ = (selected, visible);
-    todo!("すべて選ぶ")
+    let mut out = selected.clone();
+    if visible.iter().all(|v| selected.contains(*v)) {
+        out.retain(|s| !visible.contains(&s.as_str()));
+    } else {
+        out.extend(visible.iter().map(|v| v.to_string()));
+    }
+    out
 }
 
 /// 消す対象: 選んであって、いま見えているもの（見えている順）。
 pub fn targets(selected: &BTreeSet<String>, visible: &[&str]) -> Vec<String> {
-    let _ = (selected, visible);
-    todo!("消す対象")
+    visible
+        .iter()
+        .filter(|v| selected.contains(**v))
+        .map(|v| v.to_string())
+        .collect()
 }
 
 #[cfg(test)]
@@ -143,10 +170,7 @@ mod tests {
 
     #[test]
     fn query_searches_title_id_and_tags() {
-        let papers = [
-            paper("2401.1", 1, 1, [0; 3]),
-            paper("2402.2", 2, 1, [0; 3]),
-        ];
+        let papers = [paper("2401.1", 1, 1, [0; 3]), paper("2402.2", 2, 1, [0; 3])];
         let tags = |id: &str| {
             if id == "2402.2" {
                 vec!["ロボット".to_string()]

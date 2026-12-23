@@ -225,6 +225,7 @@ fn router(state: AppState, config: &Config) -> Router {
             "/papers",
             get(papers::get_papers).delete(papers::delete_paper),
         )
+        .route("/papers/delete", post(papers::post_delete))
         .route("/paper-asset", get(papers::get_asset))
         .route(
             "/bookmark",

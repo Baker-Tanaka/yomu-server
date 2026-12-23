@@ -454,6 +454,7 @@ pub async fn record_open(
     };
     let paper_id = item.paper_id();
     let now = now_secs();
+    let mut tx = pool.begin().await?;
     sqlx::query(
         "INSERT INTO paper_visits (user_id, paper_id, title, source_url, first_opened_at, last_opened_at, open_count)
          VALUES (?1, ?2, ?3, COALESCE(?4, ?5), ?6, ?6, 1)
@@ -467,8 +468,10 @@ pub async fn record_open(
     .bind(source_url)
     .bind(item.file_url())
     .bind(now)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    crate::db::count_visit_day(&mut tx, uid, &paper_id, now).await?;
+    tx.commit().await?;
     Ok(crate::db::get_bookmark(pool, uid, &paper_id).await?)
 }
 
@@ -549,6 +552,7 @@ async fn remove(pool: &SqlitePool, uid: i64, id: i64) -> sqlx::Result<bool> {
     let paper_id = format!("{}{id}", paper_reader_shared::pdf::PDF_PAPER_PREFIX);
     for sql in [
         "DELETE FROM paper_visits WHERE user_id = ? AND paper_id = ?",
+        "DELETE FROM paper_visit_days WHERE user_id = ? AND paper_id = ?",
         "DELETE FROM paper_bookmarks WHERE user_id = ? AND paper_id = ?",
     ] {
         sqlx::query(sql)

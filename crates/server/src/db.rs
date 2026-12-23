@@ -1,9 +1,12 @@
 //! SQLite の接続とキャッシュ操作。
 
+use std::collections::HashMap;
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use paper_reader_shared::cleanup::RECENT_DAYS;
+use paper_reader_shared::dashboard::day_of;
 use paper_reader_shared::{
     Bookmark, HistoryRecord, Mode, PaperCacheStats, PaperResponse, ReadLaterItem, RecentPaper,
 };
@@ -191,7 +194,22 @@ pub async fn tag_counts(pool: &SqlitePool, uid: i64) -> sqlx::Result<Vec<(String
 
 /// 論文を開いたことを記録する（見た論文の一覧）。
 pub async fn record_visit(pool: &SqlitePool, uid: i64, paper: &PaperResponse) -> sqlx::Result<()> {
-    let now = now_secs();
+    let visit = Visit {
+        paper_id: &paper.id,
+        title: &paper.title,
+        source_url: &paper.source_url,
+    };
+    record_visit_at(pool, uid, &visit, now_secs()).await
+}
+
+/// `record_visit` の中身（時刻を渡す）。合計の回数と、日ごとの回数を足す。
+pub async fn record_visit_at(
+    pool: &SqlitePool,
+    uid: i64,
+    visit: &Visit<'_>,
+    now: i64,
+) -> sqlx::Result<()> {
+    let mut tx = pool.begin().await?;
     sqlx::query(
         "INSERT INTO paper_visits (user_id, paper_id, title, source_url, first_opened_at, last_opened_at, open_count)
          VALUES (?, ?, ?, ?, ?, ?, 1)
@@ -199,13 +217,39 @@ pub async fn record_visit(pool: &SqlitePool, uid: i64, paper: &PaperResponse) ->
            last_opened_at = excluded.last_opened_at, open_count = paper_visits.open_count + 1",
     )
     .bind(uid)
-    .bind(&paper.id)
-    .bind(&paper.title)
-    .bind(&paper.source_url)
+    .bind(visit.paper_id)
+    .bind(visit.title)
+    .bind(visit.source_url)
     .bind(now)
     .bind(now)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    count_visit_day(&mut tx, uid, visit.paper_id, now).await?;
+    tx.commit().await
+}
+
+/// その日に開いた回数を 1 つ足す（#118）。数えるのに使わない古い日は消す。
+pub async fn count_visit_day(
+    conn: &mut sqlx::SqliteConnection,
+    uid: i64,
+    paper_id: &str,
+    now: i64,
+) -> sqlx::Result<()> {
+    let today = day_of(now);
+    sqlx::query(
+        "INSERT INTO paper_visit_days (user_id, paper_id, day, opens) VALUES (?, ?, ?, 1)
+         ON CONFLICT(user_id, paper_id, day) DO UPDATE SET opens = opens + 1",
+    )
+    .bind(uid)
+    .bind(paper_id)
+    .bind(today)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("DELETE FROM paper_visit_days WHERE user_id = ? AND day <= ?")
+        .bind(uid)
+        .bind(today - RECENT_DAYS[RECENT_DAYS.len() - 1])
+        .execute(&mut *conn)
+        .await?;
     Ok(())
 }
 
@@ -217,6 +261,43 @@ pub async fn list_visits(
     uid: i64,
     limit: i64,
 ) -> sqlx::Result<Vec<RecentPaper>> {
+    list_visits_at(pool, uid, limit, now_secs()).await
+}
+
+/// 直近 7・30・90 日に開いた回数（論文 ID → 回数）。今日を含めて数える。
+async fn recent_opens(
+    pool: &SqlitePool,
+    uid: i64,
+    now: i64,
+) -> sqlx::Result<HashMap<String, [i64; 3]>> {
+    let today = day_of(now);
+    let rows: Vec<(String, i64, i64)> = sqlx::query_as(
+        "SELECT paper_id, day, opens FROM paper_visit_days WHERE user_id = ? AND day > ?",
+    )
+    .bind(uid)
+    .bind(today - RECENT_DAYS[RECENT_DAYS.len() - 1])
+    .fetch_all(pool)
+    .await?;
+    let mut out: HashMap<String, [i64; 3]> = HashMap::new();
+    for (id, day, opens) in rows {
+        let counts = out.entry(id).or_default();
+        for (count, days) in counts.iter_mut().zip(RECENT_DAYS) {
+            if day > today - days {
+                *count += opens;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// `list_visits` の中身（時刻を渡す）。
+pub async fn list_visits_at(
+    pool: &SqlitePool,
+    uid: i64,
+    limit: i64,
+    now: i64,
+) -> sqlx::Result<Vec<RecentPaper>> {
+    let recent = recent_opens(pool, uid, now).await?;
     let rows: Vec<VisitRow> = sqlx::query_as(
         "SELECT v.paper_id, v.title, v.source_url, v.last_opened_at, v.open_count,
            (SELECT COUNT(*) FROM history h
@@ -244,6 +325,7 @@ pub async fn list_visits(
                 cached,
             )| {
                 RecentPaper {
+                    recent_opens: recent.get(&id).copied().unwrap_or_default(),
                     id,
                     title,
                     source_url,
@@ -253,7 +335,6 @@ pub async fn list_visits(
                     sentence_count,
                     cached,
                     bookmarked: false,
-                    recent_opens: [0; 3],
                 }
             },
         )
@@ -267,33 +348,6 @@ pub struct Visit<'a> {
     pub source_url: &'a str,
 }
 
-pub async fn record_visit_at(
-    _pool: &SqlitePool,
-    _uid: i64,
-    _visit: &Visit<'_>,
-    _now: i64,
-) -> sqlx::Result<()> {
-    todo!("日ごとの記録")
-}
-
-pub async fn list_visits_at(
-    _pool: &SqlitePool,
-    _uid: i64,
-    _limit: i64,
-    _now: i64,
-) -> sqlx::Result<Vec<RecentPaper>> {
-    todo!("直近の回数")
-}
-
-pub async fn delete_visits(
-    _pool: &SqlitePool,
-    _uid: i64,
-    _ids: &[String],
-    _purge: bool,
-) -> sqlx::Result<i64> {
-    todo!("まとめて外す")
-}
-
 /// 見た論文から外す（版違い `<id>v1` なども含めて）。`purge` なら本文と図のキャッシュも消す
 /// （単語・英文の履歴は残す。キャッシュは全員で共有なので、ほかの利用者も次は取得し直す）。消えたら true。
 pub async fn delete_visit(
@@ -302,40 +356,78 @@ pub async fn delete_visit(
     id: &str,
     purge: bool,
 ) -> sqlx::Result<bool> {
+    let mut tx = pool.begin().await?;
+    let (removed, purged) = delete_visit_in(&mut tx, uid, id, purge).await?;
+    tx.commit().await?;
+    Ok(removed || purged)
+}
+
+/// まとめて見た論文から外す（#118。1 つでも失敗したら何も外さない）。外した論文の数を返す。
+pub async fn delete_visits(
+    pool: &SqlitePool,
+    uid: i64,
+    ids: &[String],
+    purge: bool,
+) -> sqlx::Result<i64> {
+    let mut tx = pool.begin().await?;
+    let mut deleted = 0;
+    for id in ids {
+        let (removed, _) = delete_visit_in(&mut tx, uid, id, purge).await?;
+        deleted += i64::from(removed);
+    }
+    tx.commit().await?;
+    Ok(deleted)
+}
+
+/// 1 件分。（一覧から外れたか, キャッシュが消えたか）を返す。
+async fn delete_visit_in(
+    conn: &mut sqlx::SqliteConnection,
+    uid: i64,
+    id: &str,
+    purge: bool,
+) -> sqlx::Result<(bool, bool)> {
     let base = crate::arxiv::base_id(id);
     // LIKE の特殊文字（% _）は論文 ID に含まれない（呼び出し側で検証済み）
     let versions = format!("{base}v%");
-    let mut tx = pool.begin().await?;
-    let removed = sqlx::query(
+    let mut removed = 0;
+    for (i, sql) in [
         "DELETE FROM paper_visits WHERE user_id = ? AND (paper_id = ? OR paper_id LIKE ?)",
-    )
-    .bind(uid)
-    .bind(base)
-    .bind(&versions)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
-    let mut purged = 0;
-    if purge {
-        purged += sqlx::query("DELETE FROM paper_cache WHERE id = ? OR id LIKE ?")
+        "DELETE FROM paper_visit_days WHERE user_id = ? AND (paper_id = ? OR paper_id LIKE ?)",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let n = sqlx::query(sql)
+            .bind(uid)
             .bind(base)
             .bind(&versions)
-            .execute(&mut *tx)
+            .execute(&mut *conn)
+            .await?
+            .rows_affected();
+        if i == 0 {
+            removed = n;
+        }
+    }
+    let mut purged = 0;
+    if purge {
+        purged = sqlx::query("DELETE FROM paper_cache WHERE id = ? OR id LIKE ?")
+            .bind(base)
+            .bind(&versions)
+            .execute(&mut *conn)
             .await?
             .rows_affected();
         sqlx::query("DELETE FROM paper_assets WHERE paper_id = ?")
             .bind(base)
-            .execute(&mut *tx)
+            .execute(&mut *conn)
             .await?;
     }
     // 一覧から外した論文の付箋も消す（読み終えた・もう読まない論文とみなす）
     sqlx::query("DELETE FROM paper_bookmarks WHERE user_id = ? AND paper_id = ?")
         .bind(uid)
         .bind(base)
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
-    tx.commit().await?;
-    Ok(removed + purged > 0)
+    Ok((removed > 0, purged > 0))
 }
 
 /// 論文の付箋（`base` は版なしの ID）。

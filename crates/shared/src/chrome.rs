@@ -95,8 +95,13 @@ pub fn overlay_insets(rect: [f32; 4], clip: [f32; 4]) -> Option<[f32; 4]> {
 ///
 /// ページごとスクロールするので、図の外に指で送れる所を残す（図の中のドラッグは図を動かす）。
 pub fn mobile_graph_height(view_h: f32) -> f32 {
-    let _ = view_h;
-    todo!("図の高さ")
+    const MIN: f32 = 160.0;
+    const MAX: f32 = 480.0;
+    const SHARE: f32 = 0.7;
+    if !view_h.is_finite() {
+        return MAX;
+    }
+    (view_h * SHARE).clamp(MIN, MAX)
 }
 
 /// 論文の文字の大きさの段階（1 = 既定）

@@ -14,27 +14,36 @@ pub enum Sync {
 
 /// `edited` は、前の描画のあとに利用者が打ったか。打っていたら欄の値を優先する（変換中の文字を消さない）。
 pub fn sync(field: &str, text: &str, edited: bool) -> Sync {
-    let _ = (field, text, edited);
-    todo!("値の合わせ方")
+    let same = field == text || (text.contains('\r') && field == text.replace("\r\n", "\n"));
+    match (same, edited) {
+        (true, _) => Sync::Keep,
+        (false, true) => Sync::TakeField,
+        (false, false) => Sync::PushText,
+    }
 }
 
 /// 欄が見えるように送るか。入力を始めたときと、見えている高さが変わったとき（キーボードが出た）だけ。
 /// 入力中いつも送ると、指でスクロールしても戻ってしまい、下のボタンに届かない。
 pub fn should_reveal(focused: bool, was_focused: bool, clip_h: f32, last_clip_h: f32) -> bool {
-    let _ = (focused, was_focused, clip_h, last_clip_h);
-    todo!("送るか")
+    focused && (!was_focused || (clip_h - last_clip_h).abs() > 0.5)
 }
 
 /// DOM の選択の位置（UTF-16 の数）を、文字の数にする。
 pub fn chars_from_utf16(text: &str, utf16: u32) -> usize {
-    let _ = (text, utf16);
-    todo!("UTF-16 → 文字")
+    let mut left = utf16 as usize;
+    text.chars()
+        .take_while(|c| {
+            let fits = left >= c.len_utf16();
+            left = left.saturating_sub(c.len_utf16());
+            fits
+        })
+        .count()
 }
 
 /// 文字の数を、DOM の選択の位置（UTF-16 の数）にする。
 pub fn utf16_from_chars(text: &str, chars: usize) -> u32 {
-    let _ = (text, chars);
-    todo!("文字 → UTF-16")
+    let n: usize = text.chars().take(chars).map(char::len_utf16).sum();
+    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]

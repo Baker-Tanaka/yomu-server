@@ -7,6 +7,7 @@ pub mod auto_explain;
 pub mod backup;
 pub mod chrome;
 pub mod citations;
+pub mod cleanup;
 mod cite;
 pub mod dashboard;
 pub mod design;
@@ -35,6 +36,7 @@ mod pos;
 pub mod publish;
 pub mod reading;
 pub mod share;
+pub mod text_field;
 mod slash;
 pub mod trail;
 pub mod tree_image;
@@ -257,6 +259,9 @@ pub struct RecentPaper {
     /// 付箋を貼っているか
     #[serde(default)]
     pub bookmarked: bool,
+    /// 直近 7・30・90 日に開いた回数（`cleanup::RECENT_DAYS` の順。#118）
+    #[serde(default)]
+    pub recent_opens: [i64; 3],
 }
 
 /// 論文キャッシュの使用量。

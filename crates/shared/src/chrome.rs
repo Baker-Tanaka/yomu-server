@@ -91,6 +91,14 @@ pub fn overlay_insets(rect: [f32; 4], clip: [f32; 4]) -> Option<[f32; 4]> {
     })
 }
 
+/// スマホの論文グラフ・系統図の高さ（#116）。`view_h` はスクロールの範囲の見えている高さ。
+///
+/// ページごとスクロールするので、図の外に指で送れる所を残す（図の中のドラッグは図を動かす）。
+pub fn mobile_graph_height(view_h: f32) -> f32 {
+    let _ = view_h;
+    todo!("図の高さ")
+}
+
 /// 論文の文字の大きさの段階（1 = 既定）
 pub const FONT_SCALES: [f32; 7] = [0.85, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0];
 
@@ -128,6 +136,22 @@ pub fn parse_font_scale(v: Option<&str>) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mobile_graph_leaves_room_to_scroll_the_page() {
+        // iPhone 15 の縦: 見出しと切り替えを除いた高さはおよそ 500
+        let h = mobile_graph_height(500.0);
+        assert!((280.0..=400.0).contains(&h), "{h}");
+        assert!(500.0 - h >= 100.0);
+        // 低い画面（横向き）でも、図の外を必ず残す
+        let low = mobile_graph_height(260.0);
+        assert!((160.0..=220.0).contains(&low), "{low}");
+        // 高い画面でも大きくしすぎない
+        assert!(mobile_graph_height(2000.0) <= 480.0);
+        // 測れないとき（無限大・負）でも決まった高さになる
+        assert!(mobile_graph_height(f32::INFINITY).is_finite());
+        assert!(mobile_graph_height(-5.0) >= 160.0);
+    }
 
     #[test]
     fn ribbon_side_round_trips_and_defaults_to_left() {

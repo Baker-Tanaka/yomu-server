@@ -253,10 +253,45 @@ pub async fn list_visits(
                     sentence_count,
                     cached,
                     bookmarked: false,
+                    recent_opens: [0; 3],
                 }
             },
         )
         .collect())
+}
+
+/// 開いた論文。
+pub struct Visit<'a> {
+    pub paper_id: &'a str,
+    pub title: &'a str,
+    pub source_url: &'a str,
+}
+
+pub async fn record_visit_at(
+    _pool: &SqlitePool,
+    _uid: i64,
+    _visit: &Visit<'_>,
+    _now: i64,
+) -> sqlx::Result<()> {
+    todo!("日ごとの記録")
+}
+
+pub async fn list_visits_at(
+    _pool: &SqlitePool,
+    _uid: i64,
+    _limit: i64,
+    _now: i64,
+) -> sqlx::Result<Vec<RecentPaper>> {
+    todo!("直近の回数")
+}
+
+pub async fn delete_visits(
+    _pool: &SqlitePool,
+    _uid: i64,
+    _ids: &[String],
+    _purge: bool,
+) -> sqlx::Result<i64> {
+    todo!("まとめて外す")
 }
 
 /// 見た論文から外す（版違い `<id>v1` なども含めて）。`purge` なら本文と図のキャッシュも消す

@@ -65,6 +65,12 @@ pub async fn delete_paper(
     }
 }
 
+/// まとめて外す論文の ID を確かめ、空白と重なりを除く。
+pub fn check_delete_ids(ids: &[String]) -> AppResult<Vec<String>> {
+    let _ = ids;
+    todo!("ID の確かめ")
+}
+
 /// 論文 ID として使える文字だけか（英数字と . - /、64 文字まで。LIKE の特殊文字も含まない）。
 pub fn is_valid_paper_id(id: &str) -> bool {
     !id.is_empty()
@@ -263,6 +269,7 @@ fn rewrite_img_tag(tag: &str, allowed_hosts: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sqlx::SqlitePool;
 
     fn hosts() -> Vec<String> {
         vec!["arxiv.org".into(), "www.arxiv.org".into()]
@@ -328,6 +335,7 @@ mod tests {
             sentence_count: 1,
             cached: true,
             bookmarked: false,
+            recent_opens: [1, 2, 3],
         }
     }
 
@@ -348,6 +356,8 @@ mod tests {
             ),
             (2, 36, 2)
         );
+        // 直近の回数も版違いを合計する（#118）
+        assert_eq!(merged[0].recent_opens, [2, 4, 6]);
     }
 
     #[test]
@@ -355,5 +365,70 @@ mod tests {
         assert_eq!(arxiv::base_id("1706.03762v7"), "1706.03762");
         assert_eq!(arxiv::base_id("1706.03762"), "1706.03762");
         assert_eq!(arxiv::base_id("hep-th/9901001v2"), "hep-th/9901001");
+    }
+
+    async fn open_at(pool: &SqlitePool, uid: i64, id: &str, at: i64) {
+        db::record_visit_at(
+            pool,
+            uid,
+            &db::Visit {
+                paper_id: id,
+                title: id,
+                source_url: "",
+            },
+            at,
+        )
+        .await
+        .unwrap();
+    }
+
+    const DAY: i64 = 86_400;
+    const NOW: i64 = 1_800_000_000;
+
+    #[tokio::test]
+    async fn recent_opens_count_only_the_days_in_each_period() {
+        let pool = db::connect("sqlite::memory:").await.unwrap();
+        for days_ago in [0, 0, 10, 60, 200] {
+            open_at(&pool, 1, "2401.00001", NOW - days_ago * DAY).await;
+        }
+        open_at(&pool, 2, "2401.00001", NOW).await;
+        let v = db::list_visits_at(&pool, 1, 10, NOW).await.unwrap();
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].recent_opens, [2, 3, 4]);
+        assert_eq!(v[0].open_count, 5);
+    }
+
+    #[tokio::test]
+    async fn bulk_delete_removes_versions_bookmarks_and_counts_of_that_user_only() {
+        let pool = db::connect("sqlite::memory:").await.unwrap();
+        for id in ["2401.00001", "2401.00001v2", "2401.00002", "pdf-3"] {
+            open_at(&pool, 1, id, NOW).await;
+        }
+        open_at(&pool, 2, "2401.00001", NOW).await;
+        let ids = ["2401.00001v2".to_string(), "pdf-3".to_string()];
+        assert_eq!(db::delete_visits(&pool, 1, &ids, false).await.unwrap(), 2);
+        let left = db::list_visits_at(&pool, 1, 10, NOW).await.unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, "2401.00002");
+        // ほかの人の一覧は変わらない
+        assert_eq!(
+            db::list_visits_at(&pool, 2, 10, NOW).await.unwrap()[0].recent_opens,
+            [1, 1, 1]
+        );
+        // 開き直したら 1 回から数える
+        open_at(&pool, 1, "2401.00001", NOW).await;
+        let v = db::list_visits_at(&pool, 1, 10, NOW).await.unwrap();
+        let again = v.iter().find(|p| p.id == "2401.00001").unwrap();
+        assert_eq!(again.recent_opens, [1, 1, 1]);
+    }
+
+    #[test]
+    fn bulk_delete_request_is_checked() {
+        let ok = check_delete_ids(&[" 2401.1 ".into(), "pdf-3".into(), "2401.1".into()]).unwrap();
+        assert_eq!(ok, ["2401.1", "pdf-3"]);
+        assert!(check_delete_ids(&[]).is_err());
+        assert!(check_delete_ids(&["2401%".into()]).is_err());
+        let many = vec!["2401.1".to_string(); paper_reader_shared::cleanup::MAX_DELETE_PAPERS + 1];
+        assert!(check_delete_ids(&many).is_err());
     }
 }

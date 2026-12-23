@@ -31,6 +31,7 @@ use crate::state::{
     SharedRef, Tab,
 };
 use crate::theme::{self, MarkButton as _, Palette};
+use paper_reader_shared::chrome::overlay_insets;
 
 /// タブの余白を詰める幅（これより狭いと、いつもの余白では 5 つのタブが入らない）
 const NARROW_TABS_WIDTH: f32 = 340.0;
@@ -276,6 +277,16 @@ impl PaperReaderApp {
                     crate::library_view::PROMPT_HINT
                 },
                 Some(paper_reader_shared::library::MAX_LIBRARY_PROMPT_CHARS),
+            ),
+            (
+                Field::ArticleUrl,
+                crate::mylib_view::ARTICLE_URL_HINT,
+                Some(paper_reader_shared::mylib::MAX_ARTICLE_URL_CHARS),
+            ),
+            (
+                Field::ArticleTitle,
+                crate::mylib_view::ARTICLE_TITLE_HINT,
+                Some(crate::mylib_view::MAX_ARTICLE_TITLE_CHARS),
             ),
         ] {
             if let Err(e) = crate::search_input::init(&cc.egui_ctx, field, hint, max_len) {
@@ -1207,6 +1218,7 @@ impl PaperReaderApp {
                 // PC のヘッダーの 📌・🔗・🌿 のメニュー（解説ペインの右上に出る）
                 || self.header_menu.is_some()
                 || egui::Popup::is_any_open(ui.ctx())
+                || ui.memory(|m| m.top_modal_layer().is_some())
         };
         if covered {
             ui.painter().rect_filled(rect, 8.0, p.card);
@@ -1224,10 +1236,14 @@ impl PaperReaderApp {
             );
             return false;
         }
-        if !ui.is_rect_visible(rect) {
-            return false;
-        }
-        crate::search_input::place(field, rect, ui.ctx().zoom_factor());
+        let sides = |r: egui::Rect| [r.left(), r.top(), r.right(), r.bottom()];
+        let insets = match overlay_insets(sides(rect), sides(ui.clip_rect())) {
+            Some(insets) => insets,
+            // 入力中に隠すとフォーカスが外れてキーボードが閉じるので、見えないだけにして残す
+            None if crate::search_input::has_focus(field) => [rect.height(), 0.0, 0.0, 0.0],
+            None => return false,
+        };
+        crate::search_input::place(field, rect, insets, ui.ctx().zoom_factor());
         self.placed_inputs.push(field);
         true
     }
@@ -2337,10 +2353,16 @@ struct LibraryHost<'a> {
 }
 
 impl crate::library_view::PageHost for LibraryHost<'_> {
-    fn overlay(&mut self, ui: &mut egui::Ui, rect: egui::Rect, text: &str, hint: &str) -> bool {
+    fn overlay(
+        &mut self,
+        ui: &mut egui::Ui,
+        field: Field,
+        rect: egui::Rect,
+        text: &str,
+        hint: &str,
+    ) -> bool {
         let p = self.p;
-        self.app
-            .overlay_input(ui, &p, Field::Library, rect, text, hint)
+        self.app.overlay_input(ui, &p, field, rect, text, hint)
     }
 
     fn read_later(&mut self, ui: &mut egui::Ui) {

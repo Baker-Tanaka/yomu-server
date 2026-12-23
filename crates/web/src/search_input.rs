@@ -1,4 +1,4 @@
-//! 検索欄（arXiv の URL・ID・キーワード）とチャットの質問欄。egui の入力欄ではなく、canvas の上に重ねた HTML の `<input>` を使う。
+//! 検索欄（arXiv の URL・ID・キーワード）・チャットの質問欄・ネット記事の登録欄（#115）。egui の入力欄ではなく、canvas の上に重ねた HTML の `<input>` を使う。
 //!
 //! canvas に描いた入力欄では、iPhone などで長押しのコピー・ペーストのメニューが出ないため（日本語入力もブラウザ任せにできる）。
 //! 位置と表示の有無は egui のレイアウトに毎フレーム合わせる（`place` / `hide`）。
@@ -24,18 +24,30 @@ pub enum Field {
     Chat,
     /// 論文ライブラリの AI 検索の文章
     Library,
+    /// マイライブラリのネット記事の URL（#115）
+    ArticleUrl,
+    /// 同じく題名
+    ArticleTitle,
 }
 
-const FIELDS: usize = 3;
+const FIELDS: usize = 5;
 
 impl Field {
-    const ALL: [Self; FIELDS] = [Self::Search, Self::Chat, Self::Library];
+    const ALL: [Self; FIELDS] = [
+        Self::Search,
+        Self::Chat,
+        Self::Library,
+        Self::ArticleUrl,
+        Self::ArticleTitle,
+    ];
 
     fn id(self) -> &'static str {
         match self {
             Self::Search => "search-input",
             Self::Chat => "chat-input",
             Self::Library => "library-input",
+            Self::ArticleUrl => "article-url-input",
+            Self::ArticleTitle => "article-title-input",
         }
     }
 
@@ -44,16 +56,28 @@ impl Field {
         match self {
             Self::Search | Self::Library => "search",
             Self::Chat => "send",
+            Self::ArticleUrl | Self::ArticleTitle => "done",
+        }
+    }
+
+    /// スマホのキーボードの種類（URL の欄は / と . を打ちやすいもの）
+    fn input_mode(self) -> &'static str {
+        match self {
+            Self::ArticleUrl => "url",
+            _ => "text",
         }
     }
 }
+
+/// 置いた位置と、見えている範囲からはみ出して切り抜く量（上・右・下・左）。CSS px
+type Placed = (egui::Rect, [f32; 4]);
 
 thread_local! {
     static INPUT: [RefCell<Option<HtmlInputElement>>; FIELDS] = Default::default();
     /// Enter が押された（次の描画で取り出して実行する）
     static SUBMITTED: [Cell<bool>; FIELDS] = Default::default();
     /// 直前に指定した位置（変わらなければ DOM を触らない）
-    static PLACED: [Cell<Option<egui::Rect>>; FIELDS] = Default::default();
+    static PLACED: [Cell<Option<Placed>>; FIELDS] = Default::default();
 }
 
 fn with_input<R>(field: Field, f: impl FnOnce(&HtmlInputElement) -> R) -> Option<R> {
@@ -91,6 +115,7 @@ pub fn init(
         ("aria-label", placeholder),
         // スマホのキーボードの確定キーを「検索」「送信」にし、勝手な大文字化・自動修正をしない
         ("enterkeyhint", field.enter_key_hint()),
+        ("inputmode", field.input_mode()),
         ("autocapitalize", "off"),
         ("autocorrect", "off"),
         ("autocomplete", "off"),
@@ -156,15 +181,18 @@ pub fn init(
 }
 
 /// egui の座標（`zoom` は egui の拡大率）の位置に重ねて表示する。
-pub fn place(field: Field, rect: egui::Rect, zoom: f32) {
+/// スクロールの範囲からはみ出す分（`insets`: 上・右・下・左）は切り抜き、見出しなどに重ねない。
+pub fn place(field: Field, rect: egui::Rect, insets: [f32; 4], zoom: f32) {
     let rect = egui::Rect::from_min_max(
         (rect.min.to_vec2() * zoom).to_pos2(),
         (rect.max.to_vec2() * zoom).to_pos2(),
     );
-    if PLACED.with(|p| p[field as usize].get()) == Some(rect) {
+    let insets = insets.map(|v| v * zoom);
+    let placed = Some((rect, insets));
+    if PLACED.with(|p| p[field as usize].get()) == placed {
         return;
     }
-    PLACED.with(|p| p[field as usize].set(Some(rect)));
+    PLACED.with(|p| p[field as usize].set(placed));
     with_input(field, |input| {
         let style = input.style();
         for (name, value) in [
@@ -174,6 +202,15 @@ pub fn place(field: Field, rect: egui::Rect, zoom: f32) {
             ("height", rect.height()),
         ] {
             let _ = style.set_property(name, &format!("{value:.1}px"));
+        }
+        if insets == [0.0; 4] {
+            let _ = style.remove_property("clip-path");
+        } else {
+            let [top, right, bottom, left] = insets;
+            let _ = style.set_property(
+                "clip-path",
+                &format!("inset({top:.1}px {right:.1}px {bottom:.1}px {left:.1}px)"),
+            );
         }
         let _ = style.set_property("display", "block");
     });
@@ -204,6 +241,14 @@ pub fn value(field: Field) -> String {
 
 pub fn set_value(field: Field, value: &str) {
     with_input(field, |input| input.set_value(value));
+}
+
+/// 入力中か（この欄にフォーカスがあるか）。
+pub fn has_focus(field: Field) -> bool {
+    web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.active_element())
+        .is_some_and(|el| el.id() == field.id())
 }
 
 pub fn focus(field: Field) {

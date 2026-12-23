@@ -71,13 +71,24 @@ pub fn header_model(library_open: bool, paper: Option<PaperKind>) -> HeaderModel
 /// キーボードが出ると見えている高さは 300 点ほどしか残らず、固定の切り替えと説明だけで埋まって、
 /// 下のスクロールの中の入力欄が見えなくなる。検索欄（`fixed_input`）はスクロールの外の上にあるので、たたまない。
 pub fn compact_nav(mobile: bool, keyboard_open: bool, fixed_input: bool) -> bool {
-    todo!()
+    mobile && keyboard_open && !fixed_input
 }
 
 /// canvas に重ねた入力欄 `rect` のうち、スクロールの範囲 `clip` からはみ出す量（上・右・下・左。CSS の inset の順）。
 /// どちらも `[左, 上, 右, 下]`。まったく見えなければ None。
 pub fn overlay_insets(rect: [f32; 4], clip: [f32; 4]) -> Option<[f32; 4]> {
-    todo!()
+    let [left, top, right, bottom] = rect;
+    let [clip_left, clip_top, clip_right, clip_bottom] = clip;
+    let visible =
+        right.min(clip_right) > left.max(clip_left) && bottom.min(clip_bottom) > top.max(clip_top);
+    visible.then(|| {
+        [
+            (clip_top - top).max(0.0),
+            (right - clip_right).max(0.0),
+            (bottom - clip_bottom).max(0.0),
+            (clip_left - left).max(0.0),
+        ]
+    })
 }
 
 /// 論文の文字の大きさの段階（1 = 既定）

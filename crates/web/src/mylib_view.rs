@@ -9,11 +9,12 @@ use std::cell::RefCell;
 
 use eframe::egui::{self, RichText};
 use paper_reader_shared::mylib::{
-    MAX_ARTICLE_URL_CHARS, MAX_TAG_CHARS, MAX_TAG_NOTE_CHARS, MyLibraryItem, MyLibraryPut,
-    MyLibraryResponse, TagNotePut, TagsPut, has_all_tags, normalize_article_url, normalize_tag,
-    tag_suggestions,
+    MAX_TAG_CHARS, MAX_TAG_NOTE_CHARS, MyLibraryItem, MyLibraryPut, MyLibraryResponse, TagNotePut,
+    TagsPut, has_all_tags, normalize_article_url, normalize_tag, tag_suggestions,
 };
 
+use crate::library_view::PageHost;
+use crate::search_input::{self, Field};
 use crate::state::{self, SharedRef};
 use crate::theme::{self, Palette};
 
@@ -65,11 +66,15 @@ struct MyLib {
     tags_open: bool,
     /// 論文のタグを全部出している論文のキー（#98。ふだんは数個だけ出す）
     tags_expanded: std::collections::HashSet<String>,
-    /// ネット記事の登録（#79）: 入力中の URL と題名、入力の誤り
-    article_url: String,
-    article_title: String,
+    /// ネット記事の登録（#79）の入力の誤り（入力中の文字は HTML の入力欄が持つ）
     article_error: Option<String>,
 }
+
+/// ネット記事の登録欄の案内文・題名の長さの上限・高さ（指で押しやすい 44）
+pub const ARTICLE_URL_HINT: &str = "https://…";
+pub const ARTICLE_TITLE_HINT: &str = "題名（空ならサイトの名前とパス）";
+pub const MAX_ARTICLE_TITLE_CHARS: usize = 200;
+const ARTICLE_FIELD_HEIGHT: f32 = 44.0;
 
 thread_local! {
     static MYLIB: RefCell<MyLib> = RefCell::new(MyLib { stale: true, ..Default::default() });
@@ -647,7 +652,7 @@ fn status(ui: &mut egui::Ui, p: &Palette) -> Option<MyLibraryResponse> {
 }
 
 /// 「⭐ マイライブラリ」: タブ（すべて・共有グループ・AI から取り込み。#105）で分けて見る。
-pub fn mine_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
+pub fn mine_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, host: &mut dyn PageHost) {
     ensure_loaded(ui.ctx());
     let Some(data) = status(ui, p) else {
         return;
@@ -665,7 +670,7 @@ pub fn mine_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     with(|m| m.tab = tab);
     ui.add_space(8.0);
     match tab {
-        MineTab::All => all_tab(this, ui, p, &data),
+        MineTab::All => all_tab(this, ui, p, &data, host),
         MineTab::Groups => groups_tab(this, ui, p),
         MineTab::Ai => ai_tab(this, ui, p, &data),
     }
@@ -859,9 +864,15 @@ fn item_matches(data: &MyLibraryResponse, i: &MyLibraryItem, query: &str) -> boo
 }
 
 /// 「すべて」: 登録した論文（タグで絞れる）。
-fn all_tab(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, data: &MyLibraryResponse) {
+fn all_tab(
+    this: &SharedRef,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    data: &MyLibraryResponse,
+    host: &mut dyn PageHost,
+) {
     let data = data.clone();
-    article_form(ui, p);
+    article_form(ui, p, host);
     ui.add_space(8.0);
     if data.items.is_empty() {
         if theme::empty_state(
@@ -1079,15 +1090,13 @@ fn article_host(url: &str) -> &str {
 }
 
 /// ネット記事の登録欄（#79）: URL（と題名）を入れて登録する。サーバーは記事を取得しない。
-fn article_form(ui: &mut egui::Ui, p: &Palette) {
+///
+/// 欄は canvas に重ねた HTML の入力欄（#115）。canvas に描いた欄では、iPhone で URL を貼り付けられない。
+fn article_form(ui: &mut egui::Ui, p: &Palette, host: &mut dyn PageHost) {
     let ctx = ui.ctx().clone();
-    let (mut url, mut title, error) = with(|m| {
-        (
-            m.article_url.clone(),
-            m.article_title.clone(),
-            m.article_error.clone(),
-        )
-    });
+    let url = search_input::value(Field::ArticleUrl);
+    let title = search_input::value(Field::ArticleTitle);
+    let mut error = with(|m| m.article_error.clone());
     let mut submit = false;
     theme::card(ui, |ui| {
         ui.label(
@@ -1101,23 +1110,8 @@ fn article_form(ui: &mut egui::Ui, p: &Palette) {
                 .size(crate::theme::caption())
                 .color(p.weak),
         );
-        let w = ui.available_width();
-        let r = theme::add_text_edit(
-            ui,
-            egui::TextEdit::singleline(&mut url)
-                .hint_text("https://…")
-                .char_limit(MAX_ARTICLE_URL_CHARS)
-                .desired_width(w),
-        );
-        submit |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let r = theme::add_text_edit(
-            ui,
-            egui::TextEdit::singleline(&mut title)
-                .hint_text("題名（空ならサイトの名前とパス）")
-                .char_limit(200)
-                .desired_width(w),
-        );
-        submit |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        submit |= article_field(ui, host, Field::ArticleUrl, &url, ARTICLE_URL_HINT);
+        submit |= article_field(ui, host, Field::ArticleTitle, &title, ARTICLE_TITLE_HINT);
         ui.horizontal_wrapped(|ui| {
             submit |= theme::primary_button(ui, "＋ 登録", !url.trim().is_empty()).clicked();
             if let Some(e) = &error {
@@ -1129,7 +1123,6 @@ fn article_form(ui: &mut egui::Ui, p: &Palette) {
             }
         });
     });
-    let mut error = error;
     if submit && !url.trim().is_empty() {
         match normalize_article_url(&url) {
             Ok(u) => {
@@ -1140,18 +1133,35 @@ fn article_form(ui: &mut egui::Ui, p: &Palette) {
                     url: u,
                 };
                 send(&ctx, async move { crate::api::put_my_library(&req).await });
-                url.clear();
-                title.clear();
+                search_input::set_value(Field::ArticleUrl, "");
+                search_input::set_value(Field::ArticleTitle, "");
                 error = None;
             }
             Err(e) => error = Some(e),
         }
     }
-    with(|m| {
-        m.article_url = url;
-        m.article_title = title;
-        m.article_error = error;
-    });
+    with(|m| m.article_error = error);
+}
+
+/// 登録欄の 1 行。Enter が押されたら true。
+fn article_field(
+    ui: &mut egui::Ui,
+    host: &mut dyn PageHost,
+    field: Field,
+    text: &str,
+    hint: &str,
+) -> bool {
+    let height = ARTICLE_FIELD_HEIGHT * theme::text_scale().max(1.0);
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
+    host.overlay(ui, field, rect, text, hint);
+    // キーボードが出て隠れたら、見える位置まで送る（theme::keep_visible と同じ）
+    if search_input::has_focus(field) && !ui.clip_rect().contains_rect(rect) {
+        ui.scroll_to_rect(rect, Some(egui::Align::Center));
+    }
+    search_input::take_submitted(field)
 }
 
 /// 共有された論文のタグのキー（論文は版なしの ID、PDF は `pdf:<共有キー>`）。

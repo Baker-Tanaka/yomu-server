@@ -153,8 +153,15 @@ impl LibraryView {
 
 /// ページの外（アプリ本体）に頼む描画。
 pub trait PageHost {
-    /// 検索欄（HTML の入力欄）を `rect` に重ね、重ねたら true
-    fn overlay(&mut self, ui: &mut egui::Ui, rect: egui::Rect, text: &str, hint: &str) -> bool;
+    /// HTML の入力欄 `field` を `rect` に重ね、重ねたら true
+    fn overlay(
+        &mut self,
+        ui: &mut egui::Ui,
+        field: crate::search_input::Field,
+        rect: egui::Rect,
+        text: &str,
+        hint: &str,
+    ) -> bool;
     /// 後で読むの一覧
     fn read_later(&mut self, ui: &mut egui::Ui);
     /// 管理者か（共有の取り消しを出す）
@@ -1015,6 +1022,12 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
     if !this.borrow().library.shares_loaded {
         refresh_shares(this, &ctx);
     }
+    // キーボードが出ているあいだは、下の入力欄が見えるように切り替えと説明をたたむ（#115）
+    let compact = paper_reader_shared::chrome::compact_nav(
+        mobile,
+        dom::keyboard_open(),
+        matches!(view, LibraryView::Search | LibraryView::Home),
+    );
     if mobile {
         // スマホは幅が足りないので、見出しと折り返す切り替えにする（横にはみ出さない）
         ui.horizontal(|ui| {
@@ -1037,8 +1050,10 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
             });
         });
         ui.add_space(6.0);
-        mobile_nav(this, ui, &p, view);
-        ui.add_space(6.0);
+        if !compact {
+            mobile_nav(this, ui, &p, view);
+            ui.add_space(6.0);
+        }
     } else {
         // PC は左のサイドバーで見るものを選び、右に一覧・詳しい情報を出す
         egui::Panel::left("library-nav")
@@ -1057,7 +1072,9 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
     let guided = this.borrow().features.guided;
     let tip_key = format!("library.{view:?}");
     if mobile {
-        theme::first_time_tip(ui, &tip_key, view.description(), guided);
+        if !compact {
+            theme::first_time_tip(ui, &tip_key, view.description(), guided);
+        }
     } else {
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
@@ -1134,7 +1151,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
                     LibraryView::Shared => shared_view(this, ui, &p, host.is_admin(), &mut actions),
                     LibraryView::Visited => visited_view(this, ui, &p, &mut actions),
                     LibraryView::Graph => {}
-                    LibraryView::Mine => crate::mylib_view::mine_view(this, ui, &p),
+                    LibraryView::Mine => crate::mylib_view::mine_view(this, ui, &p, host),
                     LibraryView::Tags => crate::mylib_view::tags_view(this, ui, &p),
                     LibraryView::Import => {
                         crate::ai_import_view::page(this, ui, &p);
@@ -1213,7 +1230,7 @@ fn prompt_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, host: &mut dyn P
         } else {
             PROMPT_HINT
         };
-        let placed = host.overlay(ui, rect, &text, hint);
+        let placed = host.overlay(ui, Field::Library, rect, &text, hint);
         if placed && std::mem::take(&mut this.borrow_mut().library.focus_input) {
             crate::search_input::focus(Field::Library);
         }

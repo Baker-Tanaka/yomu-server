@@ -66,6 +66,20 @@ pub fn header_model(library_open: bool, paper: Option<PaperKind>) -> HeaderModel
     }
 }
 
+/// スマホの論文ライブラリで、切り替えと画面の説明をたたむか（#115）。
+///
+/// キーボードが出ると見えている高さは 300 点ほどしか残らず、固定の切り替えと説明だけで埋まって、
+/// 下のスクロールの中の入力欄が見えなくなる。検索欄（`fixed_input`）はスクロールの外の上にあるので、たたまない。
+pub fn compact_nav(mobile: bool, keyboard_open: bool, fixed_input: bool) -> bool {
+    todo!()
+}
+
+/// canvas に重ねた入力欄 `rect` のうち、スクロールの範囲 `clip` からはみ出す量（上・右・下・左。CSS の inset の順）。
+/// どちらも `[左, 上, 右, 下]`。まったく見えなければ None。
+pub fn overlay_insets(rect: [f32; 4], clip: [f32; 4]) -> Option<[f32; 4]> {
+    todo!()
+}
+
 /// 論文の文字の大きさの段階（1 = 既定）
 pub const FONT_SCALES: [f32; 7] = [0.85, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0];
 
@@ -163,5 +177,50 @@ mod tests {
         assert_eq!(parse_font_scale(Some("abc")), 1.0);
         assert_eq!(parse_font_scale(Some("NaN")), 1.0);
         assert_eq!(parse_font_scale(None), 1.0);
+    }
+
+    #[test]
+    fn nav_is_folded_only_while_typing_in_a_scrolled_field_on_a_phone() {
+        assert!(compact_nav(true, true, false));
+        // キーボードが無い・PC・スクロールの外の検索欄なら、いつもどおり
+        assert!(!compact_nav(true, false, false));
+        assert!(!compact_nav(false, true, false));
+        assert!(!compact_nav(true, true, true));
+    }
+
+    #[test]
+    fn overlay_inside_the_scroll_area_is_not_clipped() {
+        let clip = [0.0, 100.0, 390.0, 600.0];
+        assert_eq!(
+            overlay_insets([20.0, 200.0, 370.0, 244.0], clip),
+            Some([0.0; 4])
+        );
+    }
+
+    #[test]
+    fn overlay_is_clipped_by_what_sticks_out_of_the_scroll_area() {
+        let clip = [30.0, 100.0, 360.0, 600.0];
+        // 見出しの下にもぐった分（上）と左右
+        assert_eq!(
+            overlay_insets([20.0, 80.0, 370.0, 124.0], clip),
+            Some([20.0, 10.0, 0.0, 10.0])
+        );
+        // 下にはみ出した分
+        assert_eq!(
+            overlay_insets([40.0, 580.0, 350.0, 624.0], clip),
+            Some([0.0, 0.0, 24.0, 0.0])
+        );
+    }
+
+    #[test]
+    fn overlay_outside_the_scroll_area_is_none() {
+        let clip = [0.0, 100.0, 390.0, 600.0];
+        assert_eq!(overlay_insets([20.0, 40.0, 370.0, 84.0], clip), None);
+        assert_eq!(overlay_insets([20.0, 600.0, 370.0, 644.0], clip), None);
+        // キーボードでスクロールの範囲がつぶれたとき
+        assert_eq!(
+            overlay_insets([20.0, 200.0, 370.0, 244.0], [0.0, 350.0, 390.0, 340.0]),
+            None
+        );
     }
 }

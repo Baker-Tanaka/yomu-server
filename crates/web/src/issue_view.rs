@@ -271,7 +271,7 @@ fn account_row(
         let token = panel.token_mut(provider);
         theme::add_text_edit(
             ui,
-            egui::TextEdit::singleline(token)
+            crate::text_field::TextField::singleline(token)
                 .password(true)
                 .hint_text("トークン")
                 .char_limit(MAX_ISSUE_TOKEN_CHARS)
@@ -335,7 +335,7 @@ fn tracker_form(ui: &mut egui::Ui, p: &Palette, panel: &mut IssuePanel) -> Optio
                 ui.label("GitLab の URL");
                 theme::add_text_edit(
                     ui,
-                    egui::TextEdit::singleline(&mut panel.edit_gitlab_url)
+                    crate::text_field::TextField::singleline(&mut panel.edit_gitlab_url)
                         .hint_text("https://gitlab.com")
                         .char_limit(MAX_GITLAB_URL_CHARS)
                         .desired_width(220.0),
@@ -346,7 +346,7 @@ fn tracker_form(ui: &mut egui::Ui, p: &Palette, panel: &mut IssuePanel) -> Optio
                 ui.label("リポジトリ");
                 theme::add_text_edit(
                     ui,
-                    egui::TextEdit::singleline(&mut panel.edit_repo)
+                    crate::text_field::TextField::singleline(&mut panel.edit_repo)
                         .hint_text(match panel.edit_provider {
                             Some(IssueProvider::Gitlab) => "group/project",
                             _ => "owner/name",

@@ -458,21 +458,21 @@ fn add_form(ui: &mut egui::Ui, p: &Palette, group: i64) {
                 .show(ui, |ui| {
                     ui.label("名前");
                     ui.add(
-                        egui::TextEdit::singleline(&mut form.title)
+                        crate::text_field::TextField::singleline(&mut form.title)
                             .hint_text("例: 研究室の Teams")
                             .desired_width(280.0),
                     );
                     ui.end_row();
                     ui.label("URL・場所");
                     ui.add(
-                        egui::TextEdit::singleline(&mut form.url)
+                        crate::text_field::TextField::singleline(&mut form.url)
                             .hint_text("https://… か \\\\server\\share")
                             .desired_width(280.0),
                     );
                     ui.end_row();
                     ui.label("ひとこと");
                     ui.add(
-                        egui::TextEdit::singleline(&mut form.note)
+                        crate::text_field::TextField::singleline(&mut form.note)
                             .hint_text("任意")
                             .desired_width(280.0),
                     );

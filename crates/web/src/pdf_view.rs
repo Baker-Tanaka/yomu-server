@@ -304,7 +304,7 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                     ui.horizontal(|ui| {
                         theme::add_text_edit(
                             ui,
-                            egui::TextEdit::singleline(title).desired_width(220.0),
+                            crate::text_field::TextField::singleline(title).desired_width(220.0),
                         );
                         if ui.button("保存").clicked() {
                             action = Some(Action::Rename(id, title.clone()));

@@ -162,8 +162,10 @@
   表示中の解説から LLM（同時 1 件の枠を使う）が用語と要点（300 字ほど）を JSON で整理し、`EMBED_MODEL` で埋め込みを作って保存する。
   `EMBED_MODEL` が空なら 400、LLM・埋め込みモデルが使えなければ 503。2,000 件まで
 - `DELETE /api/knowledge?id=` → `{ deleted }`
-- `GET /api/papers` → `{ papers: [{ id, title, source_url, last_opened_at, open_count, word_count, sentence_count, cached, bookmarked }], cache: { papers, html_bytes, assets, asset_bytes } }`
+- `GET /api/papers` → `{ papers: [{ id, title, source_url, last_opened_at, open_count, word_count, sentence_count, cached, bookmarked, recent_opens }], cache: { papers, html_bytes, assets, asset_bytes } }`
   - 開いた論文の記録（paper_visits）。同じ論文の版違い（`2509.19480` と `2509.19480v1`）は 1 件にまとめる
+  - `recent_opens` は直近 7・30・90 日に開いた回数（日本時間の日ごとに数える。#118）。`?all=true` なら古いものまで 5,000 件（ふだんは 300 件）
+- `POST /api/papers/delete` body: `{ ids: [論文 ID], purge? }` → `{ deleted }`（選んだ論文をまとめて外す。1,000 件まで。1 つでも失敗したら何も外さない。中身は下の DELETE と同じ。#118）
 - `DELETE /api/papers?id=<論文 ID>&purge=<true|false>` → 204（版違いも含めて外す。付箋も消す。purge なら本文と図のキャッシュも消す。単語・英文の履歴は残す）
 - `GET /api/read-later` → `{ items: [{ id, title, authors, added_at }] }`（後で読む論文。後から積んだ順）
 - `PUT /api/read-later` body: `{ paper_id, title, authors }` → 204（一番上に積む。すでにあれば積み直す。版なしの論文 ID（arXiv・bioRxiv・medRxiv・ChemRxiv）で `read_later` に保存し、上限 200 件を超える追加は 400）

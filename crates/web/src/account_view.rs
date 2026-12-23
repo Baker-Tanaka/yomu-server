@@ -200,7 +200,8 @@ pub fn login_screen(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
                 ui.label("利用者名");
                 theme::add_text_edit(
                     ui,
-                    egui::TextEdit::singleline(&mut a.form.name)
+                    crate::text_field::TextField::singleline(&mut a.form.name)
+                        .autocomplete("username")
                         .hint_text("ここに入力")
                         .desired_width(220.0)
                         .char_limit(paper_reader_shared::account::MAX_USER_NAME_CHARS),
@@ -209,7 +210,12 @@ pub fn login_screen(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
                 ui.label("パスワード");
                 let pw = theme::add_text_edit(
                     ui,
-                    egui::TextEdit::singleline(&mut a.form.password)
+                    crate::text_field::TextField::singleline(&mut a.form.password)
+                        .autocomplete(if setup {
+                            "new-password"
+                        } else {
+                            "current-password"
+                        })
                         .password(true)
                         .hint_text("ここに入力")
                         .desired_width(220.0),
@@ -219,14 +225,15 @@ pub fn login_screen(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
                     ui.label("もう一度");
                     theme::add_text_edit(
                         ui,
-                        egui::TextEdit::singleline(&mut a.form.password2)
+                        crate::text_field::TextField::singleline(&mut a.form.password2)
+                            .autocomplete("new-password")
                             .password(true)
                             .hint_text("確認のためもう一度")
                             .desired_width(220.0),
                     );
                     ui.end_row();
                 }
-                if !setup && pw.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                if !setup && crate::text_field::submitted(ui, &pw) {
                     a.form.busy = true;
                 }
             });
@@ -337,7 +344,8 @@ fn password_form(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
                     ui.label("今のパスワード");
                     theme::add_text_edit(
                         ui,
-                        egui::TextEdit::singleline(&mut f.current)
+                        crate::text_field::TextField::singleline(&mut f.current)
+                            .autocomplete("current-password")
                             .password(true)
                             .hint_text("ここに入力")
                             .desired_width(180.0),
@@ -346,7 +354,8 @@ fn password_form(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
                     ui.label("新しいパスワード");
                     theme::add_text_edit(
                         ui,
-                        egui::TextEdit::singleline(&mut f.new)
+                        crate::text_field::TextField::singleline(&mut f.new)
+                            .autocomplete("new-password")
                             .password(true)
                             .hint_text("ここに入力")
                             .desired_width(180.0),
@@ -520,7 +529,8 @@ fn users_body(
                 ui.label("新しいパスワード");
                 theme::add_text_edit(
                     ui,
-                    egui::TextEdit::singleline(&mut u.reset_password)
+                    crate::text_field::TextField::singleline(&mut u.reset_password)
+                        .autocomplete("new-password")
                         .password(true)
                         .hint_text("ここに入力")
                         .desired_width(160.0),
@@ -557,7 +567,7 @@ fn users_body(
             ui.label("利用者名");
             theme::add_text_edit(
                 ui,
-                egui::TextEdit::singleline(&mut u.new_name)
+                crate::text_field::TextField::singleline(&mut u.new_name)
                     .hint_text("ここに入力")
                     .desired_width(160.0),
             );
@@ -565,7 +575,8 @@ fn users_body(
             ui.label("パスワード");
             theme::add_text_edit(
                 ui,
-                egui::TextEdit::singleline(&mut u.new_password)
+                crate::text_field::TextField::singleline(&mut u.new_password)
+                    .autocomplete("new-password")
                     .password(true)
                     .hint_text("ここに入力")
                     .desired_width(160.0),

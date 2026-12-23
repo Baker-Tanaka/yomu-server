@@ -269,6 +269,18 @@ pub async fn fetch_papers() -> Result<paper_reader_shared::RecentPapersResponse,
     get_json("/api/papers").await
 }
 
+/// 見た論文を古いものまですべて（整理の画面。#118）。
+pub async fn fetch_all_papers() -> Result<paper_reader_shared::RecentPapersResponse, String> {
+    get_json("/api/papers?all=true").await
+}
+
+/// 選んだ論文をまとめて見た論文から外す（#118）。
+pub async fn delete_papers(
+    req: &paper_reader_shared::cleanup::DeletePapersRequest,
+) -> Result<paper_reader_shared::cleanup::DeletePapersResponse, String> {
+    post_json("/api/papers/delete", Some(req)).await
+}
+
 /// 見た論文から外す。`purge` なら本文と図のキャッシュも消す。
 pub async fn delete_paper(id: &str, purge: bool) -> Result<(), String> {
     let encoded = String::from(js_sys::encode_uri_component(id));

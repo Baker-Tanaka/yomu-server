@@ -15,6 +15,8 @@ mod app_chrome;
 #[cfg(target_arch = "wasm32")]
 mod cite_peek;
 #[cfg(target_arch = "wasm32")]
+mod cleanup_view;
+#[cfg(target_arch = "wasm32")]
 mod command_palette;
 #[cfg(target_arch = "wasm32")]
 mod commands;
@@ -84,6 +86,8 @@ mod selection_menu;
 mod slash_view;
 #[cfg(target_arch = "wasm32")]
 mod state;
+#[cfg(target_arch = "wasm32")]
+mod text_field;
 #[cfg(target_arch = "wasm32")]
 mod theme;
 #[cfg(target_arch = "wasm32")]

@@ -13,9 +13,9 @@ use web_sys::{Event, HtmlInputElement, KeyboardEvent};
 use crate::dom;
 
 /// canvas と同じ左上を原点にする親要素
-const PARENT_ID: &str = "explain-pane";
+pub(crate) const PARENT_ID: &str = "explain-pane";
 /// 日本語入力の変換中に押したキーの keyCode（Safari は変換を確定する Enter もこの値で送る）
-const KEYCODE_COMPOSING: u32 = 229;
+pub(crate) const KEYCODE_COMPOSING: u32 = 229;
 
 /// 重ねる入力欄の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,8 +69,8 @@ impl Field {
     }
 }
 
-/// 置いた位置と、見えている範囲からはみ出して切り抜く量（上・右・下・左）。CSS px
-type Placed = (egui::Rect, [f32; 4]);
+/// 置いた位置と、見えている範囲からはみ出して切り抜く量（上・右・下・左）、canvas のずれ。CSS px
+type Placed = (egui::Rect, [f32; 4], egui::Vec2);
 
 thread_local! {
     static INPUT: [RefCell<Option<HtmlInputElement>>; FIELDS] = Default::default();
@@ -188,31 +188,14 @@ pub fn place(field: Field, rect: egui::Rect, insets: [f32; 4], zoom: f32) {
         (rect.max.to_vec2() * zoom).to_pos2(),
     );
     let insets = insets.map(|v| v * zoom);
-    let placed = Some((rect, insets));
+    let offset = dom::canvas_offset();
+    let placed = Some((rect, insets, offset));
     if PLACED.with(|p| p[field as usize].get()) == placed {
         return;
     }
     PLACED.with(|p| p[field as usize].set(placed));
     with_input(field, |input| {
-        let style = input.style();
-        for (name, value) in [
-            ("left", rect.left()),
-            ("top", rect.top()),
-            ("width", rect.width()),
-            ("height", rect.height()),
-        ] {
-            let _ = style.set_property(name, &format!("{value:.1}px"));
-        }
-        if insets == [0.0; 4] {
-            let _ = style.remove_property("clip-path");
-        } else {
-            let [top, right, bottom, left] = insets;
-            let _ = style.set_property(
-                "clip-path",
-                &format!("inset({top:.1}px {right:.1}px {bottom:.1}px {left:.1}px)"),
-            );
-        }
-        let _ = style.set_property("display", "block");
+        dom::place_over_canvas(&input.style(), rect, insets, offset);
     });
 }
 

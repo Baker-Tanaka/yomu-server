@@ -196,12 +196,41 @@ pub fn open_chart(ctx: &egui::Context, id: i64) {
 
 /// 「🌳 系統図」の画面（論文グラフの中）。
 pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<Action>) {
+    if !crate::dom::is_mobile() {
+        body(this, ui, p, actions, None);
+        return;
+    }
+    // スマホは操作の行が何段にも折り返すので、ページごとスクロールする（#116）
+    let height = paper_reader_shared::chrome::mobile_graph_height(ui.available_height());
+    egui::ScrollArea::vertical()
+        .id_salt("lineage_mobile")
+        .auto_shrink([false, false])
+        .show(ui, |ui| body(this, ui, p, actions, Some(height)));
+}
+
+/// 系統図の画面の中身。`mobile_height` があれば、図を操作の行より先に置き、詳しい情報もそのまま続ける。
+fn body(
+    this: &SharedRef,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    actions: &mut Vec<Action>,
+    mobile_height: Option<f32>,
+) {
     let ctx = ui.ctx().clone();
     let list = cached_list(&ctx);
     if with(|s| s.current.is_none())
         && let Some(first) = list.first()
     {
         open_chart(&ctx, first.id);
+    }
+    let detail = with(|s| s.detail.clone());
+    if let (Some(height), Some(d)) = (mobile_height, &detail)
+        && !d.chart.papers.is_empty()
+    {
+        canvas(ui, p, &d.chart, height);
+        ui.add_space(6.0);
+        selected_card(ui, p, &d.chart, actions);
+        ui.add_space(6.0);
     }
     chooser(this, ui, p, &list);
     if let Some(e) = with(|s| s.error.clone()) {
@@ -214,7 +243,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<
             p.error
         }));
     }
-    let Some(detail) = with(|s| s.detail.clone()) else {
+    let Some(detail) = detail else {
         if with(|s| s.detail_loading) {
             ui.spinner();
         } else if list.is_empty() {
@@ -231,6 +260,15 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<
         return;
     }
     toolbar(ui, p, &detail);
+    if mobile_height.is_some() {
+        status_line(ui, p, &detail.chart);
+        if detail.info.mine {
+            ui.add_space(8.0);
+            share_box(ui, p, &detail.info);
+        }
+        ui.add_space(24.0);
+        return;
+    }
     let height = (ui.available_height() * 0.62).max(260.0);
     canvas(ui, p, &detail.chart, height);
     ui.add_space(6.0);
@@ -336,7 +374,7 @@ fn chooser(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, list: &[LineageInfo
             );
             let mut text = with(|s| s.paste.clone());
             ui.add(
-                egui::TextEdit::multiline(&mut text)
+                crate::text_field::TextField::multiline(&mut text)
                     .code_editor()
                     .desired_rows(8)
                     .desired_width(f32::INFINITY)
@@ -533,7 +571,7 @@ fn toolbar(ui: &mut egui::Ui, p: &Palette, d: &LineageDetail) {
                 .color(p.weak),
         );
         ui.add(
-            egui::TextEdit::singleline(&mut query)
+            crate::text_field::TextField::singleline(&mut query)
                 .hint_text("例: ViNT")
                 .desired_width(140.0),
         );

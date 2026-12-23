@@ -91,7 +91,7 @@ thread_local! {
     static TEXT_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
 }
 
-fn is_mobile() -> bool {
+pub(crate) fn is_mobile() -> bool {
     MOBILE.with(|m| m.get())
 }
 
@@ -753,14 +753,9 @@ pub fn body_font(size: f32) -> FontId {
     FontId::proportional(size)
 }
 
-/// 入力欄を置き、入力中にキーボードなどで見えなくなったら、見える位置までスクロールする（#76）。
-///
-/// スマホで入力欄を押すとキーボードが出て、画面が見えている高さに縮む。そのとき下の方の欄は
-/// キーボードに隠れたままになり、何を打っているか見えないので、欄がスクロールの範囲に入るよう送る。
-pub fn add_text_edit(ui: &mut egui::Ui, edit: egui::TextEdit<'_>) -> egui::Response {
-    let resp = ui.add(edit);
-    keep_visible(ui, &resp);
-    resp
+/// 入力欄を置く。キーボードが出て隠れたら、見える位置まで送る（text_field.rs）。
+pub fn add_text_edit(ui: &mut egui::Ui, edit: crate::text_field::TextField<'_>) -> egui::Response {
+    ui.add(edit)
 }
 
 /// 入力中の部品が見えている範囲の外にあれば、見える位置までスクロールする。

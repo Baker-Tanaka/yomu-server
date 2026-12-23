@@ -174,6 +174,17 @@ where
 
 /// この論文（か `pdf:<共有キー>`）のタグ。
 /// 読み込んである、`key` の自分のタグ（#96 の QR で運ぶ）。
+/// 論文のキー（版なしの ID）ごとの自分のタグ。
+pub fn tag_index(ctx: &egui::Context) -> std::collections::HashMap<String, Vec<String>> {
+    ensure_loaded(ctx);
+    with(|m| {
+        m.data
+            .as_ref()
+            .map(|d| d.item_tags.iter().cloned().collect())
+            .unwrap_or_default()
+    })
+}
+
 pub fn cached_tags(key: &str) -> Vec<String> {
     with(|m| m.data.as_ref().map(|d| tags_of(d, key)).unwrap_or_default())
 }
@@ -320,7 +331,7 @@ pub fn tag_row(ui: &mut egui::Ui, p: &Palette, key: &str) {
     });
 }
 
-fn tag_chip(ui: &mut egui::Ui, p: &Palette, tag: &str, on: bool) -> egui::Response {
+pub fn tag_chip(ui: &mut egui::Ui, p: &Palette, tag: &str, on: bool) -> egui::Response {
     toggle_chip(ui, p, &format!("#{tag}"), on)
 }
 
@@ -372,7 +383,7 @@ fn tag_editor(ui: &mut egui::Ui, p: &Palette, key: &str) {
                 .horizontal(|ui| {
                     let resp = theme::add_text_edit(
                         ui,
-                        egui::TextEdit::singleline(&mut input)
+                        crate::text_field::TextField::singleline(&mut input)
                             .hint_text("タグを入れて Enter か「、」（例: VLA、強化学習）")
                             .char_limit(MAX_TAG_CHARS * 2)
                             .desired_width(260.0),
@@ -404,7 +415,7 @@ fn tag_editor(ui: &mut egui::Ui, p: &Palette, key: &str) {
                 add(&input, &mut tags);
                 input.clear();
             }
-            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            if crate::text_field::submitted(ui, &resp) {
                 if input.trim().is_empty() {
                     save = true;
                 } else {
@@ -591,7 +602,7 @@ fn note_card(ui: &mut egui::Ui, p: &Palette, name: &str, description: &str) {
                 Some(mut text) => {
                     theme::add_text_edit(
                         ui,
-                        egui::TextEdit::multiline(&mut text)
+                        crate::text_field::TextField::multiline(&mut text)
                             .hint_text("このタグの意味・付ける基準など")
                             .char_limit(MAX_TAG_NOTE_CHARS)
                             .desired_rows(3)

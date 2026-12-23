@@ -189,7 +189,7 @@ fn file_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, ask: &Linea
                 ui.label("AI の名前");
                 theme::add_text_edit(
                     ui,
-                    egui::TextEdit::singleline(&mut ai)
+                    crate::text_field::TextField::singleline(&mut ai)
                         .hint_text("ChatGPT・Gemini など")
                         .char_limit(MAX_AI_NAME_CHARS)
                         .desired_width(240.0),
@@ -198,7 +198,7 @@ fn file_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, ask: &Linea
                 ui.label("調べもの");
                 theme::add_text_edit(
                     ui,
-                    egui::TextEdit::singleline(&mut purpose)
+                    crate::text_field::TextField::singleline(&mut purpose)
                         .hint_text("例: 3D プリンターの技術調査")
                         .char_limit(MAX_PURPOSE_CHARS)
                         .desired_width(f32::INFINITY),

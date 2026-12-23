@@ -248,6 +248,7 @@ fn sidebar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, view: LibraryView) 
 
 /// 見るものを切り替える（一覧は必要なら読み直す）。
 pub fn set_view(this: &SharedRef, ctx: &egui::Context, v: LibraryView) {
+    crate::cleanup_view::close();
     {
         let mut s = this.borrow_mut();
         s.library.view = v;
@@ -1072,7 +1073,8 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
     let guided = this.borrow().features.guided;
     let tip_key = format!("library.{view:?}");
     if mobile {
-        if !compact {
+        // 論文グラフの説明はグラフの下に出す（上に置くとグラフが低くなる。#116）
+        if !compact && view != LibraryView::Graph {
             theme::first_time_tip(ui, &tip_key, view.description(), guided);
         }
     } else {
@@ -1119,6 +1121,24 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
     }
     if view == LibraryView::Graph && crate::lineage_view::is_active() {
         crate::lineage_view::page(this, ui, &p, &mut actions);
+    } else if view == LibraryView::Graph && mobile {
+        // スマホは操作の行が何段にも折り返して、グラフが画面の下へ押し出される（#116）。
+        // グラフを先に置き、操作と詳しい情報はその下にして、ページごとスクロールする
+        let height = paper_reader_shared::chrome::mobile_graph_height(ui.available_height());
+        egui::ScrollArea::vertical()
+            .id_salt("library_graph_mobile")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                crate::paper_graph_view::canvas(this, ui, &p, height);
+                ui.add_space(8.0);
+                theme::first_time_tip(ui, &tip_key, view.description(), guided);
+                crate::paper_graph_view::details(this, ui, &p, &mut actions);
+                ui.add_space(8.0);
+                crate::paper_graph_view::header(this, ui, &p, &mut actions);
+                ui.add_space(8.0);
+                trail_section(&this.borrow(), ui, &p, &mut actions);
+                ui.add_space(24.0);
+            });
     } else if view == LibraryView::Graph {
         // グラフはドラッグで動かすので、スクロールの外に置き、詳しい情報だけ下でスクロールする
         crate::paper_graph_view::header(this, ui, &p, &mut actions);
@@ -2436,6 +2456,16 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
     };
     if stale {
         state::refresh_papers(this, &ctx);
+    }
+    if crate::cleanup_view::is_open() {
+        crate::cleanup_view::page(this, ui, p);
+        return;
+    }
+    if theme::subtle_button(ui, "\u{E186} あまり読んでいない論文を整理…")
+        .on_hover_text("直近で開いた回数の少ない論文を一覧にして、まとめて外します")
+        .clicked()
+    {
+        crate::cleanup_view::open(&ctx);
     }
     let s = this.borrow();
     ui.label(

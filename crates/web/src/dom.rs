@@ -697,6 +697,44 @@ pub fn raise_sheet(min: Sheet) {
     }
 }
 
+/// 解説ペインの中で canvas が始まる位置（CSS px）。ホーム画面から開いた iPhone では、ペインの上に
+/// ステータスバーの分の余白（safe-area）が付くので、重ねる入力欄も同じだけ下げる。
+pub fn canvas_offset() -> eframe::egui::Vec2 {
+    document()
+        .and_then(|d| d.get_element_by_id("egui_canvas"))
+        .and_then(|e| e.dyn_into::<HtmlElement>().ok())
+        .map_or(eframe::egui::Vec2::ZERO, |c| {
+            eframe::egui::vec2(c.offset_left() as f32, c.offset_top() as f32)
+        })
+}
+
+/// canvas の上の `rect` に HTML の欄を重ねて出す。スクロールの範囲からはみ出す分（上・右・下・左）は切り抜く。
+pub fn place_over_canvas(
+    style: &web_sys::CssStyleDeclaration,
+    rect: eframe::egui::Rect,
+    insets: [f32; 4],
+    offset: eframe::egui::Vec2,
+) {
+    for (name, value) in [
+        ("left", rect.left() + offset.x),
+        ("top", rect.top() + offset.y),
+        ("width", rect.width()),
+        ("height", rect.height()),
+    ] {
+        let _ = style.set_property(name, &format!("{value:.1}px"));
+    }
+    if insets == [0.0; 4] {
+        let _ = style.remove_property("clip-path");
+    } else {
+        let [top, right, bottom, left] = insets;
+        let _ = style.set_property(
+            "clip-path",
+            &format!("inset({top:.1}px {right:.1}px {bottom:.1}px {left:.1}px)"),
+        );
+    }
+    let _ = style.set_property("display", "block");
+}
+
 thread_local! {
     static KEYBOARD_OPEN: Cell<bool> = const { Cell::new(false) };
     /// キーボードが出ているあいだに #layout へ指定した（高さ, 上端のずれ）。変わったときだけ DOM を触る

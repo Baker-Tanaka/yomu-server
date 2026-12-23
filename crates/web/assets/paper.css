@@ -309,7 +309,20 @@ body.resizing #paper, body.resizing #explain-pane {
   outline: none;
   -webkit-appearance: none;
   appearance: none;
+  /* 親で選択を止めていると Safari では文字を入れられないので、欄ではいつも選べるようにする */
+  -webkit-user-select: text;
+  user-select: text;
+  touch-action: manipulation;
 }
+/* 複数行の欄（text_field.rs の LINE_HEIGHT・AREA_PADDING と合わせる） */
+.pane-textarea {
+  padding: 8px 10px;
+  line-height: calc(23px * max(1, var(--pane-font-scale, 1)));
+  resize: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.pane-code { font-family: ui-monospace, Menlo, monospace; }
 .pane-input::placeholder { color: var(--placeholder); }
 .pane-input:focus { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 

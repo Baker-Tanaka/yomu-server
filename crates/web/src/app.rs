@@ -85,6 +85,8 @@ pub struct PaperReaderApp {
     /// 設定を開く前のシートの高さ（スマホ。閉じたら戻す）
     settings_return: Option<dom::Sheet>,
     /// スマホ用レイアウトか（画面幅で決まる。変わったら文字の大きさなどを切り替える）
+    /// タッチ画面だと egui に伝えたか
+    touch_told: bool,
     mobile: Option<bool>,
     keyboard: crate::keyboard::Keyboard,
     announced: Announced,
@@ -341,6 +343,7 @@ impl PaperReaderApp {
             settings_page: None,
             header_menu: None,
             settings_return: None,
+            touch_told: false,
             mobile: None,
             keyboard: crate::keyboard::Keyboard::new(&cc.egui_ctx, "egui_canvas"),
             announced: Announced::default(),
@@ -2032,9 +2035,24 @@ impl PaperReaderApp {
 }
 
 impl eframe::App for PaperReaderApp {
+    /// egui は最初のタッチを受け取るまでタッチ画面と気づかず、ページを開いて最初のドラッグが、スクロールでなく
+    /// 文字の選択になる（#116）。指で操作する端末なら、最初の描画で「指を離した」を 1 つ渡して気づかせる。
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if !std::mem::replace(&mut self.touch_told, true) && crate::text_field::touch_device() {
+            raw.events.push(egui::Event::Touch {
+                device_id: egui::TouchDeviceId(0),
+                id: egui::TouchId(0),
+                phase: egui::TouchPhase::End,
+                pos: egui::Pos2::ZERO,
+                force: None,
+            });
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.keyboard.begin(ui);
         self.page(ui);
+        crate::text_field::end_frame();
         self.keyboard.end(ui);
         self.announced.update(&self.shared.borrow());
     }
@@ -2668,7 +2686,7 @@ impl PaperReaderApp {
                 .color(p.weak),
         );
         ui.add(
-            egui::TextEdit::singleline(&mut f.title)
+            crate::text_field::TextField::singleline(&mut f.title)
                 .hint_text("例: iPhone で英文を選択できない")
                 .char_limit(MAX_FEEDBACK_TITLE_CHARS)
                 .desired_width(f32::INFINITY)
@@ -2681,7 +2699,7 @@ impl PaperReaderApp {
                 .color(p.weak),
         );
         ui.add(
-            egui::TextEdit::multiline(&mut f.body)
+            crate::text_field::TextField::multiline(&mut f.body)
                 .hint_text(
                     "何が起きたか、どうしてほしいかを書いてください。\n\
                      不具合なら「操作の手順」「期待した動き」「実際の動き」があると助かります。",
@@ -2772,7 +2790,7 @@ impl PaperReaderApp {
                     .color(p.weak),
             );
             ui.add(
-                egui::TextEdit::singleline(&mut f.title)
+                crate::text_field::TextField::singleline(&mut f.title)
                     .char_limit(MAX_FEEDBACK_TITLE_CHARS)
                     .desired_width(f32::INFINITY)
                     .margin(Margin::symmetric(8, 6)),

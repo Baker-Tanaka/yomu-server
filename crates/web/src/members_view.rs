@@ -362,7 +362,7 @@ fn new_group(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
     ui.horizontal_wrapped(|ui| {
         theme::add_text_edit(
             ui,
-            egui::TextEdit::singleline(&mut name)
+            crate::text_field::TextField::singleline(&mut name)
                 .hint_text("グループの名前（例: 材料班）")
                 .char_limit(MAX_GROUP_NAME_CHARS)
                 .desired_width(220.0),
@@ -398,7 +398,7 @@ fn group_detail(
             ui.horizontal_wrapped(|ui| {
                 theme::add_text_edit(
                     ui,
-                    egui::TextEdit::singleline(&mut text)
+                    crate::text_field::TextField::singleline(&mut text)
                         .char_limit(MAX_GROUP_NAME_CHARS)
                         .desired_width(220.0),
                 );
@@ -573,17 +573,21 @@ fn backup_page(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
             ui.label("時刻");
             theme::add_text_edit(
                 ui,
-                egui::TextEdit::singleline(&mut edit.time)
+                crate::text_field::TextField::singleline(&mut edit.time)
                     .hint_text("03:00")
                     .char_limit(5)
                     .desired_width(70.0),
             );
             ui.label("残す数");
-            ui.add(
-                egui::DragValue::new(&mut edit.keep)
-                    .range(MIN_KEEP..=MAX_KEEP)
-                    .suffix(" 個"),
+            let mut keep = i64::from(edit.keep);
+            crate::text_field::number(
+                ui,
+                "backup_keep",
+                &mut keep,
+                i64::from(MIN_KEEP)..=i64::from(MAX_KEEP),
             );
+            edit.keep = u32::try_from(keep).unwrap_or(MIN_KEEP);
+            ui.label("個");
         });
         let changed = edit != status.settings;
         ui.horizontal_wrapped(|ui| {

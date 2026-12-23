@@ -50,13 +50,12 @@ pub fn words_tab(shared: &SharedRef, ui: &mut egui::Ui) {
             } else {
                 ui.available_width() - 210.0
             };
-            let edit = ui.add_sized(
-                [width, 30.0],
-                egui::TextEdit::singleline(&mut w.query)
+            let edit = ui.add(
+                crate::text_field::TextField::singleline(&mut w.query)
                     .hint_text("単語を絞り込む（前方一致）")
+                    .desired_width(width)
                     .margin(Margin::symmetric(8, 6)),
             );
-            theme::keep_visible(ui, &edit);
             changed |= edit.changed();
             changed |= theme::segmented(
                 ui,
@@ -157,11 +156,7 @@ pub fn words_tab(shared: &SharedRef, ui: &mut egui::Ui) {
         let mut count = shared.borrow().words.prune_count;
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("下位").size(crate::theme::body()));
-            ui.add(
-                egui::DragValue::new(&mut count)
-                    .range(1..=store.count.max(1))
-                    .speed(10.0),
-            );
+            crate::text_field::number(ui, "words_prune", &mut count, 1..=store.count.max(1));
             ui.label(RichText::new("語を").size(crate::theme::body()));
             if theme::confirm_delete_button(
                 ui,
@@ -272,7 +267,7 @@ fn word_form(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, busy: bool) {
             );
             theme::add_text_edit(
                 ui,
-                egui::TextEdit::singleline(&mut w.form_word)
+                crate::text_field::TextField::singleline(&mut w.form_word)
                     .hint_text("例: modality")
                     .desired_width(f32::INFINITY),
             );
@@ -283,7 +278,7 @@ fn word_form(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, busy: bool) {
             );
             theme::add_text_edit(
                 ui,
-                egui::TextEdit::singleline(&mut w.form_kana)
+                crate::text_field::TextField::singleline(&mut w.form_kana)
                     .hint_text("例: モダリティ")
                     .desired_width(f32::INFINITY),
             );
@@ -294,7 +289,7 @@ fn word_form(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, busy: bool) {
             );
             theme::add_text_edit(
                 ui,
-                egui::TextEdit::multiline(&mut w.form_meanings)
+                crate::text_field::TextField::multiline(&mut w.form_meanings)
                     .hint_text("例: 様式、様相")
                     .desired_rows(2)
                     .desired_width(f32::INFINITY),

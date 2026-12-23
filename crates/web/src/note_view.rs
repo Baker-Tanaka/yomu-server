@@ -331,7 +331,7 @@ fn editor(
     } else {
         theme::add_text_edit(
             ui,
-            egui::TextEdit::multiline(text)
+            crate::text_field::TextField::multiline(text)
                 .id(edit_id)
                 .hint_text(
                     "この論文についてのメモ（Markdown が使えます: **太字**、## 見出し、- 箇条書き など）",
@@ -386,15 +386,21 @@ fn toolbar(ui: &mut egui::Ui, edit_id: egui::Id, text: &mut String) {
     let ctx = ui.ctx().clone();
     let mut state = egui::TextEdit::load_state(&ctx, edit_id).unwrap_or_default();
     let end = text.chars().count();
-    let sel = state
-        .cursor
-        .char_range()
-        .map_or((end, end), |r| (r.secondary.index.0, r.primary.index.0));
+    let sel = crate::text_field::selection(edit_id, text).unwrap_or_else(|| {
+        state
+            .cursor
+            .char_range()
+            .map_or((end, end), |r| (r.secondary.index.0, r.primary.index.0))
+    });
     let (new_text, (a, b)) = apply_markdown(text, sel, action);
     if new_text.chars().count() > MAX_NOTE_CHARS {
         return;
     }
     *text = new_text;
+    // スマホの HTML の欄（#117）なら、そこに選択を置き直す
+    if crate::text_field::select(edit_id, a, b) {
+        return;
+    }
     state
         .cursor
         .set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));

@@ -18,7 +18,7 @@ pub fn field(ui: &mut egui::Ui, p: &Palette, key: &'static str, hint: &str) -> S
     ui.horizontal(|ui| {
         theme::add_text_edit(
             ui,
-            egui::TextEdit::singleline(&mut text)
+            crate::text_field::TextField::singleline(&mut text)
                 .id_salt(("list_search", key))
                 .hint_text(format!("\u{E30C} {hint}"))
                 .desired_width((ui.available_width() - 70.0).clamp(120.0, 420.0)),

@@ -53,6 +53,7 @@ GET  /api/paper?url=<論文 URL>  … 論文を取得し、無害化した本文
                                    HTML の全文が無い・取れないもの（arXiv の HTML 版が無い論文・ChemRxiv など）は PDF を取って利用者の PDF に保存し、pdf として返す。
                                    サイトに拒否されたら PDF を保存してアップロードするよう案内する。docs/api.md）
 GET  /api/papers                … 見た論文の一覧（最後に開いた順、版違いはまとめる）とキャッシュの使用量
+POST /api/papers/delete          … 選んだ論文をまとめて見た論文から外す（#118。直近であまり開いていない論文の整理。回数は paper_visit_days に日ごとに数える）
 DELETE /api/papers?id=&purge=   … 見た論文から外す（purge なら保存した本文と図も消す）
 GET  /api/shares / PUT /api/shares / DELETE /api/shares?id=
                                  … 共有公開。利用者が公開した論文・PDF をログインしている全員が「共有された論文」から開ける（公開者・日付つき）。

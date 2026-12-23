@@ -70,7 +70,7 @@ pub fn show(this: &SharedRef, ctx: &egui::Context, p: &Palette) {
                 .color(p.weak),
         );
         ui.add(
-            egui::TextEdit::singleline(&mut req.note)
+            crate::text_field::TextField::singleline(&mut req.note)
                 .char_limit(NOTE_MAX_CHARS)
                 .hint_text("例: 輪講で読む論文です")
                 .desired_width(f32::INFINITY),

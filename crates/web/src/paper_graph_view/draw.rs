@@ -4,7 +4,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Pos2, RichText, Stroke, Vec2};
 use paper_reader_shared::paper_graph::NodeKind;
 
 use super::{CONTROL_SIZE, CONTROL_ZOOM_STEP, GraphState, MAX_ZOOM, MIN_ZOOM};
-use crate::theme::Palette;
+use crate::theme::{self, Palette};
 
 /// 全体を収める拡大率と移動（0 番のハブは除く）。
 pub(super) fn fit_view(rect: egui::Rect, pos: &[(f32, f32)]) -> (f32, Vec2) {
@@ -20,7 +20,7 @@ pub(super) fn fit_view(rect: egui::Rect, pos: &[(f32, f32)]) -> (f32, Vec2) {
         y1 = y1.max(y);
     }
     // 題名と点の大きさの分を空ける
-    let margin_x = (rect.width() * 0.18).min(90.0);
+    let margin_x = (rect.width() * 0.22).min(90.0);
     let margin_y = 48.0;
     let zoom_x = (rect.width() - margin_x * 2.0).max(40.0) / (x1 - x0).max(1.0);
     let zoom_y = (rect.height() - margin_y * 2.0).max(40.0) / (y1 - y0).max(1.0);
@@ -103,18 +103,22 @@ pub(super) fn zoom_controls(
     g: &mut GraphState,
 ) -> bool {
     let mut fit = false;
-    let size = Vec2::splat(CONTROL_SIZE);
+    // 指で押す画面では、隣のボタンと重ならない大きさにする
+    let side = CONTROL_SIZE.max(theme::min_touch());
+    let size = Vec2::splat(side);
     let buttons: [(&str, &str); 3] = [
         ("＋", "拡大（ホイール・ピンチでも）"),
         ("−", "縮小"),
         ("\u{E1D0}", "全体を表示"),
     ];
     for (k, (label, tip)) in buttons.into_iter().enumerate() {
-        let min = rect.right_bottom()
-            - Vec2::new(
-                10.0 + CONTROL_SIZE,
-                10.0 + CONTROL_SIZE * (3 - k) as f32 + 4.0 * (2 - k) as f32,
-            );
+        // 狭い画面では図を隠しにくいよう、下の端に横に並べる
+        let from_end = (3 - k) as f32 * side + (2 - k) as f32 * 4.0;
+        let min = if theme::is_mobile() {
+            rect.right_bottom() - Vec2::new(8.0 + from_end, 8.0 + side)
+        } else {
+            rect.right_bottom() - Vec2::new(10.0 + side, 10.0 + from_end)
+        };
         let r = egui::Rect::from_min_size(min, size);
         let resp = ui
             .put(

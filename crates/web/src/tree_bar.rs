@@ -187,7 +187,7 @@ fn creating(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, ctx: &egui::Contex
     ui.horizontal_wrapped(|ui| {
         theme::add_text_edit(
             ui,
-            egui::TextEdit::singleline(&mut name)
+            crate::text_field::TextField::singleline(&mut name)
                 .hint_text("ツリーの名前（例: 3D プリンターの調査）")
                 .char_limit(MAX_TREE_NAME_CHARS)
                 .desired_width(260.0),
@@ -216,7 +216,7 @@ fn rename(this: &SharedRef, ui: &mut egui::Ui, ctx: &egui::Context, cur: Option<
     ui.horizontal_wrapped(|ui| {
         theme::add_text_edit(
             ui,
-            egui::TextEdit::singleline(&mut text)
+            crate::text_field::TextField::singleline(&mut text)
                 .char_limit(MAX_TREE_NAME_CHARS)
                 .desired_width(260.0),
         );

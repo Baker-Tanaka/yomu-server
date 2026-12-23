@@ -72,6 +72,8 @@ if [ "$mode" = setup ]; then
   exec "$src/deploy/update.sh" --force
 fi
 
+# 実行されたこのファイルの絶対パス（下の cd のあとも、開発用の repo から実行したらその版を使う）
+self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 cd "$src"
 
 # ───────────── --status ─────────────
@@ -88,7 +90,7 @@ fi
 # 取り込みでこのファイル自体が変わっても動き続けるよう、コピーから実行し直す
 if [ -z "${PAPER_READER_UPDATE_COPY:-}" ]; then
   copy="$(mktemp -t paper-reader-update)"
-  cp "$0" "$copy"
+  cp "$self" "$copy"
   PAPER_READER_UPDATE_COPY="$copy" exec /bin/bash "$copy" "$@"
 fi
 

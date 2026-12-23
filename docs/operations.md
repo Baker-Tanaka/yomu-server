@@ -54,13 +54,25 @@ deploy/update.sh --force    # 今の版をビルドし直して反映する
 ```
 
 - LaunchAgent（`local.paper-reader.update`）が 10 分ごとに GitHub の `main` を確認し、新しいコミットがあれば
-  `~/Library/Application Support/paper-reader/src` に取り込んでビルド（`deploy/build.sh`）し、`deploy/install.sh --no-build --no-ollama` で入れ替えて再起動します。
+  `~/Library/Application Support/paper-reader/src` に取り込み（submodule もその版にそろえ）、ビルド（`deploy/build.sh`）し、`deploy/install.sh --no-build --no-ollama` で入れ替えて再起動します。
   launchd のジョブは `~/Desktop` を読めないため、開発用の repo とは別の clone を使います
 - `origin/main` が今の版を含むとき（早送りできるとき）だけ取り込みます。手元で反映した未 push のコミットを巻き戻さないためです（ログに「main を push してください」と出ます）
 - ビルドに失敗したら入れ替えず、今の版のまま動き続けます（同じコミットは `--force` まで試し直さない）。反映後に `/api/health` が返らなければ前の版に戻します
 - 電源につながっていないときは自動では更新しません。反映・失敗は macOS の通知で知らせます
 - `.env` は git 管理外なので、変えたら `deploy/update.sh --setup` をもう一度実行するか、配置先に直接コピーします
 - ログ: `~/Library/Logs/paper-reader/update.log`（ビルドは `update-build.log`、配置は `update-install.log`）
+
+### 手元の変更をすぐ反映する（deploy/ship.sh）
+
+```sh
+deploy/ship.sh             # main のコミットを点検（fmt・clippy・テスト・ui_lint）→ DB のバックアップ → push → 反映 → 版の確認
+deploy/ship.sh --dry-run   # push の前まで
+```
+
+- 反映は `deploy/update.sh --force`（上の自動更新と同じ clone・同じ手順）で行うので、GitHub の main と本番がずれません。10 分待たずに反映されます
+- コミットしていない変更がある、`origin/main` が進んでいる、鍵らしい文字列がある、点検に落ちた、空きが 3 GB 未満のときは、push せずに止まります
+- バックアップは配置先の `data/app.db.ship-<日時>`（直近 3 つ。ほかのバックアップは消しません）
+- Claude Code は実装・修正の依頼のあと、`ship` スキル（`.claude/skills/ship`）でこれを実行します
 
 ## 3. スリープ防止
 

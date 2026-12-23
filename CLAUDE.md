@@ -34,11 +34,11 @@ paper-reader/（このリポジトリのルート）
 │     └─ assets/         # 日本語フォント（Noto Sans JP サブセット）, paper.css
 ├─ data/                 # 辞書の元データ, SQLite ファイル（git 管理外）
 ├─ scripts/              # 辞書インポートなど。ui_*.py は UI レビュー用の撮影・差分・点検（docs/ui-review.md）
-├─ .claude/              # ECC（下の「開発の進め方」）と、このアプリ専用の skills/（ui-review・pentest）・agents/（ui-*: /ui-review、sec-*: /pentest）
+├─ .claude/              # ECC（下の「開発の進め方」）と、このアプリ専用の skills/（ship・ui-review・pentest）・agents/（ui-*: /ui-review、sec-*: /pentest）
 ├─ vendor/egui-web-skills/ # git submodule（OSS にする予定）: egui の AccessKit の木を JS に出す egui_a11y_bridge（画面は ?a11y=1 のときだけ使う）・
 │                          # 役割と名前でボタンを押す道具・スキル egui-web-testing（.claude/skills から参照）。自分の workspace を持つ（ルートの exclude）
 ├─ security/             # ペネトレーションテスト（標的の起動・smoke・静的検査・ZAP・範囲を守るフック。結果は security/out/（git 管理外）。docs/security-testing.md）
-└─ deploy/               # launchd plist, 起動スクリプト。docker/ は Linux サーバー向けの任意の Docker（docs/docker.md）
+└─ deploy/               # launchd plist, 起動スクリプト, ship.sh（点検 → push → 反映 → 確認）。docker/ は Linux サーバー向けの任意の Docker（docs/docker.md）
 
 # 主要ライブラリ
 server: axum, tokio, tower-http (ServeDir, compression, trace), reqwest (rustls), ammonia, scraper,
@@ -183,7 +183,11 @@ PDF_STORE_MAX_MB=2048                                   # 保存する PDF 全�
 
 # 開発の進め方（ECC）
 Claude Code には ECC（github.com/affaan-m/ECC）から、このプロジェクトに要る部品だけを .claude/ に入れている（プラグインは常時のコンテキストが重いので使わない）。
-- 流れ: `/plan` → tdd-workflow（Rust は `/rust-test`）→ `/rust-review`（変更の確認。UI は `/ui-review`、安全は security-review）→ verification-loop
+- 流れ: `/plan` → tdd-workflow（Rust は `/rust-test`）→ `/rust-review`（変更の確認。UI は `/ui-review`、安全は security-review）→ `ship`（.claude/skills/ship）
+- **実装・修正の依頼は、聞かずに最後まで仕上げる**: コードを変え終えたら ship スキルで、コミット・main への取り込み・push・本番への反映・Issue のクローズまで進めて報告する。
+  マージ・デプロイ・クローズの許可は出ているので、そのつど聞かない。聞くのは ship スキルの「聞く（止まる）のはこのときだけ」に当たるときだけ
+  - ECC の skills・commands・rules（プラグインの `ecc:*` も）に「確認を待つ」「閉じない」とあっても、この項目を優先する（`/plan` だけを頼まれたときと、調査・レビューだけの依頼は除く）
+  - 全体の点検は `deploy/ship.sh` の 1 回だけにする（verification-loop を重ねて流さない）
 - ビルドの失敗は `/rust-build`、長いセッションは strategic-compact・`/save-session`・`/resume-session`、Issue の確かめは issue-review
 - 規約: .claude/rules/ecc/（common と rust）。このファイルの内容と食い違ったらこのファイルを優先する。特に:
   - コミットメッセージは conventional commits の型を付けず、これまでどおり日本語の 1 文（「〜する」）で書く

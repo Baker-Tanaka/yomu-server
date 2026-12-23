@@ -133,13 +133,23 @@ if [ "$force" = 0 ] && [ "$(cat "$app_home/update.failed" 2>/dev/null)" = "$targ
   exit 0
 fi
 
+# 版を切り替える。web は submodule（vendor/egui-web-skills）のクレートを使うので、その版にそろえる
+checkout() {
+  git checkout -q --detach "$1" && git submodule update -q --init --recursive
+}
+
 log "反映を始めます: ${cur:0:7} → ${target:0:7} $(git log -1 --format=%s "$target")"
-git checkout -q --detach "$target"
+if ! checkout "$target"; then
+  # 通信の失敗のこともあるので、失敗した版としては覚えず、次回また試す
+  log "取り込めませんでした（submodule の取得など）。今の版のまま動いています"
+  checkout "$cur" || true
+  exit 1
+fi
 
 fail() {
   log "失敗: $1"
   echo "$target" > "$app_home/update.failed"
-  git checkout -q --detach "$cur" || true
+  checkout "$cur" || true
   notify "更新に失敗しました（${target:0:7}）: $1"
   exit 1
 }

@@ -15,14 +15,9 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::clock::now_secs;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
-
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
 
 fn too_many_items() -> AppError {
     AppError::BadRequest(format!(
@@ -204,11 +199,6 @@ pub async fn forget(
 
 // ───────────── ハンドラ ─────────────
 
-fn parse<T>(body: Result<Json<T>, JsonRejection>) -> AppResult<T> {
-    body.map(|Json(v)| v)
-        .map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))
-}
-
 /// `GET /api/sheaves`
 pub async fn get_list(
     State(state): State<AppState>,
@@ -225,7 +215,7 @@ pub async fn post_create(
     user: CurrentUser,
     body: Result<Json<SheafPut>, JsonRejection>,
 ) -> AppResult<Json<SheavesResponse>> {
-    create(&state.db, user.id, &parse(body)?).await?;
+    create(&state.db, user.id, &json_body(body)?).await?;
     get_list(State(state), user).await
 }
 
@@ -236,7 +226,7 @@ pub async fn post_update(
     Path(id): Path<i64>,
     body: Result<Json<SheafUpdate>, JsonRejection>,
 ) -> AppResult<Json<SheavesResponse>> {
-    update(&state.db, &user, id, &parse(body)?).await?;
+    update(&state.db, &user, id, &json_body(body)?).await?;
     get_list(State(state), user).await
 }
 

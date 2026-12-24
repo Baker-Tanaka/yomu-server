@@ -14,6 +14,8 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::clock::now_secs;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 use crate::my_library::valid_tag_key;
 
@@ -34,8 +36,7 @@ pub async fn put_note(
     user: CurrentUser,
     body: Result<Json<NotePut>, JsonRejection>,
 ) -> AppResult<Json<NotesResponse>> {
-    let Json(req) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let req = json_body(body)?;
     let key = valid_tag_key(&req.key).map_err(AppError::BadRequest)?;
     let text = normalize_note(&req.body).map_err(AppError::BadRequest)?;
     if text.is_empty() {
@@ -46,13 +47,6 @@ pub async fn put_note(
         )));
     }
     Ok(Json(notes_for(&state.db, user.id, &key).await?))
-}
-
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 // ───────────── DB ─────────────
@@ -148,23 +142,8 @@ mod tests {
     use super::*;
 
     async fn pool() -> SqlitePool {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
+        crate::test_db::with_users(&[(1, "alice", false), (2, "bob", false), (3, "carol", false)])
             .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        for (id, name) in [(1, "alice"), (2, "bob"), (3, "carol")] {
-            sqlx::query(
-                "INSERT INTO users (id, name, password_hash, is_admin, created_at) VALUES (?, ?, 'x', 0, 0)",
-            )
-            .bind(id)
-            .bind(name)
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-        pool
     }
 
     const KEY: &str = "1706.03762";

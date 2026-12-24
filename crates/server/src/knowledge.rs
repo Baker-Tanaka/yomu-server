@@ -22,6 +22,8 @@ use serde_json::{Value, json};
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::clock::now_secs;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 use crate::llm::{JsonChat, JsonRequest, extract_json_object};
 
@@ -635,8 +637,7 @@ pub async fn post_knowledge(
     user: CurrentUser,
     body: Result<Json<KnowledgeAdd>, JsonRejection>,
 ) -> AppResult<Json<KnowledgeItem>> {
-    let Json(req) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let req = json_body(body)?;
     let req = validate_add(req)?;
     ensure_enabled(&state)?;
     if count(&state, user.id).await? >= MAX_ITEMS {
@@ -746,13 +747,6 @@ pub async fn delete_knowledge(
         write(&state.knowledge).remove(q.id);
     }
     Ok(Json(json!({ "deleted": q.id })))
-}
-
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

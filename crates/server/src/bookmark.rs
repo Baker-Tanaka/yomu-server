@@ -15,6 +15,7 @@ use crate::AppState;
 use crate::arxiv;
 use crate::auth::CurrentUser;
 use crate::db;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 
 /// 本文のブロック要素の番号の上限（大きな論文でも数千程度）
@@ -27,8 +28,7 @@ pub async fn put_bookmark(
     user: CurrentUser,
     body: Result<Json<BookmarkPut>, JsonRejection>,
 ) -> AppResult<Json<Bookmark>> {
-    let Json(req) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let req = json_body(body)?;
     let base = valid_base_id(&req.paper_id)?;
     if req.block > MAX_BLOCK || req.offset > MAX_OFFSET {
         return Err(AppError::BadRequest("付箋の位置が不正です".into()));
@@ -91,12 +91,7 @@ mod tests {
 
     #[tokio::test]
     async fn stores_the_line_position() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let pool = crate::test_db::empty().await;
         for offset in [120, 480] {
             db::put_bookmark(&pool, 1, "2509.19480", 3, offset, "We propose")
                 .await

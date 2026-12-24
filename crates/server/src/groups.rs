@@ -18,14 +18,9 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::clock::now_secs;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
-
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
 
 /// グループを作る（名前は大文字・小文字を区別せず重ならない）。
 pub async fn create_group(pool: &SqlitePool, name: &str, created_by: i64) -> AppResult<i64> {
@@ -304,11 +299,6 @@ pub async fn get_groups(
     Ok(Json(list_for(&state.db, &user).await?))
 }
 
-fn parse<T>(body: Result<Json<T>, JsonRejection>) -> AppResult<T> {
-    body.map(|Json(v)| v)
-        .map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))
-}
-
 /// メンバーを管理できる人か確かめる（Web アプリのアドミンか、そのグループの管理者）。
 async fn authorize(pool: &SqlitePool, user: &CurrentUser, group_id: i64) -> AppResult<()> {
     let role = role_of(pool, group_id, user.id).await?;
@@ -328,7 +318,7 @@ pub async fn post_group(
     body: Result<Json<GroupPut>, JsonRejection>,
 ) -> AppResult<Json<GroupsResponse>> {
     user.require_admin()?;
-    create_group(&state.db, &parse(body)?.name, user.id).await?;
+    create_group(&state.db, &json_body(body)?.name, user.id).await?;
     Ok(Json(list_for(&state.db, &user).await?))
 }
 
@@ -340,7 +330,7 @@ pub async fn post_group_rename(
     body: Result<Json<GroupPut>, JsonRejection>,
 ) -> AppResult<Json<GroupsResponse>> {
     authorize(&state.db, &user, id).await?;
-    rename_group(&state.db, id, &parse(body)?.name).await?;
+    rename_group(&state.db, id, &json_body(body)?.name).await?;
     Ok(Json(list_for(&state.db, &user).await?))
 }
 
@@ -364,7 +354,7 @@ pub async fn put_member(
     body: Result<Json<MemberPut>, JsonRejection>,
 ) -> AppResult<Json<GroupsResponse>> {
     authorize(&state.db, &user, id).await?;
-    let req = parse(body)?;
+    let req = json_body(body)?;
     set_member(&state.db, id, req.user_id, req.role).await?;
     Ok(Json(list_for(&state.db, &user).await?))
 }
@@ -421,27 +411,13 @@ pub(crate) mod tests {
     use super::*;
 
     pub(crate) async fn pool() -> SqlitePool {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        for (id, name, admin) in [
+        crate::test_db::with_users(&[
             (1, "alice", false),
             (2, "bob", false),
             (3, "carol", false),
             (4, "root", true),
-        ] {
-            sqlx::query("INSERT INTO users (id, name, password_hash, is_admin, created_at) VALUES (?, ?, 'x', ?, 0)")
-                .bind(id)
-                .bind(name)
-                .bind(admin)
-                .execute(&pool)
-                .await
-                .unwrap();
-        }
-        pool
+        ])
+        .await
     }
 
     pub(crate) fn user(id: i64, admin: bool) -> CurrentUser {

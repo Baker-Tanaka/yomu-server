@@ -16,17 +16,12 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::clock::now_secs;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 
 /// 保存しておける Issue の数（全員の合計）
 pub const MAX_STORED_ISSUES: usize = 1_000;
-
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
 
 /// DB に保存する設定か。
 pub async fn store_db(pool: &SqlitePool) -> sqlx::Result<bool> {
@@ -167,8 +162,7 @@ pub async fn post_import(
     user: CurrentUser,
     body: Result<Json<IssuePacket>, JsonRejection>,
 ) -> AppResult<Json<IssueCreated>> {
-    let Json(p) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let p = json_body(body)?;
     validate_packet(&p).map_err(AppError::BadRequest)?;
     crate::feedback::check_interval(&state.feedback, user.id).await?;
     let labels = crate::feedback::sanitize_labels(&p.labels);
@@ -199,23 +193,7 @@ mod tests {
     use super::*;
 
     async fn pool() -> SqlitePool {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        for (id, name) in [(1, "alice"), (2, "bob")] {
-            sqlx::query(
-                "INSERT INTO users (id, name, password_hash, is_admin, created_at) VALUES (?, ?, 'x', 0, 0)",
-            )
-            .bind(id)
-            .bind(name)
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-        pool
+        crate::test_db::with_users(&[(1, "alice", false), (2, "bob", false)]).await
     }
 
     fn l(v: &[&str]) -> Vec<String> {

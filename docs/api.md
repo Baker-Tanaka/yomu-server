@@ -247,7 +247,7 @@
 - `PUT /api/issue-accounts` body: `{ provider, token }` → 同上。サーバーがトークンで GitHub（`https://api.github.com/user`）か
   GitLab（送り先の設定のサーバーの `/api/v4/user`）に問い合わせ、受け付けられたらユーザー名と一緒に、`ISSUE_TOKEN_KEY` で暗号化して保存する
   （ChaCha20-Poly1305。利用者・サービス・サーバーを関連データに入れる）。断られたら 400、鍵が無ければ 503。同じサービスは置き換える
-- `DELETE /api/issue-accounts?provider=github|gitlab` → 同上（登録を外し、トークンを消す）
+- `DELETE /api/issue-accounts?provider=github|gitlab` → 同上（登録とトークンを削除する）
 - マイライブラリとタグ（#73。すべて自分の分だけ）
   - `GET /api/my-library` → `{ items: [{ paper_id, title, authors, added_at, url }], tags: [{ name, description, count }], item_tags: [[key, [tag]]] }`
     （items は後から登録したものが上。tags は付けた数の多い順で、説明だけあるタグは count 0。

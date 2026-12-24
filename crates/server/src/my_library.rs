@@ -21,17 +21,14 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::clock::now_secs;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 use crate::read_later::{clean_authors, clean_text, valid_openable_base_id};
 
 const MAX_TITLE_CHARS: usize = 500;
 
 // ───────────── ハンドラ ─────────────
-
-fn parse<T>(body: Result<Json<T>, JsonRejection>) -> AppResult<T> {
-    body.map(|Json(b)| b)
-        .map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))
-}
 
 /// いまのマイライブラリとタグ（書き換えたあとも、これを返す）。
 async fn response(pool: &SqlitePool, user_id: i64) -> AppResult<Json<MyLibraryResponse>> {
@@ -60,7 +57,7 @@ pub async fn put(
     user: CurrentUser,
     body: Result<Json<MyLibraryPut>, JsonRejection>,
 ) -> AppResult<Json<MyLibraryResponse>> {
-    let req = parse(body)?;
+    let req = json_body(body)?;
     let added = if req.url.trim().is_empty() {
         let id = valid_openable_base_id(&req.paper_id)?;
         let title = clean_text(&req.title, MAX_TITLE_CHARS);
@@ -112,7 +109,7 @@ pub async fn post_delete(
     user: CurrentUser,
     body: Result<Json<MyLibraryDelete>, JsonRejection>,
 ) -> AppResult<Json<MyLibraryResponse>> {
-    let ids = check_delete_ids(&parse(body)?.ids)?;
+    let ids = check_delete_ids(&json_body(body)?.ids)?;
     delete_items(&state.db, user.id, &ids).await?;
     response(&state.db, user.id).await
 }
@@ -150,7 +147,7 @@ pub async fn put_tags(
     user: CurrentUser,
     body: Result<Json<TagsPut>, JsonRejection>,
 ) -> AppResult<Json<MyLibraryResponse>> {
-    let req = parse(body)?;
+    let req = json_body(body)?;
     let key = valid_tag_key(&req.key).map_err(AppError::BadRequest)?;
     let tags = normalize_tags(&req.tags).map_err(AppError::BadRequest)?;
     if !set_tags(&state.db, user.id, &key, &tags, MAX_TAGGED_ITEMS).await? {
@@ -167,7 +164,7 @@ pub async fn put_note(
     user: CurrentUser,
     body: Result<Json<TagNotePut>, JsonRejection>,
 ) -> AppResult<Json<MyLibraryResponse>> {
-    let req = parse(body)?;
+    let req = json_body(body)?;
     let tag = normalize_tag(&req.tag).map_err(AppError::BadRequest)?;
     if req.description.chars().count() > MAX_TAG_NOTE_CHARS {
         return Err(AppError::BadRequest(format!(
@@ -186,13 +183,6 @@ pub async fn put_note(
 }
 
 // ───────────── DB ─────────────
-
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
 
 /// 登録する（同じ論文なら題名・著者・時刻を新しくする）。上限に達していて新しく足せなければ false。
 pub async fn put_item(
@@ -519,15 +509,7 @@ pub fn valid_tag_key(key: &str) -> Result<String, String> {
 mod tests {
     use super::*;
 
-    async fn pool() -> SqlitePool {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        pool
-    }
+    use crate::test_db::empty as pool;
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()

@@ -17,6 +17,8 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::clock::now_secs;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 
 const SETTINGS_KEY: &str = "backup";
@@ -48,13 +50,6 @@ pub async fn save_settings(pool: &SqlitePool, s: &BackupSettings) -> AppResult<B
     .execute(pool)
     .await?;
     Ok(s)
-}
-
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 /// 書き出しは 1 度に 1 つ（毎日の実行と「今すぐ」が重なっても、相手の書きかけを片付けない）
@@ -313,8 +308,7 @@ pub async fn put_backup(
     body: Result<Json<BackupSettings>, axum::extract::rejection::JsonRejection>,
 ) -> AppResult<Json<BackupStatus>> {
     user.require_admin()?;
-    let Json(req) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let req = json_body(body)?;
     save_settings(&state.db, &req).await?;
     tracing::info!(user = %user.name, "backup settings changed");
     Ok(Json(status(&state).await?))

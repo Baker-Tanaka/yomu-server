@@ -5,7 +5,6 @@
 //! - 数え始める時刻（since）はリセットで変えられる。0 ならこれまでの全部（単語は単語帳の累計の検索回数を使う）
 
 use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::Json;
 use axum::extract::State;
@@ -15,6 +14,8 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::clock::now_secs;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 use crate::grammar::GrammarData;
 
@@ -40,13 +41,6 @@ const TOP_GRAMMAR: usize = 20;
 /// リセットで指定できる時刻の幅（今から 2 日前まで。画面がその日の 0 時を送るため）
 const MAX_RESET_AGE_SECS: i64 = 2 * 86_400;
 
-fn now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 pub async fn get_ranking(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -60,8 +54,7 @@ pub async fn post_reset(
     user: CurrentUser,
     body: Result<Json<RankingReset>, JsonRejection>,
 ) -> AppResult<Json<RankingResponse>> {
-    let Json(req) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let req = json_body(body)?;
     let since = validate_since(req.since, now_secs())?;
     sqlx::query(
         "INSERT INTO ranking_state (user_id, since) VALUES (?, ?)
@@ -215,12 +208,7 @@ mod tests {
 
     #[tokio::test]
     async fn words_are_counted_from_since() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let pool = crate::test_db::empty().await;
         for w in ["model", "model", "paper", "model", "paper", "data"] {
             crate::words::record_lookup(&pool, 1, w, 100).await.unwrap();
         }

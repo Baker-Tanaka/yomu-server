@@ -1,8 +1,8 @@
 //! SQLite の接続とキャッシュ操作。
 
+use crate::clock::now_secs;
 use std::collections::HashMap;
 use std::str::FromStr;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use paper_reader_shared::cleanup::RECENT_DAYS;
@@ -67,13 +67,6 @@ pub async fn put_paper(pool: &SqlitePool, paper: &PaperResponse) -> sqlx::Result
     .execute(pool)
     .await?;
     Ok(())
-}
-
-fn now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 /// キャッシュした解説（Markdown と、英文なら検出した文法タグの JSON）。

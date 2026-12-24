@@ -21,17 +21,12 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::clock::now_secs;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 
 /// XML の要素・属性などの数の上限（大きすぎる文書で手間取らないように）
 const MAX_XML_NODES: u32 = 100_000;
-
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
 
 /// 子要素の文字（中の文字をつなげる）。
 fn child_text(node: roxmltree::Node, name: &str) -> String {
@@ -457,7 +452,7 @@ pub async fn post_generate(
     user: CurrentUser,
     body: Result<Json<LineageGenerate>, JsonRejection>,
 ) -> AppResult<Json<LineageCreated>> {
-    let req = parse(body)?;
+    let req = json_body(body)?;
     let (topic, papers) = source_papers(&state.db, &user, req.tree_id).await?;
     let (system, prompt) = generation_prompt(&topic, &papers);
     let started = std::time::Instant::now();
@@ -481,11 +476,6 @@ pub async fn post_generate(
 }
 
 // ───────────── ハンドラ ─────────────
-
-fn parse<T>(body: Result<Json<T>, JsonRejection>) -> AppResult<T> {
-    body.map(|Json(v)| v)
-        .map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))
-}
 
 /// `GET /api/lineage`
 pub async fn get_list(
@@ -512,7 +502,7 @@ pub async fn post_create(
     user: CurrentUser,
     body: Result<Json<LineagePut>, JsonRejection>,
 ) -> AppResult<Json<LineageCreated>> {
-    let req = parse(body)?;
+    let req = json_body(body)?;
     let xml = req
         .xml
         .ok_or_else(|| AppError::BadRequest("XML を入れてください".into()))?;
@@ -526,7 +516,7 @@ pub async fn post_update(
     Path(id): Path<i64>,
     body: Result<Json<LineagePut>, JsonRejection>,
 ) -> AppResult<StatusCode> {
-    update_chart(&state.db, &user, id, &parse(body)?).await?;
+    update_chart(&state.db, &user, id, &json_body(body)?).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -18,6 +18,8 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::clock::now_secs;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 use crate::read_later::valid_openable_base_id;
 
@@ -119,13 +121,6 @@ pub async fn create_tree(pool: &SqlitePool, uid: i64, name: &str) -> AppResult<i
     .await?;
     tx.commit().await?;
     Ok(id)
-}
-
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 /// 自分の中で同じ名前（大文字・小文字を区別しない。「マイツリー」も含む）が無いか。
@@ -330,11 +325,6 @@ pub async fn check_own_tree(pool: &SqlitePool, uid: i64, tree_id: i64) -> AppRes
 
 // ───────────── ハンドラ ─────────────
 
-fn parse<T>(body: Result<Json<T>, JsonRejection>) -> AppResult<T> {
-    body.map(|Json(v)| v)
-        .map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))
-}
-
 /// `GET /api/library/trees`
 pub async fn get_trees(
     State(state): State<AppState>,
@@ -351,7 +341,7 @@ pub async fn post_tree(
     user: CurrentUser,
     body: Result<Json<TreePut>, JsonRejection>,
 ) -> AppResult<Json<TreesResponse>> {
-    create_tree(&state.db, user.id, &parse(body)?.name).await?;
+    create_tree(&state.db, user.id, &json_body(body)?.name).await?;
     get_trees(State(state), user).await
 }
 
@@ -362,7 +352,7 @@ pub async fn post_tree_update(
     Path(id): Path<i64>,
     body: Result<Json<TreeUpdate>, JsonRejection>,
 ) -> AppResult<Json<TreesResponse>> {
-    update_tree(&state.db, &user, id, &parse(body)?).await?;
+    update_tree(&state.db, &user, id, &json_body(body)?).await?;
     get_trees(State(state), user).await
 }
 
@@ -382,7 +372,7 @@ pub async fn post_move(
     user: CurrentUser,
     body: Result<Json<MoveRequest>, JsonRejection>,
 ) -> AppResult<StatusCode> {
-    let req = parse(body)?;
+    let req = json_body(body)?;
     move_node(&state.db, user.id, &req.paper_id, req.tree_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

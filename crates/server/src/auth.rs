@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
@@ -29,6 +29,8 @@ use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
 use crate::AppState;
+use crate::clock::now_secs;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 
 /// セッションの Cookie の名前
@@ -275,13 +277,6 @@ fn session_cookie(token: &str) -> String {
 
 fn clear_cookie() -> String {
     format!("{SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0")
-}
-
-fn now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 // ───────────── DB ─────────────
@@ -547,11 +542,6 @@ fn with_cookie(mut resp: Response, cookie: &str) -> Response {
     resp
 }
 
-fn parse<T>(body: Result<Json<T>, JsonRejection>) -> AppResult<T> {
-    body.map(|Json(v)| v)
-        .map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))
-}
-
 /// `GET /api/auth/me` — ログインしている利用者（いなければ null）と、初期設定が要るか。
 pub async fn get_me(
     State(state): State<AppState>,
@@ -580,7 +570,7 @@ pub async fn post_login(
     State(state): State<AppState>,
     body: Result<Json<LoginRequest>, JsonRejection>,
 ) -> AppResult<Response> {
-    let req = parse(body)?;
+    let req = json_body(body)?;
     let name = req.name.trim().to_string();
     let key = name.to_lowercase();
     match state.login_guard.begin(&key) {
@@ -676,7 +666,7 @@ pub async fn post_setup(
             "初期設定は tailnet の利用者か、Mac 上からだけ行えます".into(),
         ));
     }
-    let req = parse(body)?;
+    let req = json_body(body)?;
     let name = req.name.trim().to_string();
     validate_user_name(&name).map_err(AppError::BadRequest)?;
     validate_password(&req.password).map_err(AppError::BadRequest)?;
@@ -721,7 +711,7 @@ pub async fn post_password(
     headers: HeaderMap,
     body: Result<Json<ChangePasswordRequest>, JsonRejection>,
 ) -> AppResult<Json<Value>> {
-    let req = parse(body)?;
+    let req = json_body(body)?;
     validate_password(&req.new).map_err(AppError::BadRequest)?;
     let stored: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
         .bind(user.id)
@@ -783,7 +773,7 @@ pub async fn post_user(
     body: Result<Json<NewUserRequest>, JsonRejection>,
 ) -> AppResult<Json<UserListItem>> {
     user.require_admin()?;
-    let req = parse(body)?;
+    let req = json_body(body)?;
     let name = req.name.trim().to_string();
     validate_user_name(&name).map_err(AppError::BadRequest)?;
     validate_password(&req.password).map_err(AppError::BadRequest)?;
@@ -807,7 +797,7 @@ pub async fn post_update_user(
     body: Result<Json<UpdateUserRequest>, JsonRejection>,
 ) -> AppResult<Json<Value>> {
     user.require_admin()?;
-    let req = parse(body)?;
+    let req = json_body(body)?;
     let target: Option<bool> = sqlx::query_scalar("SELECT is_admin FROM users WHERE id = ?")
         .bind(id)
         .fetch_optional(&state.db)
@@ -859,7 +849,7 @@ pub async fn delete_user(
 ) -> AppResult<Json<Value>> {
     user.require_admin()?;
     if id == user.id {
-        return Err(AppError::BadRequest("自分は消せません".into()));
+        return Err(AppError::BadRequest("自分は削除できません".into()));
     }
     if !remove_user(&state.db, id).await? {
         return Err(AppError::NotFound("その利用者はいません".into()));
@@ -1003,12 +993,7 @@ mod tests {
 
     #[tokio::test]
     async fn password_reset_revokes_sessions() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let pool = crate::test_db::empty().await;
         for (hash, user) in [
             ("me-now", 1),
             ("me-phone", 1),
@@ -1040,12 +1025,7 @@ mod tests {
 
     #[tokio::test]
     async fn legacy_data_moves_to_new_user_and_is_removed_with_user() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let pool = crate::test_db::empty().await;
         sqlx::query("INSERT INTO read_later (user_id, paper_id, title, authors, added_at, seq) VALUES (0, '1', 't', '[]', 0, 1)")
             .execute(&pool)
             .await

@@ -21,6 +21,7 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::clock::now_secs;
 use crate::error::{AppError, AppResult};
 
 /// ZIP の中のファイルの数の上限（manifest.json と PDF）
@@ -64,13 +65,6 @@ pub async fn post_import(
     Ok(Json(
         import(&state.db, user.id, store_max, checked, pdfs).await?,
     ))
-}
-
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 // ───────────── 取り込み ─────────────
@@ -368,23 +362,7 @@ mod tests {
     use paper_reader_shared::ai_import::{ImportPaper, check_manifest};
 
     async fn pool() -> SqlitePool {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        for (id, name) in [(1, "alice"), (2, "bob")] {
-            sqlx::query(
-                "INSERT INTO users (id, name, password_hash, is_admin, created_at) VALUES (?, ?, 'x', 0, 0)",
-            )
-            .bind(id)
-            .bind(name)
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-        pool
+        crate::test_db::with_users(&[(1, "alice", false), (2, "bob", false)]).await
     }
 
     fn manifest(papers: Vec<ImportPaper>) -> CheckedManifest {

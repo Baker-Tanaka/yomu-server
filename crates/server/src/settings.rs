@@ -11,6 +11,8 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::clock::now_secs;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 
 pub async fn get_settings(
@@ -25,7 +27,7 @@ pub async fn put_settings(
     user: CurrentUser,
     body: Result<Json<UserSettings>, JsonRejection>,
 ) -> AppResult<Json<UserSettings>> {
-    let Json(req) = body.map_err(|e| AppError::BadRequest(format!("設定を解釈できません: {e}")))?;
+    let req = json_body(body)?;
     let settings = normalize(req);
     let json = serde_json::to_string(&settings).map_err(|e| AppError::Internal(e.into()))?;
     sqlx::query(
@@ -67,13 +69,6 @@ fn normalize(mut s: UserSettings) -> UserSettings {
     s
 }
 
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,12 +93,7 @@ mod tests {
 
     #[tokio::test]
     async fn search_llm_follows_each_users_setting() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let pool = crate::test_db::empty().await;
         sqlx::query("INSERT INTO user_settings (user_id, settings, updated_at) VALUES (1, ?, 0)")
             .bind(r#"{"features":{"search_llm":false}}"#)
             .execute(&pool)

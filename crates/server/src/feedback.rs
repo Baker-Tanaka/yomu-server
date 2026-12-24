@@ -26,6 +26,7 @@ use tokio::sync::Mutex;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 use crate::llm::{JsonChat, JsonRequest, extract_json_object};
 
@@ -490,8 +491,7 @@ pub async fn post_preview(
     _user: CurrentUser,
     body: Result<Json<FeedbackDraft>, JsonRejection>,
 ) -> AppResult<Json<FeedbackPreview>> {
-    let Json(draft) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let draft = json_body(body)?;
     validate_text(&draft.title, &draft.body)?;
 
     let labeling = label_with_llm(&state, &draft.title, &draft.body, draft.rewrite).await;
@@ -585,8 +585,7 @@ pub async fn post_submit(
     user: CurrentUser,
     body: Result<Json<FeedbackSubmit>, JsonRejection>,
 ) -> AppResult<Json<IssueCreated>> {
-    let Json(sub) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let sub = json_body(body)?;
     validate_text(&sub.title, &sub.body)?;
     check_interval(&state.feedback, user.id).await?;
     let title = choose_title(&sub.title, None, &sub.body);

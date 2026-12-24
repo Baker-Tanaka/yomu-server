@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::AppState;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 use crate::explain::{
     GENERATION_TIMEOUT, StreamError, acquire_gate, chat_stream_body, send, stream_llm,
@@ -41,8 +42,7 @@ pub async fn post_chat(
     user: crate::auth::CurrentUser,
     body: Result<Json<ChatRequest>, JsonRejection>,
 ) -> AppResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
-    let Json(req) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let req = json_body(body)?;
     let req = validate(req)?;
     let (tx, rx) = mpsc::channel::<Event>(64);
     tokio::spawn(run(state, user.id, req, tx));

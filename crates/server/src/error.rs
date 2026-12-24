@@ -1,6 +1,7 @@
 //! ハンドラ共通のエラー型。`{ "error": "..." }` とステータスコードで返す。
 
 use axum::Json;
+use axum::extract::rejection::JsonRejection;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use paper_reader_shared::ErrorResponse;
@@ -69,3 +70,9 @@ impl IntoResponse for AppError {
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+/// 要求の JSON の本文を取り出す（読めなければ 400）。
+pub fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> AppResult<T> {
+    body.map(|Json(v)| v)
+        .map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))
+}

@@ -15,15 +15,10 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::clock::now_secs;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 use crate::groups::role_of;
-
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
 
 /// グループの中の役割（入っていなければ、Web アプリのアドミンのほかは見せない）。
 async fn member_role(
@@ -142,11 +137,6 @@ pub async fn delete_link(
 
 // ───────────── ハンドラ ─────────────
 
-fn parse<T>(body: Result<Json<T>, JsonRejection>) -> AppResult<T> {
-    body.map(|Json(v)| v)
-        .map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))
-}
-
 /// `GET /api/groups/{id}/links`
 pub async fn get_links(
     State(state): State<AppState>,
@@ -165,7 +155,7 @@ pub async fn post_link(
     Path(id): Path<i64>,
     body: Result<Json<GroupLinkPut>, JsonRejection>,
 ) -> AppResult<Json<GroupLinksResponse>> {
-    add_link(&state.db, &user, id, &parse(body)?).await?;
+    add_link(&state.db, &user, id, &json_body(body)?).await?;
     Ok(Json(GroupLinksResponse {
         links: list_links(&state.db, &user, id).await?,
     }))

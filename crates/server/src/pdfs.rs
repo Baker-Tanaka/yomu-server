@@ -25,6 +25,8 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::clock::now_secs;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 
 /// 一覧に出す最大件数
@@ -42,13 +44,6 @@ fn to_item((id, title, filename, size, created_at, last_opened_at, sha256): Item
         last_opened_at,
         share_key: sha256,
     }
-}
-
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 /// 中身が PDF か（先頭 1KB の中に `%PDF-` がある。PDF の仕様でもその範囲にあればよい）。
@@ -482,8 +477,7 @@ pub async fn post_open(
     Path(id): Path<i64>,
     body: Result<Json<OpenBody>, JsonRejection>,
 ) -> AppResult<Json<paper_reader_shared::pdf::PdfOpenResponse>> {
-    let Json(req) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let req = json_body(body)?;
     let source = visit_source(req.source_url.as_deref(), &state.config.allowed_hosts);
     let bookmark = record_open(&state.db, user.id, id, source.as_deref()).await?;
     Ok(Json(paper_reader_shared::pdf::PdfOpenResponse { bookmark }))
@@ -496,8 +490,7 @@ pub async fn post_rename(
     Path(id): Path<i64>,
     body: Result<Json<PdfRename>, JsonRejection>,
 ) -> AppResult<Json<PdfItem>> {
-    let Json(req) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let req = json_body(body)?;
     let title = clean_title(&req.title);
     if title.is_empty() {
         return Err(AppError::BadRequest("題名を入れてください".into()));
@@ -608,15 +601,7 @@ mod tests {
         );
     }
 
-    async fn test_pool() -> SqlitePool {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        pool
-    }
+    use crate::test_db::empty as test_pool;
 
     async fn blob_count(pool: &SqlitePool) -> i64 {
         sqlx::query_scalar("SELECT COUNT(*) FROM pdf_blobs")

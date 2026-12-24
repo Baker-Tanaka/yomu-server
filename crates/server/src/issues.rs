@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
@@ -26,7 +26,9 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::clock::now_secs;
 use crate::config::Secret;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 
 /// サービスのユーザー名の長さの上限（それより長い応答は受け付けない）
@@ -125,13 +127,6 @@ impl IssueState {
         map.insert(user_id, now);
         true
     }
-}
-
-fn now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 // ───────────── トークンの暗号化 ─────────────
@@ -760,11 +755,6 @@ async fn read_limited(
 
 // ───────────── ハンドラ ─────────────
 
-fn parse<T>(body: Result<Json<T>, JsonRejection>) -> AppResult<T> {
-    body.map(|Json(b)| b)
-        .map_err(|_| AppError::BadRequest("入力が正しくありません".into()))
-}
-
 /// `GET /api/issue-tracker` — 送り先（ログインしていれば誰でも。登録するアカウントを選ぶため）。
 pub async fn get_tracker(
     State(state): State<AppState>,
@@ -808,7 +798,7 @@ pub async fn put_tracker(
     body: Result<Json<TrackerPut>, JsonRejection>,
 ) -> AppResult<Json<IssueTrackerResponse>> {
     user.require_admin()?;
-    let put = parse(body)?;
+    let put = json_body(body)?;
     let (provider, repo, gitlab_url) = validate_tracker(&put).map_err(AppError::BadRequest)?;
     save_tracker(&state.db, provider, &repo, &gitlab_url).await?;
     if let Some(on) = put.store_db {
@@ -851,7 +841,7 @@ pub async fn put_account(
     user: CurrentUser,
     body: Result<Json<IssueAccountPut>, JsonRejection>,
 ) -> AppResult<Json<IssueAccountsResponse>> {
-    let put = parse(body)?;
+    let put = json_body(body)?;
     let token = validate_token(&put.token).map_err(AppError::BadRequest)?;
     let cipher = cipher(&state)?;
     if !state.issues.allow_register(user.id, Instant::now()) {

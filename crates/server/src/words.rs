@@ -6,7 +6,7 @@
 //! - 語数が上限（WORD_STORE_MAX）を超えたら、検索回数の少ない語（同じなら古い語）から消す。
 //!   自分で登録した語は自動では消さない
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
@@ -21,7 +21,9 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::clock::now_secs;
 use crate::dict::{self, normalize_query};
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 use crate::llm::{JsonChat, JsonRequest, extract_json_object};
 use crate::prompts;
@@ -58,13 +60,6 @@ macro_rules! note_select {
 }
 
 // ───────────── DB ─────────────
-
-fn now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
 
 type NoteRow = (
     String,
@@ -410,8 +405,7 @@ pub async fn post_dict_ai(
     user: CurrentUser,
     body: Result<Json<DictAiRequest>, JsonRejection>,
 ) -> AppResult<Json<DictResponse>> {
-    let Json(req) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let req = json_body(body)?;
     let query = normalize_query(&req.word)
         .filter(|w| w.chars().any(|c| c.is_ascii_alphabetic()))
         .ok_or_else(|| AppError::BadRequest("AI で訳せる単語ではありません".into()))?;
@@ -544,8 +538,7 @@ pub async fn post_word(
     user: CurrentUser,
     body: Result<Json<WordUpsert>, JsonRejection>,
 ) -> AppResult<Json<WordNote>> {
-    let Json(u) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let u = json_body(body)?;
     let (word, kana, meanings) = validate_upsert(&u)?;
     save_user(
         &state.db,
@@ -567,8 +560,7 @@ pub async fn post_delete(
     user: CurrentUser,
     body: Result<Json<WordDelete>, JsonRejection>,
 ) -> AppResult<Json<WordDeleteResult>> {
-    let Json(d) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let d = json_body(body)?;
     if d.words.len() > MAX_DELETE {
         return Err(AppError::BadRequest(format!(
             "一度に削除できるのは {MAX_DELETE} 語までです"
@@ -586,8 +578,7 @@ pub async fn post_prune(
     user: CurrentUser,
     body: Result<Json<WordPrune>, JsonRejection>,
 ) -> AppResult<Json<WordDeleteResult>> {
-    let Json(p) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let p = json_body(body)?;
     if p.count <= 0 {
         return Err(AppError::BadRequest(
             "削除する語数を指定してください".into(),
@@ -605,15 +596,7 @@ pub async fn post_prune(
 mod tests {
     use super::*;
 
-    async fn pool() -> SqlitePool {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        pool
-    }
+    use crate::test_db::empty as pool;
 
     #[test]
     fn ai_note_parsing() {

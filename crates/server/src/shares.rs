@@ -20,19 +20,14 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::clock::now_secs;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 use crate::read_later::{clean_authors, clean_text, valid_openable_base_id};
 
 const MAX_TITLE_CHARS: usize = 500;
 /// 一覧に出す最大件数
 const LIST_LIMIT: i64 = 500;
-
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
 
 type Row = (
     i64,
@@ -116,8 +111,7 @@ pub async fn put_share(
     user: CurrentUser,
     body: Result<Json<SharePut>, JsonRejection>,
 ) -> AppResult<Json<SharePutResponse>> {
-    let Json(req) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let req = json_body(body)?;
     let id = publish_for(&state.db, &user, &req).await?;
     tracing::info!(user = %user.name, kind = req.kind.as_str(), listed = req.listed, "shared");
     Ok(Json(SharePutResponse { id }))
@@ -315,22 +309,7 @@ mod tests {
     use super::*;
 
     async fn pool() -> SqlitePool {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        for (id, name, admin) in [(1, "a", false), (2, "b", false), (3, "root", true)] {
-            sqlx::query("INSERT INTO users (id, name, password_hash, is_admin, created_at) VALUES (?, ?, 'x', ?, 0)")
-                .bind(id)
-                .bind(name)
-                .bind(admin)
-                .execute(&pool)
-                .await
-                .unwrap();
-        }
-        pool
+        crate::test_db::with_users(&[(1, "a", false), (2, "b", false), (3, "root", true)]).await
     }
 
     fn user(id: i64, admin: bool) -> CurrentUser {

@@ -6,6 +6,7 @@ mod bookmark;
 mod cache;
 mod chat;
 mod citations;
+mod clock;
 mod config;
 mod dashboard;
 mod db;
@@ -42,6 +43,8 @@ mod sheaves;
 mod static_files;
 mod stored_issues;
 mod tagger;
+#[cfg(test)]
+mod test_db;
 mod trees;
 mod web_search;
 mod words;

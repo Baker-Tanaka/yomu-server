@@ -25,7 +25,9 @@ use tokio::sync::{OwnedSemaphorePermit, mpsc};
 
 use crate::AppState;
 use crate::cache::cache_key;
+use crate::clock::now_secs;
 use crate::db;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 use crate::grammar::{DetectedTag, GrammarData};
 use crate::knowledge::{self, Notes};
@@ -46,8 +48,7 @@ pub async fn post_explain(
     user: crate::auth::CurrentUser,
     body: Result<Json<ExplainRequest>, JsonRejection>,
 ) -> AppResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
-    let Json(req) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let req = json_body(body)?;
     let req = validate(req)?;
     // キャッシュのキーに含めるので、キャッシュを見る前に引く（その利用者の知識だけ。無ければ問い合わせない）
     let notes = knowledge::retrieve(
@@ -202,13 +203,6 @@ pub fn warm_up(state: &AppState) {
 }
 
 const WARM_UP_TIMEOUT: Duration = Duration::from_secs(60);
-
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
 
 /// 文字数の上限などを検証する。
 pub fn validate(mut req: ExplainRequest) -> AppResult<ExplainRequest> {

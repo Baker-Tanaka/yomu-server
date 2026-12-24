@@ -11,6 +11,7 @@ use paper_reader_shared::{
 
 use crate::AppState;
 use crate::db;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 use crate::explain;
 
@@ -24,8 +25,7 @@ pub async fn post_history(
     user: crate::auth::CurrentUser,
     body: Result<Json<HistoryRecord>, JsonRejection>,
 ) -> AppResult<StatusCode> {
-    let Json(record) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let record = json_body(body)?;
     let record = validate(record)?;
     db::put_history(&state.db, user.id, &record)
         .await

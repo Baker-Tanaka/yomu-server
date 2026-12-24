@@ -16,6 +16,7 @@ use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::bookmark::valid_base_id;
 use crate::db;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 
 const MAX_TITLE_CHARS: usize = 500;
@@ -35,8 +36,7 @@ pub async fn put_item(
     user: CurrentUser,
     body: Result<Json<ReadLaterPut>, JsonRejection>,
 ) -> AppResult<StatusCode> {
-    let Json(req) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let req = json_body(body)?;
     let base = valid_openable_base_id(&req.paper_id)?;
     let title = clean_text(&req.title, MAX_TITLE_CHARS);
     if title.is_empty() {
@@ -118,12 +118,7 @@ mod tests {
 
     #[tokio::test]
     async fn stack_order_limit_and_delete() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let pool = crate::test_db::empty().await;
         let ids = |items: Vec<paper_reader_shared::ReadLaterItem>| {
             items.into_iter().map(|i| i.id).collect::<Vec<_>>()
         };

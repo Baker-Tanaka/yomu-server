@@ -16,6 +16,7 @@ use url::Url;
 use crate::AppState;
 use crate::arxiv;
 use crate::db;
+use crate::error::json_body;
 use crate::error::{AppError, AppResult};
 
 /// 一覧で返す最大件数
@@ -83,8 +84,7 @@ pub async fn post_delete(
     user: crate::auth::CurrentUser,
     body: Result<Json<DeletePapersRequest>, JsonRejection>,
 ) -> AppResult<Json<DeletePapersResponse>> {
-    let Json(req) =
-        body.map_err(|e| AppError::BadRequest(format!("リクエストを解釈できません: {e}")))?;
+    let req = json_body(body)?;
     let ids = check_delete_ids(&req.ids)?;
     let deleted = db::delete_visits(&state.db, user.id, &ids, req.purge)
         .await
@@ -413,15 +413,7 @@ mod tests {
         assert_eq!(arxiv::base_id("hep-th/9901001v2"), "hep-th/9901001");
     }
 
-    async fn test_pool() -> SqlitePool {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        pool
-    }
+    use crate::test_db::empty as test_pool;
 
     async fn open_at(pool: &SqlitePool, uid: i64, id: &str, at: i64) {
         db::record_visit_at(

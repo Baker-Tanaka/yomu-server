@@ -18,6 +18,7 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
+use crate::clock::now_secs;
 use crate::error::AppResult;
 
 /// ためたアクセス数を DB に書く間隔
@@ -117,13 +118,6 @@ pub async fn get_dashboard(
     let today = day_of(now_secs());
     flush(&state.db, &state.access, today).await?;
     Ok(Json(load(&state.db, today).await?))
-}
-
-pub fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 /// ダッシュボードの中身（アクセス数と使用量）。
@@ -241,24 +235,7 @@ mod tests {
     use super::*;
 
     async fn pool() -> SqlitePool {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        for (id, name, admin) in [(1, "alice", true), (2, "bob", false)] {
-            sqlx::query(
-                "INSERT INTO users (id, name, password_hash, is_admin, created_at) VALUES (?, ?, 'x', ?, 0)",
-            )
-            .bind(id)
-            .bind(name)
-            .bind(admin)
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-        pool
+        crate::test_db::with_users(&[(1, "alice", true), (2, "bob", false)]).await
     }
 
     #[test]

@@ -2,14 +2,16 @@
 //! 条件の決まり（期間・回数・検索・タグ・すべて選ぶ）は shared の `cleanup`。
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use eframe::egui::{self, RichText};
 use paper_reader_shared::RecentPaper;
+use paper_reader_shared::ai_import::PaperOrigin;
 use paper_reader_shared::cleanup::{
-    CleanupFilter, DeletePapersRequest, MAX_DELETE_PAPERS, MAX_OPENS, Period, base_id,
+    CleanupFilter, DeletePapersRequest, MAX_DELETE_PAPERS, MAX_OPENS, Period, base_id, imported,
     library_rows, low_read, opens_in, targets, toggle_all,
 };
+use paper_reader_shared::listing::origin_batches;
 use paper_reader_shared::mylib::MyLibraryItem;
 
 use crate::state::SharedRef;
@@ -19,6 +21,8 @@ use crate::theme::{self, Palette};
 const PAGE: usize = 100;
 /// ふだん出すタグの数（選んでいるタグはいつも出す）
 const TAGS_FOLDED: usize = 5;
+/// 取り込みのチップに出す文字数（長い調べものの名前は省き、触れると全部出す）
+const BATCH_LABEL_CHARS: usize = 28;
 const DEFAULT_MAX_OPENS: i64 = 1;
 
 /// どの一覧を整理しているか。
@@ -47,7 +51,23 @@ impl Target {
     }
 }
 
+/// 論文のキーごとの、生成 AI から取り込んだ印
+type Origins = [(String, Vec<PaperOrigin>)];
+
+/// 取り込みでの絞り込み。
+#[derive(Clone, Default, PartialEq, Eq)]
+enum ImportPick {
+    /// 絞らない
+    #[default]
+    Off,
+    /// 生成 AI から取り込んだものすべて
+    Any,
+    /// 1 回分のまとまり（AI・調べもの）
+    Batch(String, String),
+}
+
 struct Cleanup {
+    import: ImportPick,
     open: Option<Target>,
     /// マイライブラリの整理で、ネット記事（回数を数えていない）も出す
     articles: bool,
@@ -68,6 +88,7 @@ struct Cleanup {
 impl Default for Cleanup {
     fn default() -> Self {
         Self {
+            import: ImportPick::Off,
             open: None,
             articles: false,
             papers: None,
@@ -108,6 +129,7 @@ pub fn open(ctx: &egui::Context, target: Target) {
         s.open = Some(target);
         s.message = None;
         s.tags.clear();
+        s.import = ImportPick::Off;
         s.tags_open = false;
         s.selected.clear();
         s.shown = PAGE;
@@ -223,11 +245,22 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, mine: &[MyLibraryI
     };
     let has_articles = target == Target::Mine && mine.iter().any(|i| !i.url.is_empty());
     let tags = crate::mylib_view::tag_index(&ctx);
-    let filter = conditions(ui, p, target, has_articles, &papers, &tags);
-    let visible = low_read(&papers, &filter, |id| tags_of(&tags, id));
+    let origins = crate::mylib_view::origins(&ctx);
+    let filter = conditions(ui, p, target, has_articles, &papers, &tags, &origins);
+    let mut visible = low_read(&papers, &filter, |id| tags_of(&tags, id));
+    let pick = with(|s| s.import.clone());
+    let batch = match &pick {
+        ImportPick::Batch(ai, purpose) => Some((ai.as_str(), purpose.as_str())),
+        _ => None,
+    };
+    let ai_ids = imported(&visible, &origins, batch);
+    let from_ai: HashSet<&str> = ai_ids.iter().copied().collect();
+    if pick != ImportPick::Off {
+        visible.retain(|x| from_ai.contains(x.id.as_str()));
+    }
     let ids: Vec<&str> = visible.iter().map(|x| x.id.as_str()).collect();
     ui.add_space(6.0);
-    select_bar(this, ui, p, target, &ids);
+    select_bar(this, ui, p, target, &ids, &ai_ids);
     if let Some((ok, m)) = with(|s| s.message.clone()) {
         ui.label(
             RichText::new(m)
@@ -253,6 +286,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, mine: &[MyLibraryI
             &tags_of(&tags, &paper.id),
             filter.period,
             added_at,
+            from_ai.contains(paper.id.as_str()),
         );
         ui.add_space(4.0);
     }
@@ -279,6 +313,7 @@ fn conditions(
     has_articles: bool,
     papers: &[RecentPaper],
     tags: &HashMap<String, Vec<String>>,
+    origins: &Origins,
 ) -> CleanupFilter {
     let (mut period, mut max_opens, mut chosen) = with(|s| (s.period, s.max_opens, s.tags.clone()));
     let mut query = String::new();
@@ -302,6 +337,7 @@ fn conditions(
             ui.label(RichText::new("回以下").color(p.text));
         });
         query = crate::list_search::field(ui, p, target.search_key(), "題名・ID・タグで探す");
+        import_chips(ui, p, papers, origins);
         // 一覧の論文に付いているタグだけを、多い順に出す
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         for paper in papers {
@@ -379,8 +415,55 @@ fn conditions(
     }
 }
 
+/// 「AI から取り込み」: 取り込んだものだけ・取り込み 1 回分だけに絞る。
+fn import_chips(ui: &mut egui::Ui, p: &Palette, papers: &[RecentPaper], origins: &Origins) {
+    let rows: Vec<&RecentPaper> = papers.iter().collect();
+    let total = imported(&rows, origins, None).len();
+    if total == 0 {
+        with(|s| s.import = ImportPick::Off);
+        return;
+    }
+    let pick = with(|s| s.import.clone());
+    let mut chips = vec![(ImportPick::Any, "すべて".to_string(), total)];
+    for b in origin_batches(origins) {
+        let n = imported(&rows, origins, Some((&b.ai, &b.purpose))).len();
+        if n > 0 {
+            chips.push((
+                ImportPick::Batch(b.ai.clone(), b.purpose.clone()),
+                b.label(),
+                n,
+            ));
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new("\u{E6A2} AI から取り込み:")
+                .size(theme::caption())
+                .color(p.weak),
+        );
+        for (value, label, n) in chips {
+            let on = pick == value;
+            let short = paper_reader_shared::tree_image::clip_title(&label, BATCH_LABEL_CHARS);
+            if crate::mylib_view::toggle_chip(ui, p, &format!("{short} {n}"), on)
+                .on_hover_text(label)
+                .clicked()
+            {
+                // もう一度押すと絞り込みをやめる
+                with(|s| s.import = if on { ImportPick::Off } else { value });
+            }
+        }
+    });
+}
+
 /// 「すべて選ぶ」と、選んだものを外すボタン。
-fn select_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, target: Target, ids: &[&str]) {
+fn select_bar(
+    this: &SharedRef,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    target: Target,
+    ids: &[&str],
+    ai_ids: &[&str],
+) {
     let (selected, busy, mut purge) = with(|s| (s.selected.clone(), s.busy, s.purge));
     let chosen = targets(&selected, ids);
     let mut all = !ids.is_empty() && chosen.len() == ids.len();
@@ -393,6 +476,24 @@ fn select_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, target: Target, 
             .clicked()
         {
             let next = toggle_all(&selected, ids);
+            with(|s| s.selected = next);
+        }
+        // 絞り込んでいれば「すべて選ぶ」と同じになるので出さない
+        if !ai_ids.is_empty()
+            && ai_ids.len() < ids.len()
+            && theme::subtle_button(
+                ui,
+                &format!(
+                    "\u{E6A2} AI から取り込んだものを選ぶ（{} 件）",
+                    ai_ids.len()
+                ),
+            )
+            .on_hover_text(
+                "いま出ているうち、生成 AI から取り込んだものを選びます（もう一度押すと外します）",
+            )
+            .clicked()
+        {
+            let next = toggle_all(&selected, ai_ids);
             with(|s| s.selected = next);
         }
         ui.label(
@@ -458,6 +559,7 @@ fn row(
     tags: &[String],
     period: Period,
     added_at: Option<i64>,
+    from_ai: bool,
 ) {
     theme::card(ui, |ui| {
         let mut on = with(|s| s.selected.contains(&paper.id));
@@ -505,6 +607,10 @@ fn row(
                         .size(theme::caption())
                         .color(theme::BOOKMARK),
                 );
+            }
+            if from_ai {
+                theme::chip(ui, "\u{E6A2} AI", p.ok, p.ok.gamma_multiply(0.12))
+                    .on_hover_text("生成 AI から取り込んだ論文です");
             }
             for t in tags {
                 theme::chip(ui, &format!("#{t}"), p.accent, p.accent_soft);

@@ -59,6 +59,7 @@ WORK = ROOT / "target" / "ui-review"
 CDP_PORT = 0  # launch_browser が決める（空いているポートをブラウザに選ばせる。ほかのブラウザにつながないように）
 VIEWS = {
     "desktop": {"width": 1440, "height": 900, "mobile": False},
+    "low": {"width": 1100, "height": 560, "mobile": False},  # 低い PC の画面（#120）
     "laptop": {"width": 1280, "height": 720, "mobile": False},
     # dsf=2 だと egui の canvas が崩れて描かれるので 1 にする
     "mobile": {"width": 390, "height": 844, "mobile": True},

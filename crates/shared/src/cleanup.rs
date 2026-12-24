@@ -3,12 +3,13 @@
 //! - 「直近」は 7・30・90 日か全期間。回数は日ごとの記録（`paper_visit_days`）から数える
 //! - 消すのは、選んであって、いまの条件で一覧に出ているものだけ（条件を変えて見えなくなったものは消さない）
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::RecentPaper;
-use crate::listing::matches_query;
+use crate::ai_import::PaperOrigin;
+use crate::listing::{in_batch, matches_query};
 use crate::mylib::MyLibraryItem;
 
 /// 「直近」の日数（`RecentPaper::recent_opens` の並び）。
@@ -133,6 +134,23 @@ pub fn low_read<'a>(
         .collect();
     out.sort_by_key(|p| (opens_in(p, filter.period), p.last_opened_at));
     out
+}
+
+/// `rows` のうち、生成 AI から取り込んだものの ID（`batch` は AI・調べものの組。None ならどれでも）。
+pub fn imported<'a>(
+    rows: &[&'a RecentPaper],
+    origins: &[(String, Vec<PaperOrigin>)],
+    batch: Option<(&str, &str)>,
+) -> Vec<&'a str> {
+    let keys: HashSet<&str> = origins
+        .iter()
+        .filter(|(_, list)| in_batch(list, batch))
+        .map(|(key, _)| key.as_str())
+        .collect();
+    rows.iter()
+        .map(|r| r.id.as_str())
+        .filter(|id| keys.contains(base_id(id)))
+        .collect()
 }
 
 /// 「すべて選ぶ」: 見えているものがすべて選んであれば見えている分を外し、そうでなければすべて選ぶ。
@@ -303,6 +321,35 @@ mod tests {
         let rows = library_rows(&items, &[], true);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1].source_url, "https://example.com/a");
+    }
+
+    #[test]
+    fn imported_papers_are_found_by_batch_and_any_version() {
+        let origin = |ai: &str, purpose: &str| PaperOrigin {
+            ai: ai.into(),
+            purpose: purpose.into(),
+            imported_at: 0,
+        };
+        let origins = [
+            ("2401.00001".to_string(), vec![origin("claude", "VLA")]),
+            ("2401.00002".to_string(), vec![origin("gpt", "RL")]),
+            ("2401.00009".to_string(), vec![origin("gpt", "RL")]),
+        ];
+        let papers = [
+            paper("2401.00001v2", 1, 1, [0; 3]),
+            paper("2401.00002", 1, 1, [0; 3]),
+            paper("2401.00003", 1, 1, [0; 3]),
+        ];
+        let rows: Vec<&RecentPaper> = papers.iter().collect();
+        assert_eq!(
+            imported(&rows, &origins, None),
+            ["2401.00001v2", "2401.00002"]
+        );
+        assert_eq!(
+            imported(&rows, &origins, Some(("gpt", "RL"))),
+            ["2401.00002"]
+        );
+        assert!(imported(&rows, &origins, Some(("gpt", "VLA"))).is_empty());
     }
 
     #[test]

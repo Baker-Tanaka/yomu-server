@@ -47,6 +47,8 @@ pub enum LibraryView {
     Mine,
     /// 論文グラフ（#81。論文ツリーと引用グラフをまとめた）
     Graph,
+    /// 論文グラフ・系統図のまとまり（#119）
+    Sheaves,
     /// タグで探す（#73）
     Tags,
     /// 生成 AI から取り込む（#97）
@@ -56,7 +58,7 @@ pub enum LibraryView {
 }
 
 impl LibraryView {
-    const ALL: [LibraryView; 11] = [
+    const ALL: [LibraryView; 12] = [
         LibraryView::Home,
         LibraryView::Search,
         LibraryView::Import,
@@ -66,6 +68,7 @@ impl LibraryView {
         LibraryView::Pdf,
         LibraryView::Shared,
         LibraryView::Groups,
+        LibraryView::Sheaves,
         LibraryView::Graph,
         LibraryView::Tags,
     ];
@@ -83,6 +86,7 @@ impl LibraryView {
             LibraryView::Tags => "\u{E478}",
             LibraryView::Import => "\u{E6A2}",
             LibraryView::Groups => "\u{E68E}",
+            LibraryView::Sheaves => "\u{E466}",
         }
     }
 
@@ -99,6 +103,7 @@ impl LibraryView {
             LibraryView::Tags => "タグで探す",
             LibraryView::Import => "AI から取り込む",
             LibraryView::Groups => "共有グループ",
+            LibraryView::Sheaves => "Sheaf",
         }
     }
 
@@ -125,6 +130,9 @@ impl LibraryView {
             LibraryView::Mine => {
                 "共有せずに自分だけの一覧に登録した論文。タグ（説明つき）を付けて整理し、タグで絞れます"
             }
+            LibraryView::Sheaves => {
+                "論文整理のまとまり（Sheaf）。テーマごとに、論文グラフのツリーと系統図をいくつでも紐づけて管理します"
+            }
             LibraryView::Tags => {
                 "自分のタグとその説明。タグを選ぶと、そのタグを付けた論文（マイライブラリと共有された論文）を出します"
             }
@@ -146,7 +154,7 @@ impl LibraryView {
                 "マイ論文"
             }
             LibraryView::Shared | LibraryView::Groups => "共有",
-            LibraryView::Graph | LibraryView::Tags => "整理する",
+            LibraryView::Sheaves | LibraryView::Graph | LibraryView::Tags => "整理する",
         }
     }
 }
@@ -203,6 +211,7 @@ fn view_count(this: &SharedRef, v: LibraryView) -> Option<usize> {
         LibraryView::Graph => Some(s.library.nodes.len()),
         LibraryView::Mine => crate::mylib_view::count(),
         LibraryView::Groups => crate::groups_view::count(),
+        LibraryView::Sheaves => crate::sheaf_view::count(),
         _ => None,
     }
 }
@@ -267,8 +276,11 @@ pub fn set_view(this: &SharedRef, ctx: &egui::Context, v: LibraryView) {
     ) {
         refresh_shares(this, ctx);
     }
-    if v == LibraryView::Groups {
-        // グループの画面に出すツリー・系統図を読み直す
+    if v == LibraryView::Sheaves {
+        crate::sheaf_view::refresh(ctx);
+    }
+    if matches!(v, LibraryView::Groups | LibraryView::Sheaves) {
+        // グループ・Sheaf の画面に出すツリー・系統図を読み直す
         refresh(this, ctx);
         crate::lineage_view::refresh_list(ctx);
     }
@@ -1065,7 +1077,13 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
                 right: 14,
                 ..egui::Margin::ZERO
             }))
-            .show(ui, |ui| sidebar(this, ui, &p, view));
+            .show(ui, |ui| {
+                // 低いウィンドウでも下の項目まで届くように（#120）
+                egui::ScrollArea::vertical()
+                    .id_salt("library_nav_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| sidebar(this, ui, &p, view));
+            });
     }
     let view = this.borrow().library.view;
     // 見出し（現在地）と 1 行の説明。スマホは上の切り替えで今の場所が分かるので、見出しは出さず説明だけにする
@@ -1129,7 +1147,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
             .id_salt("library_graph_mobile")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                crate::paper_graph_view::canvas(this, ui, &p, height);
+                crate::paper_graph_view::canvas(this, ui, &p, height, false);
                 ui.add_space(8.0);
                 theme::first_time_tip(ui, &tip_key, view.description(), guided);
                 crate::paper_graph_view::details(this, ui, &p, &mut actions);
@@ -1140,22 +1158,23 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
                 ui.add_space(24.0);
             });
     } else if view == LibraryView::Graph {
-        // グラフはドラッグで動かすので、スクロールの外に置き、詳しい情報だけ下でスクロールする
-        crate::paper_graph_view::header(this, ui, &p, &mut actions);
-        ui.add_space(6.0);
-        let height = (ui.available_height() * if mobile { 0.55 } else { 0.62 }).max(240.0);
-        crate::paper_graph_view::canvas(this, ui, &p, height);
-        ui.add_space(8.0);
-        egui::ScrollArea::vertical()
-            .id_salt("library_graph_details")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
+        // グラフはドラッグで動かすので、ウィンドウが十分高ければスクロールの外に置く（低いときは #120）
+        crate::graph_page::show(
+            ui,
+            "library_graph",
+            &mut actions,
+            &mut |ui, actions| crate::paper_graph_view::header(this, ui, &p, actions),
+            &mut |ui, height, wheel| {
+                crate::paper_graph_view::canvas(this, ui, &p, height, wheel);
+            },
+            &mut |ui, actions| {
                 ui.set_max_width(ui.available_width().min(MAX_CONTENT_WIDTH));
-                crate::paper_graph_view::details(this, ui, &p, &mut actions);
+                crate::paper_graph_view::details(this, ui, &p, actions);
                 ui.add_space(8.0);
-                trail_section(&this.borrow(), ui, &p, &mut actions);
+                trail_section(&this.borrow(), ui, &p, actions);
                 ui.add_space(24.0);
-            });
+            },
+        );
     } else {
         egui::ScrollArea::vertical()
             .id_salt(("library_scroll", view as u8))
@@ -1180,6 +1199,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
                         }
                     }
                     LibraryView::Groups => crate::groups_view::page(this, ui, &p, &mut actions),
+                    LibraryView::Sheaves => crate::sheaf_view::page(this, ui, &p, &mut actions),
                 }
                 ui.add_space(24.0);
             });

@@ -203,6 +203,19 @@ pub fn tag_index(ctx: &egui::Context) -> std::collections::HashMap<String, Vec<S
     })
 }
 
+/// 論文のキーごとの、生成 AI から取り込んだ印（#97）。
+pub fn origins(
+    ctx: &egui::Context,
+) -> Vec<(String, Vec<paper_reader_shared::ai_import::PaperOrigin>)> {
+    ensure_loaded(ctx);
+    with(|m| {
+        m.data
+            .as_ref()
+            .map(|d| d.origins.clone())
+            .unwrap_or_default()
+    })
+}
+
 pub fn cached_tags(key: &str) -> Vec<String> {
     with(|m| m.data.as_ref().map(|d| tags_of(d, key)).unwrap_or_default())
 }
@@ -354,7 +367,7 @@ pub fn tag_chip(ui: &mut egui::Ui, p: &Palette, tag: &str, on: bool) -> egui::Re
 }
 
 /// 押して選ぶチップ（選んでいればアクセント色で塗る）。
-fn toggle_chip(ui: &mut egui::Ui, p: &Palette, label: &str, on: bool) -> egui::Response {
+pub fn toggle_chip(ui: &mut egui::Ui, p: &Palette, label: &str, on: bool) -> egui::Response {
     let (fg, bg) = if on {
         (p.on_accent, p.accent)
     } else {

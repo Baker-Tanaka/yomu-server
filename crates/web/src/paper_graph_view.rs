@@ -531,15 +531,15 @@ fn legend(ui: &mut egui::Ui, p: &Palette) {
     ui.label(
         RichText::new(
             "点を選ぶと、下にその論文の操作が出ます（「\u{EB58} 引用を広げる」で参考文献を外側に）。\
-             点はつかんで動かせ、何もないところのドラッグで移動、ピンチ・ホイールで拡大縮小。",
+             点はつかんで動かせ、何もないところのドラッグで移動、ピンチ・Ctrl（⌘）＋ホイールか図の右下のボタンで拡大縮小。",
         )
         .size(crate::theme::caption())
         .color(p.weak),
     );
 }
 
-/// グラフを描き、移動・拡大縮小・選択を受け付ける。
-pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
+/// グラフを描き、移動・拡大縮小・選択を受け付ける。`wheel_zoom` が false なら、ホイールはページのスクロールに使う。
+pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32, wheel_zoom: bool) {
     let size = Vec2::new(ui.available_width(), height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let painter = ui.painter_at(rect);
@@ -654,6 +654,7 @@ pub fn canvas(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, height: f32) {
     // 拡大縮小（指の位置を中心に）
     if let Some(pointer) = response.hover_pos() {
         let (pinch, scroll) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta.y));
+        let scroll = if wheel_zoom { scroll } else { 0.0 };
         let factor = pinch * (scroll / 400.0).exp();
         if (factor - 1.0).abs() > 1e-4 {
             let new_zoom = (g.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);

@@ -20,6 +20,8 @@ use crate::theme::{self, Palette};
 
 const MIN_ZOOM: f32 = 0.4;
 const MAX_ZOOM: f32 = 2.5;
+/// 「全体を表示」で残す余白（スクロールの棒の分）
+const FIT_MARGIN: f32 = 20.0;
 const ZOOM_STEP: f32 = 1.2;
 /// 検索で見つけたモデルを出す数
 const SEARCH_HITS: usize = 12;
@@ -45,6 +47,8 @@ struct State {
     query: String,
     full_titles: bool,
     zoom: f32,
+    /// 図の枠の大きさ（「全体を表示」で使う）
+    view: Vec2,
     selected: Option<usize>,
     /// 選んだモデルへ図を動かす（検索・関係のチップから選んだとき）
     scroll_to_selected: bool,
@@ -73,6 +77,7 @@ impl Default for State {
             query: String::new(),
             full_titles: false,
             zoom: 1.0,
+            view: Vec2::ZERO,
             selected: None,
             scroll_to_selected: false,
             paste: String::new(),
@@ -196,26 +201,6 @@ pub fn open_chart(ctx: &egui::Context, id: i64) {
 
 /// 「🌳 系統図」の画面（論文グラフの中）。
 pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<Action>) {
-    if !crate::dom::is_mobile() {
-        body(this, ui, p, actions, None);
-        return;
-    }
-    // スマホは操作の行が何段にも折り返すので、ページごとスクロールする（#116）
-    let height = paper_reader_shared::chrome::mobile_graph_height(ui.available_height());
-    egui::ScrollArea::vertical()
-        .id_salt("lineage_mobile")
-        .auto_shrink([false, false])
-        .show(ui, |ui| body(this, ui, p, actions, Some(height)));
-}
-
-/// 系統図の画面の中身。`mobile_height` があれば、図を操作の行より先に置き、詳しい情報もそのまま続ける。
-fn body(
-    this: &SharedRef,
-    ui: &mut egui::Ui,
-    p: &Palette,
-    actions: &mut Vec<Action>,
-    mobile_height: Option<f32>,
-) {
     let ctx = ui.ctx().clone();
     let list = cached_list(&ctx);
     if with(|s| s.current.is_none())
@@ -223,16 +208,42 @@ fn body(
     {
         open_chart(&ctx, first.id);
     }
-    let detail = with(|s| s.detail.clone());
-    if let (Some(height), Some(d)) = (mobile_height, &detail)
-        && !d.chart.papers.is_empty()
-    {
-        canvas(ui, p, &d.chart, height);
-        ui.add_space(6.0);
-        selected_card(ui, p, &d.chart, actions);
-        ui.add_space(6.0);
-    }
-    chooser(this, ui, p, &list);
+    let detail = with(|s| s.detail.clone()).filter(|d| !d.chart.papers.is_empty());
+    let mobile = crate::dom::is_mobile();
+    let Some(d) = detail.filter(|_| !mobile) else {
+        // スマホは操作の行が何段にも折り返すので、図を先に置いてページごとスクロールする（#116）
+        let height = paper_reader_shared::chrome::mobile_graph_height(ui.available_height());
+        egui::ScrollArea::vertical()
+            .id_salt("lineage_mobile")
+            .auto_shrink([false, false])
+            .show(ui, |ui| stacked(this, ui, p, actions, &list, height));
+        return;
+    };
+    crate::graph_page::show(
+        ui,
+        "lineage",
+        actions,
+        &mut |ui, _| {
+            chooser(this, ui, p, &list);
+            messages(ui, p);
+            toolbar(ui, p, &d);
+        },
+        &mut |ui, height, _| canvas(ui, p, &d.chart, height),
+        &mut |ui, actions| {
+            status_line(ui, p, &d.chart);
+            ui.add_space(6.0);
+            selected_card(ui, p, &d.chart, actions);
+            if d.info.mine {
+                ui.add_space(8.0);
+                share_box(ui, p, &d.info);
+            }
+            ui.add_space(24.0);
+        },
+    );
+}
+
+/// 誤りと、操作の結果。
+fn messages(ui: &mut egui::Ui, p: &Palette) {
     if let Some(e) = with(|s| s.error.clone()) {
         crate::app::notice(ui, p, &e);
     }
@@ -243,6 +254,28 @@ fn body(
             p.error
         }));
     }
+}
+
+/// スマホの並べ方（図 → 選んだモデル → 操作）と、図がまだ無いときの画面。
+fn stacked(
+    this: &SharedRef,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    actions: &mut Vec<Action>,
+    list: &[LineageInfo],
+    height: f32,
+) {
+    let detail = with(|s| s.detail.clone());
+    if let Some(d) = &detail
+        && !d.chart.papers.is_empty()
+    {
+        canvas(ui, p, &d.chart, height);
+        ui.add_space(6.0);
+        selected_card(ui, p, &d.chart, actions);
+        ui.add_space(6.0);
+    }
+    chooser(this, ui, p, list);
+    messages(ui, p);
     let Some(detail) = detail else {
         if with(|s| s.detail_loading) {
             ui.spinner();
@@ -260,31 +293,12 @@ fn body(
         return;
     }
     toolbar(ui, p, &detail);
-    if mobile_height.is_some() {
-        status_line(ui, p, &detail.chart);
-        if detail.info.mine {
-            ui.add_space(8.0);
-            share_box(ui, p, &detail.info);
-        }
-        ui.add_space(24.0);
-        return;
+    status_line(ui, p, &detail.chart);
+    if detail.info.mine {
+        ui.add_space(8.0);
+        share_box(ui, p, &detail.info);
     }
-    let height = (ui.available_height() * 0.62).max(260.0);
-    canvas(ui, p, &detail.chart, height);
-    ui.add_space(6.0);
-    egui::ScrollArea::vertical()
-        .id_salt("lineage_details")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            status_line(ui, p, &detail.chart);
-            ui.add_space(6.0);
-            selected_card(ui, p, &detail.chart, actions);
-            if detail.info.mine {
-                ui.add_space(8.0);
-                share_box(ui, p, &detail.info);
-            }
-            ui.add_space(24.0);
-        });
+    ui.add_space(24.0);
 }
 
 fn empty_help(ui: &mut egui::Ui, p: &Palette) {
@@ -633,6 +647,19 @@ fn toolbar(ui: &mut egui::Ui, p: &Palette, d: &LineageDetail) {
         {
             with(|s| s.zoom = (zoom * ZOOM_STEP).min(MAX_ZOOM));
         }
+        if theme::subtle_button(ui, "全体を表示")
+            .on_hover_text("系統図の全体が枠に収まる大きさにします（大きな図は、読める大きさまで）")
+            .clicked()
+        {
+            let (_, _, lay) = cached_layout(chart, d.info.id);
+            with(|s| {
+                s.zoom = paper_reader_shared::chrome::fit_zoom(
+                    (s.view.x - FIT_MARGIN, s.view.y - FIT_MARGIN),
+                    (lay.width, lay.height),
+                    MIN_ZOOM,
+                );
+            });
+        }
         if theme::subtle_button(ui, "\u{E2CA} SVG で保存")
             .on_hover_text("今の表示（絞り込み・選択を含む）を SVG の画像にして保存します")
             .clicked()
@@ -862,6 +889,7 @@ fn canvas(ui: &mut egui::Ui, p: &Palette, chart: &LineageChart, height: f32) {
             scroll,
         )
     });
+    with(|s| s.view = Vec2::new(ui.available_width(), height));
     let hl = Highlight::new(chart, selected, show_inferred);
     let lone = unlinked(chart);
     let dark = ui.visuals().dark_mode;

@@ -104,6 +104,55 @@ pub fn mobile_graph_height(view_h: f32) -> f32 {
     (view_h * SHARE).clamp(MIN, MAX)
 }
 
+/// PC の論文グラフ・系統図の置き方（#120）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GraphPage {
+    /// 図の高さ
+    pub height: f32,
+    /// ウィンドウが低いので、図を動かさない置き方をやめてページごとスクロールする
+    pub scroll: bool,
+}
+
+/// `view_h` は使える高さ、`above_h` は図より上の操作の行の高さ。
+pub fn graph_page(view_h: f32, above_h: f32) -> GraphPage {
+    /// 図を動かさない置き方での、残りの高さに対する図の割合
+    const SHARE: f32 = 0.62;
+    /// 図を動かさない置き方にする、図の高さと下の詳しい情報の高さの下限
+    const FIXED_MIN: f32 = 240.0;
+    const DETAILS_MIN: f32 = 140.0;
+    /// ページごとスクロールするときの図の高さ
+    const SCROLL_SHARE: f32 = 0.8;
+    const SCROLL_MIN: f32 = 200.0;
+    const SCROLL_MAX: f32 = 420.0;
+    if !view_h.is_finite() || !above_h.is_finite() {
+        return GraphPage {
+            height: SCROLL_MAX,
+            scroll: true,
+        };
+    }
+    let rest = view_h - above_h;
+    let fixed = rest * SHARE;
+    if fixed >= FIXED_MIN && rest - fixed >= DETAILS_MIN {
+        return GraphPage {
+            height: fixed,
+            scroll: false,
+        };
+    }
+    GraphPage {
+        height: (view_h * SCROLL_SHARE).clamp(SCROLL_MIN, SCROLL_MAX),
+        scroll: true,
+    }
+}
+
+/// 図の全体が枠に収まる拡大率（1 倍より大きくはせず、`min` より小さくもしない）。
+pub fn fit_zoom(view: (f32, f32), content: (f32, f32), min: f32) -> f32 {
+    let (w, h) = content;
+    if w <= 0.0 || h <= 0.0 {
+        return 1.0;
+    }
+    (view.0 / w).min(view.1 / h).min(1.0).max(min)
+}
+
 /// 論文の文字の大きさの段階（1 = 既定）
 pub const FONT_SCALES: [f32; 7] = [0.85, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0];
 
@@ -156,6 +205,41 @@ mod tests {
         // 測れないとき（無限大・負）でも決まった高さになる
         assert!(mobile_graph_height(f32::INFINITY).is_finite());
         assert!(mobile_graph_height(-5.0) >= 160.0);
+    }
+
+    #[test]
+    fn a_tall_window_keeps_the_graph_fixed() {
+        let g = graph_page(800.0, 180.0);
+        assert!(!g.scroll);
+        // ふつうの画面（1440×900）の系統図は、操作の行が高くても今までの置き方のまま
+        assert!(!graph_page(640.0, 220.0).scroll);
+        // 残りの高さに収まり、下の詳しい情報の場所も残る
+        assert!(
+            g.height >= 320.0 && 180.0 + g.height <= 800.0 - 160.0,
+            "{g:?}"
+        );
+    }
+
+    #[test]
+    fn a_low_window_scrolls_the_page_with_a_usable_graph() {
+        for (view, above) in [(560.0, 200.0), (400.0, 260.0), (300.0, 400.0)] {
+            let g = graph_page(view, above);
+            assert!(g.scroll, "{view} {above}");
+            // 図は使える高さで、ウィンドウより低い（図の全体が一度に見える）
+            assert!(g.height >= 200.0 && g.height < view, "{view} {above} {g:?}");
+        }
+        for bad in [f32::NAN, f32::INFINITY, -10.0] {
+            let g = graph_page(bad, 100.0);
+            assert!(g.height.is_finite() && g.height > 0.0);
+        }
+    }
+
+    #[test]
+    fn fit_zoom_shrinks_to_the_tighter_side_only() {
+        assert_eq!(fit_zoom((500.0, 400.0), (1000.0, 500.0), 0.4), 0.5);
+        assert_eq!(fit_zoom((500.0, 100.0), (1000.0, 500.0), 0.4), 0.4);
+        assert_eq!(fit_zoom((500.0, 400.0), (100.0, 100.0), 0.4), 1.0);
+        assert_eq!(fit_zoom((500.0, 400.0), (0.0, 0.0), 0.4), 1.0);
     }
 
     #[test]

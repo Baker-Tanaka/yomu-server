@@ -38,6 +38,7 @@ mod sanitize;
 mod search;
 mod settings;
 mod shares;
+mod sheaves;
 mod static_files;
 mod stored_issues;
 mod tagger;
@@ -309,6 +310,14 @@ fn router(state: AppState, config: &Config) -> Router {
         .route(
             "/library/trees/{id}",
             post(trees::post_tree_update).delete(trees::delete_tree_handler),
+        )
+        .route(
+            "/sheaves",
+            get(sheaves::get_list).post(sheaves::post_create),
+        )
+        .route(
+            "/sheaves/{id}",
+            post(sheaves::post_update).delete(sheaves::delete_handler),
         )
         .route("/library/move", post(trees::post_move))
         .route("/library/queries", post(library::post_queries))

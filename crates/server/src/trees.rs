@@ -13,6 +13,7 @@ use paper_reader_shared::library::{
     DEFAULT_TREE_ID, DEFAULT_TREE_NAME, MAX_TREES, MoveRequest, TreeInfo, TreePut, TreeUpdate,
     TreesResponse, descendants, normalize_tree_name,
 };
+use paper_reader_shared::sheaf::SheafKind;
 use sqlx::SqlitePool;
 
 use crate::AppState;
@@ -231,6 +232,7 @@ pub async fn delete_tree(pool: &SqlitePool, uid: i64, id: i64) -> AppResult<()> 
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    crate::sheaves::forget(&mut tx, SheafKind::Tree, id).await?;
     sqlx::query("DELETE FROM library_trees WHERE id = ?")
         .bind(id)
         .execute(&mut *tx)

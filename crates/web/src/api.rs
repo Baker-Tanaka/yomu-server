@@ -378,6 +378,29 @@ pub async fn move_to_tree(paper_id: &str, tree_id: i64) -> Result<(), String> {
     send_without_body("POST", "/api/library/move", Some(&body)).await
 }
 
+// ───────────── Sheaf（#119） ─────────────
+
+pub async fn fetch_sheaves() -> Result<paper_reader_shared::sheaf::SheavesResponse, String> {
+    get_json("/api/sheaves").await
+}
+
+pub async fn create_sheaf(
+    req: &paper_reader_shared::sheaf::SheafPut,
+) -> Result<paper_reader_shared::sheaf::SheavesResponse, String> {
+    post_json("/api/sheaves", Some(req)).await
+}
+
+pub async fn update_sheaf(
+    id: i64,
+    req: &paper_reader_shared::sheaf::SheafUpdate,
+) -> Result<paper_reader_shared::sheaf::SheavesResponse, String> {
+    post_json(&format!("/api/sheaves/{id}"), Some(req)).await
+}
+
+pub async fn delete_sheaf(id: i64) -> Result<paper_reader_shared::sheaf::SheavesResponse, String> {
+    request_json::<_, ()>("DELETE", &format!("/api/sheaves/{id}"), None, None).await
+}
+
 // ───────────── 共有グループのリンク集（#107）・系統図 ─────────────
 
 pub async fn fetch_group_links(

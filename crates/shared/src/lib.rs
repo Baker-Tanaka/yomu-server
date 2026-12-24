@@ -36,6 +36,7 @@ mod pos;
 pub mod publish;
 pub mod reading;
 pub mod share;
+pub mod sheaf;
 mod slash;
 pub mod text_field;
 pub mod trail;

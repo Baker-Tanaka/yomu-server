@@ -1,0 +1,260 @@
+//! Sheaf（#119）: 論文整理のまとまり。論文グラフのツリーと系統図を、いくつでも紐づけて 1 つの名前で管理する。
+//!
+//! - Sheaf は自分だけのもの。紐づけるだけなので、同じツリー・系統図を複数の Sheaf に入れてよく、
+//!   Sheaf を消してもツリー・系統図は消えない
+//! - 紐づけられるのは、自分が見られるツリー（「マイツリー」を含む）と系統図（共有されたものを含む）
+//! - API: `GET`・`POST /api/sheaves`、`POST`・`DELETE /api/sheaves/{id}`
+
+use serde::{Deserialize, Serialize};
+
+use crate::library::TreeInfo;
+use crate::lineage::LineageInfo;
+
+/// 1 人が作れる Sheaf の数
+pub const MAX_SHEAVES: usize = 100;
+/// 1 つの Sheaf に紐づけられる数
+pub const MAX_SHEAF_ITEMS: usize = 100;
+pub const MAX_SHEAF_NAME_CHARS: usize = 60;
+pub const MAX_SHEAF_NOTE_CHARS: usize = 500;
+
+/// 紐づけるものの種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SheafKind {
+    /// 論文グラフのツリー（#100）
+    Tree,
+    /// 系統図
+    Lineage,
+}
+
+impl SheafKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SheafKind::Tree => "tree",
+            SheafKind::Lineage => "lineage",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [SheafKind::Tree, SheafKind::Lineage]
+            .into_iter()
+            .find(|k| k.as_str() == s)
+    }
+}
+
+/// 紐づけの相手（ツリーか系統図の番号）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SheafItem {
+    pub kind: SheafKind,
+    pub id: i64,
+}
+
+/// 画面に出す、紐づけたもの。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheafEntry {
+    pub kind: SheafKind,
+    pub id: i64,
+    pub title: String,
+    pub owner: String,
+    pub mine: bool,
+    /// 論文の数
+    pub papers: u32,
+}
+
+impl SheafEntry {
+    pub fn item(&self) -> SheafItem {
+        SheafItem {
+            kind: self.kind,
+            id: self.id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheafInfo {
+    pub id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub note: String,
+    /// 紐づけた順。いま見られないもの（共有が止まったなど）は入らない
+    pub items: Vec<SheafEntry>,
+    pub updated_at: i64,
+}
+
+/// `GET /api/sheaves` の応答（最後に変えた順。書き換えたあとも、これを返す）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheavesResponse {
+    pub sheaves: Vec<SheafInfo>,
+}
+
+/// `POST /api/sheaves` の body。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheafPut {
+    pub name: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+/// `POST /api/sheaves/{id}` の body（指定したものだけ変える）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheafUpdate {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+    /// 紐づけるもの
+    #[serde(default)]
+    pub add: Vec<SheafItem>,
+    /// 紐づけを外すもの
+    #[serde(default)]
+    pub remove: Vec<SheafItem>,
+}
+
+/// 名前を整える（空・長すぎ・制御文字は Err）。
+pub fn normalize_name(s: &str) -> Result<String, String> {
+    if s.chars().any(char::is_control) {
+        return Err("Sheaf の名前に使えない文字があります".into());
+    }
+    let name = crate::normalize_whitespace(s);
+    if name.is_empty() {
+        return Err("Sheaf の名前を入れてください".into());
+    }
+    if name.chars().count() > MAX_SHEAF_NAME_CHARS {
+        return Err(format!(
+            "Sheaf の名前は {MAX_SHEAF_NAME_CHARS} 文字までです"
+        ));
+    }
+    Ok(name)
+}
+
+/// 説明を整える（改行は残す。長すぎは Err）。
+pub fn normalize_note(s: &str) -> Result<String, String> {
+    let note = s
+        .replace("\r\n", "\n")
+        .lines()
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let note = note.trim();
+    if note.chars().any(|c| c.is_control() && c != '\n') {
+        return Err("説明に使えない文字があります".into());
+    }
+    if note.chars().count() > MAX_SHEAF_NOTE_CHARS {
+        return Err(format!("説明は {MAX_SHEAF_NOTE_CHARS} 文字までです"));
+    }
+    Ok(note.to_string())
+}
+
+/// 紐づけられるもの（見られるツリーと系統図）を、画面に出す形で並べる。
+pub fn linkable(trees: &[TreeInfo], charts: &[LineageInfo]) -> Vec<SheafEntry> {
+    let trees = trees.iter().map(|t| SheafEntry {
+        kind: SheafKind::Tree,
+        id: t.id,
+        title: t.name.clone(),
+        owner: t.owner.clone(),
+        mine: t.mine,
+        papers: t.count,
+    });
+    let charts = charts.iter().map(|c| SheafEntry {
+        kind: SheafKind::Lineage,
+        id: c.id,
+        title: c.title.clone(),
+        owner: c.owner.clone(),
+        mine: c.mine,
+        papers: c.papers,
+    });
+    trees.chain(charts).collect()
+}
+
+/// 紐づけの一覧を画面に出す形にする（紐づけた順。いま見られないものは出さない）。
+pub fn resolve(items: &[SheafItem], linkable: &[SheafEntry]) -> Vec<SheafEntry> {
+    items
+        .iter()
+        .filter_map(|i| linkable.iter().find(|e| e.item() == *i).cloned())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tree(id: i64, name: &str, mine: bool) -> TreeInfo {
+        TreeInfo {
+            id,
+            name: name.into(),
+            owner: "u".into(),
+            mine,
+            shared: !mine,
+            groups: vec![],
+            group_names: vec![],
+            count: 3,
+        }
+    }
+
+    fn chart(id: i64, title: &str) -> LineageInfo {
+        LineageInfo {
+            id,
+            title: title.into(),
+            owner: "u".into(),
+            mine: true,
+            shared: false,
+            groups: vec![],
+            group_names: vec![],
+            papers: 7,
+            updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn names_are_trimmed_and_limited() {
+        assert_eq!(normalize_name("  VLA  の 調査 ").unwrap(), "VLA の 調査");
+        assert!(normalize_name("  ").is_err());
+        assert!(normalize_name("a\nb").is_err());
+        assert!(normalize_name(&"あ".repeat(MAX_SHEAF_NAME_CHARS)).is_ok());
+        assert!(normalize_name(&"あ".repeat(MAX_SHEAF_NAME_CHARS + 1)).is_err());
+    }
+
+    #[test]
+    fn notes_keep_line_breaks() {
+        assert_eq!(
+            normalize_note(" 1 行目\r\n2 行目 \n").unwrap(),
+            "1 行目\n2 行目"
+        );
+        assert_eq!(normalize_note("").unwrap(), "");
+        assert!(normalize_note(&"あ".repeat(MAX_SHEAF_NOTE_CHARS + 1)).is_err());
+    }
+
+    #[test]
+    fn items_resolve_in_linked_order_and_skip_what_is_not_visible() {
+        let all = linkable(
+            &[tree(0, "マイツリー", true), tree(5, "班", false)],
+            &[chart(5, "図")],
+        );
+        assert_eq!(all.len(), 3);
+        let item = |kind, id| SheafItem { kind, id };
+        // 番号が同じでも、ツリーと系統図は別のもの
+        let got = resolve(
+            &[
+                item(SheafKind::Lineage, 5),
+                item(SheafKind::Tree, 9),
+                item(SheafKind::Tree, 5),
+            ],
+            &all,
+        );
+        let titles: Vec<&str> = got.iter().map(|e| e.title.as_str()).collect();
+        assert_eq!(titles, ["図", "班"]);
+        assert_eq!((got[0].papers, got[1].papers, got[1].mine), (7, 3, false));
+    }
+
+    #[test]
+    fn kinds_round_trip() {
+        for k in [SheafKind::Tree, SheafKind::Lineage] {
+            assert_eq!(SheafKind::parse(k.as_str()), Some(k));
+            assert_eq!(
+                serde_json::to_string(&k).unwrap(),
+                format!("\"{}\"", k.as_str())
+            );
+        }
+        assert_eq!(SheafKind::parse("paper"), None);
+    }
+}

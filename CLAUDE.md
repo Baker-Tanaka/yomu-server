@@ -91,6 +91,9 @@ GET  /api/lineage / POST /api/lineage / GET・POST・DELETE /api/lineage/{id} / 
                                  … 系統図（論文グラフの「🌳 系統図」）: XML（書き方は shared の lineage::SPEC）を roxmltree で読み（DTD は読まない）確かめて保存する。
                                    持ち主のもので、ツリーと同じくグループを範囲にして共有できる（読むだけ）。生成 AI の取り込み（/api/import の lineage・ZIP の lineage.xml）でも作る。
                                    generate（#110）は論文グラフのツリーの論文からローカル LLM が系統・省略名・関係を JSON で答え、題名・年月（arXiv の ID）はツリーから決めて作る
+GET  /api/sheaves / POST /api/sheaves / POST・DELETE /api/sheaves/{id}
+                                 … Sheaf（#119）: 論文整理のまとまり。論文グラフのツリーと系統図を紐づける（自分だけのもの。同じものを複数の Sheaf に入れてよい）。
+                                   紐づけられるのは見られるものだけで、見られなくなったものは返さない。Sheaf を消してもツリー・系統図は残る
 GET  /api/library/trees / POST /api/library/trees / POST・DELETE /api/library/trees/{id} / POST /api/library/move
                                  … 論文グラフのツリー（#100）: 名前を付けて分ける。`GET /api/library?tree=` はそのツリーの論文（共有されたツリーは読むだけ）。
                                    `tree_id = 0` は利用者ごとの「マイツリー」（消せない）。ツリーを消すと論文は「マイツリー」へ移る。共有の範囲はグループ
@@ -159,7 +162,7 @@ GET  /api/pdfs / POST /api/pdfs?name= / GET /api/pdfs/{id}/file / POST /api/pdfs
 POST /api/pdfs/shared/{key}     … PDF の共有リンク（/?pdf=<共有キー = 中身の SHA-256>&p=<ページ>）を開いた人の PDF に、その PDF を加えて返す
 GET  /api/users / POST /api/users / POST /api/users/{id} / DELETE /api/users/{id}
                                  … 利用者の管理（Webアプリのアドミンだけ）。追加のときに、アカウントを作る前のデータ（user_id = 0）を引き継がせられる
-                                   （/api は health と auth/* などを除きログインが要る。単語帳・付箋・後で読む・マイライブラリ・タグ・メモ・取り込みの経緯・見た論文・履歴・ランキング・知識・設定・Issue のアカウントは
+                                   （/api は health と auth/* などを除きログインが要る。単語帳・付箋・後で読む・マイライブラリ・タグ・メモ・取り込みの経緯・Sheaf・見た論文・履歴・ランキング・知識・設定・Issue のアカウントは
                                    利用者ごと、論文と解説のキャッシュは共有。docs/api.md）
 
 # 設定（環境変数, .env 可）

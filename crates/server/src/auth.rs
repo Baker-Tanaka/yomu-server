@@ -351,6 +351,8 @@ const PERSONAL_TABLES: &[&str] = &[
     "paper_notes",
     "user_access",
     "paper_origins",
+    "sheaves",
+    "sheaf_items",
 ];
 
 /// アカウントを作る前のデータが残っているか。
@@ -442,6 +444,13 @@ async fn remove_user(pool: &SqlitePool, id: i64) -> sqlx::Result<bool> {
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    // ほかの人の Sheaf（#119）からも、この人のツリー・系統図を外す
+    for sql in [
+        "DELETE FROM sheaf_items WHERE kind = 'tree' AND ref_id IN (SELECT id FROM library_trees WHERE owner_id = ?)",
+        "DELETE FROM sheaf_items WHERE kind = 'lineage' AND ref_id IN (SELECT id FROM lineage_charts WHERE owner_id = ?)",
+    ] {
+        sqlx::query(sql).bind(id).execute(&mut *tx).await?;
+    }
     sqlx::query("DELETE FROM library_tree_groups WHERE tree_id IN (SELECT id FROM library_trees WHERE owner_id = ?)")
         .bind(id)
         .execute(&mut *tx)

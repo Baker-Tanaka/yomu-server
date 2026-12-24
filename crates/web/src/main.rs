@@ -28,6 +28,7 @@ mod dom;
 mod feedback_fab;
 #[cfg(target_arch = "wasm32")]
 mod formula;
+mod graph_page;
 #[cfg(target_arch = "wasm32")]
 mod groups_view;
 #[cfg(target_arch = "wasm32")]
@@ -82,6 +83,7 @@ mod recent_bar;
 mod search_input;
 #[cfg(target_arch = "wasm32")]
 mod selection_menu;
+mod sheaf_view;
 #[cfg(target_arch = "wasm32")]
 mod slash_view;
 #[cfg(target_arch = "wasm32")]

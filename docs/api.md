@@ -311,6 +311,9 @@
   - `GET /api/library/trees` → `{ trees: [{ id, name, owner, mine, shared, groups, group_names, count }] }`（先頭は「マイツリー」。自分のものが先、共有されたツリーが後）、
     `POST /api/library/trees` body: `{ name }`（40 文字まで・自分の中で重ならない・30 個まで）、`POST /api/library/trees/{id}` body: `{ name?, shared?, groups? }`（持ち主だけ。`groups` は入っているグループだけ）、
     `DELETE /api/library/trees/{id}`（持ち主だけ。中の論文は「マイツリー」へ）。いずれも一覧を返す
+  - Sheaf（#119。論文グラフのツリーと系統図のまとまり。自分だけのもの）: `GET /api/sheaves` → `{ sheaves: [{ id, name, note, items: [{ kind, id, title, owner, mine, papers }], updated_at }] }`（最後に変えた順。`kind` は `tree`（id 0 は「マイツリー」）か `lineage`。いま見られないものは items に入らない）、
+    `POST /api/sheaves` body: `{ name, note? }`（名前 60 文字・説明 500 文字・100 個まで）、`POST /api/sheaves/{id}` body: `{ name?, note?, add?: [{ kind, id }], remove?: [{ kind, id }] }`（紐づけられるのは見られるものだけ。1 つに 100 件まで。1 つでも断られたら何も変えない）、
+    `DELETE /api/sheaves/{id}`（紐づけたツリー・系統図は残る）。いずれも一覧を返す。ツリー・系統図を消すと紐づけも消える
   - `PUT /api/library` に `tree_id`（いちばん上に入れるツリー。親があれば親のツリー。自分のツリーだけ）、`POST /api/library/move` body: `{ paper_id, tree_id }`（その論文とその下の論文を移し、親から離す）
 - バックアップ（#103。Webアプリのアドミンだけ）
   - `GET /api/backup` → `{ settings: { enabled, time, keep }, dir, files: [{ name, size, created_at }], next_run_at, last }`、`PUT /api/backup` body: `settings`

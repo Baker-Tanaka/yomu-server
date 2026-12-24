@@ -375,6 +375,7 @@ pub async fn delete_chart(pool: &SqlitePool, uid: i64, id: i64) -> AppResult<()>
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    crate::sheaves::forget(&mut tx, paper_reader_shared::sheaf::SheafKind::Lineage, id).await?;
     sqlx::query("DELETE FROM lineage_charts WHERE id = ?")
         .bind(id)
         .execute(&mut *tx)

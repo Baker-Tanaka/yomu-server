@@ -57,6 +57,28 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
+/// 書き出しは 1 度に 1 つ（毎日の実行と「今すぐ」が重なっても、相手の書きかけを片付けない）
+static RUNNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn tmp_name(name: &str) -> String {
+    format!(".{name}.tmp")
+}
+
+/// 前に途中で止まった書きかけ（自分の付けた名前のものだけ）を消す。
+fn remove_stale_tmp(dir: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)?.filter_map(Result::ok) {
+        let name = entry.file_name();
+        let ours = name
+            .to_str()
+            .and_then(|n| n.strip_prefix('.')?.strip_suffix(".tmp"))
+            .is_some_and(|n| paper_reader_shared::backup::parse_file_name(n).is_some());
+        if ours && let Err(e) = std::fs::remove_file(entry.path()) {
+            tracing::warn!(error = %e, "failed to remove a half-written backup");
+        }
+    }
+    Ok(())
+}
+
 /// バックアップを 1 つ書き出し、古いものを消す。作ったファイルを返す。
 pub async fn run_backup(
     pool: &SqlitePool,
@@ -67,8 +89,10 @@ pub async fn run_backup(
     let io = |what: &str, e: std::io::Error| {
         AppError::Internal(anyhow::anyhow!("バックアップ: {what}: {e}"))
     };
+    let _running = RUNNING.lock().await;
     std::fs::create_dir_all(dir).map_err(|e| io("置き場所を作れません", e))?;
     restrict(dir, 0o700);
+    remove_stale_tmp(dir).map_err(|e| io("一覧を読めません", e))?;
     // 同じ秒にもう 1 つあれば、秒を進めて別の名前にする（上書きしない）
     let mut at = now;
     let name = loop {
@@ -78,13 +102,8 @@ pub async fn run_backup(
         }
         at += 1;
     };
-    let tmp = dir.join(format!(".{name}.tmp"));
-    let _ = std::fs::remove_file(&tmp);
-    sqlx::query("VACUUM INTO ?")
-        .bind(tmp.to_string_lossy().to_string())
-        .execute(pool)
-        .await?;
-    if let Err(e) = verify(&tmp).await {
+    let tmp = dir.join(tmp_name(&name));
+    if let Err(e) = write_copy(pool, &tmp).await {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
@@ -110,6 +129,14 @@ pub async fn run_backup(
         size,
         created_at: at,
     })
+}
+
+async fn write_copy(pool: &SqlitePool, tmp: &Path) -> AppResult<()> {
+    sqlx::query("VACUUM INTO ?")
+        .bind(tmp.to_string_lossy().to_string())
+        .execute(pool)
+        .await?;
+    verify(tmp).await
 }
 
 /// 書き出したファイルを開いて、壊れていないか確かめる（`PRAGMA integrity_check`）。
@@ -488,5 +515,30 @@ mod tests {
             files_to_prune(&[], 1),
             normalize_settings(&BackupSettings::default()),
         );
+    }
+
+    #[tokio::test]
+    async fn half_written_files_are_cleaned_up() {
+        let d = tmp("stale");
+        let pool = file_pool(&d).await;
+        let out = d.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let stale = format!(".{}.tmp", file_name(1_797_000_000));
+        std::fs::write(out.join(&stale), "half").unwrap();
+        // 自分が作ったのではない一時ファイルは触らない
+        std::fs::write(out.join(".other.tmp"), "keep").unwrap();
+        run_backup(&pool, &out, 1_797_303_600, 7).await.unwrap();
+        assert!(!out.join(&stale).exists());
+        assert!(out.join(".other.tmp").exists());
+        // 書き出しに失敗しても、書きかけを残さない
+        pool.close().await;
+        assert!(run_backup(&pool, &out, 1_797_400_000, 7).await.is_err());
+        let left = std::fs::read_dir(&out)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .count();
+        assert_eq!(left, 1);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

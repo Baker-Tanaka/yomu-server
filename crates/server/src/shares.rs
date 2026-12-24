@@ -123,7 +123,13 @@ pub async fn put_share(
     Ok(Json(SharePutResponse { id }))
 }
 
-pub async fn publish(pool: &SqlitePool, uid: i64, req: &SharePut) -> AppResult<i64> {
+/// 公開の行と見せる範囲を、1 つのトランザクションで書く（範囲の無い行は「全員に公開」なので、途中の状態を残さない）。
+async fn publish_scoped(
+    pool: &SqlitePool,
+    uid: i64,
+    req: &SharePut,
+    groups: &[i64],
+) -> AppResult<i64> {
     let note = clean_text(&req.note, MAX_SHARE_NOTE_CHARS);
     let authors = clean_authors(&req.authors);
     let (ref_id, title) = match req.kind {
@@ -212,6 +218,20 @@ pub async fn publish(pool: &SqlitePool, uid: i64, req: &SharePut) -> AppResult<i
         .fetch_one(&mut *tx)
         .await?
     };
+    if req.listed {
+        // 公開するとき: 範囲を選んだとおりにする（空なら全員）
+        sqlx::query("DELETE FROM share_groups WHERE share_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        for g in groups {
+            sqlx::query("INSERT INTO share_groups (share_id, group_id) VALUES (?, ?)")
+                .bind(id)
+                .bind(g)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
     tx.commit().await?;
     Ok(id)
 }
@@ -281,24 +301,13 @@ pub async fn publish_for(pool: &SqlitePool, user: &CurrentUser, req: &SharePut) 
     } else {
         Vec::new()
     };
-    let id = publish(pool, user.id, req).await?;
-    if req.listed {
-        // 公開するとき: 範囲を選んだとおりにする（空なら全員）
-        let mut tx = pool.begin().await?;
-        sqlx::query("DELETE FROM share_groups WHERE share_id = ?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        for g in groups {
-            sqlx::query("INSERT INTO share_groups (share_id, group_id) VALUES (?, ?)")
-                .bind(id)
-                .bind(g)
-                .execute(&mut *tx)
-                .await?;
-        }
-        tx.commit().await?;
-    }
-    Ok(id)
+    publish_scoped(pool, user.id, req, &groups).await
+}
+
+/// テスト用: 範囲を選ばずに公開する。
+#[cfg(test)]
+pub(crate) async fn publish(pool: &SqlitePool, uid: i64, req: &SharePut) -> AppResult<i64> {
+    publish_scoped(pool, uid, req, &[]).await
 }
 
 #[cfg(test)]
@@ -547,5 +556,28 @@ mod tests {
             !pdf_importable(&pool, &key, 3).await.unwrap(),
             "メンバーでない人"
         );
+    }
+
+    #[tokio::test]
+    async fn a_failed_scope_leaves_nothing_published() {
+        let pool = pool().await;
+        let g = group_with(&pool, "g", &[1]).await;
+        // 範囲の書き込みだけが失敗する状況
+        sqlx::query(
+            "CREATE TRIGGER fail_scope BEFORE INSERT ON share_groups BEGIN SELECT RAISE(ABORT, 'x'); END",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut put = paper("1706.03762");
+        put.groups = vec![g];
+        assert!(publish_for(&pool, &user(1, false), &put).await.is_err());
+        // 範囲の無い公開（= 全員に見える）が残らない
+        assert!(list(&pool, 2).await.unwrap().is_empty());
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM shares")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(n, 0);
     }
 }

@@ -510,6 +510,7 @@ pub(crate) async fn stream_llm(
     }
 
     let mut parser = SseParser::default();
+    let mut utf8 = Utf8Chunks::default();
     let mut full = String::new();
     let mut truncated = false;
     loop {
@@ -528,7 +529,7 @@ pub(crate) async fn stream_llm(
                 })
             };
         };
-        for ev in parser.push(&String::from_utf8_lossy(&chunk)) {
+        for ev in parser.push(&utf8.push(&chunk)) {
             match parse_upstream(&ev.data)? {
                 Upstream::Done => {
                     return Ok(Completion {
@@ -655,6 +656,41 @@ fn describe_status(status: u16, body: &str, model: &str) -> String {
     }
 }
 
+/// 区切りの途中で分かれて届いた UTF-8 の文字を、次の分とつなげて読む。
+#[derive(Default)]
+struct Utf8Chunks {
+    /// 途中まで届いた文字のバイト
+    pending: Vec<u8>,
+}
+
+impl Utf8Chunks {
+    fn push(&mut self, chunk: &[u8]) -> String {
+        self.pending.extend_from_slice(chunk);
+        let mut out = String::with_capacity(self.pending.len());
+        let mut rest = self.pending.as_slice();
+        loop {
+            match std::str::from_utf8(rest) {
+                Ok(s) => {
+                    out.push_str(s);
+                    rest = &[];
+                    break;
+                }
+                Err(e) => {
+                    let (valid, tail) = rest.split_at(e.valid_up_to());
+                    out.push_str(&String::from_utf8_lossy(valid));
+                    rest = tail;
+                    // 長さが分からない = 文字の途中で終わっている（次の分を待つ）
+                    let Some(bad) = e.error_len() else { break };
+                    out.push(char::REPLACEMENT_CHARACTER);
+                    rest = &rest[bad..];
+                }
+            }
+        }
+        self.pending = rest.to_vec();
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -764,5 +800,23 @@ mod tests {
         assert!(m.contains("ollama pull x"));
         let m = describe_status(500, "boom", "x");
         assert!(m.contains("HTTP 500") && m.contains("boom"));
+    }
+
+    #[test]
+    fn characters_split_between_chunks_are_not_broken() {
+        let text = "data: 和訳😀 a\n";
+        // 1 バイトずつ届いても元の文字に戻る
+        for size in 1..=5 {
+            let mut d = Utf8Chunks::default();
+            let out: String = text.as_bytes().chunks(size).map(|c| d.push(c)).collect();
+            assert_eq!(out, text, "{size}");
+        }
+        // 本当に壊れたバイトは置き換えて先へ進む（後の文字は失わない）
+        let mut d = Utf8Chunks::default();
+        assert_eq!(d.push(b"a\xffb"), "a\u{FFFD}b");
+        assert_eq!(d.push("和".as_bytes()), "和");
+        // 途中で切れた文字の後に別の文字が来た
+        assert_eq!(d.push(&[0xE5, 0x92]), "");
+        assert_eq!(d.push(b"x"), "\u{FFFD}x");
     }
 }

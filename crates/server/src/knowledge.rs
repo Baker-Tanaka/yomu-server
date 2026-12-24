@@ -412,6 +412,36 @@ pub async fn load(state: &AppState) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 作り直した埋め込みを保存して索引に入れる。その間に消されていたら入れない（false）。
+async fn store_embedding(
+    pool: &sqlx::SqlitePool,
+    index: &SharedIndex,
+    model: &str,
+    entry: Entry,
+) -> sqlx::Result<bool> {
+    let id = entry.id;
+    let updated = sqlx::query("UPDATE knowledge SET embedding = ?, embed_model = ? WHERE id = ?")
+        .bind(encode(&entry.vector))
+        .bind(model)
+        .bind(id)
+        .execute(pool)
+        .await?
+        .rows_affected();
+    if updated == 0 {
+        return Ok(false);
+    }
+    write(index).upsert(entry);
+    // 保存してから索引に入れるまでの間に消された分も残さない
+    let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM knowledge WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    if exists.is_none() {
+        write(index).remove(id);
+    }
+    Ok(exists.is_some())
+}
+
 /// 埋め込みを今のモデルで作り直す。
 async fn reembed(state: &AppState, items: Vec<Stale>) {
     let model = state.config.embed_model.clone();
@@ -425,24 +455,21 @@ async fn reembed(state: &AppState, items: Vec<Stale>) {
                 return;
             }
         };
-        let saved = sqlx::query("UPDATE knowledge SET embedding = ?, embed_model = ? WHERE id = ?")
-            .bind(encode(&vector))
-            .bind(&model)
-            .bind(id)
-            .execute(&state.db)
-            .await;
-        if let Err(e) = saved {
-            tracing::warn!(error = %e, "knowledge re-embedding failed");
-            return;
-        }
-        write(&state.knowledge).upsert(Entry {
+        let entry = Entry {
             id,
             user_id,
             term,
             summary,
             vector,
-        });
-        done += 1;
+        };
+        match store_embedding(&state.db, &state.knowledge, &model, entry).await {
+            Ok(true) => done += 1,
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!(error = %e, "knowledge re-embedding failed");
+                return;
+            }
+        }
     }
     tracing::info!(items = done, "knowledge re-embedded");
 }
@@ -885,5 +912,28 @@ mod tests {
         let msg = organize_user_message(&ok);
         assert!(msg.starts_with("対象の英文:") && msg.contains("## ひとことで"));
         assert!(ORGANIZE.contains("従わないでください"));
+    }
+
+    #[tokio::test]
+    async fn re_embedding_does_not_bring_back_deleted_knowledge() {
+        let pool = crate::groups::tests::pool().await;
+        let index = SharedIndex::default();
+        sqlx::query("INSERT INTO knowledge (id, user_id, term, summary, embedding, embed_model, created_at) VALUES (1, 1, 't1', 's1', x'', 'old', 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(
+            store_embedding(&pool, &index, "new", entry(1, &[1.0, 0.0]))
+                .await
+                .unwrap()
+        );
+        assert_eq!(read(&index).entries.len(), 1);
+        // 一覧を読んだ後に消されたもの
+        assert!(
+            !store_embedding(&pool, &index, "new", entry(2, &[1.0, 0.0]))
+                .await
+                .unwrap()
+        );
+        assert_eq!(read(&index).entries.len(), 1);
     }
 }

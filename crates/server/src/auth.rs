@@ -353,6 +353,26 @@ const PERSONAL_TABLES: &[&str] = &[
     "paper_origins",
     "sheaves",
     "sheaf_items",
+    "my_library",
+    "paper_tags",
+    "tag_notes",
+];
+
+/// `PERSONAL_TABLES` に入れない、利用者の列を持つテーブルと、利用者を消したときの扱い。
+#[cfg(test)]
+const OTHER_USER_TABLES: &[(&str, &str)] = &[
+    ("sessions", "消す（remove_user で先に消す）"),
+    ("group_members", "消す（グループから外す）"),
+    ("library_trees", "消す（共有の範囲・Sheaf の紐づけごと）"),
+    ("lineage_charts", "消す（共有の範囲・Sheaf の紐づけごと）"),
+    (
+        "shares",
+        "公開を取り消し、記録は残す（取り込んだ人の手元のものは消さない）",
+    ),
+    (
+        "stored_issues",
+        "残す（ログイン中の全員が見る Issue の記録）",
+    ),
 ];
 
 /// アカウントを作る前のデータが残っているか。
@@ -1049,5 +1069,53 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(n, 0);
+    }
+
+    /// 利用者の列を持つテーブルは、消すか残すかを必ず決めておく（docs/conventions.md の 2）。
+    #[tokio::test]
+    async fn every_table_with_a_user_column_is_covered_when_a_user_is_removed() {
+        let pool = crate::groups::tests::pool().await;
+        let tables: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) p
+             WHERE m.type = 'table' AND p.name IN ('user_id', 'owner_id') ORDER BY m.name",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert!(tables.len() > PERSONAL_TABLES.len());
+        let missing: Vec<&String> = tables
+            .iter()
+            .filter(|t| {
+                !PERSONAL_TABLES.contains(&t.as_str())
+                    && !OTHER_USER_TABLES.iter().any(|(name, _)| name == t)
+            })
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "扱いを決めていないテーブル: {missing:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn removing_a_user_deletes_their_library_and_tags_only() {
+        let pool = crate::groups::tests::pool().await;
+        for uid in [1, 2] {
+            for sql in [
+                "INSERT INTO my_library (user_id, paper_id, title, added_at) VALUES (?, '1111.00001', 'P', 0)",
+                "INSERT INTO paper_tags (user_id, item_key, tag, created_at) VALUES (?, '1111.00001', 'VLA', 0)",
+                "INSERT INTO tag_notes (user_id, tag, name, description, updated_at) VALUES (?, 'vla', 'VLA', 'd', 0)",
+            ] {
+                sqlx::query(sql).bind(uid).execute(&pool).await.unwrap();
+            }
+        }
+        assert!(remove_user(&pool, 1).await.unwrap());
+        for table in ["my_library", "paper_tags", "tag_notes"] {
+            let left: Vec<i64> =
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT user_id FROM {table}")))
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(left, [2], "{table}");
+        }
     }
 }

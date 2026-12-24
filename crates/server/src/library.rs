@@ -105,29 +105,21 @@ pub async fn get_library(
     }))
 }
 
-/// `list_nodes` と同じ並びで、論文ごとのツリーの番号。
 /// 持ち主の、1 つのツリーの論文（見てよいかは呼ぶ側が trees::resolve で確かめる）。
 pub(crate) async fn tree_nodes(
     pool: &SqlitePool,
     owner: i64,
     tree_id: i64,
 ) -> sqlx::Result<Vec<LibraryNode>> {
-    Ok(list_nodes(pool, owner)
-        .await?
-        .into_iter()
-        .zip(node_trees(pool, owner).await?)
-        .filter(|(n, t)| *t == tree_id && !n.paper_id.is_empty())
-        .map(|(n, _)| n)
-        .collect())
-}
-
-async fn node_trees(pool: &SqlitePool, uid: i64) -> sqlx::Result<Vec<i64>> {
-    sqlx::query_scalar(
-        "SELECT tree_id FROM library_nodes WHERE user_id = ? ORDER BY added_at, paper_id",
+    let rows: Vec<NodeRow> = sqlx::query_as(
+        "SELECT paper_id, parent_id, title, authors, summary, added_at FROM library_nodes
+         WHERE user_id = ? AND tree_id = ? AND paper_id <> '' ORDER BY added_at, paper_id",
     )
-    .bind(uid)
+    .bind(owner)
+    .bind(tree_id)
     .fetch_all(pool)
-    .await
+    .await?;
+    Ok(rows.into_iter().map(to_node).collect())
 }
 
 pub async fn put_node(
@@ -286,19 +278,18 @@ pub(crate) async fn list_nodes(pool: &SqlitePool, uid: i64) -> sqlx::Result<Vec<
     .bind(uid)
     .fetch_all(pool)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(
-            |(paper_id, parent_id, title, authors, summary, added_at)| LibraryNode {
-                paper_id,
-                parent_id,
-                title,
-                authors: serde_json::from_str(&authors).unwrap_or_default(),
-                summary,
-                added_at,
-            },
-        )
-        .collect())
+    Ok(rows.into_iter().map(to_node).collect())
+}
+
+fn to_node((paper_id, parent_id, title, authors, summary, added_at): NodeRow) -> LibraryNode {
+    LibraryNode {
+        paper_id,
+        parent_id,
+        title,
+        authors: serde_json::from_str(&authors).unwrap_or_default(),
+        summary,
+        added_at,
+    }
 }
 
 type SuggestionRow = (String, String, String, Option<String>);
@@ -960,5 +951,28 @@ mod tests {
         let one = list_suggestions(&pool, 1, Some("2")).await.unwrap();
         assert_eq!(one.len(), 1);
         assert_eq!(one[0].item.id, "4");
+    }
+
+    #[tokio::test]
+    async fn tree_nodes_returns_only_that_tree_of_that_owner() {
+        let pool = crate::groups::tests::pool().await;
+        for (uid, id, tree) in [
+            (1, "a", 0),
+            (1, "b", 5),
+            (1, "c", 0),
+            (2, "d", 5),
+            (1, "", 5),
+        ] {
+            sqlx::query("INSERT INTO library_nodes (user_id, paper_id, title, authors, summary, added_at, tree_id) VALUES (?, ?, 'T', '[]', '', 0, ?)")
+                .bind(uid)
+                .bind(id)
+                .bind(tree)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let ids = |v: Vec<LibraryNode>| v.into_iter().map(|n| n.paper_id).collect::<Vec<_>>();
+        assert_eq!(ids(tree_nodes(&pool, 1, 5).await.unwrap()), ["b"]);
+        assert_eq!(ids(tree_nodes(&pool, 1, 0).await.unwrap()), ["a", "c"]);
     }
 }

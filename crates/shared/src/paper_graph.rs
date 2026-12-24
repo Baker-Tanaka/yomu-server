@@ -279,6 +279,137 @@ pub fn picked_edges(graph: &PaperGraph, picked: &[usize]) -> Vec<(usize, usize, 
         .collect()
 }
 
+/// 「◎ 選ぶ」で枝の外を薄くする強さ（0〜1）
+const FOCUS_DIM: f32 = 0.8;
+/// 選んだ点（#90）のほかを灰色にするときの薄さ（0〜1）
+const PICK_DIM: f32 = 0.7;
+/// 拡大するにつれて、この範囲ですべての点の題名を浮かび上がらせる
+const LABEL_FADE_FROM: f32 = 0.7;
+const LABEL_ZOOM: f32 = 1.1;
+
+/// `at` から `radius` 以内でいちばん近い点の番号。0 番（ハブ）は見えないので選ばない。
+pub fn nearest_node(
+    points: impl Iterator<Item = (f32, f32)>,
+    at: (f32, f32),
+    radius: f32,
+) -> Option<usize> {
+    points
+        .enumerate()
+        .skip(1)
+        .map(|(i, (x, y))| (i, (x - at.0).hypot(y - at.1)))
+        .filter(|(_, d)| *d <= radius)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+/// 拡大率を `zoom` から `new_zoom` に変えても `pointer`（表示の真ん中からの位置）の下が動かない `pan`。
+pub fn pan_for_zoom_at(
+    pointer: (f32, f32),
+    pan: (f32, f32),
+    zoom: f32,
+    new_zoom: f32,
+) -> (f32, f32) {
+    let axis = |pointer: f32, pan: f32| pointer - (pointer - pan) / zoom * new_zoom;
+    (axis(pointer.0, pan.0), axis(pointer.1, pan.1))
+}
+
+/// 拡大率に応じた、ふつうの点の題名の濃さ（0〜1）。
+pub fn label_fade(zoom: f32) -> f32 {
+    ((zoom - LABEL_FADE_FROM) / (LABEL_ZOOM - LABEL_FADE_FROM)).clamp(0.0, 1.0)
+}
+
+/// 浮かび上がらせる点（`focus` とそのつながる点）の印。
+pub fn lit_nodes(neighbors: &[Vec<usize>], focus: Option<usize>) -> Vec<bool> {
+    let mut lit = vec![false; neighbors.len()];
+    if let Some(f) = focus {
+        lit[f] = true;
+        for &n in &neighbors[f] {
+            lit[n] = true;
+        }
+    }
+    lit
+}
+
+/// 線の見せ方（数は薄くする強さ。0〜1）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EdgeTone {
+    /// 浮かび上がらせた点の線（ほかの線の上に描く）
+    Hot,
+    /// 選んでいない点の線
+    Gray(f32),
+    Plain(f32),
+}
+
+/// ホバー・選択による点の強調（描く 1 フレームの分）。
+pub struct Emphasis {
+    /// 触れている（ホバー・ドラッグ）点
+    pub hovered: Option<usize>,
+    /// 最後に選んだ点
+    pub selected: Option<usize>,
+    /// 選んだ点（#90）
+    pub picked: HashSet<usize>,
+    /// 「◎ 選ぶ」（#78）で選んだ論文の枝（選んでいなければ None）
+    pub branch: Option<HashSet<usize>>,
+    /// 触れている点のまわりのほかを薄くする強さ（0〜1）
+    pub hover_dim: f32,
+    /// 浮かび上がらせる点（[`lit_nodes`]）
+    pub lit: Vec<bool>,
+}
+
+impl Emphasis {
+    /// 浮かび上がらせる中心の点か（ホバー。無ければ選んだ点）。
+    pub fn is_focus(&self, i: usize) -> bool {
+        self.hovered.or(self.selected) == Some(i)
+    }
+
+    /// 選んだ点のほか（触れている点のまわりは除く）で、灰色にする点か（#90）。
+    pub fn grayed(&self, i: usize) -> bool {
+        !self.picked.is_empty() && !self.picked.contains(&i) && !self.lit_by_hover(i)
+    }
+
+    /// 点を薄くする強さ（0〜1）。ほかを薄くするのは触れているあいだと、「◎ 選ぶ」・点を選んでいるとき。
+    pub fn dim(&self, i: usize) -> f32 {
+        if self.lit_by_hover(i) {
+            return 0.0;
+        }
+        let branch = match &self.branch {
+            Some(set) if !set.contains(&i) => FOCUS_DIM,
+            _ => 0.0,
+        };
+        let pick = if self.grayed(i) { PICK_DIM } else { 0.0 };
+        let hover = if self.lit[i] { 0.0 } else { self.hover_dim };
+        branch.max(pick).max(hover)
+    }
+
+    /// 点 `a` と `b` を結ぶ線の見せ方。
+    pub fn edge_tone(&self, a: usize, b: usize) -> EdgeTone {
+        let gray = self.grayed(a) || self.grayed(b);
+        if !gray && (self.is_focus(a) || self.is_focus(b)) {
+            return EdgeTone::Hot;
+        }
+        let fade = self.dim(a).max(self.dim(b));
+        if gray {
+            EdgeTone::Gray(fade)
+        } else {
+            EdgeTone::Plain(fade)
+        }
+    }
+
+    /// 題名の濃さ（0〜1）。`main`（保存・加えた・広げた論文）と浮かび上がらせた点・選んだ点はいつも、
+    /// ほかは拡大（`zoom_fade` は [`label_fade`]）につれて出す。`fade` はその点の [`Emphasis::dim`]。
+    pub fn label_alpha(&self, i: usize, main: bool, fade: f32, zoom_fade: f32) -> f32 {
+        if main || self.lit[i] || self.picked.contains(&i) {
+            1.0 - fade
+        } else {
+            zoom_fade * (1.0 - fade.max(self.hover_dim))
+        }
+    }
+
+    fn lit_by_hover(&self, i: usize) -> bool {
+        self.lit[i] && self.hovered.is_some()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -516,5 +647,122 @@ mod tests {
             picked_edges(&g, &[0, i1, i2]),
             vec![(i1, i2, EdgeKind::Tree)]
         );
+    }
+
+    #[test]
+    fn nearest_node_skips_the_hub_and_far_points() {
+        let pts = [(0.0, 0.0), (10.0, 0.0), (4.0, 3.0), (100.0, 0.0)];
+        let near = |at, r| nearest_node(pts.iter().copied(), at, r);
+        // ハブ（0 番）の真上でも、近くの見える点を選ぶ。ちょうど半径の点は入る
+        assert_eq!(near((0.0, 0.0), 14.0), Some(2));
+        assert_eq!(near((0.0, 0.0), 5.0), Some(2));
+        assert_eq!(near((0.0, 0.0), 4.9), None);
+        assert_eq!(near((9.0, 0.0), 14.0), Some(1));
+        assert_eq!(nearest_node(std::iter::empty(), (0.0, 0.0), 14.0), None);
+    }
+
+    #[test]
+    fn zooming_keeps_the_point_under_the_pointer() {
+        let (pointer, pan) = ((30.0, -10.0), (10.0, 6.0));
+        let moved = pan_for_zoom_at(pointer, pan, 2.0, 4.0);
+        assert_eq!(moved, (-10.0, 22.0));
+        // 指の下のグラフの座標は変わらない
+        assert_eq!((pointer.0 - pan.0) / 2.0, (pointer.0 - moved.0) / 4.0);
+        assert_eq!(pan_for_zoom_at(pointer, pan, 2.0, 2.0), pan);
+    }
+
+    #[test]
+    fn label_fade_grows_between_the_two_zooms() {
+        assert_eq!(label_fade(0.1), 0.0);
+        assert_eq!(label_fade(LABEL_FADE_FROM), 0.0);
+        assert!((label_fade(0.9) - 0.5).abs() < 1e-5);
+        assert_eq!(label_fade(LABEL_ZOOM), 1.0);
+        assert_eq!(label_fade(4.0), 1.0);
+    }
+
+    /// 1–2–3 とつながり、4 は離れているグラフの強調。
+    fn emphasis(hovered: Option<usize>, selected: Option<usize>, picked: &[usize]) -> Emphasis {
+        let neighbors = [vec![], vec![2], vec![1, 3], vec![2], vec![]];
+        Emphasis {
+            hovered,
+            selected,
+            picked: picked.iter().copied().collect(),
+            branch: None,
+            hover_dim: if hovered.is_some() { 1.0 } else { 0.0 },
+            lit: lit_nodes(&neighbors, hovered.or(selected)),
+        }
+    }
+
+    #[test]
+    fn nothing_is_dimmed_without_hover_or_selection() {
+        let e = emphasis(None, None, &[]);
+        assert_eq!(e.lit, vec![false; 5]);
+        assert!((1..5).all(|i| !e.is_focus(i) && !e.grayed(i) && e.dim(i) == 0.0));
+        assert_eq!(e.edge_tone(1, 2), EdgeTone::Plain(0.0));
+    }
+
+    #[test]
+    fn hover_lights_neighbors_and_dims_the_rest() {
+        // 触れている点は選んだ点より優先する
+        let e = emphasis(Some(1), Some(4), &[]);
+        assert_eq!(e.lit, vec![false, true, true, false, false]);
+        assert!(e.is_focus(1) && !e.is_focus(4));
+        assert_eq!([1, 2, 3, 4].map(|i| e.dim(i)), [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(e.edge_tone(1, 2), EdgeTone::Hot);
+        assert_eq!(e.edge_tone(2, 3), EdgeTone::Plain(1.0));
+    }
+
+    #[test]
+    fn hover_dim_still_fades_out_after_the_pointer_leaves() {
+        let e = Emphasis {
+            hover_dim: 0.5,
+            ..emphasis(None, Some(1), &[])
+        };
+        // 選んだ点とつながる点は薄くせず、ほかは残りの分だけ薄い
+        assert_eq!([1, 2, 3].map(|i| e.dim(i)), [0.0, 0.0, 0.5]);
+    }
+
+    #[test]
+    fn picked_nodes_gray_the_rest_except_around_the_hovered_node() {
+        let e = emphasis(None, Some(1), &[1]);
+        // 選んだだけでは、つながる点も灰色になる
+        assert_eq!([1, 2, 4].map(|i| e.grayed(i)), [false, true, true]);
+        assert_eq!(e.dim(2), PICK_DIM);
+        assert_eq!(e.edge_tone(1, 2), EdgeTone::Gray(PICK_DIM));
+        let e = emphasis(Some(1), Some(1), &[1]);
+        assert_eq!([2, 3].map(|i| e.grayed(i)), [false, true]);
+        assert_eq!(e.edge_tone(1, 2), EdgeTone::Hot);
+        assert_eq!(e.edge_tone(2, 3), EdgeTone::Gray(1.0));
+    }
+
+    #[test]
+    fn focused_branch_dims_the_outside_by_the_strongest_reason() {
+        let e = Emphasis {
+            branch: Some(HashSet::from([1])),
+            ..emphasis(None, None, &[1, 2])
+        };
+        // 枝の外（0.8）と灰色（0.7）が重なれば強いほう
+        assert_eq!([1, 2, 3].map(|i| e.dim(i)), [0.0, FOCUS_DIM, FOCUS_DIM]);
+        // 触れている点のまわりは、枝の外でも薄くしない
+        let e = Emphasis {
+            branch: Some(HashSet::from([4])),
+            ..emphasis(Some(1), None, &[])
+        };
+        assert_eq!([1, 2, 4].map(|i| e.dim(i)), [0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn labels_of_important_nodes_ignore_the_zoom() {
+        let e = Emphasis {
+            hover_dim: 0.5,
+            ..emphasis(None, Some(1), &[1, 4])
+        };
+        assert_eq!(e.label_alpha(3, true, 0.25, 0.0), 0.75);
+        // つながる点（2）と選んだ点（4）も拡大に関係なく出す
+        assert_eq!(e.label_alpha(2, false, 0.25, 0.0), 0.75);
+        assert_eq!(e.label_alpha(4, false, 0.25, 0.0), 0.75);
+        // ほかは拡大の分だけで、薄さはホバーの分と強いほう
+        assert_eq!(e.label_alpha(3, false, 0.25, 0.5), 0.25);
+        assert_eq!(e.label_alpha(3, false, 0.75, 0.5), 0.125);
     }
 }

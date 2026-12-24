@@ -257,6 +257,7 @@
   - `PUT /api/my-library` body: `{ url, title? }` → 同上（ネット記事。#79。https だけ・2,000 文字まで・利用者名入りや空白は 400。
     paper_id はサーバーが `web:<URL のハッシュ>` にする。題名が空ならホスト + パス。サーバーは記事を取得も保存もしない）
   - `DELETE /api/my-library?paper_id=` → 同上（付けたタグは残す。ネット記事は `web:…` の鍵）
+  - `POST /api/my-library/delete` body: `{ ids: [paper_id] }` → 同上（選んだものをまとめて外す。1,000 件まで。1 つでも失敗したら何も外さない。タグ・メモ・付箋・見た論文の記録は残す）
   - `PUT /api/tags` body: `{ key, tags }` → 同上（`key` のタグを置き換える。空ならすべて外す。タグは前後の空白と先頭の `#` を落とし、
     30 文字まで・1 つの論文に 10 個まで。大文字・小文字だけ違うタグは、前に付けたものの書き方にそろえる）
   - `PUT /api/tags/note` body: `{ tag, description }` → 同上（タグの説明。500 文字まで、空なら消す）

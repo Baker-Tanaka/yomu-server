@@ -73,6 +73,7 @@ POST /api/library/investigate   … 論文の概要（abstract）だけを LLM �
 GET /api/my-library / PUT /api/my-library / DELETE /api/my-library?paper_id=
                                  … マイライブラリ（共有しなくても自分の一覧に論文を登録する。利用者ごと）。
                                    ネット記事（#79）は https の URL だけを覚え、画面がブラウザーの新しいタブで開く（#94。サーバーは取得・保存しない）
+POST /api/my-library/delete     … 選んだものをまとめてマイライブラリから外す（見た論文と同じ整理の画面から。タグ・メモは残す）
 PUT  /api/tags / PUT /api/tags/note … 論文（か共有された PDF の pdf:<共有キー>）の自分のタグと、タグの説明（利用者ごと）
 POST /api/import                … 生成 AI が調べた論文の取り込み（#97）: JSON（ai・purpose・papers・lineage）か、manifest.json と PDF（と lineage.xml）の ZIP。論文はマイライブラリ、PDF は自分の PDF に入れ、
                                    タグ（足す）・メモ（無いときだけ）と、経緯（paper_origins。タグとは別で消えない）を付ける。ログインしているときだけ（#111 で連携トークンはやめた）。

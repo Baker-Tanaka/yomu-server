@@ -93,6 +93,12 @@ pub struct MyLibraryQuery {
     pub paper_id: String,
 }
 
+/// `POST /api/my-library/delete` の body（選んだものをまとめて外す）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MyLibraryDelete {
+    pub ids: Vec<String>,
+}
+
 /// `PUT /api/tags` の body（`key` のタグを `tags` で置き換える。空ならすべて外す）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TagsPut {

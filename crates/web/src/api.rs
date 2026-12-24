@@ -935,6 +935,13 @@ pub async fn delete_my_library(
     .await
 }
 
+/// 選んだものをまとめてマイライブラリから外す。
+pub async fn delete_my_library_items(
+    req: &paper_reader_shared::mylib::MyLibraryDelete,
+) -> Result<paper_reader_shared::mylib::MyLibraryResponse, String> {
+    send_json("POST", "/api/my-library/delete", req).await
+}
+
 pub async fn put_tags(
     req: &paper_reader_shared::mylib::TagsPut,
 ) -> Result<paper_reader_shared::mylib::MyLibraryResponse, String> {

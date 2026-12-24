@@ -243,6 +243,7 @@ fn router(state: AppState, config: &Config) -> Router {
                 .put(my_library::put)
                 .delete(my_library::delete),
         )
+        .route("/my-library/delete", post(my_library::post_delete))
         .route("/tags", put(my_library::put_tags))
         .route("/notes", get(notes::get_notes).put(notes::put_note))
         .route(

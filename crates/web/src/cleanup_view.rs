@@ -1,4 +1,4 @@
-//! 見た論文の整理（#118）: 直近であまり開いていない論文を一覧にし、チェックを付けてまとめて外す。
+//! 見た論文とマイライブラリの整理（#118）: 直近であまり開いていない論文を一覧にし、チェックを付けてまとめて外す。
 //! 条件の決まり（期間・回数・検索・タグ・すべて選ぶ）は shared の `cleanup`。
 
 use std::cell::RefCell;
@@ -7,10 +7,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use eframe::egui::{self, RichText};
 use paper_reader_shared::RecentPaper;
 use paper_reader_shared::cleanup::{
-    CleanupFilter, DeletePapersRequest, MAX_DELETE_PAPERS, MAX_OPENS, Period, low_read, opens_in,
-    targets, toggle_all,
+    CleanupFilter, DeletePapersRequest, MAX_DELETE_PAPERS, MAX_OPENS, Period, base_id,
+    library_rows, low_read, opens_in, targets, toggle_all,
 };
-use paper_reader_shared::library::arxiv_base_id;
+use paper_reader_shared::mylib::MyLibraryItem;
 
 use crate::state::SharedRef;
 use crate::theme::{self, Palette};
@@ -21,8 +21,37 @@ const PAGE: usize = 100;
 const TAGS_FOLDED: usize = 5;
 const DEFAULT_MAX_OPENS: i64 = 1;
 
+/// どの一覧を整理しているか。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// 見た論文
+    Visited,
+    /// マイライブラリ
+    Mine,
+}
+
+impl Target {
+    fn label(self) -> &'static str {
+        match self {
+            Target::Visited => "見た論文",
+            Target::Mine => "マイライブラリ",
+        }
+    }
+
+    /// 検索欄の名前（一覧ごとに文字を分ける）
+    fn search_key(self) -> &'static str {
+        match self {
+            Target::Visited => "cleanup",
+            Target::Mine => "cleanup_mine",
+        }
+    }
+}
+
 struct Cleanup {
-    open: bool,
+    open: Option<Target>,
+    /// マイライブラリの整理で、ネット記事（回数を数えていない）も出す
+    articles: bool,
+    /// 見た論文（回数の元）
     papers: Option<Vec<RecentPaper>>,
     loading: bool,
     busy: bool,
@@ -39,7 +68,8 @@ struct Cleanup {
 impl Default for Cleanup {
     fn default() -> Self {
         Self {
-            open: false,
+            open: None,
+            articles: false,
             papers: None,
             loading: false,
             busy: false,
@@ -63,20 +93,22 @@ fn with<R>(f: impl FnOnce(&mut Cleanup) -> R) -> R {
     STATE.with(|s| f(&mut s.borrow_mut()))
 }
 
-pub fn is_open() -> bool {
-    with(|s| s.open)
+pub fn is_open(target: Target) -> bool {
+    with(|s| s.open == Some(target))
 }
 
-/// 一覧に戻す（ほかの画面から「見た論文」へ移ったとき）。
+/// 一覧に戻す（ほかの画面へ移ったときも）。
 pub fn close() {
-    with(|s| s.open = false);
+    with(|s| s.open = None);
 }
 
 /// 整理の画面を開く（回数が変わっているので、いつも読み直す）。
-pub fn open(ctx: &egui::Context) {
+pub fn open(ctx: &egui::Context, target: Target) {
     with(|s| {
-        s.open = true;
+        s.open = Some(target);
         s.message = None;
+        s.tags.clear();
+        s.tags_open = false;
         s.selected.clear();
         s.shown = PAGE;
     });
@@ -98,6 +130,27 @@ fn load(ctx: &egui::Context) {
             }
         });
         ctx.request_repaint();
+    });
+}
+
+/// 選んだものをマイライブラリから外す（一覧は mylib_view が応答で置き換える）。
+fn remove_mine(ctx: &egui::Context, ids: Vec<String>) {
+    with(|s| {
+        s.busy = true;
+        s.message = None;
+    });
+    let count = ids.len();
+    crate::mylib_view::remove_items(ctx, ids, move |result| {
+        with(|s| {
+            s.busy = false;
+            s.message = Some(match result {
+                Ok(()) => {
+                    s.selected.clear();
+                    (true, format!("{count} 件をマイライブラリから外しました"))
+                }
+                Err(e) => (false, format!("外せませんでした: {e}")),
+            });
+        });
     });
 }
 
@@ -131,10 +184,14 @@ fn delete(this: &SharedRef, ctx: &egui::Context, ids: Vec<String>, purge: bool) 
     });
 }
 
-pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
+/// 整理の画面。`mine` はマイライブラリの中身（見た論文の整理では使わない）。
+pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, mine: &[MyLibraryItem]) {
+    let Some(target) = with(|s| s.open) else {
+        return;
+    };
     let ctx = ui.ctx().clone();
     ui.horizontal_wrapped(|ui| {
-        if theme::subtle_button(ui, "← 見た論文に戻る").clicked() {
+        if theme::subtle_button(ui, &format!("← {}に戻る", target.label())).clicked() {
             close();
         }
         ui.label(
@@ -160,12 +217,17 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         }
         return;
     };
+    let papers = match target {
+        Target::Visited => papers,
+        Target::Mine => library_rows(mine, &papers, with(|s| s.articles)),
+    };
+    let has_articles = target == Target::Mine && mine.iter().any(|i| !i.url.is_empty());
     let tags = crate::mylib_view::tag_index(&ctx);
-    let filter = conditions(ui, p, &papers, &tags);
+    let filter = conditions(ui, p, target, has_articles, &papers, &tags);
     let visible = low_read(&papers, &filter, |id| tags_of(&tags, id));
     let ids: Vec<&str> = visible.iter().map(|x| x.id.as_str()).collect();
     ui.add_space(6.0);
-    select_bar(this, ui, p, &ids);
+    select_bar(this, ui, p, target, &ids);
     if let Some((ok, m)) = with(|s| s.message.clone()) {
         ui.label(
             RichText::new(m)
@@ -180,7 +242,18 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     }
     let shown = with(|s| s.shown);
     for paper in visible.iter().take(shown) {
-        row(ui, p, paper, &tags_of(&tags, &paper.id), filter.period);
+        let added_at = mine
+            .iter()
+            .find(|i| i.paper_id == paper.id)
+            .map(|i| i.added_at);
+        row(
+            ui,
+            p,
+            paper,
+            &tags_of(&tags, &paper.id),
+            filter.period,
+            added_at,
+        );
         ui.add_space(4.0);
     }
     if visible.len() > shown
@@ -195,15 +268,15 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
 }
 
 fn tags_of(tags: &HashMap<String, Vec<String>>, id: &str) -> Vec<String> {
-    tags.get(arxiv_base_id(id).unwrap_or(id))
-        .cloned()
-        .unwrap_or_default()
+    tags.get(base_id(id)).cloned().unwrap_or_default()
 }
 
 /// 期間・回数・検索・タグ。
 fn conditions(
     ui: &mut egui::Ui,
     p: &Palette,
+    target: Target,
+    has_articles: bool,
     papers: &[RecentPaper],
     tags: &HashMap<String, Vec<String>>,
 ) -> CleanupFilter {
@@ -228,7 +301,7 @@ fn conditions(
             crate::text_field::number(ui, "cleanup_max", &mut max_opens, 0..=MAX_OPENS);
             ui.label(RichText::new("回以下").color(p.text));
         });
-        query = crate::list_search::field(ui, p, "cleanup", "題名・ID・タグで探す");
+        query = crate::list_search::field(ui, p, target.search_key(), "題名・ID・タグで探す");
         // 一覧の論文に付いているタグだけを、多い順に出す
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         for paper in papers {
@@ -275,6 +348,14 @@ fn conditions(
                 }
             });
         }
+        if has_articles {
+            let mut articles = with(|s| s.articles);
+            ui.checkbox(
+                &mut articles,
+                "ネット記事も出す（開いた回数は数えていないので、いつも出ます）",
+            );
+            with(|s| s.articles = articles);
+        }
         if period != Period::All {
             ui.label(
                 RichText::new(
@@ -299,7 +380,7 @@ fn conditions(
 }
 
 /// 「すべて選ぶ」と、選んだものを外すボタン。
-fn select_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, ids: &[&str]) {
+fn select_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, target: Target, ids: &[&str]) {
     let (selected, busy, mut purge) = with(|s| (s.selected.clone(), s.busy, s.purge));
     let chosen = targets(&selected, ids);
     let mut all = !ids.is_empty() && chosen.len() == ids.len();
@@ -323,24 +404,42 @@ fn select_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, ids: &[&str]) {
             ui.spinner();
         }
     });
-    ui.checkbox(
-        &mut purge,
-        "保存した本文と図も消す（ほかの人の分も消え、次に開くとき取り直します）",
-    );
-    with(|s| s.purge = purge);
+    if target == Target::Visited {
+        ui.checkbox(
+            &mut purge,
+            "保存した本文と図も消す（ほかの人の分も消え、次に開くとき取り直します）",
+        );
+        with(|s| s.purge = purge);
+    }
+    let (label, note) = match target {
+        Target::Visited => (
+            "選んだ論文を一覧から外す",
+            format!(
+                "{} 件を見た論文から外します。付箋も消え、元に戻せません（メモ・タグ・マイライブラリ・PDF のファイルは残ります）。",
+                chosen.len()
+            ),
+        ),
+        Target::Mine => (
+            "選んだ論文をマイライブラリから外す",
+            format!(
+                "{} 件をマイライブラリから外します。メモ・タグ・付箋・見た論文の記録は残ります。",
+                chosen.len()
+            ),
+        ),
+    };
     let too_many = chosen.len() > MAX_DELETE_PAPERS;
     if theme::confirm_delete_button(
         ui,
         "cleanup_delete",
-        "選んだ論文を一覧から外す",
-        &format!(
-            "{} 件を見た論文から外します。付箋も消え、元に戻せません（メモ・タグ・マイライブラリ・PDF のファイルは残ります）。",
-            chosen.len()
-        ),
+        label,
+        &note,
         !busy && !chosen.is_empty() && !too_many,
     ) && !chosen.is_empty()
     {
-        delete(this, ui.ctx(), chosen, purge);
+        match target {
+            Target::Visited => delete(this, ui.ctx(), chosen, purge),
+            Target::Mine => remove_mine(ui.ctx(), chosen),
+        }
     }
     if too_many {
         ui.label(
@@ -351,7 +450,15 @@ fn select_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, ids: &[&str]) {
     }
 }
 
-fn row(ui: &mut egui::Ui, p: &Palette, paper: &RecentPaper, tags: &[String], period: Period) {
+/// 1 件の行。`added_at` はマイライブラリに登録した時刻（見た論文の整理では None）。
+fn row(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    paper: &RecentPaper,
+    tags: &[String],
+    period: Period,
+    added_at: Option<i64>,
+) {
     theme::card(ui, |ui| {
         let mut on = with(|s| s.selected.contains(&paper.id));
         let title = RichText::new(&paper.title)
@@ -372,16 +479,26 @@ fn row(ui: &mut egui::Ui, p: &Palette, paper: &RecentPaper, tags: &[String], per
             Period::All => total,
             _ => format!("直近 {} 回・{total}", opens_in(paper, period)),
         };
+        let is_article = added_at.is_some() && !paper.source_url.is_empty();
+        let mut meta = if is_article {
+            format!(
+                "\u{E288} {}",
+                crate::mylib_view::article_host(&paper.source_url)
+            )
+        } else {
+            let label = paper_reader_shared::pdf::paper_label(&paper.id);
+            if paper.last_opened_at == 0 {
+                format!("{label}・開いた記録なし")
+            } else {
+                let last = crate::app::format_time(paper.last_opened_at);
+                format!("{label}・{count}・最後 {last}")
+            }
+        };
+        if let Some(at) = added_at {
+            meta.push_str(&format!("・登録 {}", crate::app::format_time(at)));
+        }
         ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new(format!(
-                    "{}・{count}・最後 {}",
-                    paper_reader_shared::pdf::paper_label(&paper.id),
-                    crate::app::format_time(paper.last_opened_at)
-                ))
-                .size(theme::caption())
-                .color(p.weak),
-            );
+            ui.label(RichText::new(meta).size(theme::caption()).color(p.weak));
             if paper.bookmarked {
                 ui.label(
                     RichText::new("\u{E3E2} 付箋あり")

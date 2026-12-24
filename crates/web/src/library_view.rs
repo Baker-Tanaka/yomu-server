@@ -2457,15 +2457,15 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
     if stale {
         state::refresh_papers(this, &ctx);
     }
-    if crate::cleanup_view::is_open() {
-        crate::cleanup_view::page(this, ui, p);
+    if crate::cleanup_view::is_open(crate::cleanup_view::Target::Visited) {
+        crate::cleanup_view::page(this, ui, p, &[]);
         return;
     }
     if theme::subtle_button(ui, "\u{E186} あまり読んでいない論文を整理…")
         .on_hover_text("直近で開いた回数の少ない論文を一覧にして、まとめて外します")
         .clicked()
     {
-        crate::cleanup_view::open(&ctx);
+        crate::cleanup_view::open(&ctx, crate::cleanup_view::Target::Visited);
     }
     let s = this.borrow();
     ui.label(

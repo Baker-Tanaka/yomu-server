@@ -13,6 +13,7 @@ use paper_reader_shared::mylib::{
     TagsPut, has_all_tags, normalize_article_url, normalize_tag, tag_suggestions,
 };
 
+use crate::cleanup_view::{self, Target};
 use crate::library_view::PageHost;
 use crate::search_input::{self, Field};
 use crate::state::{self, SharedRef};
@@ -169,6 +170,23 @@ where
         let result = request.await;
         apply(seq, result);
         ctx.request_repaint();
+    });
+}
+
+/// 選んだものをまとめて外し、終わったら結果を `done` に渡す（整理の画面）。
+pub fn remove_items(
+    ctx: &egui::Context,
+    ids: Vec<String>,
+    done: impl FnOnce(Result<(), String>) + 'static,
+) {
+    send(ctx, async move {
+        let result =
+            crate::api::delete_my_library_items(&paper_reader_shared::mylib::MyLibraryDelete {
+                ids,
+            })
+            .await;
+        done(result.as_ref().map(|_| ()).map_err(Clone::clone));
+        result
     });
 }
 
@@ -668,6 +686,10 @@ pub fn mine_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, host: &mut dy
     let Some(data) = status(ui, p) else {
         return;
     };
+    if cleanup_view::is_open(Target::Mine) {
+        cleanup_view::page(this, ui, p, &data.items);
+        return;
+    }
     let mut tab = with(|m| m.tab);
     theme::segmented(
         ui,
@@ -897,6 +919,15 @@ fn all_tab(
         }
         return;
     }
+    if theme::subtle_button(ui, "\u{E186} あまり読んでいない論文を整理…")
+        .on_hover_text(
+            "直近で開いた回数の少ない論文を一覧にして、まとめてマイライブラリから外します",
+        )
+        .clicked()
+    {
+        cleanup_view::open(ui.ctx(), Target::Mine);
+    }
+    ui.add_space(4.0);
     let query = crate::list_search::field(ui, p, "mine", "題名・著者・タグ・メモで探す");
     ui.add_space(4.0);
     filter_bar(ui, p, &data);
@@ -1095,7 +1126,7 @@ fn open_item(this: &SharedRef, ctx: &egui::Context, item: &MyLibraryItem) {
 }
 
 /// 記事の URL のホスト名（一覧に出す）。
-fn article_host(url: &str) -> &str {
+pub fn article_host(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, r)| r);
     rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }

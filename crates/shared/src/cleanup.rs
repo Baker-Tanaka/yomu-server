@@ -1,14 +1,15 @@
-//! 見た論文の整理（#118）: 直近であまり開いていない論文を選び出し、まとめて外す。
+//! 見た論文とマイライブラリの整理（#118）: 直近であまり開いていない論文を選び出し、まとめて外す。
 //!
 //! - 「直近」は 7・30・90 日か全期間。回数は日ごとの記録（`paper_visit_days`）から数える
 //! - 消すのは、選んであって、いまの条件で一覧に出ているものだけ（条件を変えて見えなくなったものは消さない）
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
 use crate::RecentPaper;
 use crate::listing::matches_query;
+use crate::mylib::MyLibraryItem;
 
 /// 「直近」の日数（`RecentPaper::recent_opens` の並び）。
 pub const RECENT_DAYS: [i64; 3] = [7, 30, 90];
@@ -61,6 +62,52 @@ pub fn opens_in(paper: &RecentPaper, period: Period) -> i64 {
         Period::Month => month,
         Period::Quarter => quarter,
         Period::All => paper.open_count,
+    }
+}
+
+/// マイライブラリの整理に出す行: 登録したものに、見た論文の記録（回数・最後に開いた時刻・付箋）を付ける。
+///
+/// - 開いた記録が無いものは 0 回・時刻 0。登録の古い順に返す（`low_read` は同じ順位ならこの順のまま）
+/// - ネット記事はブラウザーの別のタブで開くので回数を数えていない。`articles` のときだけ入れる
+pub fn library_rows(
+    items: &[MyLibraryItem],
+    visits: &[RecentPaper],
+    articles: bool,
+) -> Vec<RecentPaper> {
+    let by_id: HashMap<&str, &RecentPaper> = visits.iter().map(|v| (base_id(&v.id), v)).collect();
+    let mut rows: Vec<(i64, RecentPaper)> = items
+        .iter()
+        .filter(|i| articles || i.url.is_empty())
+        .map(|i| {
+            let visit = by_id.get(i.paper_id.as_str());
+            let row = RecentPaper {
+                id: i.paper_id.clone(),
+                title: i.title.clone(),
+                source_url: i.url.clone(),
+                last_opened_at: visit.map_or(0, |v| v.last_opened_at),
+                open_count: visit.map_or(0, |v| v.open_count),
+                word_count: visit.map_or(0, |v| v.word_count),
+                sentence_count: visit.map_or(0, |v| v.sentence_count),
+                cached: visit.is_some_and(|v| v.cached),
+                bookmarked: visit.is_some_and(|v| v.bookmarked),
+                recent_opens: visit.map_or([0; 3], |v| v.recent_opens),
+            };
+            (i.added_at, row)
+        })
+        .collect();
+    rows.sort_by_key(|(added_at, _)| *added_at);
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+/// 版（末尾の `v2` など）を除いた論文 ID。arXiv 以外（bioRxiv など）の ID にも使う。
+pub fn base_id(id: &str) -> &str {
+    match id.rsplit_once('v') {
+        Some((base, v))
+            if !base.is_empty() && !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit()) =>
+        {
+            base
+        }
+        _ => id,
     }
 }
 
@@ -195,6 +242,67 @@ mod tests {
         let mut f = filter(Period::Month, 3);
         f.tags = vec!["vla".into(), "RL".into()];
         assert_eq!(ids(&low_read(&papers, &f, tags)), ["a"]);
+    }
+
+    fn item(id: &str, added_at: i64, url: &str) -> MyLibraryItem {
+        MyLibraryItem {
+            paper_id: id.into(),
+            title: format!("Mine {id}"),
+            authors: Vec::new(),
+            added_at,
+            url: url.into(),
+        }
+    }
+
+    #[test]
+    fn library_rows_take_counts_from_visits_of_any_version() {
+        let items = [item("2401.00002", 20, ""), item("2401.00001", 10, "")];
+        let visits = [
+            paper("2401.00002v3", 50, 6, [1, 2, 3]),
+            paper("2409.00009", 60, 1, [1, 1, 1]),
+        ];
+        let rows = library_rows(&items, &visits, false);
+        // 登録の古い順。見ただけの論文は入らない
+        assert_eq!(
+            ids(&rows.iter().collect::<Vec<_>>()),
+            ["2401.00001", "2401.00002"]
+        );
+        assert_eq!((rows[0].open_count, rows[0].last_opened_at), (0, 0));
+        assert_eq!(rows[1].recent_opens, [1, 2, 3]);
+        assert_eq!(rows[1].open_count, 6);
+        // 題名は登録したもの
+        assert_eq!(rows[1].title, "Mine 2401.00002");
+        // arXiv 以外の版も同じ論文とみなす
+        assert_eq!(
+            base_id("10.1101-2024.01.02.123456v2"),
+            "10.1101-2024.01.02.123456"
+        );
+        assert_eq!(base_id("pdf-3"), "pdf-3");
+    }
+
+    #[test]
+    fn unopened_library_papers_come_first_oldest_registration_first() {
+        let items = [
+            item("2401.00003", 30, ""),
+            item("2401.00002", 20, ""),
+            item("2401.00001", 10, ""),
+        ];
+        let visits = [paper("2401.00001", 50, 1, [0, 1, 1])];
+        let rows = library_rows(&items, &visits, false);
+        let got = low_read(&rows, &filter(Period::Month, 1), no_tags);
+        assert_eq!(ids(&got), ["2401.00002", "2401.00003", "2401.00001"]);
+    }
+
+    #[test]
+    fn articles_are_listed_only_when_asked() {
+        let items = [
+            item("web:0123456789abcdef", 20, "https://example.com/a"),
+            item("2401.00001", 10, ""),
+        ];
+        assert_eq!(library_rows(&items, &[], false).len(), 1);
+        let rows = library_rows(&items, &[], true);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].source_url, "https://example.com/a");
     }
 
     #[test]

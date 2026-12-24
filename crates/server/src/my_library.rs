@@ -1,16 +1,19 @@
 //! マイライブラリとタグ（#73）: `GET` / `PUT /api/my-library`、`DELETE /api/my-library?paper_id=`、
-//! `PUT /api/tags`、`PUT /api/tags/note`。すべてログイン中の利用者の分だけを読み書きする。
+//! `POST /api/my-library/delete`、`PUT /api/tags`、`PUT /api/tags/note`。すべてログイン中の利用者の分だけを読み書きする。
 //!
 //! - 論文は版なしの ID で 1 件。後から登録したものを上に並べる。上限は MAX_MY_LIBRARY 件
 //! - タグは論文（版なしの ID）か、共有された PDF（`pdf:<共有キー>`）に付ける。付け直すと置き換える
 //! - タグの説明は、大文字・小文字を区別しない名前ごとに 1 つ。空にすると消す
 
+use std::collections::BTreeSet;
+
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Query, State};
+use paper_reader_shared::cleanup::MAX_DELETE_PAPERS;
 use paper_reader_shared::mylib::{
-    MAX_MY_LIBRARY, MAX_TAG_NOTE_CHARS, MAX_TAG_NOTES, MAX_TAGGED_ITEMS, MyLibraryItem,
-    MyLibraryPut, MyLibraryQuery, MyLibraryResponse, TagInfo, TagNotePut, TagsPut,
+    MAX_MY_LIBRARY, MAX_TAG_NOTE_CHARS, MAX_TAG_NOTES, MAX_TAGGED_ITEMS, MyLibraryDelete,
+    MyLibraryItem, MyLibraryPut, MyLibraryQuery, MyLibraryResponse, TagInfo, TagNotePut, TagsPut,
     article_fallback_title, article_key, is_article_key, normalize_article_url, normalize_tag,
     normalize_tags,
 };
@@ -98,14 +101,47 @@ pub async fn delete(
     query: Result<Query<MyLibraryQuery>, QueryRejection>,
 ) -> AppResult<Json<MyLibraryResponse>> {
     let Query(q) = query.map_err(|_| AppError::BadRequest("paper_id を指定してください".into()))?;
-    let key = q.paper_id.trim();
-    let id = if is_article_key(key) {
-        key
-    } else {
-        valid_openable_base_id(key)?
-    };
+    let id = valid_item_id(&q.paper_id)?;
     delete_item(&state.db, user.id, id).await?;
     response(&state.db, user.id).await
+}
+
+/// `POST /api/my-library/delete` — 選んだものをまとめて外す（タグ・メモは残す）。
+pub async fn post_delete(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    body: Result<Json<MyLibraryDelete>, JsonRejection>,
+) -> AppResult<Json<MyLibraryResponse>> {
+    let ids = check_delete_ids(&parse(body)?.ids)?;
+    delete_items(&state.db, user.id, &ids).await?;
+    response(&state.db, user.id).await
+}
+
+/// 外すものの鍵（論文は版なしの ID、ネット記事は `web:…`）。
+fn valid_item_id(key: &str) -> AppResult<&str> {
+    let key = key.trim();
+    if is_article_key(key) {
+        Ok(key)
+    } else {
+        valid_openable_base_id(key)
+    }
+}
+
+/// まとめて外すものの鍵を確かめ、重なりを除く。
+fn check_delete_ids(ids: &[String]) -> AppResult<Vec<String>> {
+    if ids.is_empty() {
+        return Err(AppError::BadRequest("論文を選んでください".into()));
+    }
+    if ids.len() > MAX_DELETE_PAPERS {
+        return Err(AppError::BadRequest(format!(
+            "一度に外せるのは {MAX_DELETE_PAPERS} 件までです"
+        )));
+    }
+    let ids: BTreeSet<&str> = ids
+        .iter()
+        .map(|id| valid_item_id(id))
+        .collect::<AppResult<_>>()?;
+    Ok(ids.into_iter().map(str::to_string).collect())
 }
 
 /// `PUT /api/tags` — 論文（か共有された PDF）のタグを置き換える。
@@ -239,6 +275,20 @@ pub async fn delete_item(pool: &SqlitePool, user_id: i64, paper_id: &str) -> sql
         .bind(paper_id)
         .execute(pool)
         .await?;
+    Ok(())
+}
+
+/// まとめて外す（途中で失敗したら 1 件も外さない）。
+pub async fn delete_items(pool: &SqlitePool, user_id: i64, ids: &[String]) -> sqlx::Result<()> {
+    let mut tx = pool.begin().await?;
+    for id in ids {
+        sqlx::query("DELETE FROM my_library WHERE user_id = ? AND paper_id = ?")
+            .bind(user_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -481,6 +531,45 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[tokio::test]
+    async fn bulk_delete_removes_only_the_chosen_items_of_that_user_and_keeps_tags() {
+        let pool = pool().await;
+        let url = "https://example.com/news/1";
+        let key = article_key(url);
+        for uid in [1, 2] {
+            for id in ["1111.00001", "1111.00002"] {
+                assert!(put_item(&pool, uid, id, "P", &[], 10).await.unwrap());
+            }
+            assert!(put_article(&pool, uid, &key, "N", url, 10).await.unwrap());
+        }
+        assert!(
+            set_tags(&pool, 1, "1111.00001", &s(&["VLA"]), 10)
+                .await
+                .unwrap()
+        );
+        delete_items(&pool, 1, &["1111.00001".to_string(), key])
+            .await
+            .unwrap();
+        let left = list_items(&pool, 1).await.unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].paper_id, "1111.00002");
+        // ほかの人の分と、付けたタグは残る
+        assert_eq!(list_items(&pool, 2).await.unwrap().len(), 3);
+        let (_, item_tags) = list_tags(&pool, 1).await.unwrap();
+        assert_eq!(item_tags[0].0, "1111.00001");
+    }
+
+    #[test]
+    fn bulk_delete_ids_are_checked() {
+        let key = article_key("https://example.com/a");
+        let ids = check_delete_ids(&s(&[" 1111.00001 ", &key, "1111.00001"])).unwrap();
+        assert_eq!(ids, ["1111.00001".to_string(), key]);
+        assert!(check_delete_ids(&[]).is_err());
+        assert!(check_delete_ids(&s(&["1111.00001", "web:nothex"])).is_err());
+        let many = vec!["1111.00001".to_string(); MAX_DELETE_PAPERS + 1];
+        assert!(check_delete_ids(&many).is_err());
     }
 
     #[tokio::test]

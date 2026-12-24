@@ -35,6 +35,7 @@ pub mod pdf_text;
 mod pos;
 pub mod publish;
 pub mod reading;
+pub mod request;
 pub mod share;
 pub mod sheaf;
 mod slash;

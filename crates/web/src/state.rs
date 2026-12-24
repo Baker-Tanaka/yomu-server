@@ -6,6 +6,7 @@ use std::rc::Rc;
 use eframe::egui;
 use paper_reader_shared::auto_explain::{AutoExplain, LlmReadiness, should_auto_explain};
 use paper_reader_shared::issue::{IssueCreated, IssueStateFilter, IssueSummary};
+use paper_reader_shared::request::{Load, Optimistic, RequestSeq, Ticket};
 use paper_reader_shared::{
     ChatMessage, ChatRequest, ChatRole, DictResponse, ExplainRequest, ExplainStyle, ExplainTag,
     FeatureSettings, FeedbackContext, FeedbackDraft, FeedbackMeta, FeedbackPreview, FeedbackSubmit,
@@ -56,14 +57,7 @@ pub enum DictAiPhase {
 }
 
 /// 単語帳の一覧の状態。
-#[derive(Debug, Clone, Default)]
-pub enum WordsStatus {
-    #[default]
-    NotLoaded,
-    Loading,
-    Loaded(WordListResponse),
-    Error(String),
-}
+pub type WordsStatus = Load<WordListResponse>;
 
 /// 単語帳タブの状態。
 #[derive(Debug, Clone, Default)]
@@ -268,14 +262,7 @@ pub struct Ranking {
 }
 
 /// 文法項目タブのデータの状態。
-#[derive(Debug, Clone, Default)]
-pub enum GrammarStatus {
-    #[default]
-    NotLoaded,
-    Loading,
-    Loaded(GrammarTagsResponse),
-    Error(String),
-}
+pub type GrammarStatus = Load<GrammarTagsResponse>;
 
 /// 文法項目タブの並び順。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -368,14 +355,7 @@ const SHOW_SLASH_KEY: &str = "paper-reader.show-slash";
 const AUTO_EXPLAIN_KEY: &str = "paper-reader.auto-explain";
 
 /// 履歴の読み込み状態。
-#[derive(Debug, Clone, Default)]
-pub enum HistoryStatus {
-    #[default]
-    NotLoaded,
-    Loading,
-    Loaded(Vec<HistoryEntry>),
-    Error(String),
-}
+pub type HistoryStatus = Load<Vec<HistoryEntry>>;
 
 /// 右ペインのタブ。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -408,14 +388,7 @@ pub enum HistoryScope {
 }
 
 /// 見た論文の一覧の状態。
-#[derive(Debug, Clone, Default)]
-pub enum PapersStatus {
-    #[default]
-    NotLoaded,
-    Loading,
-    Loaded(paper_reader_shared::RecentPapersResponse),
-    Error(String),
-}
+pub type PapersStatus = Load<paper_reader_shared::RecentPapersResponse>;
 
 /// 「論文」タブ（もとの検索タブ）の中の切り替え。キーワードの検索は論文ライブラリだけにした（#87）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -465,6 +438,8 @@ pub enum HealthStatus {
 pub struct Shared {
     pub tab: Tab,
     pub paper: PaperStatus,
+    /// 論文・PDF を開く要求の番号（論文と PDF で共通。追い越された要求の応答は捨てる）
+    open_seq: RequestSeq,
     pub selection: Option<SelectionInfo>,
     pub dict: DictStatus,
     /// 単語の AI 訳・読みの問い合わせ
@@ -490,13 +465,13 @@ pub struct Shared {
     /// 選択を確定したら自動で解説する（既定は英文・数式だけ自動）
     pub auto_explain: AutoExplain,
     /// 選択ごとに増える番号。古い選択に対する辞書の応答を捨てるために使う
-    selection_seq: u64,
+    selection_seq: RequestSeq,
     pub history: HistoryStatus,
     pub history_scope: HistoryScope,
     /// 履歴が変わったので、次に履歴タブを表示するときに読み直す
     pub history_stale: bool,
     /// 履歴の読み込みごとに増える番号（古い応答を捨てる）
-    history_seq: u64,
+    history_seq: RequestSeq,
     pub papers: PapersStatus,
     pub read_later: ReadLater,
     pub search_view: SearchView,
@@ -504,6 +479,8 @@ pub struct Shared {
     pub requested_theme: Option<dom::ThemeChoice>,
     /// 表示中の論文の付箋
     pub bookmark: Option<paper_reader_shared::Bookmark>,
+    /// 付箋の保存の状態（失敗したときに戻す値。論文を開くたびに始めからにする）
+    bookmark_edits: Optimistic<Option<paper_reader_shared::Bookmark>>,
     /// 付箋の操作の失敗・注意
     pub bookmark_error: Option<String>,
     /// 共有リンク（`/?paper=...`）で開いた。ログインしたら開く
@@ -520,8 +497,6 @@ pub struct Shared {
     pub share_message: Option<(bool, String)>,
     /// 読み進めた道すじ（#72。保存しない）
     pub trail: paper_reader_shared::trail::Trail,
-    /// 次に開く論文は引用（参考文献のカード）から開いた
-    pub trail_via_citation: bool,
     /// 見た論文の一覧を読み直す
     pub papers_stale: bool,
     /// 画面の下に数秒だけ出す知らせ（操作の失敗など）
@@ -759,7 +734,7 @@ pub fn on_paste(this: &SharedRef, ctx: &egui::Context, raw: &str) {
 pub fn clear_selection(this: &SharedRef, ctx: &egui::Context) {
     dom::clear_selection();
     let mut s = this.borrow_mut();
-    s.selection_seq += 1;
+    s.selection_seq.issue();
     s.selection = None;
     s.dict = DictStatus::Idle;
     s.abort_dict_ai();
@@ -770,7 +745,7 @@ pub fn clear_selection(this: &SharedRef, ctx: &egui::Context) {
 fn apply_selection(this: &SharedRef, ctx: &egui::Context, info: SelectionInfo, explain: bool) {
     let (seq, word) = {
         let mut s = this.borrow_mut();
-        s.selection_seq += 1;
+        let seq = s.selection_seq.issue();
         // 新しい選択が来たら進行中の解説と AI 訳は中止する
         s.explain.reset();
         // 最初に出す解説の種類は、機能の優先順で決める（使える機能が無ければ解説しない）
@@ -786,7 +761,7 @@ fn apply_selection(this: &SharedRef, ctx: &egui::Context, info: SelectionInfo, e
             DictStatus::Idle
         };
         s.selection = Some(info);
-        (s.selection_seq, word)
+        (seq, word)
     };
     if explain {
         start_explain(this, ctx, false);
@@ -803,7 +778,7 @@ fn apply_selection(this: &SharedRef, ctx: &egui::Context, info: SelectionInfo, e
         let wants_ai = {
             let mut s = this.borrow_mut();
             // 応答待ちの間に別の選択が来ていたら、この結果は捨てる
-            if s.selection_seq != seq {
+            if !s.selection_seq.is_latest(seq) {
                 return;
             }
             let wants_ai = match result {
@@ -847,7 +822,7 @@ pub fn fetch_dict_ai(this: &SharedRef, ctx: &egui::Context) {
             word: sel.text.clone(),
             context: clip_context(&sel.context, &sel.text, 600),
         };
-        (req, s.selection_seq, signal)
+        (req, s.selection_seq.latest(), signal)
     };
     ctx.request_repaint();
     let this = this.clone();
@@ -855,7 +830,7 @@ pub fn fetch_dict_ai(this: &SharedRef, ctx: &egui::Context) {
     wasm_bindgen_futures::spawn_local(async move {
         let result = crate::api::fetch_dict_ai(&req, &signal).await;
         let mut s = this.borrow_mut();
-        if s.selection_seq != seq || signal.aborted() {
+        if !s.selection_seq.is_latest(seq) || signal.aborted() {
             return;
         }
         s.dict_ai_controller = None;
@@ -1655,8 +1630,7 @@ pub fn on_cite_action(this: &SharedRef, ctx: &egui::Context, action: crate::cite
     match action {
         CiteAction::Open(id) => {
             // 引用から開いたことを、読み進めた道すじに残す
-            this.borrow_mut().trail_via_citation = true;
-            open_paper(this, ctx, format!("https://arxiv.org/abs/{id}"));
+            open_paper_via(this, ctx, format!("https://arxiv.org/abs/{id}"), true);
         }
         CiteAction::Search(title) => crate::library_view::search_direct(
             this,
@@ -1689,20 +1663,35 @@ pub fn open_by_id(this: &SharedRef, ctx: &egui::Context, id: &str) {
         open_paper(this, ctx, paper_reader_shared::paper_open_url(id));
         return;
     };
+    // 一覧を待つ間も今の表示は残すが、番号は先に取る（前の要求を追い越し、後の要求に追い越されるように）
+    let ticket = this.borrow_mut().open_seq.issue();
     let this = this.clone();
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        match crate::api::fetch_pdfs().await {
-            Ok(list) => match list.items.into_iter().find(|i| i.id == pdf) {
-                Some(item) => open_pdf(&this, &ctx, item),
-                None => {
-                    this.borrow_mut().trail.cancel_pending();
-                    toast(&this, &ctx, "この PDF はもう一覧にありません", true);
-                }
-            },
+        let result = crate::api::fetch_pdfs().await;
+        if !this.borrow().open_seq.is_latest(ticket) {
+            return;
+        }
+        let found = result
+            .map_err(|e| format!("PDF を開けません: {e}"))
+            .and_then(|list| {
+                list.items
+                    .into_iter()
+                    .find(|i| i.id == pdf)
+                    .ok_or_else(|| "この PDF はもう一覧にありません".to_string())
+            });
+        match found {
+            Ok(item) => open_pdf(&this, &ctx, item),
             Err(e) => {
-                this.borrow_mut().trail.cancel_pending();
-                toast(&this, &ctx, format!("PDF を開けません: {e}"), true);
+                {
+                    let mut s = this.borrow_mut();
+                    s.trail.cancel_pending();
+                    // 追い越した要求が「読み込み中」にしていたら、そのまま残さない
+                    if matches!(s.paper, PaperStatus::Loading) {
+                        s.paper = PaperStatus::Error(e.clone());
+                    }
+                }
+                toast(&this, &ctx, e, true);
             }
         }
     });
@@ -1719,13 +1708,13 @@ pub fn search(this: &SharedRef, ctx: &egui::Context, query: &str) {
 /// いま読んでいる段落（本文で選択中ならその段落、無ければ画面のいちばん上の段落）に付箋を貼る。
 /// 印はすぐに付け、保存は後から行う（失敗したら元に戻す）。
 pub fn place_bookmark(this: &SharedRef, ctx: &egui::Context) {
-    let Some((paper_id, _)) = this.borrow().paper_ref() else {
+    let Some(paper) = this.borrow().paper_ref() else {
         return;
     };
     // 本文の選択を覚えていても、アプリ側で解除していれば使わない
     let use_selection = this.borrow().selection.is_some();
-    if paper_reader_shared::pdf::pdf_id_of(&paper_id).is_some() {
-        place_pdf_bookmark(this, ctx, &paper_id, use_selection);
+    if paper_reader_shared::pdf::pdf_id_of(&paper.0).is_some() {
+        place_pdf_bookmark(this, ctx, paper, use_selection);
         return;
     }
     let Some(dom::ReadingLine {
@@ -1738,62 +1727,55 @@ pub fn place_bookmark(this: &SharedRef, ctx: &egui::Context) {
         return;
     };
     dom::show_bookmark(block, offset, &snippet, dom::BookmarkScroll::None);
-    let prev = {
-        let mut s = this.borrow_mut();
-        s.bookmark_error = None;
-        s.papers_stale = true;
-        s.bookmark.replace(paper_reader_shared::Bookmark {
-            block,
-            offset,
-            snippet: snippet.clone(),
-            updated_at: (js_sys::Date::now() / 1000.0) as i64,
-        })
-    };
-    ctx.request_repaint();
     let req = paper_reader_shared::BookmarkPut {
-        paper_id,
+        paper_id: paper.0.clone(),
         block,
         offset,
         snippet,
     };
-    let this = this.clone();
-    let ctx = ctx.clone();
-    wasm_bindgen_futures::spawn_local(async move {
-        if let Err(e) = crate::api::put_bookmark(&req).await {
-            restore_bookmark(&this, prev, format!("付箋を保存できません: {e}"));
-            ctx.request_repaint();
-        }
-    });
+    save_bookmark(this, ctx, paper, req);
 }
 
-/// PDF に付箋を貼る（#112）: 選んでいる文字の行、無ければ画面のいちばん上の位置。
-fn place_pdf_bookmark(this: &SharedRef, ctx: &egui::Context, paper_id: &str, use_selection: bool) {
-    let Some((spot, snippet)) = crate::pdf_app::reading_spot(use_selection) else {
-        this.borrow_mut().bookmark_error = Some("付箋を貼る位置が見つかりません".into());
-        return;
+/// 印を付けた付箋を画面の状態に入れ、サーバーに保存する。
+fn save_bookmark(
+    this: &SharedRef,
+    ctx: &egui::Context,
+    paper: (String, String),
+    req: paper_reader_shared::BookmarkPut,
+) {
+    let placed = paper_reader_shared::Bookmark {
+        block: req.block,
+        offset: req.offset,
+        snippet: req.snippet.clone(),
+        updated_at: (js_sys::Date::now() / 1000.0) as i64,
     };
-    let req = paper_reader_shared::pdf_bookmark::to_put(paper_id, spot, &snippet);
-    crate::pdf_app::show_bookmark(Some(spot), false);
-    let prev = {
-        let mut s = this.borrow_mut();
-        s.bookmark_error = None;
-        s.papers_stale = true;
-        s.bookmark.replace(paper_reader_shared::Bookmark {
-            block: req.block,
-            offset: req.offset,
-            snippet: req.snippet.clone(),
-            updated_at: (js_sys::Date::now() / 1000.0) as i64,
-        })
-    };
+    let edit = begin_bookmark_edit(this, Some(placed.clone()));
     ctx.request_repaint();
     let this = this.clone();
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        if let Err(e) = crate::api::put_bookmark(&req).await {
-            restore_bookmark(&this, prev, format!("付箋を保存できません: {e}"));
-            ctx.request_repaint();
-        }
+        let result = crate::api::put_bookmark(&req).await;
+        let result = result
+            .map(|_| Some(placed))
+            .map_err(|e| format!("付箋を保存できません: {e}"));
+        finish_bookmark(&this, &ctx, &paper, edit, result);
     });
+}
+
+/// PDF に付箋を貼る（#112）: 選んでいる文字の行、無ければ画面のいちばん上の位置。
+fn place_pdf_bookmark(
+    this: &SharedRef,
+    ctx: &egui::Context,
+    paper: (String, String),
+    use_selection: bool,
+) {
+    let Some((spot, snippet)) = crate::pdf_app::reading_spot(use_selection) else {
+        this.borrow_mut().bookmark_error = Some("付箋を貼る位置が見つかりません".into());
+        return;
+    };
+    let req = paper_reader_shared::pdf_bookmark::to_put(&paper.0, spot, &snippet);
+    crate::pdf_app::show_bookmark(Some(spot), false);
+    save_bookmark(this, ctx, paper, req);
 }
 
 /// 表示中の論文が PDF か。
@@ -1825,52 +1807,128 @@ pub fn jump_to_bookmark(this: &SharedRef) {
 
 /// 付箋をはがす。
 pub fn remove_bookmark(this: &SharedRef, ctx: &egui::Context) {
-    let Some((paper_id, _)) = this.borrow().paper_ref() else {
+    let Some(paper) = this.borrow().paper_ref() else {
         return;
     };
     dom::clear_bookmark();
     crate::pdf_app::show_bookmark(None, false);
-    let prev = {
-        let mut s = this.borrow_mut();
-        s.bookmark_error = None;
-        s.papers_stale = true;
-        s.bookmark.take()
-    };
+    let edit = begin_bookmark_edit(this, None);
     ctx.request_repaint();
     let this = this.clone();
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        if let Err(e) = crate::api::delete_bookmark(&paper_id).await {
-            restore_bookmark(&this, prev, format!("付箋をはがせません: {e}"));
-            ctx.request_repaint();
-        }
+        let result = crate::api::delete_bookmark(&paper.0).await;
+        let result = result
+            .map(|_| None)
+            .map_err(|e| format!("付箋をはがせません: {e}"));
+        finish_bookmark(&this, &ctx, &paper, edit, result);
     });
 }
 
-/// 保存に失敗した付箋の操作を元に戻す。
-fn restore_bookmark(this: &SharedRef, prev: Option<paper_reader_shared::Bookmark>, error: String) {
+/// 付箋の操作を画面の状態に先に反映し、その操作の番号を取る。
+fn begin_bookmark_edit(this: &SharedRef, shown: Option<paper_reader_shared::Bookmark>) -> Ticket {
     let mut s = this.borrow_mut();
-    if showing_pdf(&s) {
-        let spot = prev.as_ref().and_then(|b| {
+    s.bookmark_error = None;
+    s.papers_stale = true;
+    s.bookmark = shown;
+    s.bookmark_edits.begin()
+}
+
+/// 付箋の保存・はがす操作の応答を反映する。`paper` は操作した論文の (ID, 題名)。
+/// 失敗したら保存してある付箋に戻す。別の論文に移っていたり、後からもう一度操作していたりしたら、
+/// 付箋の表示は触らず、失敗したことだけを知らせる。
+fn finish_bookmark(
+    this: &SharedRef,
+    ctx: &egui::Context,
+    paper: &(String, String),
+    edit: Ticket,
+    result: Result<Option<paper_reader_shared::Bookmark>, String>,
+) {
+    let (id, title) = paper;
+    let missed = {
+        let mut s = this.borrow_mut();
+        let same_paper = s.paper_ref().is_some_and(|(shown, _)| shown == *id);
+        let (value, error) = match result {
+            Ok(saved) => (s.bookmark_edits.succeed(edit, saved), None),
+            Err(e) => (s.bookmark_edits.fail(edit), Some(e)),
+        };
+        match value {
+            Some(value) if same_paper => {
+                if s.bookmark != value {
+                    show_saved_bookmark(&mut s, value);
+                }
+                // 先の操作があとから保存できたときは、出ている失敗の知らせを消さない
+                if error.is_some() {
+                    s.bookmark_error = error;
+                }
+                None
+            }
+            _ => error,
+        }
+    };
+    if let Some(e) = missed {
+        toast(this, ctx, format!("「{title}」の{e}"), true);
+    }
+    ctx.request_repaint();
+}
+
+/// 表示中の論文の付箋を、サーバーに保存してある `saved` の表示に直す（位置は移らない）。
+fn show_saved_bookmark(s: &mut Shared, saved: Option<paper_reader_shared::Bookmark>) {
+    if showing_pdf(s) {
+        let spot = saved.as_ref().and_then(|b| {
             paper_reader_shared::pdf_bookmark::spot_of(b, crate::pdf_app::page_count())
         });
         crate::pdf_app::show_bookmark(spot, false);
     } else {
-        match &prev {
+        match &saved {
             Some(b) => {
                 dom::show_bookmark(b.block, b.offset, &b.snippet, dom::BookmarkScroll::None);
             }
             None => dom::clear_bookmark(),
         }
     }
-    s.bookmark = prev;
-    s.bookmark_error = Some(error);
+    s.bookmark = saved;
 }
 
 /// アップロードした PDF を左ペインに表示する（pdf_app.rs。描画は Rust の hayro）。
 pub fn open_pdf(this: &SharedRef, ctx: &egui::Context, item: paper_reader_shared::pdf::PdfItem) {
+    let opening = begin_open(this, false);
+    open_pdf_at(this, ctx, opening, item, None, None, String::new());
+}
+
+/// 論文・PDF を開く 1 回の要求。
+#[derive(Debug, Clone, Copy)]
+struct Opening {
+    ticket: Ticket,
+    /// 引用（参考文献のカード）から開いた
+    via_citation: bool,
+}
+
+impl Opening {
+    /// 後からほかの論文・PDF を開いていないか。応答は、これを確かめてから反映する。
+    fn is_current(self, s: &Shared) -> bool {
+        s.open_seq.is_latest(self.ticket)
+    }
+}
+
+/// 論文・PDF を開き始める（読む画面に戻り、「読み込み中」にする）。前の要求の応答は以後反映しない。
+fn begin_open(this: &SharedRef, via_citation: bool) -> Opening {
     leave_library(this);
-    open_pdf_at(this, ctx, item, None, None, String::new());
+    let mut s = this.borrow_mut();
+    s.paper = PaperStatus::Loading;
+    s.share_message = None;
+    s.share_jump_error = None;
+    s.pdf_share = None;
+    Opening {
+        ticket: s.open_seq.issue(),
+        via_citation,
+    }
+}
+
+/// 開けなかった（最新の要求だけが呼ぶ）。道すじで向かっていた先は捨てる（次に開く論文に持ち越さない）。
+fn fail_open(s: &mut Shared, error: String) {
+    s.trail.cancel_pending();
+    s.paper = PaperStatus::Error(error);
 }
 
 /// 論文・PDF を開くときは、論文ライブラリを閉じて読む画面に戻る。
@@ -1886,27 +1944,25 @@ fn leave_library(this: &SharedRef) {
 fn open_pdf_at(
     this: &SharedRef,
     ctx: &egui::Context,
+    opening: Opening,
     item: paper_reader_shared::pdf::PdfItem,
     page: Option<u32>,
     paper_url: Option<String>,
     quote: String,
 ) {
-    {
-        let mut s = this.borrow_mut();
-        s.paper = PaperStatus::Loading;
-        s.share_message = None;
-        s.pdf_share = None;
-    }
     let this = this.clone();
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
         // 前の論文の選択・付箋の印などを片付けてから描く
         dom::set_paper_html("", &item.title);
-        let result = crate::pdf_app::open(&item.file_url()).await;
-        {
+        let is_current = || opening.is_current(&this.borrow());
+        let result = crate::pdf_app::open(&item.file_url(), is_current).await;
+        let bookmark_load = {
             let mut s = this.borrow_mut();
             match result {
-                Ok(_) => {
+                // 追い越された: 今の表示・道すじ・見た論文の記録には何も反映しない
+                Ok(crate::pdf_app::Opened::Superseded) => return,
+                Ok(crate::pdf_app::Opened::Shown) => {
                     if let Some(page) = page {
                         crate::pdf_app::scroll_to_page(page);
                     }
@@ -1916,36 +1972,36 @@ fn open_pdf_at(
                     }
                     s.pdf_share = Some((item.id, item.share_key.clone(), paper_url.clone()));
                     s.bookmark = None;
+                    s.bookmark_edits.reset(None);
                     s.bookmark_error = None;
                     s.papers_stale = true;
                     s.selection = None;
                     s.dict = DictStatus::Idle;
                     s.abort_dict_ai();
-                    s.selection_seq += 1;
+                    s.selection_seq.issue();
                     s.explain.reset();
                     s.history_stale = true;
                     s.tab = Tab::Explain;
                     if dom::is_mobile() {
                         dom::set_sheet(dom::Sheet::Peek);
                     }
-                    let via = std::mem::take(&mut s.trail_via_citation);
-                    s.trail.arrive(&item.paper_id(), &item.title, via);
+                    s.trail
+                        .arrive(&item.paper_id(), &item.title, opening.via_citation);
                     s.paper = PaperStatus::Loaded {
                         id: item.paper_id(),
                         source_url: paper_url.clone().unwrap_or_else(|| item.file_url()),
                         title: item.title.clone(),
                     };
+                    // 付箋の読み込みも付箋の操作の 1 つに数える（届く前に貼った付箋を上書きしない）
+                    s.bookmark_edits.begin()
                 }
                 Err(e) => {
-                    // 開けなかった: 道すじで向かっていた先と「引用から」の印を捨てる（次に開く論文に持ち越さない）
-                    s.trail.cancel_pending();
-                    s.trail_via_citation = false;
-                    s.paper = PaperStatus::Error(e);
+                    fail_open(&mut s, e);
                     ctx.request_repaint();
                     return;
                 }
             }
-        }
+        };
         ctx.request_repaint();
         // 見た論文に残し（#113）、付箋があればその位置へ移る（#112。共有リンクの位置があればそちらを優先し、付箋は印だけ）
         let jump = page.is_none();
@@ -1956,7 +2012,11 @@ fn open_pdf_at(
         }
         s.papers_stale = true;
         match recorded {
-            Ok(r) => apply_pdf_bookmark(&mut s, r.bookmark, jump),
+            Ok(r) => {
+                if let Some(bookmark) = s.bookmark_edits.succeed(bookmark_load, r.bookmark) {
+                    apply_pdf_bookmark(&mut s, bookmark, jump);
+                }
+            }
             Err(e) => log::warn!("PDF を見た論文に残せません: {e}"),
         }
         ctx.request_repaint();
@@ -1998,18 +2058,23 @@ pub fn open_shared_pdf(
     ctx: &egui::Context,
     target: paper_reader_shared::share::PdfShareTarget,
 ) {
-    leave_library(this);
-    this.borrow_mut().paper = PaperStatus::Loading;
+    let opening = begin_open(this, false);
     let this = this.clone();
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        match crate::api::import_shared_pdf(&target.key).await {
+        let result = crate::api::import_shared_pdf(&target.key).await;
+        if result.is_ok() {
+            crate::pdf_view::mark_list_stale();
+        }
+        if !opening.is_current(&this.borrow()) {
+            return;
+        }
+        match result {
             Ok(item) => {
-                crate::pdf_view::mark_list_stale();
-                open_pdf_at(&this, &ctx, item, target.page, None, target.quote);
+                open_pdf_at(&this, &ctx, opening, item, target.page, None, target.quote);
             }
             Err(e) => {
-                this.borrow_mut().paper = PaperStatus::Error(e);
+                fail_open(&mut this.borrow_mut(), e);
                 ctx.request_repaint();
             }
         }
@@ -2307,25 +2372,29 @@ pub(crate) fn copy_to_clipboard(this: &SharedRef, ctx: &egui::Context, text: Str
 
 /// 論文を読み込んで左ペインに表示する。
 pub fn open_paper(this: &SharedRef, ctx: &egui::Context, url: String) {
-    leave_library(this);
+    open_paper_via(this, ctx, url, false);
+}
+
+/// `via_citation` は、引用（参考文献のカード）から開いたことを読み進めた道すじに残すか。
+fn open_paper_via(this: &SharedRef, ctx: &egui::Context, url: String, via_citation: bool) {
+    let opening = begin_open(this, via_citation);
     // 共有リンクの位置は、そのリンクで開くこの 1 回だけに使う
-    let jump = {
-        let mut s = this.borrow_mut();
-        s.paper = PaperStatus::Loading;
-        s.share_message = None;
-        s.share_jump_error = None;
-        s.share_jump.take()
-    };
+    let jump = this.borrow_mut().share_jump.take();
     let this = this.clone();
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
         let result = crate::api::fetch_paper(&url).await;
-        // 本文が PDF しか無い論文（ChemRxiv など）は、サーバーが保存した PDF を PDF 表示で開く
-        if let Ok(paper) = &result
-            && let Some(pdf) = paper.pdf.clone()
-        {
+        let pdf = result.as_ref().ok().and_then(|p| p.pdf.clone());
+        if pdf.is_some() {
             crate::pdf_view::mark_list_stale();
-            open_pdf_at(&this, &ctx, pdf, None, Some(url), String::new());
+        }
+        // 待っている間にほかの論文・PDF を開いたら、成功でも失敗でも今の表示に反映しない
+        if !opening.is_current(&this.borrow()) {
+            return;
+        }
+        // 本文が PDF しか無い論文（ChemRxiv など）は、サーバーが保存した PDF を PDF 表示で開く
+        if let Some(pdf) = pdf {
+            open_pdf_at(&this, &ctx, opening, pdf, None, Some(url), String::new());
             return;
         }
         let mut s = this.borrow_mut();
@@ -2357,10 +2426,11 @@ pub fn open_paper(this: &SharedRef, ctx: &egui::Context, url: String) {
                     );
                 }
                 s.bookmark = paper.bookmark.clone();
+                s.bookmark_edits.reset(paper.bookmark);
                 s.selection = None;
                 s.dict = DictStatus::Idle;
                 s.abort_dict_ai();
-                s.selection_seq += 1;
+                s.selection_seq.issue();
                 s.explain.reset();
                 if let Some(pos) = &jump
                     && !pos.quote.is_empty()
@@ -2376,8 +2446,8 @@ pub fn open_paper(this: &SharedRef, ctx: &egui::Context, url: String) {
                 if dom::is_mobile() {
                     dom::set_sheet(dom::Sheet::Peek);
                 }
-                let via = std::mem::take(&mut s.trail_via_citation);
-                s.trail.arrive(&paper.id, &paper.title, via);
+                s.trail
+                    .arrive(&paper.id, &paper.title, opening.via_citation);
                 s.paper = PaperStatus::Loaded {
                     id: paper.id,
                     title: paper.title,
@@ -2385,12 +2455,7 @@ pub fn open_paper(this: &SharedRef, ctx: &egui::Context, url: String) {
                 };
             }
             // 失敗しても表示中の論文と選択はそのまま残す
-            Err(e) => {
-                // 開けなかった: 道すじで向かっていた先と「引用から」の印を捨てる（次に開く論文に持ち越さない）
-                s.trail.cancel_pending();
-                s.trail_via_citation = false;
-                s.paper = PaperStatus::Error(e);
-            }
+            Err(e) => fail_open(&mut s, e),
         }
         ctx.request_repaint();
     });
@@ -2430,7 +2495,7 @@ pub fn refresh_history(this: &SharedRef, ctx: &egui::Context) {
     let (seq, paper) = {
         let mut s = this.borrow_mut();
         s.history_stale = false;
-        s.history_seq += 1;
+        let seq = s.history_seq.issue();
         let paper = match s.history_scope {
             // 見た論文の一覧は refresh_papers で読む
             HistoryScope::Papers => {
@@ -2450,14 +2515,14 @@ pub fn refresh_history(this: &SharedRef, ctx: &egui::Context) {
         if !matches!(s.history, HistoryStatus::Loaded(_)) {
             s.history = HistoryStatus::Loading;
         }
-        (s.history_seq, paper)
+        (seq, paper)
     };
     let this = this.clone();
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
         let result = crate::api::fetch_history(paper.as_deref()).await;
         let mut s = this.borrow_mut();
-        if s.history_seq != seq {
+        if !s.history_seq.is_latest(seq) {
             return;
         }
         s.history = match result {

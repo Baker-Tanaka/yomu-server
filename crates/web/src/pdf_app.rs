@@ -11,7 +11,7 @@
 //! - 指のダブルタップ: その段を画面の幅に拡大し、払うと読む順に進む（pdf_guide.rs）
 //! - 表示の部分は pdf_ui.rs
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 
 use eframe::egui;
 use paper_reader_shared::pdf_bookmark::PdfSpot;
@@ -403,7 +403,6 @@ thread_local! {
     static CTX: RefCell<Option<egui::Context>> = const { RefCell::new(None) };
     static RUNNER: RefCell<Option<eframe::WebRunner>> = const { RefCell::new(None) };
     static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
-    static OPEN_SEQ: Cell<u32> = const { Cell::new(0) };
 }
 
 fn load_setting(key: &str) -> Option<String> {
@@ -497,30 +496,54 @@ async fn ensure_runner() -> Result<(), String> {
     Ok(())
 }
 
-/// `url` の PDF を開いて左ペインに出す。ページ数を返す（途中でほかを開いたら 0）。
-pub async fn open(url: &str) -> Result<u32, String> {
+/// [`open`] の結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opened {
+    /// 左ペインに出した
+    Shown,
+    /// 待っている間にほかの論文・PDF を開いた（何も出していない）
+    Superseded,
+}
+
+/// `url` の PDF を開いて左ペインに出す。`is_current` は、この要求がまだ最新か（論文と PDF で共通の番号）。
+/// 追い越されていたら、途中の失敗も伝えずに [`Opened::Superseded`] を返す。
+pub async fn open(url: &str, is_current: impl Fn() -> bool) -> Result<Opened, String> {
     close();
-    let seq = OPEN_SEQ.with(|s| s.get());
-    let bytes = crate::api::fetch_pdf_bytes(url).await?;
-    if seq != OPEN_SEQ.with(|s| s.get()) {
-        return Ok(0);
+    let bytes = crate::api::fetch_pdf_bytes(url).await;
+    if !is_current() {
+        return Ok(Opened::Superseded);
     }
-    ensure_runner().await?;
-    let (doc, pages) = crate::pdf_engine::open(bytes).await?;
-    if seq != OPEN_SEQ.with(|s| s.get()) {
-        crate::pdf_engine::close(doc);
-        return Ok(0);
+    let bytes = bytes?;
+    let ready = ensure_runner().await;
+    if !is_current() {
+        hide_if_empty();
+        return Ok(Opened::Superseded);
     }
-    let n = pages.len() as u32;
+    ready?;
+    let opened = crate::pdf_engine::open(bytes).await;
+    if !is_current() {
+        if let Ok((doc, _)) = opened {
+            crate::pdf_engine::close(doc);
+        }
+        hide_if_empty();
+        return Ok(Opened::Superseded);
+    }
+    let (doc, pages) = opened?;
     VIEW.with(|v| *v.borrow_mut() = Some(View::new(doc, pages)));
     set_visible(true);
     repaint();
-    Ok(n)
+    Ok(Opened::Shown)
 }
 
-/// 表示中の PDF を閉じる（開いている途中のものも止める）。
+/// 出す PDF が無ければ、用意のために出したキャンバスを隠す（空のキャンバスで論文を覆わない）。
+fn hide_if_empty() {
+    if VIEW.with(|v| v.borrow().is_none()) {
+        set_visible(false);
+    }
+}
+
+/// 表示中の PDF を閉じる。
 pub fn close() {
-    OPEN_SEQ.with(|s| s.set(s.get().wrapping_add(1)));
     let doc = VIEW.with(|v| v.borrow_mut().take().map(|view| view.doc));
     if let Some(doc) = doc {
         crate::pdf_engine::close(doc);

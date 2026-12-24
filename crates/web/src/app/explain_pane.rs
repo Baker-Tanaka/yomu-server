@@ -200,7 +200,7 @@ impl PaperReaderApp {
                     let loading = matches!(local.phase, LocalPhase::Loading { .. });
                     if !loading
                         && theme::subtle_button(ui, "削除")
-                            .on_hover_text("このモデルを端末から消し、実験モードをオフにします")
+                            .on_hover_text("このモデルを端末から削除し、実験モードをオフにします")
                             .clicked()
                     {
                         local_llm::delete_model(&self.shared, &ctx);

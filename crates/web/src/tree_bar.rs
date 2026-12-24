@@ -145,8 +145,8 @@ pub fn bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             if theme::confirm_delete_button(
                 ui,
                 ("tree_delete", t.id),
-                "\u{E4A6} 消す",
-                "このツリーを消します。中の論文は「マイツリー」に移ります（論文は消えません）。共有も終わります。",
+                "\u{E4A6} 削除",
+                "このツリーを削除します。中の論文は「マイツリー」に移ります（論文は消えません）。共有も終わります。",
                 true,
             ) {
                 let id = t.id;

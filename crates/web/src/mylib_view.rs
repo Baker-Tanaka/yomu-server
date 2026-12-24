@@ -1013,10 +1013,11 @@ fn item_card(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, item: &MyLibraryI
                     open_item(this, ui.ctx(), item);
                 }
                 theme::more_menu(ui, |ui| {
-                    if theme::confirm_delete_button(
+                    if theme::confirm_button(
                         ui,
                         ("mylib_remove", item.paper_id.as_str()),
                         "マイライブラリから外す",
+                        "本当に外す",
                         "付けたタグは残ります",
                         true,
                     ) {

@@ -170,8 +170,8 @@ fn stored_row(
                 && theme::confirm_delete_button(
                     ui,
                     ("stored_issue_delete", item.id),
-                    "消す",
-                    "この Issue をサーバーから消します",
+                    "削除",
+                    "この Issue をサーバーから削除します",
                     true,
                 )
             {

@@ -65,7 +65,7 @@ fn list_footer(
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(
-                RichText::new("読み込んでいます…")
+                RichText::new("読み込み中…")
                     .size(crate::theme::caption())
                     .color(p.weak),
             );

@@ -678,8 +678,8 @@ fn toolbar(ui: &mut egui::Ui, p: &Palette, d: &LineageDetail) {
             && theme::confirm_delete_button(
                 ui,
                 ("lineage_delete", d.info.id),
-                "消す",
-                "この系統図を消します（元に戻せません）",
+                "削除",
+                "この系統図を削除します（元に戻せません）",
                 true,
             )
         {
@@ -838,7 +838,7 @@ fn delete(ctx: &egui::Context, id: i64) {
                 s.detail = None;
                 s.cached = None;
                 s.selected = None;
-                s.message = Some((true, "系統図を消しました".into()));
+                s.message = Some((true, "系統図を削除しました".into()));
             }
             Err(e) => s.message = Some((false, e)),
         });

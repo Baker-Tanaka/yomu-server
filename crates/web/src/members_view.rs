@@ -423,8 +423,8 @@ fn group_detail(
                     && theme::confirm_delete_button(
                         ui,
                         ("group_delete", g.id),
-                        "\u{E4A6} グループを消す",
-                        "グループを消します。このグループだけに公開した論文は取り消され、このグループだけに共有したツリーは自分だけに戻ります（全員には見せません）。",
+                        "\u{E4A6} グループを削除",
+                        "グループを削除します。このグループだけに公開した論文は取り消され、このグループだけに共有したツリーは自分だけに戻ります（全員には見せません）。",
                         true,
                     )
                 {
@@ -464,10 +464,11 @@ fn group_detail(
                     let (id, req) = (g.id, MemberPut { user_id: m.user_id, role: next });
                     run_group(ctx, async move { crate::api::put_group_member(id, &req).await });
                 }
-                if theme::confirm_delete_button(
+                if theme::confirm_button(
                     ui,
                     ("member_remove", g.id, m.user_id),
                     "外す",
+                    "本当に外す",
                     "このメンバーをグループから外します（すでに共有したものは、このグループには見えなくなります）。",
                     true,
                 ) {
@@ -556,7 +557,7 @@ fn backup_page(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context) {
     ui.label(
         RichText::new(
             "毎日、決めた時刻（日本時間）に、データベース（論文・PDF・メモ・利用者など全部）を 1 つのファイルとして書き出します。\
-             テーブルを足してもそのまま写せるので、開発を妨げません。古いものから消して、残す数だけ持ちます",
+             テーブルを足してもそのまま写せるので、開発を妨げません。古いものから削除して、残す数だけ持ちます",
         )
         .size(crate::theme::caption())
         .color(p.weak),

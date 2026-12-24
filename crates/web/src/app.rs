@@ -1893,7 +1893,7 @@ impl PaperReaderApp {
             let c = &resp.cache;
             ui.label(
                 RichText::new(format!(
-                    "{} 本 · Mac に保存: 本文 {} 本（{}）・図 {} 枚（{}）。保存した本文と図は自動では消しません",
+                    "{} 本 · Mac に保存: 本文 {} 本（{}）・図 {} 枚（{}）。保存した本文と図は自動では削除しません",
                     resp.papers.len(),
                     c.papers,
                     format_bytes(c.html_bytes),
@@ -4091,7 +4091,7 @@ fn paper_row(
                             ui,
                             ("purge", &paper.id),
                             "一覧から外して、保存した本文と図も削除",
-                            "保存した本文と図を消します（ほかの人の分も消え、次に開くとき取り直します）。",
+                            "保存した本文と図を削除します（ほかの人の分も消え、次に開くとき取り直します）。",
                             true,
                         ) {
                             action = Some(PaperAction::Remove {

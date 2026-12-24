@@ -23,8 +23,6 @@ struct ListState {
     message: Option<(bool, String)>,
     /// 題名を変えている PDF と、入力中の題名
     renaming: Option<(i64, String)>,
-    /// 削除を確かめている PDF
-    confirm_delete: Option<i64>,
 }
 
 thread_local! {
@@ -271,7 +269,7 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             if list.store_max_bytes > 0 && list.used_bytes * 10 >= list.store_max_bytes * 8 {
                 ui.label(
                     RichText::new(
-                        "\u{E4E0} 保存領域が 8 割を超えました。いっぱいになると新しい PDF を保存できません（保存済みの PDF は自動では消しません）。Webアプリのアドミンに PDF_STORE_MAX_MB を増やしてもらうか、要らない PDF を消してください",
+                        "\u{E4E0} 保存領域が 8 割を超えました。いっぱいになると新しい PDF を保存できません（保存済みの PDF は自動では削除しません）。Webアプリのアドミンに PDF_STORE_MAX_MB を増やしてもらうか、要らない PDF を削除してください",
                     )
                     .small()
                     .color(p.error),
@@ -363,19 +361,14 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                             }
                         }
                     }
-                    if l.confirm_delete == Some(item.id) {
-                        if ui
-                            .small_button(RichText::new("本当に消す").color(p.error))
-                            .clicked()
-                        {
-                            action = Some(Action::Delete(item.id));
-                            l.confirm_delete = None;
-                        }
-                        if ui.small_button("やめる").clicked() {
-                            l.confirm_delete = None;
-                        }
-                    } else if ui.small_button("削除").clicked() {
-                        l.confirm_delete = Some(item.id);
+                    if theme::confirm_delete_button(
+                        ui,
+                        ("pdf_delete", item.id),
+                        "削除",
+                        "この PDF を削除します。付箋と見た論文の記録も消え、公開・リンクの共有は取り消されます（すでに開いた人の手元の PDF は消えません）。元に戻せません。",
+                        true,
+                    ) {
+                        action = Some(Action::Delete(item.id));
                     }
                 });
             });

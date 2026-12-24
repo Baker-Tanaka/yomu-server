@@ -152,9 +152,11 @@ fn lineage_section(this: &crate::state::SharedRef, ui: &mut egui::Ui, p: &Palett
         };
         if tree.is_some() && ask == LineageAsk::Researched {
             ui.label(
-                RichText::new("このツリーの論文を読み込んでいます…（論文グラフで開いているツリーに切り替えます）")
-                    .size(crate::theme::caption())
-                    .color(p.weak),
+                RichText::new(
+                    "このツリーの論文を読み込み中…（論文グラフで開いているツリーに切り替えます）",
+                )
+                .size(crate::theme::caption())
+                .color(p.weak),
             );
             if let Some(id) = tree {
                 crate::tree_bar::select(this, &ctx, id);

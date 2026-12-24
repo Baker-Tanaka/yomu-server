@@ -137,7 +137,7 @@ pub fn words_tab(shared: &SharedRef, ui: &mut egui::Ui) {
                 ui,
                 "words_delete_selected",
                 &format!("選んだ {selected_n} 語を削除"),
-                &format!("{selected_n} 語を単語帳から消します。元に戻せません。"),
+                &format!("{selected_n} 語を単語帳から削除します。元に戻せません。"),
                 !busy,
             ) {
                 state::delete_selected_words(shared, &ctx);
@@ -163,7 +163,7 @@ pub fn words_tab(shared: &SharedRef, ui: &mut egui::Ui) {
                 "words_prune",
                 "削除",
                 &format!(
-                    "検索回数の少ない {} 語を消します（自分で登録した語は残ります）。元に戻せません。",
+                    "検索回数の少ない {} 語を削除します（自分で登録した語は残ります）。元に戻せません。",
                     group(count.min(store.count))
                 ),
                 !busy && store.count > 0,
@@ -172,7 +172,7 @@ pub fn words_tab(shared: &SharedRef, ui: &mut egui::Ui) {
             }
         });
         ui.label(
-            RichText::new("回数が同じなら、最後に引いたのが古い語から消します。自分で登録した語は消しません。")
+            RichText::new("回数が同じなら、最後に引いたのが古い語から削除します。自分で登録した語は削除しません。")
                 .size(crate::theme::caption())
                 .color(p.weak),
         );
@@ -302,7 +302,7 @@ fn word_form(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, busy: bool) {
             let can_save = !busy && !w.form_word.trim().is_empty();
             ui.horizontal(|ui| {
                 save = theme::primary_button(ui, "登録", can_save).clicked();
-                cancel = theme::subtle_button(ui, "キャンセル").clicked();
+                cancel = theme::subtle_button(ui, "やめる").clicked();
             });
         }
         if save {

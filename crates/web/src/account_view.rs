@@ -59,8 +59,6 @@ struct UsersAdmin {
     /// パスワードを再設定している利用者
     reset_for: Option<i64>,
     reset_password: String,
-    /// 削除を確かめている利用者
-    confirm_delete: Option<i64>,
     busy: bool,
 }
 
@@ -505,23 +503,17 @@ fn users_body(
                 u.reset_for = Some(user.id);
                 u.reset_password.clear();
             }
-            if user.id != me && !u.busy {
-                if u.confirm_delete == Some(user.id) {
-                    if ui
-                        .small_button(
-                            RichText::new("本当に消す（単語帳なども消えます）").color(p.error),
-                        )
-                        .clicked()
-                    {
-                        action = Some(UserAction::Delete(user.id));
-                        u.confirm_delete = None;
-                    }
-                    if ui.small_button("やめる").clicked() {
-                        u.confirm_delete = None;
-                    }
-                } else if ui.small_button("削除").clicked() {
-                    u.confirm_delete = Some(user.id);
-                }
+            if user.id != me
+                && !u.busy
+                && theme::confirm_delete_button(
+                    ui,
+                    ("user_delete", user.id),
+                    "削除",
+                    "この利用者を削除します。単語帳・履歴・付箋・メモ・PDF・ツリー・系統図なども消え、公開していたものは取り消されます。元に戻せません。",
+                    true,
+                )
+            {
+                action = Some(UserAction::Delete(user.id));
             }
         });
         if u.reset_for == Some(user.id) {

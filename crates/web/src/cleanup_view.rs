@@ -508,7 +508,7 @@ fn select_bar(
     if target == Target::Visited {
         ui.checkbox(
             &mut purge,
-            "保存した本文と図も消す（ほかの人の分も消え、次に開くとき取り直します）",
+            "保存した本文と図も削除（ほかの人の分も消え、次に開くとき取り直します）",
         );
         with(|s| s.purge = purge);
     }
@@ -528,11 +528,17 @@ fn select_bar(
             ),
         ),
     };
+    let confirm = if target == Target::Visited && purge {
+        "本当に外して削除"
+    } else {
+        "本当に外す"
+    };
     let too_many = chosen.len() > MAX_DELETE_PAPERS;
-    if theme::confirm_delete_button(
+    if theme::confirm_button(
         ui,
         "cleanup_delete",
         label,
+        confirm,
         &note,
         !busy && !chosen.is_empty() && !too_many,
     ) && !chosen.is_empty()

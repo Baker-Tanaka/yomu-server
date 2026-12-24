@@ -426,8 +426,8 @@ fn links_section(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, group: i64) {
                     && theme::confirm_delete_button(
                         ui,
                         ("group_link", link.id),
-                        "消す",
-                        "このリンクをリンク集から消します",
+                        "削除",
+                        "このリンクをリンク集から削除します",
                         true,
                     )
                 {

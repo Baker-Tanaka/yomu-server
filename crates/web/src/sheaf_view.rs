@@ -352,8 +352,8 @@ fn edit_row(ui: &mut egui::Ui, sheaf: &SheafInfo, busy: bool) {
             if theme::confirm_delete_button(
                 ui,
                 ("sheaf_delete", sheaf.id),
-                "\u{E4A6} 消す",
-                "この Sheaf を消します。紐づけた論文グラフ・系統図は残ります。",
+                "\u{E4A6} 削除",
+                "この Sheaf を削除します。紐づけた論文グラフ・系統図は残ります。",
                 !busy,
             ) {
                 let id = sheaf.id;

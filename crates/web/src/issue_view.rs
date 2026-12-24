@@ -118,7 +118,7 @@ fn body(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette, admin: bool) -> Optio
     if panel.loading || panel.tracker.is_none() {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(RichText::new("読み込んでいます…").color(p.weak));
+            ui.label(RichText::new("読み込み中…").color(p.weak));
         });
         message(ui, p, panel);
         return None;
@@ -214,8 +214,8 @@ fn account_row(
                 if theme::confirm_delete_button(
                     ui,
                     ("issue_account", provider.as_str()),
-                    "登録を外す",
-                    "サーバーからこのアカウントのトークンを消します",
+                    "登録を削除",
+                    "サーバーからこのアカウントのトークンを削除します",
                     !panel.busy,
                 ) {
                     action = Some(Action::Remove(provider));
@@ -419,7 +419,7 @@ fn run(acct: &AccountRef, ctx: &egui::Context, action: Action) {
             },
             Action::Remove(provider) => crate::api::delete_issue_account(provider)
                 .await
-                .map(|list| Outcome::Accounts(list, "登録を外しました")),
+                .map(|list| Outcome::Accounts(list, "登録を削除しました")),
             Action::SaveTracker => crate::api::put_issue_tracker(&put)
                 .await
                 .map(Outcome::Tracker),

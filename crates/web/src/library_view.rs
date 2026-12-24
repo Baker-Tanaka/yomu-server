@@ -1648,7 +1648,7 @@ fn shared_view(
                 // 破壊的な操作は「…」の中（ほかの操作と並べると押し間違えやすい）
                 if e.mine || admin {
                     theme::more_menu(ui, |ui| {
-                        if theme::confirm_delete_button(
+                        if theme::confirm_button(
                             ui,
                             ("unpublish", e.id),
                             if e.mine {
@@ -1656,6 +1656,7 @@ fn shared_view(
                             } else {
                                 "公開を取り消す（Webアプリのアドミン）"
                             },
+                            "本当に取り消す",
                             "一覧から外し、新しく開けないようにします。",
                             true,
                         ) {

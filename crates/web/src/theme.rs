@@ -557,8 +557,8 @@ pub fn notice(ui: &mut egui::Ui, text: &str) {
         });
 }
 
-/// データを消すボタン（2 段階）。1 回目で「本当に消す／やめる」と注意書きに変わり、「本当に消す」を押した回だけ true。
-/// 状態は egui のメモリに `id_salt` ごとに持つ（画面を離れても次のフレームまでで消える）。
+/// データを削除するボタン（2 段階）。1 回目で「本当に削除／やめる」と注意書きに変わり、「本当に削除」を押した回だけ true。
+/// 一覧から外す・公開を取り消すなど、データを削除しない操作は [`confirm_button`] に確認の文言を渡す。
 pub fn confirm_delete_button(
     ui: &mut egui::Ui,
     id_salt: impl std::hash::Hash + std::fmt::Debug,
@@ -566,9 +566,22 @@ pub fn confirm_delete_button(
     warning: &str,
     enabled: bool,
 ) -> bool {
+    confirm_button(ui, id_salt, label, "本当に削除", warning, enabled)
+}
+
+/// 確認を挟むボタン（2 段階）。1 回目で `confirm_label` と「やめる」・注意書きに変わり、`confirm_label` を押した回だけ true。
+/// 状態は egui のメモリに `id_salt` ごとに持つ（画面を離れても次のフレームまでで消える）。
+pub fn confirm_button(
+    ui: &mut egui::Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    label: &str,
+    confirm_label: &str,
+    warning: &str,
+    enabled: bool,
+) -> bool {
     let p = palette(ui.ctx());
     let id = ui.scope_id().with(("confirm_delete", id_salt));
-    // 押してから 5 秒たったら元に戻す（メニューを閉じても「本当に消す」が残らないように）
+    // 押してから 5 秒たったら元に戻す（メニューを閉じても確認が残らないように）
     let now = ui.ctx().input(|i| i.time);
     let armed = match ui.ctx().data(|d| d.get_temp::<f64>(id)) {
         Some(at) if now - at < 5.0 => {
@@ -590,7 +603,7 @@ pub fn confirm_delete_button(
             }
             if ui
                 .add(
-                    egui::Button::new(RichText::new("本当に消す").size(body()).color(p.on_accent))
+                    egui::Button::new(RichText::new(confirm_label).size(body()).color(p.on_accent))
                         .fill(p.error)
                         .corner_radius(CornerRadius::same(8)),
                 )

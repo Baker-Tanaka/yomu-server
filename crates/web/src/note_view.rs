@@ -280,8 +280,8 @@ fn mine_view(
         if theme::confirm_delete_button(
             ui,
             ("note_delete", key),
-            "\u{E4A6} 消す",
-            "このメモを消します（共有していたら、ほかの人からも見えなくなります）。",
+            "\u{E4A6} 削除",
+            "このメモを削除します（共有していたら、ほかの人からも見えなくなります）。",
             !loading,
         ) {
             save(ctx, key, String::new(), false);

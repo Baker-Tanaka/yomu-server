@@ -1,6 +1,6 @@
 ---
 name: sec-llm
-description: "/pentest の中でだけ使う。LLM の担当。プロンプトインジェクションの経路・RAG（知識）・チャットの Web 検索・Issue 実装機能（claude の子プロセス）の閉じ込めを、コードと偽の LLM の記録で調べて findings を書く。"
+description: "/pentest の中でだけ使う。LLM の担当。プロンプトインジェクションの経路・RAG（知識）・チャットの Web 検索・LLM の出力の扱い・Issue の発行を、コードと偽の LLM の記録で調べて findings を書く。"
 tools: Read, Grep, Glob, Bash, Write
 model: sonnet
 maxTurns: 80

@@ -128,14 +128,12 @@ Use descriptive names that explain the scenario:
 
 ## Coverage
 
-- Target 80%+ line coverage
-- Use **cargo-llvm-cov** for coverage reporting
+- No coverage target (see CLAUDE.md); use **cargo-llvm-cov** only when a report helps
 - Focus on business logic — exclude generated code and FFI bindings
 
 ```bash
 cargo llvm-cov                       # Summary
 cargo llvm-cov --html                # HTML report
-cargo llvm-cov --fail-under-lines 80 # Fail if below threshold
 ```
 
 ## Testing Commands

@@ -25,7 +25,6 @@ The Feature Implementation Workflow describes the development pipeline: research
    - Write tests first (RED)
    - Implement to pass tests (GREEN)
    - Refactor (IMPROVE)
-   - Verify 80%+ coverage
 
 3. **Code Review**
    - Use **code-reviewer** agent immediately after writing code
@@ -33,8 +32,7 @@ The Feature Implementation Workflow describes the development pipeline: research
    - Fix MEDIUM issues when possible
 
 4. **Commit & Push**
-   - Detailed commit messages
-   - Follow conventional commits format
+   - One Japanese sentence, no conventional commits type prefix
    - See [git-workflow.md](./git-workflow.md) for commit message format and PR process
 
 5. **Pre-Review Checks**

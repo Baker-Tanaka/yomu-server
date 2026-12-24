@@ -197,6 +197,7 @@ Claude Code には ECC（github.com/affaan-m/ECC）から、このプロジェ�
 - 規約: .claude/rules/ecc/（common と rust）。このファイルの内容と食い違ったらこのファイルを優先する。特に:
   - コミットメッセージは conventional commits の型を付けず、これまでどおり日本語の 1 文（「〜する」）で書く
   - カバレッジ 80% は目標にしない。テストは「守るべきルール」の品質の項目（純粋なロジックの単体テスト）に従う
+- このプロジェクトのコードの決まり（DB・個人のデータ・画面の状態・API・言葉・ファイルの大きさ）は docs/conventions.md。コードを書く前に読む
 - skills・commands・agents・rules は ECC から選んだ Markdown だけをコミットしている。hooks は Mac ごとに `scripts/setup_ecc.sh` で入れる
   （Node 18 以上が要る。版はスクリプトの ECC_REF で固定。生成物の .claude/scripts/・hooks/・ecc/・settings.local.json は git 管理外）
 - hooks のプロファイルは .claude/settings.json の `ECC_HOOK_PROFILE=minimal`（standard にすると編集・危ないコマンドの前に確認を求める）

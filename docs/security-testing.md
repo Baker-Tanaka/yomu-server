@@ -14,7 +14,7 @@ flowchart TD
   P --> A[sec-authz<br/>smoke.py + IDOR・セッション]
   P --> I[sec-input<br/>worktree で proptest + SSRF・アップロード]
   P --> C[sec-scanner haiku<br/>static.sh + ZAP]
-  P --> L[sec-llm<br/>プロンプトの経路・閉じ込め]
+  P --> L[sec-llm<br/>プロンプトの経路・出力の扱い]
   P --> V[sec-code-review<br/>Bash なし]
   A & I & C & L & V -->|1 件 1 ファイル| F[(security/out/findings/)]
   F -->|4 場所だけを渡す| Q[sec-verifier<br/>独立に再現]
@@ -26,7 +26,7 @@ flowchart TD
 
 | ファイル | 役割 |
 |---|---|
-| `security/target.sh start\|stop\|status` | 標的を立てる・止める。`.env` を読まない（`env -i` と `PAPER_READER_NO_DOTENV=1`）、DB は `security/out/target/`、Issue 実装機能は無効、外への取得は届かないプロキシ（127.0.0.1:9）と `ALLOWED_HOSTS=pentest.invalid` で止める |
+| `security/target.sh start\|stop\|status` | 標的を立てる・止める。`.env` を読まない（`env -i` と `PAPER_READER_NO_DOTENV=1`）、DB は `security/out/target/`、外への取得は届かないプロキシ（127.0.0.1:9）と `ALLOWED_HOSTS=pentest.invalid` で止める |
 | `security/mock_llm.py` | OpenAI 互換の偽の LLM（標準ライブラリだけ）。受け取ったプロンプトを `security/out/target/mock_llm.log` に書く |
 | `security/scripts/smoke.py` | 全 API × 未ログイン・一般・管理者の認可の表、利用者の分離、既知の弱点の回帰（標準ライブラリだけ、127.0.0.1 だけ） |
 | `security/scripts/static.sh` | cargo audit・cargo deny・OSV・gitleaks・semgrep の確認。無い道具は飛ばして入れ方を出す（`--offline` でネットを使わない） |
@@ -142,4 +142,4 @@ PENTEST_BUDGET_USD=5 security/run.sh review
 - LLM がだまされるか（プロンプトインジェクションの成否）は偽の LLM では確かめない。sec-llm は経路と、だまされたときの被害の大きさを調べる
 - 外部取得（arXiv など）・リダイレクトの実際の振る舞いは、外へ出られないので確かめない（URL の検証で止まるかだけ）
 - 単語帳のランキングは辞書が無いので、付箋は一覧の API が無いので、smoke.py の利用者の分離では見ない
-- Issue 実装機能・tailscale serve・launchd は標的では無効か無いので、コードを読むだけ
+- tailscale serve・launchd は標的には無いので、コードを読むだけ

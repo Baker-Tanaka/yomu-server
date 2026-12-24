@@ -1,8 +1,8 @@
 # Testing Requirements
 
-## Minimum Test Coverage: 80%
+## Test Scope
 
-Test Types (ALL required):
+No coverage target (see CLAUDE.md). Unit tests for the server's pure logic are required; add the other types where they help:
 1. **Unit Tests** - Individual functions, utilities, components
 2. **Integration Tests** - API endpoints, database operations
 3. **E2E Tests** - Critical user flows (framework chosen per language)
@@ -15,7 +15,6 @@ MANDATORY workflow:
 3. Write minimal implementation (GREEN)
 4. Run test - it should PASS
 5. Refactor (IMPROVE)
-6. Verify coverage (80%+)
 
 ## Troubleshooting Test Failures
 

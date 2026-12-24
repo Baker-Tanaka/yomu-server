@@ -25,7 +25,7 @@ hooks:
    - API の一覧: `crates/server/src/main.rs` のルートごとに、メソッド・パス・ハンドラ（ファイル:行）・認可（public / login / admin / 無効）・
      利用者で絞っているか（`user.id` で WHERE しているか）・受け取る入力（body の型・クエリ・パス）・外へ取りに行くか・LLM に渡すか
    - 信頼の境界: ブラウザ ↔ サーバー、tailscale serve（`Tailscale-User-Login`）、Mac 上からの直接の要求（`is_direct_local`）、
-     LLM（プロンプトに入る利用者の文字・論文・知識・Web 検索の結果）、外部取得（ALLOWED_HOSTS・リダイレクト）、Issue 実装機能（claude の子プロセス）
+     LLM（プロンプトに入る利用者の文字・論文・知識・Web 検索の結果）、外部取得（ALLOWED_HOSTS・リダイレクト）、Issue の発行（GitHub・GitLab。利用者のトークン）
    - 入力の入口と、効きそうな攻撃（SSRF・HTML の無害化・パス・アップロード・DoS・IDOR・CSRF・プロンプトインジェクション）の候補を、担当（authz / input / llm）ごとに
    - `security/scripts/smoke.py` の認可の表（EXPECT）と食い違うところ
 2. `security/out/recon/openapi.yaml` … ZAP に渡す OpenAPI 3

@@ -27,7 +27,7 @@ hooks:
    - 判定:
      - `confirmed` … 自分の手順で再現できた。severity が大げさ・控えめなら直す（理由を書く）
      - `false-positive` … 再現しない／仕様どおり（docs/api.md・CLAUDE.md に書いてある）／届かないコード
-     - `needs-human` … 標的では試せない（本物の LLM・外部取得・Issue 実装機能・本番の設定が要る）か、判断が要る
+     - `needs-human` … 標的では試せない（本物の LLM・外部取得・Issue の発行・本番の設定が要る）か、判断が要る
    - frontmatter の `status` を Edit で書き換え、本文の末尾に次を足す:
      ```
      ## 検証（sec-verifier）

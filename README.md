@@ -1,132 +1,162 @@
-# yomu
+<div align="center">
 
-**論文を集めて、読んで、理解するための、手元で動く論文リーダー**です。英語が苦手でも読めるように作っています。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+  <img src="docs/images/logo.svg" alt="Yomu" width="320">
+</picture>
 
-arXiv の論文や手元の PDF を開いて、読んだ論文・後で読む論文・読んだ位置を管理できます。
-本文の単語をダブルクリックすると訳が、英文を選んで <kbd>E</kbd> を押すと和訳・文の構造・文法の解説が、数式を選ぶと記号の意味や式の読み解きが、論文の横に日本語で表示されます。
-AI は手元の MacBook Air で動かすので、API キーや利用料は必要ありません。
+### 論文は、原文で読む。
 
-![yomu の画面。左の論文で選んだ英文の和訳とスラッシュリーディングが、右に表示されている](docs/images/screenshot.png)
+選んだ一文だけを、その場で解き明かす。<br>
+自分の Mac で LLM まで動く、セルフホスト型の論文リーダー。
 
-<sub>表示している論文: Vaswani et al., "Attention Is All You Need"（[arXiv:1706.03762](https://arxiv.org/abs/1706.03762)）。解説はローカル LLM（gemma4:e4b-it-qat）が生成したものです。</sub>
+<sub>A self-hosted paper reader with a local LLM, built in Rust and WebAssembly.</sub>
 
-## できること
+[![License: MIT](https://img.shields.io/badge/license-MIT-4f5bd5?style=flat-square)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-2024-14171c?style=flat-square&logo=rust)](https://www.rust-lang.org)
+[![UI: egui + WebAssembly](https://img.shields.io/badge/UI-egui%20%2B%20WebAssembly-14171c?style=flat-square&logo=webassembly&logoColor=white)](https://github.com/emilk/egui)
+[![LLM: Ollama](https://img.shields.io/badge/LLM-Ollama-e08a00?style=flat-square&logo=ollama)](https://ollama.com)
 
-全文を翻訳するのではなく、原文を読みながら、わからない所だけを調べる使い方を想定しています。
+[はじめる](#はじめる) ・ [機能](#機能) ・ [仕組み](#仕組み) ・ [ドキュメント](#ドキュメント)
 
-### 論文を集める・管理する
+</div>
 
-- **arXiv の論文を開く・探す** — URL や ID を貼るか、キーワードで arXiv を検索して開きます。本文と図は手元に保存するので、2 回目からはすぐに開けます
-- **PDF を読む** — 手元の PDF をアップロードして、見た目のまま読めます。arXiv の論文と同じように語・文を選んで調べられます（PDF は自分だけが見られます）
-- **見た論文・後で読む** — 開いた論文は「見た論文」に残り、気になる論文は「後で読む」に積んでおけます
-- **読んだ位置と目次** — 付箋（📌）で「ここまで読んだ」を残し、次に開くと続きから読めます。目次と読んだ割合も出ます
-- **引用の覗き見** — 本文の引用番号を押すと、読んでいる場所を動かさずに参考文献を確かめられます
-- **知識として残す** — 解説から用語と要点を整理して保存し、あとで意味の近い解説・質問に添えます（RAG）
-- **複数の利用者** — アカウントごとに、見た論文・後で読む・付箋・単語帳・履歴を分けて持てます
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/reader-dark.png">
+  <img src="docs/images/reader-light.png" alt="論文の一文を選ぶと、右のペインに和訳と文の区切りが表示される">
+</picture>
 
-### 読んで理解する
+## なぜ Yomu か
 
-- **単語を調べる** — 手元の辞書（約 4.6 万語）で引きます。辞書にない語は、AI が文脈に合わせて訳します（「AI 訳」と表示）
-- **英文の解説** — 和訳、文法タグ、文の構造・文法ポイント・語句の順に表示します。和訳は約 1 秒で出はじめます（M2 / 16GB で計測）
-- **スラッシュリーディング** — 英文を意味のまとまりで区切り、語順どおりに訳します
-- **学校で習う文法用語** — 「分詞構文」「関係副詞」「第5文型」などの呼び方で解説します。
-- **数式の解説** — 本文の数式を選ぶと、記号の意味・式の読み解き・本文とのつながりを説明します
-- **学術的な解説** — 選んだときだけ、概念・背景・論文の中での位置づけの解説に切り替えられます
-- **続けて質問する** — 解説のあとに AI に質問できます。設定すれば、必要なときだけ Web 検索の結果を出典つきで添えられます
-- **記録** — 単語帳、調べた履歴、学習ランキングがあります。解説は保存されるので、2 回目はすぐに表示されます
+全文翻訳は速い。ただ、著者がどう論を組み立てたかは訳文に残りません。<br>
+Yomu は原文を主役に置き、知りたい所だけを横で解説します。
 
-### どこからでも
+- **読む手が止まらない** — 選んだ瞬間に辞書が引け、解説は書けた所から流れてきます。別のタブへ移る必要はありません
+- **LLM は手元で動く** — 解説も質問もローカル LLM が答えます。API キーも従量課金も不要です
+- **読んだ論文が資産になる** — 付箋、メモ、タグ、論文グラフ。読んだあとも、論文どうしのつながりから辿れます
 
-- **iPhone でも読める** — [Tailscale](https://tailscale.com) を使うと、iPhone から自分の Mac につないで読めます
+## 機能
 
-AI の解説や訳には、誤りが含まれることがあります。
+### 読む
 
-## 動く仕組み
+| できること | 内容 |
+|:--|:--|
+| **一文を解剖する** | 和訳、スラッシュリーディング、構文、文法、語句。知りたい深さまで |
+| **数式を読み解く** | 記号の意味から、式が本文で果たす役割まで |
+| **背景をつかむ** | 「学術」に切り替えると、概念や論文の中での位置づけを解説 |
+| **そのまま質問する** | 解説の続きから LLM と対話。必要なら Web 検索の結果を出典つきで添付（要設定） |
+| **単語は即答** | 約 4.6 万語のローカル辞書。載っていない語は文脈から LLM が訳します |
+| **引用を覗く** | 引用番号を押すと、読んでいる場所のまま参考文献を表示 |
 
-サーバー、辞書、AI、データベースは、すべて MacBook Air（M2 / 16GB）1 台で動かします。
-調べた単語や英文を、クラウドの AI に送ることはありません。
-論文は arXiv から取得して保存するので、2 回目からは保存したものを表示します。
-不具合や要望をアプリから書いて、GitHub・GitLab の Issue にする機能もあります（既定は無効。送る前に内容を確認できます）。
+### 集める・つなげる
 
-Rust で書いていて、サーバーは axum、解説画面は egui（WebAssembly）です。
+![Transformer から GPT-3、ViT、CLIP などへの派生を年代順に並べた系統図](docs/images/lineage.png)
 
-### ネットワーク構成
+- **まとめて検索** — arXiv と OpenAlex を横断。arXiv・bioRxiv・medRxiv・ChemRxiv は URL から直接開けます
+- **論文グラフと系統図** — 引用と派生を可視化。系統図はローカル LLM での自動生成にも対応
+- **ライブラリ** — 後で読む、付箋、タグ、Markdown のメモ。次に開けば、続きから始まります
+- **チームで共有** — 論文、論文グラフ、系統図をグループ単位で公開。単語帳や履歴はアカウントごとに分かれます
+- **AI エージェント連携** — 調査結果を JSON / ZIP で取り込み。[WebMCP](docs/usage.md) にも対応
 
-```mermaid
-flowchart LR
-    phone["iPhone などのブラウザ<br>（同じ tailnet 内）"]
+### どこでも
 
-    subgraph mac["MacBook Air"]
-        browser["Mac のブラウザ"]
-        ts["tailscale serve<br>（任意）"]
-        server["yomu サーバー（axum）<br>127.0.0.1:8080"]
-        llm["Ollama などの LLM<br>127.0.0.1:11434"]
-        db[("SQLite<br>辞書・キャッシュ・履歴")]
-    end
+<table>
+<tr>
+<td width="25%"><img src="docs/images/phone-select.png" alt="スマホで論文の一文を選んだ画面"></td>
+<td width="25%"><img src="docs/images/phone-explain.png" alt="スマホで解説を開いた画面"></td>
+<td valign="middle">
 
-    arxiv["arXiv<br>arxiv.org<br>export.arxiv.org"]
+**スマホでも、PC と同じ体験を。**
 
-    phone -->|"HTTPS（tailnet 内だけ）"| ts
-    ts -->|HTTP| server
-    browser -->|HTTP| server
-    server -->|"HTTP（Mac の中だけ）"| llm
-    server --> db
-    server -->|"HTTPS: 論文・図の取得、検索"| arxiv
-```
+[Tailscale](https://tailscale.com) を使えば、インターネットに公開せずに外出先の iPhone から自分の Mac へ。
 
-- サーバーと LLM は `127.0.0.1` で待ち受けます。ほかの端末からつなぐ場合は `tailscale serve` を使い、インターネットには公開しません
-- LLM は、ほかの端末に直接公開しません。解説の依頼は、必ず yomu サーバーを経由します
-- ブラウザは arXiv に直接アクセスせず、論文と図は yomu サーバーから受け取ります（「原文」や本文中の外部リンクを開く場合を除く）
-- この図は、アプリを使うときの通信です。セットアップ、[自動更新](docs/operations.md#自動更新github-の-main-に入ったら反映する)、[実験モード](docs/webllm.md)の準備では、別に外部からダウンロードします
+PDF は本文の列を検出し、余白を除いて画面幅いっぱいに表示します。二段組も、上から下へ読むだけ。
+
+</td>
+</tr>
+</table>
 
 ## はじめる
 
-必要なもの: Mac、[rustup](https://rustup.rs)、[Homebrew](https://brew.sh)、モデル用の空き容量（約 6GB）
+Mac、[rustup](https://rustup.rs)、[Homebrew](https://brew.sh) と、モデル用に約 7 GB の空き容量を用意してください。開発と動作確認は MacBook Air（M2 / 16 GB）で行っています。
+
+**1. ソースとモデルを用意する**
 
 ```sh
 git clone --recurse-submodules https://github.com/Baker-Tanaka/yomu-server.git
 cd yomu-server
 
-# 必要なツール
 brew install trunk ollama
-ollama serve                      # このターミナルは開いたままにして、続きは別のターミナルで
+brew services start ollama
+ollama pull gemma4:e4b-it-qat     # 解説
+ollama pull embeddinggemma        # 知識の検索（RAG）
 ```
+
+**2. 辞書を入れてビルドする**
 
 ```sh
-# 別のターミナルで、yomu-server に移動してから
-ollama pull gemma4:e4b-it-qat
-ollama pull embeddinggemma        # 知識（RAG）の検索用。使わないなら .env で EMBED_MODEL= を空にする
-
-# 辞書
 git clone --depth 1 https://github.com/kujirahand/EJDict data/EJDict
 cargo run -p import-dict --release
-
-# ビルドして起動
-(cd crates/web && trunk build)
-cargo run -p paper-reader-server
+(cd crates/web && trunk build --release)
 ```
 
-http://127.0.0.1:8080 を開き、`https://arxiv.org/abs/1706.03762` を貼って「開く」。
-例の "Attention Is All You Need" が開きます。arXiv から開けるのは HTML 版がある論文です。それ以外の論文は、PDF をアップロードすれば読めます（PDF は Rust の hayro で描くので、追加の準備は要りません）。
+**3. 起動する**
+
+```sh
+cargo run -p paper-reader-server --release
+```
+
+<http://127.0.0.1:8080> を開いて管理者アカウントを作り、論文の URL を貼れば準備完了です。最初の一本には [Attention Is All You Need](https://arxiv.org/abs/1706.03762) をどうぞ。
+
+モデルの変更や設定は[セットアップ](docs/setup.md)、Linux サーバーで動かす場合は [Docker](docs/docker.md)、自動起動と iPhone からの接続は[常時稼働](docs/operations.md)へ。
+
+## 仕組み
+
+```mermaid
+flowchart LR
+    phone["iPhone・ほかの端末"]
+    browser["Mac のブラウザ"]
+
+    subgraph mac["あなたの Mac"]
+        ts["Tailscale Serve<br>（任意）"]
+        server["Yomu サーバー<br>axum"]
+        llm["ローカル LLM<br>Ollama / llama.cpp"]
+        db[("SQLite<br>辞書・論文・記録")]
+    end
+
+    papers["arXiv・bioRxiv<br>medRxiv・ChemRxiv<br>OpenAlex"]
+
+    phone -->|"HTTPS / tailnet"| ts --> server
+    browser --> server
+    server <--> llm
+    server <--> db
+    server -->|"論文の取得・検索"| papers
+```
+
+- **Rust で一貫** — サーバーは axum、UI は egui。PDF の描画も Rust 製の [hayro](https://github.com/LaurenzV/hayro) を WebAssembly で動かしています
+- **待たせない** — 解説は SSE で逐次表示。一度取得した論文と生成した解説は SQLite から返します
+- **外へ出るものを絞る** — サーバーと LLM は既定で `127.0.0.1` だけで待ち受け、解説のために本文をクラウドへ送ることはありません
+
+外部との通信は、論文の取得・検索と、自分で有効にした機能（Web 検索、GitHub / GitLab への Issue 作成）に使います。
+
+> [!NOTE]
+> LLM の訳と解説には誤りが含まれることがあります。辞書の訳と区別できるよう、「AI 訳」「AI 解説」と表示しています。
 
 ## ドキュメント
 
-| ドキュメント | 内容 |
-| --- | --- |
-| [使い方](docs/usage.md) | 操作と機能のすべて |
-| [セットアップ](docs/setup.md) | 必要な環境、辞書、モデルの選び方、設定 |
-| [常時稼働](docs/operations.md) | 自動起動・自動更新、iPhone から使う |
-| [Docker](docs/docker.md) | Ubuntu などの Linux サーバーで動かす（任意） |
-| [文法タグ](docs/grammar.md) | 文法項目の定義と、判定の仕組み |
-| [不具合・要望](docs/feedback.md) | どの画面の 💬 からも不具合・要望を書いて GitHub・GitLab の Issue にし、Issue の一覧を見る（既定は無効） |
-| [実験モード](docs/webllm.md) | iPhone などの GPU で LLM を動かす |
-| [API](docs/api.md) | サーバーの API |
-| [開発](docs/development.md) | 構成、テスト |
+| 使う | 動かす | 開発する |
+|:--|:--|:--|
+| [使い方](docs/usage.md) | [セットアップ](docs/setup.md) | [開発ガイド](docs/development.md) |
+| [文法タグ](docs/grammar.md) | [常時稼働](docs/operations.md) | [コードの規約](docs/conventions.md) |
+| [フィードバック](docs/feedback.md) | [Docker](docs/docker.md) | [API](docs/api.md) |
+| [実験: 端末の GPU で LLM](docs/webllm.md) | | [セキュリティテスト](docs/security-testing.md) |
 
-不具合や要望は [Issue](https://github.com/Baker-Tanaka/yomu-server/issues) で受け付けています。
+## コントリビュート
+
+バグ報告、機能の提案、プルリクエストを歓迎します。まずは [Issue](https://github.com/Baker-Tanaka/yomu-server/issues) へ。ビルドとテストの手順は[開発ガイド](docs/development.md)にあります。
 
 ## ライセンス
 
-ソースコードは [MIT License](LICENSE) です。
-辞書の [EJDict-hand](https://github.com/kujirahand/EJDict) はパブリックドメイン（CC0 1.0）、
-フォントの [Noto Sans JP](https://github.com/notofonts/noto-cjk) は SIL Open Font License 1.1 です。
+[MIT License](LICENSE)
+
+辞書データは [EJDict-hand](https://github.com/kujirahand/EJDict)（CC0 1.0）、日本語フォントとロゴの「読」の字形は [Noto Sans JP](https://github.com/notofonts/noto-cjk)（SIL OFL 1.1）です。スクリーンショットの論文は Vaswani et al., [“Attention Is All You Need”](https://arxiv.org/abs/1706.03762)、解説は `gemma4:e4b-it-qat` の出力です。

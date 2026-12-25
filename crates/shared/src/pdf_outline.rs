@@ -26,6 +26,9 @@ pub struct OutlineEntry {
     pub page: u32,
     /// ページの中の位置（点。上から）
     pub y: f32,
+    /// 見出しの左端（点。2 段組で、どちらの段かを分ける）
+    #[serde(default)]
+    pub x: f32,
 }
 
 /// 1 ページから拾った見出しの候補。
@@ -34,6 +37,7 @@ pub struct HeadingCandidate {
     pub title: String,
     /// 番号（「2.1」なら [2, 1]、「III」なら [3]）。番号の無い決まった見出しは空
     pub number: Vec<u32>,
+    pub x: f32,
     pub y: f32,
 }
 
@@ -98,6 +102,7 @@ pub fn page_headings(glyphs: &[TextGlyph]) -> Vec<HeadingCandidate> {
             Some(HeadingCandidate {
                 title,
                 number,
+                x: glyphs[a].x0,
                 y: glyphs[a..=b].iter().map(|g| g.y0).fold(f32::MAX, f32::min),
             })
         })
@@ -187,6 +192,7 @@ pub fn build_outline(pages: &[(u32, Vec<HeadingCandidate>)]) -> Vec<OutlineEntry
                 title: c.title.clone(),
                 level,
                 page: *page,
+                x: c.x,
                 y: c.y,
             });
             if out.len() >= MAX_OUTLINE_ENTRIES {
@@ -303,6 +309,7 @@ mod tests {
         HeadingCandidate {
             title: title.into(),
             number: number.to_vec(),
+            x: 0.0,
             y: 0.0,
         }
     }

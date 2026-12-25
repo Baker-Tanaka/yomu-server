@@ -64,9 +64,20 @@ mod paper_qr;
 mod pdf_app;
 #[cfg(target_arch = "wasm32")]
 mod pdf_engine;
+#[cfg(target_arch = "wasm32")]
 mod pdf_guide;
 #[cfg(target_arch = "wasm32")]
+mod pdf_lens;
+#[cfg(target_arch = "wasm32")]
+mod pdf_reading;
+#[cfg(target_arch = "wasm32")]
+mod pdf_select;
+#[cfg(target_arch = "wasm32")]
+mod pdf_state;
+#[cfg(target_arch = "wasm32")]
 mod pdf_toc;
+#[cfg(target_arch = "wasm32")]
+mod pdf_touch;
 #[cfg(target_arch = "wasm32")]
 mod pdf_ui;
 #[cfg(target_arch = "wasm32")]

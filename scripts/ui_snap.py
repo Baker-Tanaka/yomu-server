@@ -65,6 +65,8 @@ VIEWS = {
     "mobile": {"width": 390, "height": 844, "mobile": True},
     # iPhone 15 の Safari（縦）。ツールバーとアドレスバーを除いた表示域
     "iphone15": {"width": 393, "height": 659, "mobile": True},
+    # スマホを横にしたとき（スライド・本文の「読む」表示）
+    "phone-land": {"width": 844, "height": 390, "mobile": True},
 }
 BROWSERS = [
     "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
@@ -569,6 +571,21 @@ def do_step(c: CDP, step: dict, mobile: bool, out: Path, res: dict, view: str, t
                 c.pump(0.03)
         c.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
         c.pump(step.get("after", 500) / 1000)
+    elif "fingers" in step:
+        # {"fingers": [[[x, y], …], [[x, y], …]], "n": 12, "hold": 0.3} 指（1 本でも 2 本でも）を始めの位置から終わりの位置まで動かす
+        # hold は離す前に止める秒（止めれば慣性が付かない）
+        begin, end = step["fingers"]
+        points = lambda k: [{"id": i, "x": a[0] + (b[0] - a[0]) * k, "y": a[1] + (b[1] - a[1]) * k}
+                            for i, (a, b) in enumerate(zip(begin, end))]
+        n = step.get("n", 12)
+        c.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": points(0)})
+        c.pump(0.05)
+        for i in range(1, n + 1):
+            c.call("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": points(i / n)})
+            c.pump(0.025)
+        c.pump(step.get("hold", 0))
+        c.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        c.pump(step.get("after", 900) / 1000)
     elif any(k.startswith("a11y_") for k in step):
         a11y_step(c, step, res)
     elif "eval" in step:

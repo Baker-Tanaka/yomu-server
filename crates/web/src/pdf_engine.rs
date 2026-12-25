@@ -185,6 +185,9 @@ fn on_message(message: &JsValue) {
             entries,
             words,
         } => crate::pdf_app::on_outline(doc, req, entries, words),
+        WorkerResponse::Measured { doc, req, pages } => {
+            crate::pdf_app::on_measured(doc, req, pages);
+        }
         WorkerResponse::Error {
             doc,
             req: Some(req),

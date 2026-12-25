@@ -1109,6 +1109,25 @@ pub fn load_theme() -> ThemeChoice {
     }
 }
 
+/// 今の画面が暗い配色か（<html data-theme>。無ければ OS の設定）。
+pub fn is_dark() -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let chosen = window
+        .document()
+        .and_then(|d| d.document_element())
+        .and_then(|e| e.get_attribute("data-theme"));
+    match chosen.as_deref() {
+        Some(theme) => theme == "dark",
+        None => window
+            .match_media("(prefers-color-scheme: dark)")
+            .ok()
+            .flatten()
+            .is_some_and(|m| m.matches()),
+    }
+}
+
 /// 論文ペインの配色を切り替えて保存する（<html data-theme>。System なら属性を外して OS に従う）。
 pub fn apply_theme(choice: ThemeChoice) {
     let Some(window) = web_sys::window() else {

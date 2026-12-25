@@ -104,7 +104,12 @@ impl Reading {
     }
 
     /// 「☰ 目次」のボタンと一覧。項目を押したら移る先（ページは 1 から, ページの中の点）。
-    pub(crate) fn menu(&self, ui: &mut egui::Ui, p: &Palette, now_ms: f64) -> Option<(u32, f32)> {
+    pub(crate) fn menu(
+        &self,
+        ui: &mut egui::Ui,
+        p: &Palette,
+        now_ms: f64,
+    ) -> Option<crate::pdf_state::Point> {
         let mut jump = None;
         ui.menu_button("\u{E2F0} 目次", |ui| {
             ui.set_min_width(260.0);
@@ -143,7 +148,11 @@ impl Reading {
                         .show(ui, |ui| {
                             for e in entries {
                                 if entry_row(ui, p, e) {
-                                    jump = Some((e.page, e.y));
+                                    jump = Some(crate::pdf_state::Point {
+                                        page: e.page,
+                                        x: Some(e.x),
+                                        y: e.y,
+                                    });
                                     ui.close();
                                 }
                             }

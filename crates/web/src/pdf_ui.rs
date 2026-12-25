@@ -1,27 +1,27 @@
 //! PDF ビューア（pdf_app.rs）の表示と操作: 道具の行・ページ・拡大縮小・文字の選択・選択のメニュー。
 
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Vec2};
-use paper_reader_shared::Mode;
+use paper_reader_shared::pdf_layout::{Anchor, Slice};
 use paper_reader_shared::pdf_panels::Step;
-use paper_reader_shared::pdf_text::{
-    bounds_of, context_of, glyph_at, image_at, nearest_glyph, secondary_click_range, text_of,
-    word_range,
-};
 use paper_reader_shared::zoom::{MAX_ZOOM, MIN_ZOOM, step_zoom, zoom_label};
 
-use crate::dom::{SelectionInfo, Shortcut};
-use crate::pdf_app::{Dark, Event, PAD_PT, RERENDER_DELAY, Sel, View};
+use crate::dom::Shortcut;
 use crate::pdf_guide::{self, Ask};
+use crate::pdf_reading::{self, Geo, Mode, geo};
+use crate::pdf_select::{draw_selection, select, sync_menu};
+use crate::pdf_state::{Dark, Event, Point, RERENDER_DELAY, Sel, View};
+use crate::pdf_touch;
 use crate::theme::{self, Palette};
 
 /// 道具の行に残り時間を出すのに要る、右側の空き（px）
 const ETA_MIN_ROOM: f32 = 150.0;
-/// 縦のスクロールバーの分（幅に合わせるときに引く）
-const SCROLLBAR: f32 = 12.0;
-/// ホイール・ピンチの拡大の効き（egui の zoom_delta をこの乗にする。マウスの 1 目盛りで約 1.3 倍）
+/// ホイール・トラックパッドの拡大の効き（egui の zoom_delta をこの乗にする。マウスの 1 目盛りで約 1.3 倍）
+/// 2 本の指のピンチは、指に付いて動くようそのまま使う（pdf_touch.rs）
 const ZOOM_SPEED: f32 = 0.27;
-/// 長押しのあと、範囲を広げ始める指の動き（画面の px）
-const TOUCH_SLOP: f32 = 8.0;
+/// 移った先の上に空ける余白（点）
+const JUMP_PAD: f32 = 16.0;
+/// 列の外にあるものの印の幅（画面の px）
+const MARK_W: f32 = 3.0;
 /// 指で押した画像を拡大して見せるまでの時間（秒。egui のダブルクリックの間隔 0.3 秒より少し長く）
 const IMAGE_TAP_DELAY: f64 = 0.32;
 /// 付箋の印の幅の半分と高さ（画面の px）
@@ -47,7 +47,11 @@ pub fn show(view: &mut View, ui: &mut egui::Ui, events: &mut Vec<Event>) {
     };
     // 目次は最初のページを描いてから頼む（Worker が全ページを読むあいだ、最初の表示を待たせない）
     quote_from_link(view);
-    if view.reading.needs_request() && view.tex.iter().any(Option::is_some) {
+    // 列の割り出し（スマホの「読む」表示）は、もっと先に済ませる
+    if view.reading.needs_request()
+        && view.tex.iter().any(Option::is_some)
+        && !view.reading_view.is_sampling()
+    {
         let req = view.take_req();
         view.reading.request(view.doc, req);
     }
@@ -79,7 +83,8 @@ fn read_aloud(view: &mut View) {
     }
     view.ensure_text(i);
     if let Some(glyphs) = view.glyphs(i) {
-        let text = text_of(glyphs, 0, glyphs.len().saturating_sub(1));
+        let text =
+            paper_reader_shared::pdf_text::text_of(glyphs, 0, glyphs.len().saturating_sub(1));
         crate::a11y::set_pdf_text(page, &text);
         view.read_page = page;
     }
@@ -92,13 +97,13 @@ fn quote_from_link(view: &mut View) {
     };
     view.ensure_text(page);
     match &view.text[page] {
-        crate::pdf_app::PageText::Ready(glyphs) => {
+        crate::pdf_state::PageText::Ready(glyphs) => {
             if let Some((a, b)) = paper_reader_shared::pdf_text::find_text(glyphs, &quote) {
                 view.sel = Some(Sel { page, a, b });
             }
             view.pending_quote = None;
         }
-        crate::pdf_app::PageText::Failed => view.pending_quote = None,
+        crate::pdf_state::PageText::Failed => view.pending_quote = None,
         _ => {}
     }
 }
@@ -119,6 +124,11 @@ fn toolbar(view: &mut View, ui: &mut egui::Ui, p: &Palette, now: f64) {
                     Some(g) => {
                         let ends = (g.at_start, g.at_end);
                         guide_buttons(view, ui, ends);
+                    }
+                    None if crate::touch_select::is_touch_device()
+                        && view.reading_view.is_ready() =>
+                    {
+                        mode_switch(view, ui, now);
                     }
                     None => zoom_buttons(view, ui, now),
                 }
@@ -151,6 +161,29 @@ fn toolbar(view: &mut View, ui: &mut egui::Ui, p: &Palette, now: f64) {
                 });
             });
         });
+}
+
+/// 指の画面: 本文の列だけの「読む」表示と、紙面の切り替え（ダブルタップでも）。
+fn mode_switch(view: &mut View, ui: &mut egui::Ui, now: f64) {
+    let before = if view.reading_view.is_reading() {
+        Mode::Read
+    } else {
+        Mode::Paper
+    };
+    let mut mode = before;
+    theme::segmented(
+        ui,
+        &mut mode,
+        &[(Mode::Read, "読む"), (Mode::Paper, "紙面")],
+    );
+    if mode != before && !view.touch.is_animating() {
+        let avail = view.last_avail;
+        // 道具の行で選んだものだけを、次に開いたときの表示として覚える（ダブルタップは一時的に見るだけ）
+        view.reading_view.choose(mode);
+        // 画面の上の方で読んでいる所を保つ
+        pdf_touch::toggle(view, avail, Vec2::new(avail.x / 2.0, avail.y * 0.2), now);
+        ui.ctx().request_repaint();
+    }
 }
 
 fn zoom_buttons(view: &mut View, ui: &mut egui::Ui, now: f64) {
@@ -241,37 +274,37 @@ fn keys(view: &mut View, ctx: &egui::Context, now: f64, events: &mut Vec<Event>)
 
 // ───────────── 拡大縮小 ─────────────
 
-/// 中身の幅（表示より狭ければ表示の幅にし、ページは真ん中に置く）。
-fn content_width(view: &View, avail_w: f32, scale: f32) -> f32 {
-    avail_w.max((view.max_w + 2.0 * PAD_PT) * scale)
-}
-
-/// いちばん幅の広いページの左端（中身の座標）。ページはみな真ん中に置くので、横の位置はこれを基準にする。
-fn left_edge(view: &View, avail_w: f32, scale: f32) -> f32 {
-    (content_width(view, avail_w, scale) - view.max_w * scale) / 2.0
-}
-
 /// 拡大率を変え、`anchor`（画面の座標。None なら表示の真ん中）の下にある位置を保つようスクロールを決める。
 fn zoom_about(view: &mut View, zoom: f32, anchor: Option<Pos2>, now: f64) {
     // 自分で拡大率を変えたら、ダブルタップの拡大はやめる（その場所のまま、自由に動かせる）
     view.guide = None;
     view.guide_ask = None;
+    let avail = view.last_avail;
+    let drawn = view.last_scale > 0.0 && view.last_inner.is_finite();
+    let at = if drawn {
+        anchor.unwrap_or(view.last_inner.center()) - view.last_inner.min
+    } else {
+        Vec2::ZERO
+    };
+    if view.reading_view.is_reading() {
+        let Some(l) = pdf_reading::to_paper(view, avail, at) else {
+            return;
+        };
+        let ratio = zoom / view.zoom;
+        view.set_zoom_unsaved(l.zoom, now);
+        view.last_offset = l.offset;
+        return zoom_about(view, l.zoom * ratio, anchor, now);
+    }
+    let old = geo(view, avail);
     let old_zoom = view.zoom;
-    let old_scale = view.last_scale;
     view.set_zoom(zoom, now);
-    if old_scale <= 0.0 || !view.last_inner.is_finite() || (view.zoom - old_zoom).abs() < 1e-6 {
+    if !drawn || (view.zoom - old_zoom).abs() < 1e-6 {
         return;
     }
-    let new_scale = old_scale / old_zoom * view.zoom;
-    let avail_w = view.last_avail_w;
-    let anchor = anchor.unwrap_or(view.last_inner.center()) - view.last_inner.min;
-    let off = view.last_offset;
-    // 中身の座標 → ページの点の座標（横は幅の広いページの左端から）→ 新しい倍率の中身の座標
-    let x_pt = (off.x + anchor.x - left_edge(view, avail_w, old_scale)) / old_scale;
-    let y_pt = (off.y + anchor.y) / old_scale;
-    let x = left_edge(view, avail_w, new_scale) + x_pt * new_scale;
-    let y = y_pt * new_scale;
-    view.jump(Vec2::new((x - anchor.x).max(0.0), (y - anchor.y).max(0.0)));
+    let new = geo(view, avail);
+    let point = (view.last_offset + at - Vec2::new(old.left, 0.0)) / old.scale;
+    let offset = point * new.scale + Vec2::new(new.left, 0.0) - at;
+    view.jump(offset.max(Vec2::ZERO));
 }
 
 // ───────────── ページ ─────────────
@@ -286,49 +319,46 @@ fn pages(
 ) {
     let ctx = ui.ctx().clone();
     let avail = ui.available_size();
-    let fit = ((avail.x - SCROLLBAR) / (view.max_w + 2.0 * PAD_PT)).max(0.05);
+    let touch = crate::touch_select::is_touch_device();
+    pdf_reading::request_measures(view);
+    keep_place_on_resize(view, avail);
+    view.last_avail = avail;
 
-    // Ctrl（⌘）＋ホイール・ピンチ（egui が zoom_delta にまとめる）。ポインタの位置を中心に
-    let (zoom_delta, hover) = ctx.input(|i| (i.zoom_delta(), i.pointer.hover_pos()));
-    if (zoom_delta - 1.0).abs() > 1e-4
+    // Ctrl（⌘）＋ホイール・トラックパッドのピンチ。ポインタの位置を中心に
+    let (zoom_delta, hover, fingers) = ctx.input(|i| {
+        (
+            i.zoom_delta(),
+            i.pointer.hover_pos(),
+            i.multi_touch().is_some(),
+        )
+    });
+    if !(touch && fingers)
+        && (zoom_delta - 1.0).abs() > 1e-4
         && let Some(at) = hover.filter(|h| view.last_inner.contains(*h))
     {
         zoom_about(view, view.zoom * zoom_delta.powf(ZOOM_SPEED), Some(at), now);
     }
-    pdf_guide::follow_finger(view, &ctx, |at| {
-        ctx.layer_id_at(at).is_some_and(|l| l != ui.layer_id())
-    });
-    pdf_guide::update(view, &ctx, avail, fit, now);
-    let scale = fit * view.zoom;
+    let over_popup = |at| ctx.layer_id_at(at).is_some_and(|l| l != ui.layer_id());
+    if touch {
+        pdf_touch::update(view, &ctx, avail, now, over_popup);
+    }
+    pdf_guide::follow_finger(view, &ctx, over_popup);
+    pdf_guide::update(view, &ctx, avail, now);
+    jumps(view, avail);
 
-    let content = Vec2::new(content_width(view, avail.x, scale), view.total_h * scale);
+    let g = geo(view, avail);
     let mut area = egui::ScrollArea::both()
         .id_salt(("pdf", view.doc))
         .auto_shrink([false, false])
         .scroll_source(egui::scroll_area::ScrollSource {
-            // 長押しで選んでいる間は、指のドラッグで範囲を広げる（スクロールしない）
-            // ダブルタップの拡大のあいだは、払う動きで次の位置へ移る
-            drag: if view.touch_selecting || view.guide.is_some() {
+            // 指の動きは pdf_touch.rs が決める（向きの固定・読む表示の横の固定）
+            drag: if touch || view.guide.is_some() {
                 egui::scroll_area::DragScroll::Never
             } else {
                 egui::scroll_area::DragScroll::OnTouch
             },
             ..Default::default()
         });
-    if let Some(page) = view.scroll_to_page.take() {
-        let i = page as usize - 1;
-        view.jump(Vec2::new(0.0, (view.tops[i] - PAD_PT / 2.0) * scale));
-    }
-    // 目次から: 見出しが上端の少し下に来るように
-    if let Some((page, y)) = view.scroll_to_point.take()
-        && let Some(top) = (page as usize)
-            .checked_sub(1)
-            .and_then(|i| view.tops.get(i))
-    {
-        // ページの頭の近くなら、ページへ移るときと同じ位置（前のページの下端を見せず、ページの番号がずれない）
-        let at = (top + y - PAD_PT).max(top - PAD_PT / 2.0).max(0.0) * scale;
-        view.jump(Vec2::new(view.last_offset.x, at));
-    }
     if let Some(offset) = view.scroll_offset {
         area = area.scroll_offset(offset);
         view.offset_frames = view.offset_frames.saturating_sub(1);
@@ -340,18 +370,22 @@ fn pages(
         area = area.scroll_offset(offset);
     }
     let out = area.show_viewport(ui, |ui, viewport| {
-        let sense = if crate::touch_select::is_touch_device() {
+        let sense = if touch {
             Sense::click()
         } else {
             Sense::click_and_drag()
         };
-        let (rect, resp) = ui.allocate_exact_size(content, sense);
-        let rects = page_rects(view, rect.min, content.x, scale);
-        draw_pages(view, ui, p, &rects, viewport, rect.min, scale, now, dark);
-        select(view, ui, &resp, &rects, scale, events);
-        draw_selection(view, ui, p, &rects, scale);
-        sync_menu(view, ui, &rects, scale);
+        let (rect, resp) = ui.allocate_exact_size(g.content, sense);
+        let place = Place {
+            origin: rect.min,
+            geo: g,
+        };
+        draw_pages(view, ui, p, place, viewport, now, dark);
+        select(view, ui, &resp, place, events);
+        draw_selection(view, ui, p, place);
+        sync_menu(view, ui, place);
     });
+    width_button(view, ui, out.inner_rect);
     // 指で押した画像は、ダブルタップでないと分かってから拡大して見せる
     if let Some((at, page, b)) = view.image_tap {
         if now - at >= IMAGE_TAP_DELAY {
@@ -363,387 +397,268 @@ fn pages(
     }
     view.last_inner = out.inner_rect;
     view.last_offset = out.state.clamped_offset();
-    view.last_scale = scale;
-    view.last_avail_w = avail.x;
+    view.last_scale = g.scale;
 }
 
-/// 各ページの画面の座標の枠。
-fn page_rects(view: &View, origin: Pos2, content_w: f32, scale: f32) -> Vec<Rect> {
-    view.pages
-        .iter()
-        .zip(&view.tops)
-        .map(|(page, top)| {
-            let size = Vec2::new(page.width, page.height) * scale;
-            let x = (content_w - size.x) / 2.0;
-            Rect::from_min_size(origin + Vec2::new(x, top * scale), size)
-        })
-        .collect()
+/// 画面の大きさが変わって（回した・シートや仕切りを動かした）倍率が変わるとき、上端に見えている所を保つ。
+fn keep_place_on_resize(view: &mut View, avail: Vec2) {
+    if view.last_avail.x <= 0.0 || view.guide.is_some() {
+        return;
+    }
+    let old = geo(view, view.last_avail);
+    let new = geo(view, avail);
+    if (old.scale - new.scale).abs() < 1e-4 && (old.left - new.left).abs() < 0.5 {
+        return;
+    }
+    view.touch.stop();
+    let from = view.scroll_offset.unwrap_or(view.last_offset);
+    let x = ((from.x - old.left) / old.scale * new.scale + new.left).max(0.0);
+    let to = Vec2::new(x, from.y / old.scale * new.scale);
+    view.last_offset = to;
+    view.jump(to);
 }
 
-#[allow(clippy::too_many_arguments)]
+/// 頼まれたページ・位置（目次・付箋・共有リンク）へ移る。
+fn jumps(view: &mut View, avail: Vec2) {
+    if view.scroll_to_page.is_none() && view.scroll_to_point.is_none() {
+        return;
+    }
+    let g = geo(view, avail);
+    view.touch.stop();
+    if let Some(page) = view.scroll_to_page.take()
+        && let Some(top) = view.layout().page_top(page as usize - 1)
+    {
+        let gap = if view.reading_view.is_reading() {
+            0.0
+        } else {
+            JUMP_PAD / 2.0
+        };
+        view.jump(Vec2::new(0.0, (top - gap).max(0.0) * g.scale));
+    }
+    // 目次・付箋から: 見出しが上端の少し下に来るように
+    if let Some(Point { page, x, y }) = view.scroll_to_point.take()
+        && let Some(page) = (page as usize)
+            .checked_sub(1)
+            .filter(|i| *i < view.pages.len())
+    {
+        let to = Anchor {
+            page,
+            x: x.unwrap_or(0.0),
+            y,
+        };
+        let top = view.layout().page_top(page).unwrap_or(0.0);
+        if let Some((_, y)) = view.layout().to_content(to) {
+            // ページの頭の近くなら、ページへ移るときと同じ位置（前のページの下端を見せず、ページの番号がずれない）
+            let at = (y - JUMP_PAD).max(top - JUMP_PAD / 2.0).max(0.0) * g.scale;
+            let x = if view.reading_view.is_reading() {
+                0.0
+            } else {
+                view.last_offset.x
+            };
+            view.jump(Vec2::new(x, at));
+        }
+    }
+}
+
+/// 紙面を拡大しているとき、その幅を本文の幅として覚えるボタン。決めた幅があれば、自動に戻すボタン。
+fn width_button(view: &mut View, ui: &egui::Ui, inner: Rect) {
+    let usable = crate::touch_select::is_touch_device()
+        && !view.reading_view.is_reading()
+        && view.guide.is_none()
+        && !view.touch.is_animating()
+        && view.sel.is_none();
+    let zoomed = view.zoom > 1.05;
+    if !usable || !(zoomed || view.reading_view.has_fixed_width()) {
+        return;
+    }
+    egui::Area::new(egui::Id::unique(("pdf_width", view.doc)))
+        .fixed_pos(inner.center_bottom() - Vec2::new(0.0, 12.0))
+        .pivot(egui::Align2::CENTER_BOTTOM)
+        .show(ui.ctx(), |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            if zoomed {
+                if theme::primary_button(ui, "この幅で読む", true).clicked() {
+                    pdf_reading::fix_width(view);
+                }
+            } else if theme::secondary_button(ui, "幅を自動に戻す").clicked() {
+                pdf_reading::unfix_width(view);
+            }
+        });
+}
+
+/// 並べたものの、画面での置き場所。
+#[derive(Clone, Copy)]
+pub(crate) struct Place {
+    /// 中身の左上（画面の座標）
+    pub origin: Pos2,
+    pub geo: Geo,
+}
+
+impl Place {
+    /// 画面の座標を、ページの点の座標に。ページの外なら縦にいちばん近いページ。
+    pub(crate) fn to_page(self, view: &View, at: Pos2) -> Option<Anchor> {
+        pdf_reading::anchor_at(view, self.geo, Vec2::ZERO, at - self.origin)
+    }
+
+    /// ページの点の枠を、画面の座標に。
+    pub(crate) fn to_screen(
+        self,
+        view: &View,
+        page: usize,
+        (x0, y0, x1, y1): (f32, f32, f32, f32),
+    ) -> Option<Rect> {
+        let b = paper_reader_shared::pdf_render::ImageBox { x0, y0, x1, y1 };
+        pdf_reading::to_screen(view, self.geo, self.origin, page, b)
+    }
+}
+
 fn draw_pages(
     view: &mut View,
     ui: &egui::Ui,
     p: &Palette,
-    rects: &[Rect],
+    place: Place,
     viewport: Rect,
-    origin: Pos2,
-    scale: f32,
     now: f64,
     dark: bool,
 ) {
     let ctx = ui.ctx();
-    let painter = ui.painter();
-    let visible = viewport.translate(origin.to_vec2());
-    // 少し先まで描いておく（スクロールしたときに白いページを見せない）
-    let ahead = visible.expand2(Vec2::new(0.0, visible.height()));
-    let keep_area = visible.expand2(Vec2::new(0.0, visible.height() * 2.0));
-    let want = scale * ctx.pixels_per_point();
-    let settled = now - view.zoom_changed > RERENDER_DELAY;
-    // 絵を残すページの範囲（見えている所の前後）
-    let mut keep: Option<(usize, usize)> = None;
-    let mut current = None;
-    for (i, r) in rects.iter().enumerate() {
-        if r.intersects(keep_area) {
-            keep = Some(keep.map_or((i, i + 1), |(a, b)| (a.min(i), b.max(i + 1))));
-        }
-        if current.is_none() && r.bottom() > visible.top() + 1.0 {
-            current = Some(i as u32 + 1);
-            view.page_frac = ((visible.top() - r.top()) / r.height().max(1.0)).clamp(0.0, 1.0);
-        }
-        if !r.intersects(ahead) {
-            continue;
-        }
-        view.ensure_render(i, want, dark, settled);
-        if r.intersects(visible) {
-            view.ensure_text(i);
-        }
-        let bg = if dark {
-            theme::PDF_DARK_PAGE
-        } else {
-            Color32::WHITE
-        };
-        painter.rect_filled(r.translate(Vec2::new(0.0, 1.5)), 2.0, p.card_stroke);
-        painter.rect_filled(*r, 0.0, bg);
-        match &view.tex[i] {
-            Some(t) => {
-                painter.image(
-                    t.tex.id(),
-                    *r,
-                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                    Color32::WHITE,
-                );
-            }
-            None => {
-                painter.text(
-                    r.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "…",
-                    egui::FontId::proportional(crate::theme::heading()),
-                    p.weak,
-                );
-            }
-        }
-        // 付箋（#112）: ページの左端に、貼った位置の印
-        if let Some(spot) = view.bookmark.filter(|b| b.page as usize == i + 1) {
-            let y = r.top() + spot.y * scale;
-            let mark = Rect::from_min_max(
-                Pos2::new(r.left() - BOOKMARK_MARK_W, y),
-                Pos2::new(r.left() + BOOKMARK_MARK_W, y + BOOKMARK_MARK_H),
-            );
-            painter.rect_filled(mark, 2.0, theme::BOOKMARK);
+    let scale = place.geo.scale;
+    let settled = now - view.zoom_changed > RERENDER_DELAY && !view.touch.is_animating();
+    let (y0, y1, h) = (
+        viewport.top() / scale,
+        viewport.bottom() / scale,
+        viewport.height() / scale,
+    );
+    let range = |a: f32, b: f32| -> Vec<Slice> {
+        let l = view.layout();
+        l.slices[l.visible(a, b)].to_vec()
+    };
+    // 少し先まで描いておく（スクロールしたときに白いページを見せない）。絵を残すのは見えている所の前後
+    let (seen, ahead, keep) = (
+        range(y0, y1),
+        range(y0 - h, y1 + h),
+        range(y0 - 2.0 * h, y1 + 2.0 * h),
+    );
+    if let Some(at) = view.layout().to_page(0.0, y0 + 1.0 / scale) {
+        view.current_page = at.page as u32 + 1;
+        view.page_frac = (at.y / view.pages[at.page].height.max(1.0)).clamp(0.0, 1.0);
+    }
+    for s in &seen {
+        view.ensure_text(s.page);
+    }
+    for s in seen.iter().chain(&ahead) {
+        view.ensure_render(s.page, scale * ctx.pixels_per_point(), dark, settled);
+    }
+    let reading = view.reading_view.is_reading();
+    for s in &ahead {
+        draw_slice(view, ui, p, place, s, dark);
+        if reading {
+            page_label(view, ui, p, place, s);
+            marks(view, ui, p, place, s);
         }
     }
-    view.current_page = current.unwrap_or(view.pages.len() as u32);
-    if let Some((a, b)) = keep {
-        view.release_far(a..b);
+    if let (Some(a), Some(b)) = (keep.first(), keep.last()) {
+        view.release_far(a.page..b.page + 1);
     }
     if !settled || view.pending.iter().any(Option::is_some) {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 }
 
-// ───────────── 選択 ─────────────
-
-/// 画面の座標を、ページの点の座標に。ページの外なら縦にいちばん近いページ。
-fn to_page(rects: &[Rect], at: Pos2, scale: f32) -> Option<(usize, f32, f32)> {
-    let i = rects.iter().position(|r| r.contains(at)).or_else(|| {
-        rects
-            .iter()
-            .enumerate()
-            .min_by(|a, b| {
-                let d = |r: &Rect| (r.center().y - at.y).abs();
-                d(a.1).total_cmp(&d(b.1))
-            })
-            .map(|(i, _)| i)
-    })?;
-    let r = rects[i];
-    Some((i, (at.x - r.min.x) / scale, (at.y - r.min.y) / scale))
-}
-
-/// 同じページの中で、点にいちばん近い文字（ドラッグで範囲を広げるとき）。
-fn glyph_on_page(view: &View, rects: &[Rect], page: usize, at: Pos2, scale: f32) -> Option<usize> {
-    let r = rects.get(page)?;
-    let (x, y) = ((at.x - r.min.x) / scale, (at.y - r.min.y) / scale);
-    nearest_glyph(view.glyphs(page)?, x, y)
-}
-
-fn select(
-    view: &mut View,
-    ui: &egui::Ui,
-    resp: &egui::Response,
-    rects: &[Rect],
-    scale: f32,
-    events: &mut Vec<Event>,
-) {
-    let pos = resp.interact_pointer_pos();
-    let touch = crate::touch_select::is_touch_device();
-    // 指のダブルタップ: その段を画面の幅に拡大する・元に戻す（#114）
-    if touch && resp.double_clicked() {
-        view.image_tap = None;
-        view.guide_ask = if view.guide.is_some() {
-            Some(Ask::Leave)
-        } else {
-            pos.and_then(|at| to_page(rects, at, scale))
-                .map(|(page, x, y)| Ask::Start { page, x, y })
-        };
-        ui.ctx().request_repaint();
-        return;
-    }
-    // 語を選ぶ（ダブルクリック・長押し）
-    if (resp.double_clicked() || resp.long_touched())
-        && let Some((page, x, y)) = pos.and_then(|at| to_page(rects, at, scale))
-        && let Some(glyphs) = view.glyphs(page)
-        && let Some(i) = glyph_at(glyphs, x, y)
-    {
-        let (a, b) = word_range(glyphs, i);
-        view.sel = Some(Sel { page, a, b });
-        view.drag_anchor = None;
-        if resp.long_touched() {
-            view.touch_selecting = true;
-            view.drag_anchor = Some((page, a));
-            view.touch_origin = pos;
-        }
-        commit(view, events);
-        return;
-    }
-    // 長押しのあと、指を離すまでドラッグで範囲を広げる
-    if view.touch_selecting {
-        let (down, at) = ui.input(|i| (i.pointer.primary_down(), i.pointer.interact_pos()));
-        // 指を置いたまま動かしたときだけ広げる（置いたままなら長押しで選んだ語のまま）。
-        // 指を離したフレームの位置は使わない（eframe が離した位置をずらして報告することがある）
-        let moved = down
-            && at
-                .zip(view.touch_origin)
-                .is_some_and(|(a, o)| a.distance(o) > TOUCH_SLOP);
-        if moved
-            && let (Some((page, anchor)), Some(at)) = (view.drag_anchor, at)
-            && let Some(g) = glyph_on_page(view, rects, page, at, scale)
-        {
-            let (wa, wb) = view
-                .sel
-                .map_or((anchor, anchor), |s| (s.a.min(s.b), s.a.max(s.b)));
-            // 選んだ語の端は保ったまま、指の側へ広げる
-            let (a, b) = if g < anchor {
-                (wb.max(anchor), g)
-            } else {
-                (wa.min(anchor), g)
-            };
-            view.sel = Some(Sel { page, a, b });
-        }
-        if !down {
-            view.touch_selecting = false;
-            view.drag_anchor = None;
-            commit(view, events);
-        }
-        ui.ctx().request_repaint();
-        return;
-    }
-    // マウスのドラッグで範囲を選ぶ
-    if resp.drag_started()
-        && let Some((page, x, y)) = pos.and_then(|at| to_page(rects, at, scale))
-        && let Some(i) = view.glyphs(page).and_then(|g| nearest_glyph(g, x, y))
-    {
-        view.drag_anchor = Some((page, i));
-        view.sel = Some(Sel { page, a: i, b: i });
-        view.menu_open = false;
-    }
-    if resp.dragged()
-        && let (Some((page, anchor)), Some(at)) = (view.drag_anchor, pos)
-        && let Some(g) = glyph_on_page(view, rects, page, at, scale)
-    {
-        view.sel = Some(Sel {
-            page,
-            a: anchor,
-            b: g,
-        });
-    }
-    if resp.drag_stopped() && view.drag_anchor.take().is_some() {
-        commit(view, events);
-        return;
-    }
-    // 画像を押したら拡大して見せる（#71）。画像の上ではポインタを虫眼鏡にする
-    let image_under = |view: &View, at: Pos2| {
-        let (page, x, y) = to_page(rects, at, scale)?;
-        let boxes = view.images.get(page)?;
-        image_at(boxes, x, y).map(|i| (page, boxes[i]))
-    };
-    if resp.hovered()
-        && let Some(at) = resp.hover_pos()
-        && image_under(view, at).is_some()
-    {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);
-    }
-    if resp.clicked()
-        && let Some((page, b)) = pos.and_then(|at| image_under(view, at))
-    {
-        if touch {
-            view.image_tap = Some((ui.input(|i| i.time), page, b));
-            ui.ctx().request_repaint();
-        } else {
-            view.request_image_zoom(page, b);
-        }
-        return;
-    }
-    // 右クリック: HTML の本文と同じく、その語を選んで（選択の中ならそのまま）メニューを出す
-    if resp.secondary_clicked()
-        && let Some((page, x, y)) = pos.and_then(|at| to_page(rects, at, scale))
-        && let Some(glyphs) = view.glyphs(page)
-        && let Some(i) = glyph_at(glyphs, x, y)
-    {
-        let current = view.sel.filter(|s| s.page == page).map(|s| (s.a, s.b));
-        let (a, b) = secondary_click_range(glyphs, current, i);
-        view.sel = Some(Sel { page, a, b });
-        view.drag_anchor = None;
-        commit(view, events);
-        view.menu_open = true;
-        view.menu_shown = false;
-        return;
-    }
-    // 何もない所を押したら選択を外す
-    if resp.clicked() && view.sel.is_some() {
-        view.sel = None;
-        view.committed = None;
-        view.menu_open = false;
-    }
-}
-
-/// 選んだ範囲を解説ペインに渡し、近くにメニューを出す（同じ範囲は何度も渡さない）。
-fn commit(view: &mut View, events: &mut Vec<Event>) {
-    let Some(sel) = view.sel else {
-        return;
-    };
-    if view.committed == Some(sel) {
-        return;
-    }
-    let Some(glyphs) = view.glyphs(sel.page) else {
-        return;
-    };
-    let text = text_of(glyphs, sel.a, sel.b);
-    if text.is_empty() {
-        return;
-    }
-    let context = context_of(glyphs, sel.a, sel.b);
-    view.menu_open = true;
-    view.menu_shown = false;
-    view.committed = Some(sel);
-    events.push(Event::Select(SelectionInfo {
-        mode: Mode::detect(&text),
-        text,
-        context,
-    }));
-}
-
-/// 選択のメニュー（HTML の本文と同じ DOM の #selection-menu）を出す・選択に合わせて動かす・閉じる。
-/// DOM に触るのは、出すときと選択の枠が変わったとき（スクロール・拡大縮小）だけ。
-fn sync_menu(view: &mut View, ui: &egui::Ui, rects: &[Rect], scale: f32) {
-    let sel = view
-        .sel
-        .filter(|_| view.menu_open && !view.touch_selecting && view.drag_anchor.is_none());
-    let Some(sel) = sel else {
-        if view.menu_shown {
-            crate::selection_menu::hide();
-            view.menu_shown = false;
-            view.menu_rect = None;
-        }
-        return;
-    };
-    let Some(glyphs) = view.glyphs(sel.page) else {
-        return;
-    };
-    let rect = bounds_of(glyphs, sel.a, sel.b)
-        .zip(rects.get(sel.page))
-        .map(|((x0, y0, x1, y1), r)| {
-            Rect::from_min_max(
-                r.min + Vec2::new(x0, y0) * scale,
-                r.min + Vec2::new(x1, y1) * scale,
-            )
-        })
-        .filter(|r| ui.clip_rect().intersects(*r));
-    if view.menu_shown && rect == view.menu_rect {
-        return;
-    }
-    let css = rect.and_then(|r| to_css(ui.ctx(), r));
-    if view.menu_shown {
-        crate::selection_menu::place_pdf(css);
+/// 切り片を描く（ページの絵の、見せる範囲だけ）。
+fn draw_slice(view: &View, ui: &egui::Ui, p: &Palette, place: Place, s: &Slice, dark: bool) {
+    let page = place.geo.page_rect(place.origin, s, view.pages[s.page]);
+    let mut clip = place.geo.clip_rect(place.origin, s);
+    let bg = if dark {
+        theme::PDF_DARK_PAGE
     } else {
-        crate::selection_menu::show_pdf(&text_of(glyphs, sel.a, sel.b), css);
-        view.menu_shown = true;
+        Color32::WHITE
+    };
+    let painter = if view.reading_view.is_reading() {
+        // 画面の幅いっぱいを紙の色にする（列の外に地の色の筋を見せない）
+        let full = ui.clip_rect();
+        clip = clip.intersect(full);
+        ui.painter().rect_filled(
+            Rect::from_x_y_ranges(full.x_range(), clip.y_range()),
+            0.0,
+            bg,
+        );
+        ui.painter().with_clip_rect(clip)
+    } else {
+        let painter = ui.painter().clone();
+        painter.rect_filled(page.translate(Vec2::new(0.0, 1.5)), 2.0, p.card_stroke);
+        painter.rect_filled(page, 0.0, bg);
+        painter
+    };
+    match &view.tex[s.page] {
+        Some(t) => {
+            painter.image(
+                t.tex.id(),
+                page,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        None => {
+            painter.text(
+                clip.center(),
+                egui::Align2::CENTER_CENTER,
+                "…",
+                egui::FontId::proportional(crate::theme::heading()),
+                p.weak,
+            );
+        }
     }
-    view.menu_rect = rect;
+    // 付箋（#112）: ページの左端（読む表示では画面の左端）に、貼った位置の印
+    if let Some(spot) = view
+        .bookmark
+        .filter(|b| b.page as usize == s.page + 1 && (s.clip.y0..=s.clip.y1).contains(&b.y))
+    {
+        let y = page.top() + spot.y * s.k * place.geo.scale;
+        let x = page.left().max(ui.clip_rect().left());
+        let mark = Rect::from_min_max(
+            Pos2::new(x - BOOKMARK_MARK_W, y),
+            Pos2::new(x + BOOKMARK_MARK_W, y + BOOKMARK_MARK_H),
+        );
+        ui.painter().rect_filled(mark, 2.0, theme::BOOKMARK);
+    }
 }
 
-/// egui の画面の座標（点）を、ページの CSS px（`getBoundingClientRect` と同じ）にする。
-fn to_css(ctx: &egui::Context, r: Rect) -> Option<crate::selection_menu::Rect> {
-    let canvas = web_sys::window()?
-        .document()?
-        .get_element_by_id(crate::pdf_app::CANVAS_ID)?
-        .get_bounding_client_rect();
-    let z = f64::from(ctx.zoom_factor());
-    Some((
-        canvas.left() + f64::from(r.min.x) * z,
-        canvas.top() + f64::from(r.min.y) * z,
-        canvas.left() + f64::from(r.max.x) * z,
-        canvas.top() + f64::from(r.max.y) * z,
-    ))
-}
-
-/// 選んだ範囲を色で示す（同じ行の文字はつなげて 1 つの帯に）。
-fn draw_selection(view: &View, ui: &egui::Ui, p: &Palette, rects: &[Rect], scale: f32) {
-    let Some(sel) = view.sel else {
+/// ページの境目に番号を出す（ページの最後の切り片の下）。
+fn page_label(view: &View, ui: &egui::Ui, p: &Palette, place: Place, s: &Slice) {
+    let l = view.layout();
+    let next = l.slices.partition_point(|n| n.top <= s.top);
+    let Some(n) = l.slices.get(next).filter(|n| n.page != s.page) else {
         return;
     };
-    let (Some(glyphs), Some(r)) = (view.glyphs(sel.page), rects.get(sel.page)) else {
-        return;
-    };
-    let (a, b) = (
-        sel.a.min(sel.b),
-        sel.a.max(sel.b).min(glyphs.len().saturating_sub(1)),
+    let y = place.origin.y + (s.bottom() + n.top) / 2.0 * place.geo.scale;
+    ui.painter().text(
+        Pos2::new(ui.clip_rect().center().x, y),
+        egui::Align2::CENTER_CENTER,
+        format!("{}", n.page + 1),
+        egui::FontId::proportional(crate::theme::caption()),
+        p.weak,
     );
-    let color = p.accent.gamma_multiply(0.28);
-    let painter = ui.painter();
-    let to_screen = |x0: f32, y0: f32, x1: f32, y1: f32| {
-        Rect::from_min_max(
-            r.min + Vec2::new(x0, y0) * scale,
-            r.min + Vec2::new(x1, y1) * scale,
-        )
-    };
-    let mut band: Option<(f32, f32, f32, f32)> = None;
-    for g in glyphs.get(a..=b).unwrap_or_default() {
-        band = match band {
-            Some((x0, y0, x1, y1))
-                if (g.center_y() - (y0 + y1) / 2.0).abs() < 0.5 * (y1 - y0).max(g.height()) =>
-            {
-                Some((x0.min(g.x0), y0.min(g.y0), x1.max(g.x1), y1.max(g.y1)))
-            }
-            Some((x0, y0, x1, y1)) => {
-                painter.rect_filled(to_screen(x0, y0, x1, y1), 2.0, color);
-                Some((g.x0, g.y0, g.x1, g.y1))
-            }
-            None => Some((g.x0, g.y0, g.x1, g.y1)),
-        };
+}
+
+/// 列の外にあるもの（余白の注・はみ出す図・見出しの番号）の印を、画面の端に出す。
+fn marks(view: &View, ui: &egui::Ui, p: &Palette, place: Place, s: &Slice) {
+    if view.touch.peek != 0.0 {
+        return;
     }
-    if let Some((x0, y0, x1, y1)) = band {
-        painter.rect_filled(to_screen(x0, y0, x1, y1), 2.0, color);
+    let screen = ui.clip_rect();
+    for o in view.reading_view.outside(s) {
+        let y = |y: f32| place.origin.y + (s.top + (y - s.clip.y0) * s.k) * place.geo.scale;
+        let x = if o.left {
+            screen.left()
+        } else {
+            screen.right() - MARK_W
+        };
+        let r = Rect::from_min_max(
+            Pos2::new(x, y(o.y0)),
+            Pos2::new(x + MARK_W, y(o.y1).max(y(o.y0) + 8.0)),
+        );
+        ui.painter()
+            .rect_filled(r, 1.5, p.accent.gamma_multiply(0.55));
     }
 }

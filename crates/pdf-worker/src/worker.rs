@@ -150,6 +150,14 @@ fn handle(message: &JsValue) {
                     None,
                 ),
             },
+            WorkerRequest::Measure { doc, pages, req } => post(
+                &WorkerResponse::Measured {
+                    doc,
+                    req,
+                    pages: engine.measure(doc, &pages),
+                },
+                None,
+            ),
             WorkerRequest::Close { doc } => engine.close(doc),
         }
     });

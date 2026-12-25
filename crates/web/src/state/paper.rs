@@ -181,7 +181,7 @@ pub(super) fn open_pdf_at(
         // 前の論文の選択・付箋の印などを片付けてから描く
         dom::set_paper_html("", &item.title);
         let is_current = || opening.is_current(&this.borrow());
-        let result = crate::pdf_app::open(&item.file_url(), is_current).await;
+        let result = crate::pdf_app::open(&item.file_url(), &item.share_key, is_current).await;
         let bookmark_load = {
             let mut s = this.borrow_mut();
             match result {

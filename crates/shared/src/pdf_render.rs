@@ -24,6 +24,13 @@ pub enum WorkerRequest {
     Text { doc: u32, page: u32, req: u64 },
     /// 全ページの目次と語数を数える（#91。目次と残りの読書時間）
     Outline { doc: u32, req: u64 },
+    /// 本文の列を割り出すために、ページの行と図の枠を測る（スマホの「読む」表示）
+    Measure {
+        doc: u32,
+        /// ページ（1 から）
+        pages: Vec<u32>,
+        req: u64,
+    },
     /// 閉じる（覚えている PDF を捨てる）
     Close { doc: u32 },
 }
@@ -61,6 +68,12 @@ pub enum WorkerResponse {
         req: u64,
         entries: Vec<crate::pdf_outline::OutlineEntry>,
         words: Vec<u32>,
+    },
+    /// 測ったページ（読めなかったページは入らない）
+    Measured {
+        doc: u32,
+        req: u64,
+        pages: Vec<crate::pdf_column::PageMeasure>,
     },
     Error {
         doc: u32,

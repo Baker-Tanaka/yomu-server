@@ -162,6 +162,27 @@ impl Engine {
         Ok(collector)
     }
 
+    /// ページ（1 から）の行と図の枠を測る。読めないページは飛ばす。
+    pub fn measure(
+        &self,
+        doc: u32,
+        pages: &[u32],
+    ) -> Vec<paper_reader_shared::pdf_column::PageMeasure> {
+        pages
+            .iter()
+            .filter_map(|&n| {
+                let (width, height) = self.page(doc, n).ok()?.render_dimensions();
+                let (glyphs, figures) = self.text(doc, n).ok()?;
+                Some(paper_reader_shared::pdf_column::measure(
+                    n,
+                    &glyphs,
+                    &figures,
+                    PageSize { width, height },
+                ))
+            })
+            .collect()
+    }
+
     /// 1 ページの文字と、その枠（点。左上が原点）を PDF に書かれた順に、ページの画像の枠と一緒に返す。
     pub fn text(&self, doc: u32, page: u32) -> Result<(Vec<TextGlyph>, Vec<ImageBox>), String> {
         let (w, h) = self.page(doc, page)?.render_dimensions();
@@ -525,6 +546,38 @@ mod sample {
             .map(|p| e.text(1, p).map(|(_, im)| im.len()).unwrap_or(0))
             .collect();
         println!("images per page: {counts:?}");
+        // スマホの「読む」表示の列
+        let sample = paper_reader_shared::pdf_column::sample_pages(sizes.len(), 1, 48);
+        let t = std::time::Instant::now();
+        let some = e.measure(1, &sample);
+        println!("measure: {} pages in {:?}", some.len(), t.elapsed());
+        let col = paper_reader_shared::pdf_column::decide(&some, &sizes, sizes.len());
+        println!("column (sample): {col:?}");
+        let t = std::time::Instant::now();
+        let all = e.measure(1, &(1..=sizes.len() as u32).collect::<Vec<_>>());
+        println!("measure all: {} pages in {:?}", all.len(), t.elapsed());
+        println!(
+            "column (all): {:?}",
+            paper_reader_shared::pdf_column::decide(&all, &sizes, sizes.len())
+        );
+        if let Some(col) = col {
+            let ms: Vec<_> = all.into_iter().map(Some).collect();
+            let l = paper_reader_shared::pdf_layout::Layout::reading(&sizes, &col, &ms);
+            let small: Vec<_> = l.slices.iter().filter(|s| s.k < 0.99).collect();
+            println!(
+                "layout: {} slices, {} shrunk, pages {:?}",
+                l.slices.len(),
+                small.len(),
+                small
+                    .iter()
+                    .map(|s| s.page + 1)
+                    .take(60)
+                    .collect::<Vec<_>>()
+            );
+            for s in l.slices.iter().take(12) {
+                println!("  {s:?}");
+            }
+        }
         // スマホのダブルタップの拡大（#114）の読む枠
         for (i, size) in sizes.iter().enumerate() {
             let (g, im) = e.text(1, i as u32 + 1).unwrap();
@@ -533,6 +586,22 @@ mod sample {
                 .map(|p| format!("({:.0},{:.0})-({:.0},{:.0})", p.x0, p.y0, p.x1, p.y1))
                 .collect();
             println!("panels p{}: {}", i + 1, boxes.join(" "));
+        }
+        // 段落だけを大きく見せるときの切り出し（`PDF_PARAGRAPHS=<ページ,…>`）
+        for page in std::env::var("PDF_PARAGRAPHS")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|p| p.parse::<u32>().ok())
+        {
+            let (g, _) = e.text(1, page).unwrap();
+            let mut last = String::new();
+            for i in (0..g.len()).step_by(60) {
+                let p = paper_reader_shared::pdf_paragraph::paragraph_at(&g, i);
+                if let Some(p) = p.filter(|p| p.text != last) {
+                    println!("paragraph p{page}: {:?}", p.parts);
+                    last = p.text;
+                }
+            }
         }
         for page in [1, 2] {
             let t = std::time::Instant::now();

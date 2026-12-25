@@ -152,6 +152,10 @@ fn open(text: &str, formula: bool) {
             let _ = button.toggle_attribute_with_force("hidden", formula);
         }
     }
+    let lens = PDF_RECT.get().is_some() && crate::touch_select::is_touch_device();
+    if let Ok(Some(button)) = menu.query_selector(&format!("[{ACTION_ATTR}=\"lens\"]")) {
+        let _ = button.toggle_attribute_with_force("hidden", !lens);
+    }
     let _ = menu.remove_attribute("hidden");
     place();
 }
@@ -270,6 +274,8 @@ fn build(doc: &Document) -> Option<Element> {
     let _ = menu.set_attribute("hidden", "");
     let mut buttons = vec![
         ("explain", "解説する"),
+        // PDF を指で読むときだけ（紙面の文字が小さいので、段落だけを大きく見せる）
+        ("lens", "段落を大きく"),
         ("bookmark", "\u{E3E2} 付箋"),
         ("copy", "コピー"),
         ("quote", "\u{E2E2} 引用"),
@@ -352,6 +358,10 @@ pub fn init(on_action: impl Fn(MenuAction) + 'static) -> Result<(), String> {
             "explain" => {
                 hide();
                 on_action(MenuAction::Explain);
+            }
+            "lens" => {
+                hide();
+                crate::pdf_app::show_paragraph();
             }
             "bookmark" => {
                 hide();

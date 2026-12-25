@@ -1,4 +1,4 @@
-//! PDF のダブルタップの拡大（#114）: 指で PDF を読むとき、ダブルタップした所の段（スライドは左右の半分）を画面の幅に
+//! PDF のダブルタップの拡大（#114）。本文の列が決まらない PDF（スライド・スキャンなど）で使う: 指で PDF を読むとき、ダブルタップした所の段（スライドは左右の半分）を画面の幅に
 //! 合わせ、払うと読む順に次の位置（左上 → 左下 → 右上 → 右下 → 次のページ）へ移る。もう一度のダブルタップで元に戻す。
 //! 位置の計算は shared の pdf_panels.rs。ここは表示の状態（今の位置・指の動き・移る動き）だけを持つ。
 //!
@@ -12,7 +12,8 @@ use paper_reader_shared::pdf_panels::{
     Panel, Step, Stop, advance, first_stop, landing, last_stop, panel_scale, panels, swipe,
 };
 
-use crate::pdf_app::{PAD_PT, PageText, View};
+use crate::pdf_reading::{Mode, paper_fit, paper_geo};
+use crate::pdf_state::{PageText, Point, View};
 
 /// 読む枠の上に空ける余白（px）
 const TOP_PAD: f32 = 10.0;
@@ -87,8 +88,7 @@ fn usable(avail: Vec2) -> (f32, f32) {
 }
 
 /// 頼まれた操作をし、画面の大きさが変わっていれば当てはめ直し、動きを進める。ページを並べる前に毎フレーム呼ぶ。
-/// `fit` は拡大率 1 の倍率（点あたりの px）。
-pub(crate) fn update(view: &mut View, ctx: &egui::Context, avail: Vec2, fit: f32, now: f64) {
+pub(crate) fn update(view: &mut View, ctx: &egui::Context, avail: Vec2, now: f64) {
     // 目次・付箋・リンクで移るときは、ふつうの拡大に戻してから移る
     if view.guide.is_some() && (view.scroll_to_page.is_some() || view.scroll_to_point.is_some()) {
         restore_zoom(view, now);
@@ -107,7 +107,7 @@ pub(crate) fn update(view: &mut View, ctx: &egui::Context, avail: Vec2, fit: f32
     if !resized && moving.is_none() {
         return;
     }
-    let Some(target) = place(view, avail, fit, now) else {
+    let Some(target) = place(view, avail, now) else {
         return;
     };
     let offset = match moving {
@@ -134,7 +134,11 @@ fn run(view: &mut View, ask: Ask, avail: Vec2, now: f64) -> bool {
         Ask::Leave => {
             if let Some((page, top)) = view.guide.as_ref().map(|g| (g.page, g.at.1)) {
                 restore_zoom(view, now);
-                view.scroll_to_point = Some((page as u32 + 1, top));
+                view.scroll_to_point = Some(Point {
+                    page: page as u32 + 1,
+                    x: None,
+                    y: top,
+                });
             }
             return true;
         }
@@ -203,6 +207,7 @@ fn run(view: &mut View, ask: Ask, avail: Vec2, now: f64) -> bool {
 
 /// 位置を変え、今のスクロールの位置からの動きを始める。
 fn go(view: &mut View, page: usize, at: Stop, now: f64) {
+    view.reading_view.set_mode(Mode::Paper);
     let from = view.last_offset;
     let (before, size) = view
         .guide
@@ -221,21 +226,21 @@ fn go(view: &mut View, page: usize, at: Stop, now: f64) {
 }
 
 /// 今の位置の枠に拡大率を合わせ、スクロールの位置を返す。
-fn place(view: &mut View, avail: Vec2, fit: f32, now: f64) -> Option<Vec2> {
+fn place(view: &mut View, avail: Vec2, now: f64) -> Option<Vec2> {
     let (page, (i, top)) = view.guide.as_ref().map(|g| (g.page, g.at))?;
     let list = page_panels(view, page, avail.x)?;
     // 画面の幅が変わって分け方が変わったら、いちばん近い枠に
     let panel = list.get(i).or(list.last())?;
+    let fit = paper_fit(view, avail);
     let zoom = panel_scale(panel, avail.x) / fit;
     let old_scale = view.last_scale;
     view.set_zoom_unsaved(zoom, now);
     let scale = fit * view.zoom;
-    let content_w = avail.x.max((view.max_w + 2.0 * PAD_PT) * scale);
-    let left = (content_w - view.pages[page].width * scale) / 2.0;
-    let x = left + (panel.x0 + panel.x1) / 2.0 * scale - avail.x / 2.0;
-    let y = (view.tops[page] + top) * scale - TOP_PAD;
-    let max = Vec2::new(content_w, view.total_h * scale) - avail;
-    let target = Vec2::new(x, y).max(Vec2::ZERO).min(max.max(Vec2::ZERO));
+    let g = paper_geo(view, avail, scale);
+    let s = view.paper.slices.get(page)?;
+    let x = g.left + (s.x + (panel.x0 + panel.x1) / 2.0) * scale - avail.x / 2.0;
+    let y = (s.top + top) * scale - TOP_PAD;
+    let target = crate::pdf_reading::clamp(Vec2::new(x, y), g.content, avail);
     if let Some(g) = &mut view.guide {
         g.view = avail;
         g.target = target;
@@ -343,7 +348,7 @@ fn settle(view: &mut View, ctx: &egui::Context) {
     ctx.request_repaint();
 }
 
-fn reduced_motion() -> bool {
+pub(crate) fn reduced_motion() -> bool {
     web_sys::window()
         .and_then(|w| {
             w.match_media("(prefers-reduced-motion: reduce)")

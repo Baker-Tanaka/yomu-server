@@ -61,11 +61,11 @@ const MIN_ADVANCE: f32 = 0.3;
 const SWIPE_MIN: f32 = 40.0;
 
 #[derive(Debug, Clone, Copy)]
-struct Seg {
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
+pub(crate) struct Seg {
+    pub(crate) x0: f32,
+    pub(crate) y0: f32,
+    pub(crate) x1: f32,
+    pub(crate) y1: f32,
     image: bool,
 }
 
@@ -85,7 +85,8 @@ impl Seg {
 }
 
 /// 文字を行（段ごと）の切れ端にまとめる。縦書きの印・1 文字だけのものなど、細いものは除く。
-fn segments(glyphs: &[TextGlyph], page: PageSize) -> Vec<Seg> {
+/// 文字の数も返す。
+pub(crate) fn segments(glyphs: &[TextGlyph], page: PageSize) -> Vec<(Seg, usize)> {
     let mut out: Vec<(Seg, usize)> = Vec::new();
     let mut cur: Option<(Seg, usize)> = None;
     for g in glyphs {
@@ -126,7 +127,6 @@ fn segments(glyphs: &[TextGlyph], page: PageSize) -> Vec<Seg> {
     out.extend(cur);
     out.into_iter()
         .filter(|(s, n)| *n >= MIN_GLYPHS && s.w() > s.h())
-        .map(|(s, _)| s)
         .collect()
 }
 
@@ -276,7 +276,7 @@ pub fn panels(
     page: PageSize,
     view_w: f32,
 ) -> Vec<Panel> {
-    let mut segs = segments(glyphs, page);
+    let mut segs: Vec<Seg> = segments(glyphs, page).into_iter().map(|(s, _)| s).collect();
     if segs.is_empty() {
         return halves(page);
     }

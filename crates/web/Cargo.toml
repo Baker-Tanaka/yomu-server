@@ -21,7 +21,7 @@ egui_a11y_bridge = { path = "../../vendor/egui-web-skills/crates/egui_a11y_bridg
 qrcode = { version = "0.15.0", default-features = false }
 rqrr = { version = "0.11.0", default-features = false }
 web-sys = { version = "0.3.107", features = [
-  "Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "Node",
+  "Window", "Screen", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "Node",
   "Selection", "Range", "Event", "EventTarget", "Request", "RequestInit", "Response", "Headers",
   "AbortController", "AbortSignal", "ReadableStream", "ReadableStreamDefaultReader",
   "TextDecoder", "TextDecodeOptions",

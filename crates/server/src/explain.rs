@@ -51,7 +51,7 @@ pub async fn post_explain(
     let req = json_body(body)?;
     let req = validate(req)?;
     // キャッシュのキーに含めるので、キャッシュを見る前に引く（その利用者の知識だけ。無ければ問い合わせない）
-    let notes = knowledge::retrieve(
+    let mut notes = knowledge::retrieve(
         &state,
         user.id,
         &knowledge::query_for(req.mode, &req.text, &req.context),
@@ -59,6 +59,7 @@ pub async fn post_explain(
         knowledge::MAX_NOTE_CHARS,
     )
     .await;
+    notes.terms = crate::glossary::section_for(&state.db, user.id, &req.text).await;
     let key = key_with_notes(&state, &req, &notes);
 
     let (tx, rx) = mpsc::channel::<Event>(64);
@@ -421,7 +422,7 @@ async fn generate(
     send(tx, sse_event::TOKEN, prompts::TRANSLATION_HEADING).await?;
     let b = body(
         prompts::translation_system_prompt(),
-        prompts::translation_user_message(req),
+        format!("{}{}", prompts::translation_user_message(req), notes.terms),
         TRANSLATION_MAX_TOKENS,
     );
     let translation = stream_llm(state, &b, tx).await?;

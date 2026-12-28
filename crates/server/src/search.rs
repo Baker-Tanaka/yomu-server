@@ -205,6 +205,19 @@ impl Searcher {
         Ok(resp.items)
     }
 
+    /// 新しく投稿されたものから 1 ページ探す（新着のお知らせ）。
+    pub async fn newest(
+        &self,
+        client: &reqwest::Client,
+        input: &str,
+    ) -> AppResult<Vec<SearchItem>> {
+        let plan = plan_search(input).map_err(AppError::BadRequest)?;
+        Ok(self
+            .search(client, &plan.primary, 0, SearchSort::Newest)
+            .await?
+            .items)
+    }
+
     /// arXiv ID（版なし）で論文の題名と概要を引く。見つからなければ None。
     pub async fn lookup(
         &self,

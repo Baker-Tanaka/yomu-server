@@ -130,7 +130,7 @@ async fn generate(
     }
     // 対象と今回の質問に近い知識を添える（知識が無ければ問い合わせない）
     let question = req.messages.last().map_or("", |m| m.content.as_str());
-    let notes = knowledge::retrieve(
+    let mut notes = knowledge::retrieve(
         state,
         user_id,
         &format!("{}\n{question}", req.text),
@@ -138,6 +138,9 @@ async fn generate(
         knowledge::CHAT_NOTE_CHARS,
     )
     .await;
+    notes.terms =
+        crate::glossary::section_for(&state.db, user_id, &format!("{}\n{question}", req.text))
+            .await;
     let (system, history) = fit(req, &format!("{}{web}", notes.prompt_section()));
     let question = history.last().map(|m| m.content.as_str()).unwrap_or("");
     let mut body = chat_stream_body(

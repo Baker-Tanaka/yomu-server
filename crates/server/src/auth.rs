@@ -353,6 +353,11 @@ const PERSONAL_TABLES: &[&str] = &[
     "tag_notes",
     "paper_secrecy",
     "item_biblio",
+    "doc_passages",
+    "doc_titles",
+    "paper_cards",
+    "watches",
+    "watch_items",
     "share_viewers",
 ];
 
@@ -366,6 +371,14 @@ const OTHER_USER_TABLES: &[(&str, &str)] = &[
     (
         "shares",
         "公開を取り消し、記録は残す（取り込んだ人の手元のものは消さない）",
+    ),
+    (
+        "group_comments",
+        "残す（抄読会の議論の記録。名前は「退会した利用者」と出す）",
+    ),
+    (
+        "glossary_terms",
+        "自分だけの用語は消し、グループの用語は残す（ほかの人が使う）",
     ),
     ("audit_log", "残す（監査の記録。設定の日数で消える）"),
     (
@@ -475,6 +488,11 @@ async fn remove_user(pool: &SqlitePool, id: i64) -> sqlx::Result<bool> {
         .execute(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM library_trees WHERE owner_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    // 自分だけの用語集
+    sqlx::query("DELETE FROM glossary_terms WHERE owner_id = ? AND group_id = 0")
         .bind(id)
         .execute(&mut *tx)
         .await?;

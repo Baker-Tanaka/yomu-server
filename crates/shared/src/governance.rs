@@ -224,6 +224,9 @@ pub fn audit_action(method: &str, path: &str) -> Option<&'static str> {
         ("GET", ["export", ..]) => "export",
         ("GET", ["audit", "csv"]) => "export",
         ("POST", ["feedback"] | ["issues", "import"]) => "external",
+        // 抄読会のコメントとリンク集は、管理ではなくふだんの書き込み
+        ("POST" | "DELETE", ["groups", _, "comments" | "links", ..]) => "edit",
+        ("POST" | "PUT", ["watches"] | ["watches", _]) => "edit",
         ("POST" | "PUT" | "DELETE", ["users" | "groups", ..]) => "admin",
         ("PUT", ["backup"] | ["issue-tracker"] | ["audit"] | ["share-policy"]) => "admin",
         ("POST", ["backup", "run"] | ["auth", "setup"]) => "admin",

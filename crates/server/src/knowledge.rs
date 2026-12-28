@@ -176,6 +176,8 @@ pub fn document_input(model: &str, term: &str, summary: &str) -> String {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Notes {
     pub items: Vec<(i64, String, String)>,
+    /// 用語集の節（プロンプトに足す文。無ければ空）。和訳にも添える
+    pub terms: String,
 }
 
 impl Notes {
@@ -197,10 +199,14 @@ impl Notes {
     /// 解説キャッシュのキーに足す部分。知識が無ければ空（これまでのキャッシュと同じキーになる）。
     /// 内容も含めるので、同じ id のまま中身が変わっても別のキーになる。
     pub fn key_part(&self) -> String {
-        if self.items.is_empty() {
-            return String::new();
+        let mut s = String::new();
+        if !self.terms.is_empty() {
+            s.push_str(&format!("+terms{}:{}", self.terms.len(), self.terms));
         }
-        let mut s = String::from("+knowledge");
+        if self.items.is_empty() {
+            return s;
+        }
+        s.push_str("+knowledge");
         for (id, term, summary) in &self.items {
             s.push_str(&format!(
                 "|{id}:{}:{term}:{}:{summary}",
@@ -214,7 +220,7 @@ impl Notes {
     /// ユーザーメッセージに足す節。無ければ空。
     pub fn prompt_section(&self) -> String {
         if self.items.is_empty() {
-            return String::new();
+            return self.terms.clone();
         }
         let mut s = String::from(
             "\n\n参考知識（利用者が以前に登録したメモ。対象に関係する部分だけを参考にし、関係が無ければ使わない。\
@@ -223,6 +229,7 @@ impl Notes {
         for (_, term, summary) in &self.items {
             s.push_str(&format!("\n- {term}: {}", one_line(summary)));
         }
+        s.push_str(&self.terms);
         s
     }
 }
@@ -243,7 +250,10 @@ pub fn pick_notes(hits: &[(f32, &Entry)], max_chars: usize) -> Notes {
         used += len;
         items.push((e.id, e.term.clone(), e.summary.clone()));
     }
-    Notes { items }
+    Notes {
+        items,
+        terms: String::new(),
+    }
 }
 
 // ───────────── 埋め込み ─────────────
@@ -273,7 +283,7 @@ pub fn parse_embeddings(v: &Value, n: usize) -> Option<Vec<Vec<f32>>> {
 }
 
 /// 埋め込みを作る（正規化して返す）。
-async fn embed(
+pub(crate) async fn embed(
     state: &AppState,
     inputs: &[String],
     timeout: Duration,
@@ -822,6 +832,7 @@ mod tests {
         // 中身が変われば別のキー
         let changed = Notes {
             items: vec![(7, "t7".into(), "s7 改".into())],
+            terms: String::new(),
         };
         assert_ne!(
             changed.key_part(),

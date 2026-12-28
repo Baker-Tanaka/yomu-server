@@ -12,7 +12,9 @@ mod cite;
 pub mod cleanup;
 pub mod dashboard;
 pub mod design;
+pub mod discussion;
 mod formula;
+pub mod glossary;
 pub mod governance;
 pub mod group;
 pub mod group_link;
@@ -28,6 +30,8 @@ pub mod note;
 mod palette;
 pub mod paper_graph;
 pub mod paper_packet;
+pub mod passage;
+pub mod patent;
 pub mod pdf;
 pub mod pdf_bookmark;
 pub mod pdf_column;
@@ -48,6 +52,7 @@ mod slash;
 pub mod text_field;
 pub mod trail;
 pub mod tree_image;
+pub mod watch;
 mod word;
 pub mod zoom;
 
@@ -365,6 +370,9 @@ pub struct DictResponse {
     /// 単語帳の使用量
     #[serde(default)]
     pub store: Option<WordStoreStats>,
+    /// 用語集で決めた訳（辞書の訳より先に見せる）
+    #[serde(default)]
+    pub fixed: Vec<String>,
 }
 
 impl DictResponse {
@@ -1909,6 +1917,7 @@ mod tests {
             related: Vec::new(),
             note,
             store: None,
+            fixed: Vec::new(),
         }
     }
 

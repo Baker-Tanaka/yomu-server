@@ -35,6 +35,12 @@ pub async fn get_dict(
     if let Err(e) = crate::words::attach(&state, user.id, &mut resp).await {
         tracing::warn!(error = %e, "word note read failed");
     }
+    let mut words = vec![resp.query.as_str()];
+    words.extend(resp.headword.as_deref());
+    match crate::glossary::exact(&state.db, user.id, &words).await {
+        Ok(fixed) => resp.fixed = fixed,
+        Err(e) => tracing::warn!(error = %e, "glossary read failed"),
+    }
     Ok(Json(resp))
 }
 
@@ -69,6 +75,7 @@ pub async fn lookup_word(pool: &SqlitePool, query: String) -> AppResult<DictResp
                         related: Vec::new(),
                         note: None,
                         store: None,
+                        fixed: Vec::new(),
                     });
                 }
             }
@@ -111,6 +118,7 @@ pub async fn lookup_word(pool: &SqlitePool, query: String) -> AppResult<DictResp
         related,
         note: None,
         store: None,
+        fixed: Vec::new(),
     })
 }
 

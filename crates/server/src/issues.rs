@@ -187,7 +187,7 @@ fn token_aad(user_id: i64, provider: IssueProvider, host_url: &str) -> String {
     )
 }
 
-fn cipher(state: &AppState) -> AppResult<TokenCipher> {
+pub(crate) fn cipher(state: &AppState) -> AppResult<TokenCipher> {
     let key = state.config.issue_token_key.as_ref().ok_or_else(|| {
         AppError::ServiceUnavailable(
             "サーバーに ISSUE_TOKEN_KEY が設定されていないため、アカウントを登録・利用できません（Webアプリのアドミンに伝えてください）"

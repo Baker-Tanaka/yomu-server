@@ -114,6 +114,8 @@ pub async fn delete_group(pool: &SqlitePool, id: i64, actor: i64) -> AppResult<(
         "DELETE FROM library_tree_groups WHERE group_id = ?",
         "DELETE FROM lineage_chart_groups WHERE group_id = ?",
         "DELETE FROM group_links WHERE group_id = ?",
+        "DELETE FROM glossary_terms WHERE group_id = ?",
+        "DELETE FROM group_comments WHERE group_id = ?",
         "DELETE FROM group_members WHERE group_id = ?",
         "DELETE FROM groups WHERE id = ?",
     ] {

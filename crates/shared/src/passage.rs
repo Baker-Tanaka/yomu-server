@@ -1,0 +1,373 @@
+//! 本文を「場所つきの段落」に分けたもの。要点カード・ライブラリへの質問・全文の対訳・請求項の読み解きの土台。
+//!
+//! 画面が、HTML の論文は段落の番号（付箋と同じ）、PDF はページの番号を付けて取り出し、サーバーに渡す。
+//! 答えには必ずこの場所を付け、押すと本文のその場所へ移れるようにする。
+
+use serde::{Deserialize, Serialize};
+
+/// 1 段落の長さの目安（これより短いものは次とつなぎ、長いものは文の切れ目で分ける）
+pub const MIN_PASSAGE_CHARS: usize = 300;
+pub const MAX_PASSAGE_CHARS: usize = 1_000;
+/// 1 つの文書の段落の数と、全体の文字数の上限
+pub const MAX_PASSAGES: usize = 600;
+pub const MAX_DOC_CHARS: usize = 600_000;
+/// 質問の長さの上限（文字数）
+pub const MAX_QUESTION_CHARS: usize = 500;
+
+/// 場所つきの文章。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Passage {
+    /// HTML は段落の番号（0 から）、PDF はページ（1 から）
+    pub loc: u32,
+    pub text: String,
+}
+
+/// 文の終わりか（次の文字が空白・改行・終わりのとき）。
+fn is_sentence_end(c: char) -> bool {
+    matches!(c, '.' | '?' | '!' | '。' | '．')
+}
+
+/// `max` 文字以内で、できるだけ文の切れ目で切った位置（バイト）。
+fn split_at(text: &str, max: usize) -> usize {
+    let mut last_end = None;
+    let mut last_space = None;
+    let mut hard = text.len();
+    let mut chars = text.char_indices().peekable();
+    let mut n = 0;
+    while let Some((i, c)) = chars.next() {
+        if n >= max {
+            hard = i;
+            break;
+        }
+        n += 1;
+        let after = i + c.len_utf8();
+        let next = chars.peek().map(|(_, c)| *c);
+        if is_sentence_end(c) && (c == '。' || c == '．' || next.is_none_or(char::is_whitespace))
+        {
+            last_end = Some(after);
+        } else if c.is_whitespace() {
+            last_space = Some(after);
+        }
+    }
+    if hard == text.len() {
+        return hard;
+    }
+    last_end
+        .filter(|e| *e > text.len().min(hard) / 3)
+        .or(last_space)
+        .unwrap_or(hard)
+}
+
+/// 参考文献の見出しか（ここから先は使わない）。
+fn is_references_heading(s: &str) -> bool {
+    let t: String = s
+        .trim()
+        .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ')
+        .to_ascii_lowercase();
+    matches!(
+        t.as_str(),
+        "references" | "bibliography" | "参考文献" | "引用文献" | "文献"
+    )
+}
+
+/// 取り出した文章を、ちょうどよい長さの段落にそろえる。
+/// 短いものは次とつなぎ（場所は最初のもの）、長いものは文の切れ目で分ける。参考文献から先は捨てる。
+pub fn chunk(raw: &[Passage]) -> Vec<Passage> {
+    let mut out: Vec<Passage> = Vec::new();
+    let mut cur: Option<Passage> = None;
+    let mut total = 0;
+    for p in raw {
+        if is_references_heading(&p.text) {
+            break;
+        }
+        let mut rest = crate::normalize_whitespace(&p.text);
+        while !rest.is_empty() {
+            let have = cur.as_ref().map_or(0, |c| c.text.chars().count());
+            let room = MAX_PASSAGE_CHARS.saturating_sub(have);
+            // 残りが少なくて半端になるなら、いまの段落を閉じてから入れる
+            if have >= MIN_PASSAGE_CHARS && rest.chars().count() > room {
+                out.extend(cur.take());
+                continue;
+            }
+            let at = split_at(&rest, room.max(1));
+            let head = rest[..at].trim().to_string();
+            let c = cur.get_or_insert(Passage {
+                loc: p.loc,
+                text: String::new(),
+            });
+            if !c.text.is_empty() {
+                c.text.push(' ');
+            }
+            c.text.push_str(&head);
+            total += head.chars().count();
+            rest = rest[at..].trim_start().to_string();
+            if !rest.is_empty() {
+                out.extend(cur.take());
+            }
+            if out.len() >= MAX_PASSAGES || total >= MAX_DOC_CHARS {
+                out.extend(cur.take());
+                out.truncate(MAX_PASSAGES);
+                return out;
+            }
+        }
+        if cur
+            .as_ref()
+            .is_some_and(|c| c.text.chars().count() >= MIN_PASSAGE_CHARS)
+        {
+            out.extend(cur.take());
+        }
+    }
+    out.extend(cur);
+    out
+}
+
+/// 答えの中の数のうち、根拠の段落に無いもの（作られた数かもしれないので、画面で注意を出す）。
+/// 1 桁の整数は、数え上げに使うので見ない。
+pub fn unsupported_numbers(answer: &str, sources: &[&str]) -> Vec<String> {
+    let clean = |s: &str| s.replace([',', '，'], "");
+    let known: Vec<String> = sources.iter().flat_map(|s| numbers(&clean(s))).collect();
+    let mut out: Vec<String> = Vec::new();
+    for n in numbers(&clean(answer)) {
+        if n.len() > 1 && !known.contains(&n) && !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    out
+}
+
+/// 文字列の中の数（小数点を含む）。全角は半角にして比べる。
+fn numbers(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for c in s.chars().chain([' ']) {
+        let c = match c {
+            '０'..='９' => char::from(b'0' + (c as u32 - '０' as u32) as u8),
+            '．' => '.',
+            c => c,
+        };
+        if c.is_ascii_digit() || (c == '.' && !cur.is_empty() && !cur.contains('.')) {
+            cur.push(c);
+        } else if !cur.is_empty() {
+            let t = cur.trim_end_matches('.');
+            out.push(t.to_string());
+            cur.clear();
+        }
+    }
+    out
+}
+
+/// `PUT /api/passages` の body。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PassagesPut {
+    pub key: String,
+    pub title: String,
+    pub passages: Vec<Passage>,
+}
+
+/// 文書の取り込みの状態。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IndexState {
+    /// 取り込んだ段落の数（0 なら取り込んでいない）
+    pub passages: usize,
+    /// 質問に使えるようになった段落の数
+    pub embedded: usize,
+}
+
+/// 本文の場所。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SourceRef {
+    pub loc: u32,
+    /// その段落の書き出し
+    pub quote: String,
+}
+
+/// 要点カードの項目。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum CardField {
+    Goal,
+    Method,
+    Result,
+    Limit,
+}
+
+impl CardField {
+    pub const ALL: [Self; 4] = [Self::Goal, Self::Method, Self::Result, Self::Limit];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Goal => "goal",
+            Self::Method => "method",
+            Self::Result => "result",
+            Self::Limit => "limit",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Goal => "目的",
+            Self::Method => "手法",
+            Self::Result => "結果",
+            Self::Limit => "限界",
+        }
+    }
+}
+
+/// 要点 1 つと、その根拠。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CardPoint {
+    pub text: String,
+    pub sources: Vec<SourceRef>,
+    /// 根拠の段落に見つからない数（確かめてほしいもの）
+    #[serde(default)]
+    pub unsupported: Vec<String>,
+}
+
+/// 項目 1 つ分の要点。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CardEntry {
+    pub field: CardField,
+    pub points: Vec<CardPoint>,
+}
+
+/// `POST /api/card` の body。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CardRequest {
+    pub key: String,
+    pub field: CardField,
+    #[serde(default)]
+    pub regenerate: bool,
+}
+
+/// `GET /api/card?key=` の応答。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CardResponse {
+    pub index: IndexState,
+    pub entries: Vec<CardEntry>,
+}
+
+/// `POST /api/ask` の body（SSE）。自分の論文・PDF の全体か、絞った範囲に質問する。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AskRequest {
+    pub question: String,
+    /// この文書だけに聞く（空なら全部）
+    #[serde(default)]
+    pub key: String,
+    /// このタグが付いたものだけに聞く
+    #[serde(default)]
+    pub tag: String,
+}
+
+/// 答えの根拠 1 つ（答えの中の [番号] と対応する）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AskSource {
+    pub n: usize,
+    pub key: String,
+    pub title: String,
+    pub loc: u32,
+    pub quote: String,
+}
+
+/// `GET /api/ask` の応答: 質問に使える文書の数。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AskScope {
+    pub docs: Vec<(String, String)>,
+}
+
+/// 場所の表示（PDF は「p. 3」、HTML は段落）。
+pub fn loc_label(key: &str, loc: u32) -> String {
+    if key.starts_with("pdf:") {
+        format!("p. {loc}")
+    } else {
+        format!("段落 {}", loc + 1)
+    }
+}
+
+/// 対訳の 1 段落。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TranslatedPassage {
+    pub seq: usize,
+    pub loc: u32,
+    pub text: String,
+    /// 訳（まだなら空）
+    pub translation: String,
+}
+
+/// `GET /api/translation?key=` の応答。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TranslationResponse {
+    pub items: Vec<TranslatedPassage>,
+}
+
+/// `POST /api/translation` の body: 1 段落を訳す。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TranslateRequest {
+    pub key: String,
+    pub seq: usize,
+}
+
+/// `POST /api/figure`（SSE）の body: 図・表の画像を読み解く。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FigureRequest {
+    /// `data:image/png;base64,…` か `data:image/jpeg;base64,…`
+    pub image: String,
+    #[serde(default)]
+    pub caption: String,
+    #[serde(default)]
+    pub question: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(loc: u32, text: &str) -> Passage {
+        Passage {
+            loc,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn joins_short_and_splits_long_passages_at_sentences() {
+        let short = chunk(&[p(0, "Title"), p(1, "Abstract"), p(2, "We propose X.")]);
+        assert_eq!(short, vec![p(0, "Title Abstract We propose X.")]);
+        let long = "This is a sentence of forty characters. ".repeat(60);
+        let out = chunk(&[p(3, &long)]);
+        assert!(out.len() >= 3);
+        for c in &out {
+            assert_eq!(c.loc, 3);
+            assert!(c.text.chars().count() <= MAX_PASSAGE_CHARS);
+            assert!(c.text.ends_with('.'), "{}", c.text);
+        }
+        let joined: String = out
+            .iter()
+            .map(|c| c.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(joined, long.trim());
+    }
+
+    #[test]
+    fn keeps_locations_and_drops_references() {
+        let body = "a".repeat(400);
+        let out = chunk(&[p(1, &body), p(2, &body), p(3, "7. References"), p(4, &body)]);
+        assert_eq!(out.iter().map(|c| c.loc).collect::<Vec<_>>(), [1, 2]);
+        // 空白も文の切れ目も無い長い文字列でも、止まらずに分ける
+        let out = chunk(&[p(1, &"あ".repeat(5_000))]);
+        assert_eq!(out.len(), 5);
+    }
+
+    #[test]
+    fn finds_numbers_not_in_the_sources() {
+        let src = ["Accuracy improved from 71.2% to 84.5% on 1,024 samples."];
+        assert!(
+            unsupported_numbers("精度は 71.2% から 84.5% に上がった（1024 件）", &src).is_empty()
+        );
+        assert_eq!(
+            unsupported_numbers("精度は 90.1% で、3 つの利点がある", &src),
+            ["90.1"]
+        );
+        assert!(unsupported_numbers("８４．５％", &src).is_empty());
+    }
+}

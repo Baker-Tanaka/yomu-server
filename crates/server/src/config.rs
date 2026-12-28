@@ -27,6 +27,8 @@ pub struct Config {
     pub server_hostnames: Vec<String>,
     pub llm_base_url: String,
     pub llm_model: String,
+    /// 図・表の画像を読ませるモデル（VISION_MODEL。未設定なら LLM_MODEL）
+    pub vision_model: String,
     /// thinking を行うモデルで推論を無効にする（`reasoning_effort: "none"` を付ける）
     pub llm_disable_thinking: bool,
     pub database_url: String,
@@ -106,6 +108,9 @@ impl Config {
             },
             llm_base_url: get("LLM_BASE_URL", "http://127.0.0.1:11434/v1"),
             llm_model: get("LLM_MODEL", "gemma4:e4b-it-qat"),
+            vision_model: Some(get("VISION_MODEL", "").trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| get("LLM_MODEL", "gemma4:e4b-it-qat")),
             llm_disable_thinking: parse_bool(&get("LLM_DISABLE_THINKING", "true")),
             database_url: get("DATABASE_URL", "sqlite://data/app.db"),
             static_dir: get("STATIC_DIR", "crates/web/dist").into(),

@@ -1,6 +1,8 @@
 mod ai_import;
 mod app_settings;
 mod arxiv;
+mod ask;
+mod assist;
 mod audit;
 mod auth;
 mod backup;
@@ -14,10 +16,12 @@ mod config;
 mod dashboard;
 mod db;
 mod dict;
+mod discussions;
 mod doi;
 mod error;
 mod explain;
 mod feedback;
+mod glossary;
 mod grammar;
 mod grammar_api;
 mod group_links;
@@ -33,7 +37,9 @@ mod my_library;
 mod notes;
 mod openalex;
 mod paper;
+mod paper_card;
 mod papers;
+mod passages;
 mod pdfs;
 mod preprints;
 mod prompts;
@@ -51,7 +57,9 @@ mod stored_issues;
 mod tagger;
 #[cfg(test)]
 mod test_db;
+mod translation;
 mod trees;
+mod watches;
 mod web_search;
 mod words;
 
@@ -209,6 +217,7 @@ async fn main() -> Result<()> {
     dashboard::spawn_flusher(state.clone());
     backup::spawn_scheduler(state.clone());
     audit::spawn_pruner(state.clone());
+    watches::spawn_scheduler(state.clone());
     let app = router(state, &config);
     let listener = tokio::net::TcpListener::bind(config.bind_addr)
         .await
@@ -270,6 +279,56 @@ fn router(state: AppState, config: &Config) -> Router {
             "/secrecy",
             get(secrecy::get_secrecy).put(secrecy::put_secrecy),
         )
+        .route(
+            "/glossary",
+            get(glossary::get_glossary).post(glossary::post_term),
+        )
+        .route("/glossary/import", post(glossary::post_import))
+        .route("/glossary/{id}", delete(glossary::delete_term))
+        .route(
+            "/passages",
+            get(passages::get_state)
+                .put(passages::put_passages)
+                .layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
+        .route(
+            "/card",
+            get(paper_card::get_card).post(paper_card::post_card),
+        )
+        .route(
+            "/groups/{id}/comments",
+            get(discussions::get_comments).post(discussions::post_comment),
+        )
+        .route(
+            "/groups/{id}/comments/{comment_id}",
+            delete(discussions::delete_comment),
+        )
+        .route(
+            "/groups/{id}/discussions",
+            get(discussions::get_discussions),
+        )
+        .route(
+            "/watches",
+            get(watches::get_watches).post(watches::post_watch),
+        )
+        .route("/watches/seen", post(watches::post_seen))
+        .route(
+            "/watches/{id}",
+            put(watches::put_watch).delete(watches::delete_watch),
+        )
+        .route("/watches/{id}/check", post(watches::post_check))
+        .route("/ask", get(ask::get_scope).post(ask::post_ask))
+        .route(
+            "/translation",
+            get(translation::get_translation).post(translation::post_translate),
+        )
+        .route(
+            "/figure",
+            post(assist::post_figure).layer(axum::extract::DefaultBodyLimit::max(
+                assist::MAX_FIGURE_BODY,
+            )),
+        )
+        .route("/claim", post(assist::post_claim))
         .route("/biblio", get(biblio::get_biblio).put(biblio::put_biblio))
         .route("/export/references", get(biblio::get_export))
         .route("/import/references", post(biblio::post_import))

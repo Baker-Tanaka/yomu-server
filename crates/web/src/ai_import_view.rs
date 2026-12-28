@@ -392,8 +392,7 @@ fn pick_file(ctx: &egui::Context) -> Result<(), String> {
                 wasm_bindgen_futures::spawn_local(async move {
                     let result = crate::api::post_import(&file).await;
                     if result.is_ok() {
-                        crate::mylib_view::mark_stale();
-                        crate::pdf_view::mark_list_stale();
+                        crate::webmcp::refresh_views(&ctx);
                     }
                     with(|v| {
                         v.busy = false;

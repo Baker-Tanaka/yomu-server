@@ -41,6 +41,12 @@ function matches(fields, query) {
   return terms.every((t) => hay.some((h) => h.includes(t)));
 }
 
+/// 区分が社外秘・極秘のものの鍵。AI エージェントは社外のサービスのことがあるので、題名も渡さない。
+/// 区分を読めなければ例外になり、ツールは何も返さない。
+function withheld(lib) {
+  return new Set((lib.secrecy || []).filter(([, level]) => level === "confidential" || level === "secret").map(([key]) => key));
+}
+
 function tools(spec, template) {
   return [
     {
@@ -54,7 +60,9 @@ function tools(spec, template) {
       execute: async ({ query } = {}) => {
         const lib = await api("GET", "/api/my-library");
         const tags = new Map((lib.item_tags || []).map(([k, t]) => [k, t]));
+        const hidden = withheld(lib);
         const items = (lib.items || [])
+          .filter((i) => !hidden.has(i.paper_id))
           .filter((i) => matches([i.title, (i.authors || []).join(" "), (tags.get(i.paper_id) || []).join(" "), i.paper_id], query))
           .slice(0, MAX_ITEMS)
           .map((i) => ({ id: i.paper_id, title: i.title, authors: i.authors, tags: tags.get(i.paper_id) || [] }));
@@ -83,7 +91,12 @@ function tools(spec, template) {
       execute: async ({ tree_id }) => {
         const id = Number.isInteger(tree_id) ? tree_id : 0;
         const r = await api("GET", `/api/library?tree=${encodeURIComponent(id)}`);
-        return text((r.nodes || []).map((n) => ({ id: n.paper_id, title: n.title, parent: n.parent_id || null })));
+        const hidden = withheld(await api("GET", "/api/my-library"));
+        return text(
+          (r.nodes || [])
+            .filter((n) => !hidden.has(n.paper_id))
+            .map((n) => ({ id: n.paper_id, title: n.title, parent: hidden.has(n.parent_id) ? null : n.parent_id || null })),
+        );
       },
     },
     {

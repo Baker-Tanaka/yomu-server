@@ -8,10 +8,13 @@
 use std::cell::{Cell, RefCell};
 
 use js_sys::{Function, Promise, Reflect};
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
 const GLUE_URL: &str = "/webmcp.js";
+/// ツールが書き込んだあとに webmcp.js が window に送る合図
+const CHANGED_EVENT: &str = "yomu-webmcp-changed";
 
 /// 登録の状態（設定・取り込みの画面に出す）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +35,36 @@ thread_local! {
     /// 登録したときのログインの状態（変わったら登録し直す・外す）
     static INSTALLED_FOR: Cell<Option<bool>> = const { Cell::new(None) };
     static GLUE: RefCell<Option<JsValue>> = const { RefCell::new(None) };
+}
+
+/// AI エージェント・ファイルからの取り込みで変わりうる一覧を、画面を移らなくても出るように読み直す。
+pub fn refresh_views(ctx: &eframe::egui::Context) {
+    crate::mylib_view::mark_stale();
+    crate::pdf_view::mark_list_stale();
+    crate::lineage_view::refresh_list(ctx);
+    ctx.request_repaint();
+}
+
+/// 書き込みの合図を受け取る（ページがあるあいだ 1 度だけ付ける）。
+fn listen_changes(ctx: &eframe::egui::Context) {
+    thread_local! {
+        static LISTENING: Cell<bool> = const { Cell::new(false) };
+    }
+    if LISTENING.replace(true) {
+        return;
+    }
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let ctx = ctx.clone();
+    let on_change = Closure::<dyn FnMut()>::new(move || refresh_views(&ctx));
+    if window
+        .add_event_listener_with_callback(CHANGED_EVENT, on_change.as_ref().unchecked_ref())
+        .is_err()
+    {
+        log::warn!("WebMCP の更新の合図を受け取れません");
+    }
+    on_change.forget();
 }
 
 pub fn status() -> Status {
@@ -59,6 +92,7 @@ pub fn sync(ctx: &eframe::egui::Context, logged_in: bool) {
         return;
     }
     INSTALLED_FOR.with(|c| c.set(Some(logged_in)));
+    listen_changes(ctx);
     if !supported() {
         set(Status::Unsupported);
         return;

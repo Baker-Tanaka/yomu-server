@@ -38,6 +38,8 @@ struct State {
     active: bool,
     list: Option<Vec<LineageInfo>>,
     list_loading: bool,
+    /// 読んでいる間に、もう一度読むよう頼まれた
+    list_again: bool,
     current: Option<i64>,
     detail: Option<LineageDetail>,
     detail_loading: bool,
@@ -68,6 +70,7 @@ impl Default for State {
             active: false,
             list: None,
             list_loading: false,
+            list_again: false,
             current: None,
             detail: None,
             detail_loading: false,
@@ -124,10 +127,14 @@ pub fn mode_switch(ui: &mut egui::Ui) {
 
 /// 系統図の一覧を読み直す。
 pub fn refresh_list(ctx: &egui::Context) {
-    if with(|s| s.list_loading) {
+    // 読んでいる途中なら、終わってからもう一度読む（途中で増えた分を落とさない）
+    let busy = with(|s| {
+        s.list_again = s.list_loading;
+        std::mem::replace(&mut s.list_loading, true)
+    });
+    if busy {
         return;
     }
-    with(|s| s.list_loading = true);
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
         let result = crate::api::fetch_lineage_list().await;
@@ -151,6 +158,9 @@ pub fn refresh_list(ctx: &egui::Context) {
                 }
             }
         });
+        if with(|s| std::mem::take(&mut s.list_again)) {
+            refresh_list(&ctx);
+        }
         ctx.request_repaint();
     });
 }

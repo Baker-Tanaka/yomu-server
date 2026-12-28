@@ -212,7 +212,9 @@ fn row(ui: &mut egui::Ui, p: &Palette, label: &str, value: &mut String) {
     ui.label(RichText::new(label).size(theme::caption()).color(p.weak));
     theme::add_text_edit(
         ui,
-        TextField::singleline(value).desired_width(f32::INFINITY),
+        TextField::singleline(value)
+            .id_salt(label)
+            .desired_width(f32::INFINITY),
     );
 }
 

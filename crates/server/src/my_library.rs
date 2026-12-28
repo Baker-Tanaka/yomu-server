@@ -718,4 +718,22 @@ mod tests {
         assert!(valid_tag_key("https://evil.example/").is_err());
         assert!(valid_tag_key("").is_err());
     }
+
+    #[tokio::test]
+    async fn a_removed_article_takes_its_tags_out_of_the_list_but_papers_keep_theirs() {
+        let pool = pool().await;
+        let url = "https://example.com/news/2";
+        let key = article_key(url);
+        assert!(put_article(&pool, 1, &key, "N", url, 10).await.unwrap());
+        assert!(put_item(&pool, 1, "1111.00001", "P", &[], 10).await.unwrap());
+        assert!(set_tags(&pool, 1, &key, &s(&["記事"]), 10).await.unwrap());
+        assert!(set_tags(&pool, 1, "1111.00001", &s(&["論文"]), 10).await.unwrap());
+        delete_items(&pool, 1, &[key.clone(), "1111.00001".to_string()])
+            .await
+            .unwrap();
+        let (tags, items) = list_tags(&pool, 1).await.unwrap();
+        // 記事は開き直せないので、タグは一覧に出さない。論文は後から開けるので残す
+        assert_eq!(tags.len(), 1, "{tags:?}");
+        assert_eq!(items.len(), 1, "{items:?}");
+    }
 }

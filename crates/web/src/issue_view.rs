@@ -272,6 +272,7 @@ fn account_row(
         theme::add_text_edit(
             ui,
             crate::text_field::TextField::singleline(token)
+                .id_salt(provider.as_str())
                 .password(true)
                 .hint_text("トークン")
                 .char_limit(MAX_ISSUE_TOKEN_CHARS)

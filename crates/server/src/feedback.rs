@@ -803,4 +803,34 @@ mod tests {
         assert!(validate_text(&"t".repeat(MAX_FEEDBACK_TITLE_CHARS + 1), "本文").is_err());
         assert!(validate_text("", &"x".repeat(MAX_FEEDBACK_BODY_CHARS + 1)).is_err());
     }
+
+    #[tokio::test]
+    async fn confidential_documents_are_not_attached_to_an_issue() {
+        let pool = crate::test_db::with_users(&[(1, "a", false)]).await;
+        let ctx = |doc: &str| FeedbackContext {
+            paper_id: Some("1706.03762v7".into()),
+            paper_title: Some("題".into()),
+            selection: Some("秘密の文".into()),
+            doc_key: Some(doc.into()),
+            tab: "解説".into(),
+            ..Default::default()
+        };
+        let kept = outbound_context(&pool, 1, &ctx("1706.03762")).await.unwrap();
+        assert_eq!(kept.0, ctx("1706.03762"));
+        assert!(!kept.1);
+        for key in ["1706.03762".to_string(), format!("pdf:{}", "a".repeat(64))] {
+            crate::secrecy::set(
+                &pool,
+                1,
+                &key,
+                Some(paper_reader_shared::governance::Secrecy::Confidential),
+            )
+            .await
+            .unwrap();
+            let (out, withheld) = outbound_context(&pool, 1, &ctx(&key)).await.unwrap();
+            assert!(withheld);
+            assert_eq!((out.paper_id, out.paper_title, out.selection), (None, None, None));
+            assert_eq!(out.tab, "解説");
+        }
+    }
 }

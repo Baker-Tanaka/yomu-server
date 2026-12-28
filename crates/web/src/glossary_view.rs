@@ -140,6 +140,8 @@ fn form(ui: &mut egui::Ui, p: &Palette, group: i64, loading: bool) {
                 theme::add_text_edit(
                     ui,
                     TextField::singleline(text)
+                        // 同じ行で作る欄は、名前で見分ける
+                        .id_salt(hint)
                         .hint_text(hint)
                         .char_limit(max)
                         .desired_width(w),

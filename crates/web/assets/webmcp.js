@@ -3,6 +3,7 @@
 // - ツールはこのタブのログイン（Cookie）で /api/agent/* を呼ぶ。渡してよい範囲・一時停止・情報の区分はサーバーが確かめる
 // - 書き込むツールは、画面の中の確認（agent_live.js）で利用者が選んでから動く。ページは止めない
 // - 名前は shared の agent::AGENT_TOOLS と同じ（テストで確かめる）
+import { cancelled } from "/agent_core.js";
 import * as live from "/agent_live.js";
 
 let hooks = {};
@@ -15,6 +16,14 @@ function context() {
 
 function reply(value) {
   return { content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }] };
+}
+
+/** 動いているものを止める。`why`（paused・closed）は、確認を待っている AI への返事になる。 */
+function stopAll(why) {
+  const e = new DOMException(cancelled(why).message, "AbortError");
+  e.why = why;
+  pending.abort(e);
+  pending = new AbortController();
 }
 
 async function api(method, path, body) {
@@ -32,7 +41,11 @@ async function api(method, path, body) {
   } catch (_) {
     // JSON でなければ文字のまま
   }
-  if (!res.ok) throw new Error(data && data.error ? data.error : `HTTP ${res.status}`);
+  if (!res.ok) {
+    const e = new Error(data && data.error ? data.error : `HTTP ${res.status}`);
+    e.refused = res.status === 403;
+    throw e;
+  }
   return data;
 }
 
@@ -52,8 +65,8 @@ async function track(tool, label, args, run) {
     });
     return reply(out.value);
   } catch (e) {
-    const message = e && e.name === "AbortError" ? "利用者が止めました" : e && e.message ? e.message : String(e);
-    live.emit({ type: "end", id, ok: false, error: message, at: Date.now() });
+    const message = e && e.message ? e.message : String(e);
+    live.emit({ type: "end", id, ok: false, error: message, refused: Boolean(e && e.refused), at: Date.now() });
     // 例外にすると、ブラウザーが理由を「Tool execution failed.」に置き換えてエージェントに届かない
     return { ...reply({ error: message }), isError: true };
   }
@@ -98,20 +111,28 @@ async function importPapers(id, ai, args) {
     pending.signal,
   );
   if (!choice.ok) {
-    return { cancelled: true, passed: "取りやめたことだけを伝えました", value: { imported: 0, cancelled: true, message: "利用者が取り込みを断りました" } };
+    return { cancelled: true, passed: "取りやめたことと、その理由だけを伝えました", value: { imported: 0, ...cancelled(choice.why) } };
   }
   const picked = papers.filter((_, i) => choice.picked.has(i));
-  const left = papers.filter((_, i) => !choice.picked.has(i));
+  // 選ばれなかった論文と、利用者が書いた「外す理由」
+  const left = papers.map((p, i) => ({ p, why: choice.reasons.get(i) || "" })).filter((_, i) => !choice.picked.has(i));
   live.emit({ type: "approved", id, count: picked.length });
-  const note = (p, by_user) => ({ id: str(p.id), title: str(p.title), reason: by_user ? "" : str(p.reason), by_user });
   const research = await api("POST", "/api/agent/research", {
     ai, purpose: str(args.purpose), summary: str(args.summary),
-    skipped: [...left.map((p) => note(p, true)), ...list(args.skipped).map((p) => note(p, false))],
+    skipped: [
+      ...left.map(({ p, why }) => ({ id: str(p.id), title: str(p.title), reason: why, ai_reason: str(p.reason), by_user: true })),
+      ...list(args.skipped).map((p) => ({ id: str(p.id), title: str(p.title), reason: str(p.reason), by_user: false })),
+    ],
   });
+  // 前から持っている論文は、断られたのではない。社外秘のものはサーバーが除くので、ただ「選ばれなかった」になる
+  const mine = new Set(list(research.owned));
+  const isMine = ({ p }) => mine.has(baseId(p.id));
+  const brief = ({ p, why }) => ({ id: str(p.id), title: str(p.title), ...(why ? { reason: why } : {}) });
   const total = picked.length + (xml && choice.lineage ? 1 : 0);
   const items = [];
   let imported = 0;
   let lineage = null;
+  let stopReason = "";
   try {
     for (const p of picked) {
       let r;
@@ -141,13 +162,17 @@ async function importPapers(id, ai, args) {
   } catch (e) {
     if (e.name !== "AbortError") throw e;
     // 途中で止めた: そこまでの分は取り込んである
+    stopReason = e.why || "closed";
   }
   changed();
-  const stopped = items.length < picked.length;
+  const stopped = Boolean(stopReason);
   return {
     undo: imported || (lineage && lineage.ok) ? research.id : 0,
     passed: `${imported} 件を取り込んだ結果${stopped ? "（途中で止めました）" : ""}`,
-    value: { imported, items, lineage, stopped, not_selected_by_user: left.map((p) => ({ id: str(p.id), title: str(p.title) })) },
+    value: {
+      imported, items, lineage, stopped, ...(stopped ? { stop_reason: stopReason } : {}),
+      already_owned: left.filter(isMine).map(brief), not_selected_by_user: left.filter((x) => !isMine(x)).map(brief),
+    },
   };
 }
 
@@ -164,7 +189,7 @@ async function createLineage(id, ai, args) {
   if (!xml) throw new Error("xml が空です");
   live.emit({ type: "approval", id, count: 1 });
   const choice = await live.approve({ kind: "lineage", ai, purpose: "", lineage: lineageTitle(xml), items: [], skipped: 0 }, pending.signal);
-  if (!choice.ok) return { cancelled: true, passed: "取りやめたことだけを伝えました", value: { cancelled: true, message: "利用者が断りました" } };
+  if (!choice.ok) return { cancelled: true, passed: "取りやめたことと、その理由だけを伝えました", value: cancelled(choice.why) };
   live.emit({ type: "approved", id, count: 1 });
   const made = await api("POST", "/api/agent/lineage", { xml, ai });
   live.emit({ type: "step", id, done: 1, total: 1, title: made.title, ok: true });
@@ -199,7 +224,7 @@ function tools() {
     {
       name: "yomu_check_papers", annotations: read,
       inputSchema: obj({ papers: { type: "array", items: { type: "object", properties: { id: PAPER.id, title: PAPER.title } } } }, ["papers"]),
-      description: "Check up to 100 candidate papers: 'owned', 'skipped_before' (with the reason) or 'new'. Call this before recommending papers.",
+      description: "Check up to 100 candidate papers: 'owned', 'skipped_before' (with the reason, and skipped_by: 'user' or 'ai') or 'new'. Call this before recommending papers.",
       execute: ask("yomu_check_papers", "持っているか確かめる"),
     },
     {
@@ -248,7 +273,7 @@ function tools() {
         },
         ["ai", "purpose", "papers"],
       ),
-      description: "Propose researched papers for the user's library. The user picks which ones to keep, so the call can take minutes. The result tells which were not selected. Creates a research record.",
+      description: "Propose researched papers for the user's library. The user picks which ones to keep, so the call can take minutes. The result tells which were already owned and which the user did not select. If the call is cancelled, see reason: only 'declined' means the user said no. Creates a research record.",
       execute: (args = {}) => track("yomu_import_papers", "論文を取り込む", args, (id, ai) => importPapers(id, ai, args)),
     },
     {
@@ -280,10 +305,7 @@ export async function install(h) {
       changed();
       return r;
     },
-    stop: () => {
-      pending.abort();
-      pending = new AbortController();
-    },
+    stop: () => stopAll("paused"),
     openResearch: () => hooks.openResearch && hooks.openResearch(),
   });
   const mc = context();
@@ -309,8 +331,7 @@ export function demo() {
 
 /// 登録を外す（ログアウトしたとき）。動いているものも止める。
 export function uninstall() {
-  pending.abort();
-  pending = new AbortController();
+  stopAll("closed");
   live.unmount();
   const mc = context();
   if (controller) {

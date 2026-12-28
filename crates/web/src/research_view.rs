@@ -119,7 +119,7 @@ fn matches(r: &Research, query: &str) -> bool {
     let words: Vec<&str> = r
         .items
         .iter()
-        .flat_map(|i| [i.title.as_str(), i.reason.as_str()])
+        .flat_map(|i| [i.title.as_str(), i.reason.as_str(), i.ai_reason.as_str()])
         .collect();
     let all = words.join(" ");
     paper_reader_shared::listing::matches_query(&[&r.purpose, &r.ai, &r.summary, &all], query)
@@ -182,8 +182,9 @@ fn sheet(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, r: &Research, loading
                     }
                     ui.label(RichText::new(&i.title).color(p.text));
                 });
-                if !i.reason.is_empty() {
-                    caption(ui, &i.reason);
+                let reason = i.reason_text();
+                if !reason.is_empty() {
+                    caption(ui, &reason);
                 }
             }
         });

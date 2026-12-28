@@ -2,6 +2,7 @@
 // 実行: node --test scripts/js_tests/
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as core from "../../crates/web/assets/agent_core.js";
 import { DESTINATIONS, LINGER_MS, MAX_LOG, initial, reduce, view } from "../../crates/web/assets/agent_core.js";
 
 const run = (events, from = initial()) => events.reduce(reduce, from);
@@ -84,4 +85,66 @@ test("知らない番号の知らせは無視し、元の状態を書き換え�
 test("どのツールにも、図の行き先がある", () => {
   assert.equal(DESTINATIONS.yomu_ask_library, "ask");
   assert.equal(DESTINATIONS.yomu_import_papers, "library");
+});
+
+test("確認の順番待ちがあるときは、先の確認を知らせる", () => {
+  const s = run([{ ...start(1, "yomu_import_papers"), label: "先", ai: "A" }, { type: "approval", id: 1, count: 1 },
+    { ...start(2, "yomu_create_lineage"), label: "後", ai: "B" }, { type: "approval", id: 2, count: 1 }]);
+  assert.match(view(s, 1).headline, /^先/);
+  assert.equal(view(s, 1).ai, "A");
+});
+
+test("取りやめた本当の理由を AI に伝える", () => {
+  assert.match(core.cancelled("declined").message, /断りました/);
+  for (const why of ["paused", "timeout", "closed", "busy"]) {
+    const v = core.cancelled(why);
+    assert.equal(v.cancelled, true);
+    assert.equal(v.reason, why);
+    assert.doesNotMatch(v.message, /利用者が.*断りました/, why);
+  }
+  assert.match(core.cancelled("paused").message, /一時停止/);
+});
+
+test("範囲が足りずに断ったら、理由と、要る範囲を出す", () => {
+  const end = { type: "end", id: 1, ok: false, refused: true, scope: "titles", error: "x", at: 2 };
+  const s = run([start(1, "yomu_ask_library"), end]);
+  assert.equal(s.log[0].needs, "summaries");
+  assert.match(view(s, 3).headline, /題名だけ.*断りました/);
+  // 範囲は足りている（一時停止など）なら、範囲のせいにしない
+  assert.equal(run([start(1, "yomu_ask_library"), { ...end, scope: "excerpts" }]).log[0].needs, "");
+  assert.equal(run([start(1, "yomu_ask_library"), { ...end, refused: false }]).log[0].needs, "");
+  // 範囲を変えたら、変えたことに置き換える
+  const w = run([{ type: "widened", id: 1, label: "要点まで" }], s);
+  assert.equal(w.log[0].needs, "");
+  assert.match(view(w, 3).headline, /もう一度/);
+});
+
+test("一部が失敗したら、終わりましたとだけ言わない", () => {
+  const steps = (oks) => oks.map((ok, i) => ({ type: "step", id: 1, done: i + 1, total: oks.length, title: "t", ok }));
+  const go = (oks) => run([start(1, "yomu_import_papers"), ...steps(oks), { type: "end", id: 1, ok: true, at: 10 }]);
+  assert.match(view(go([true, false, true]), 20).headline, /2 件を取り込み、1 件は失敗/);
+  assert.equal(view(go([true, false, true]), 20).phase, "partial");
+  // 指示待ちに変わっても、失敗があったことは消さない
+  assert.match(view(go([true, false]), 10 + 10_000).headline, /失敗/);
+  assert.equal(view(go([false]), 20).phase, "error");
+  assert.equal(view(go([true, true]), 20).phase, "done");
+});
+
+test("パネルは、小さな表示がどこにあっても画面に収まる", () => {
+  const box = { pillW: 240, pillH: 40, panelW: 400, vw: 1440, vh: 900 };
+  for (const vw of [820, 1440]) for (const vh of [500, 900]) {
+    for (let left = -50; left <= vw + 50; left += 70) for (let bottom = -50; bottom <= vh + 50; bottom += 50) {
+      const p = core.placeDock({ ...box, vw, vh, left, bottom });
+      const x = p.left + p.shift;
+      assert.ok(x >= 8 && x + box.panelW <= vw - 8, `x ${x}`);
+      const pillTop = vh - p.bottom - box.pillH;
+      assert.ok(pillTop >= 8 && p.bottom >= 8);
+      const room = p.down ? p.bottom : pillTop;
+      assert.ok(p.maxH <= room - 16 && p.maxH >= (vh - box.pillH) / 2 - 20, `h ${p.maxH} / ${room}`);
+    }
+  }
+  // 報告された 2 つの置き場所
+  assert.equal(core.placeDock({ ...box, left: 60, bottom: 700 }).down, true);
+  assert.equal(core.placeDock({ ...box, left: 1128, bottom: 18 }).shift, -96);
+  assert.equal(core.placeDock({ ...box, left: 60, bottom: 18 }).shift, 0);
 });

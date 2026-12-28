@@ -63,10 +63,11 @@ pub struct Found {
 }
 
 impl Found {
-    pub fn source(&self) -> SourceRef {
+    /// `hint` に当たる文を引いた根拠（[`quote_for`]）。
+    pub fn source_for(&self, hint: &str, words: &[&str]) -> SourceRef {
         SourceRef {
             loc: self.loc,
-            quote: quote(&self.text),
+            quote: quote_for(&self.text, hint, words),
         }
     }
 }
@@ -77,6 +78,53 @@ pub fn quote(text: &str) -> String {
         q.push('…');
     }
     q
+}
+
+/// 抜粋の、`hint`（要点や質問の文）に当たる文からの引用。段落の頭は、許諾の文や前の話題のことがあるため。
+/// 数・英単語・漢字とカタカナの並びの重なりで選び、手がかりが無ければ段落の頭から。`words` はその項目でよく出る語。
+pub fn quote_for(text: &str, hint: &str, words: &[&str]) -> String {
+    let hint = hint.to_lowercase();
+    let terms: Vec<&str> = hint
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
+        .map(|t| t.trim_matches('.'))
+        .filter(|t| t.len() >= 3 || (t.len() == 2 && t.bytes().all(|b| b.is_ascii_digit())))
+        .collect();
+    let solid = |c: char| !c.is_ascii() && c.is_alphabetic() && !('ぁ'..='ゟ').contains(&c);
+    let chars: Vec<char> = hint.chars().collect();
+    let pairs: Vec<String> = chars
+        .windows(2)
+        .filter(|w| w.iter().all(|c| solid(*c)))
+        .map(|w| w.iter().collect())
+        .collect();
+    let score = |s: &str| -> usize {
+        let s = s.to_lowercase();
+        let hits = |list: &[&str]| list.iter().filter(|w| s.contains(**w)).count();
+        3 * hits(&terms) + hits(words) + pairs.iter().filter(|p| s.contains(p.as_str())).count()
+    };
+    let mut best = (0, 0);
+    let mut start = 0;
+    let mut it = text.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
+        let next = it.peek().map(|(_, n)| *n);
+        let end = c == '。'
+            || (matches!(c, '.' | '?' | '!') && next.is_none_or(char::is_whitespace))
+            || next.is_none();
+        if !end {
+            continue;
+        }
+        let stop = i + c.len_utf8();
+        let n = score(&text[start..stop]);
+        if n > best.0 {
+            best = (n, start);
+        }
+        start = stop;
+    }
+    let from = text[best.1..].trim_start();
+    if best.1 == 0 {
+        quote(from)
+    } else {
+        format!("…{}", quote(from))
+    }
 }
 
 /// 正規化した埋め込みを 1 次元 1 バイトに丸める。
@@ -428,6 +476,20 @@ pub fn numbered(items: &[Found], budget: usize, with_title: bool) -> (String, us
 mod tests {
     use super::*;
     use paper_reader_shared::passage::Passage;
+
+    #[test]
+    fn the_quote_starts_at_the_sentence_that_supports_the_point() {
+        let text = "Provided proper attribution is provided, Google grants permission. \
+                    We propose a new simple network architecture, the Transformer. \
+                    Our model achieves 28.4 BLEU on the task.";
+        let q = quote_for(text, "Transformer を提案した", &["propose"]);
+        assert!(q.starts_with("…We propose"), "{q}");
+        assert!(quote_for(text, "28.4 を達成", &[]).starts_with("…Our model"));
+        // 手がかりが無ければ、これまでどおり頭から
+        assert!(quote_for(text, "目的", &[]).starts_with("Provided"));
+        let ja = "本発明は電池に関する。硫化物系の固体電解質は、伝導度が高い。";
+        assert!(quote_for(ja, "固体電解質の伝導度", &[]).starts_with("…硫化物系"));
+    }
 
     fn put(key: &str, text: &str) -> PassagesPut {
         PassagesPut {

@@ -361,7 +361,7 @@ pub fn word_note_schema() -> Value {
 
 /// LLM の応答（JSON 文字列）を検証する。読みはカタカナだけのときに使い、訳は短く整える。
 pub fn parse_ai_note(content: &str) -> AiNote {
-    let Some(v) = extract_json_object(content).and_then(|j| serde_json::from_str::<Value>(j).ok())
+    let Some(v) = extract_json_object(content).and_then(|j| serde_json::from_str::<Value>(&j).ok())
     else {
         return AiNote::default();
     };

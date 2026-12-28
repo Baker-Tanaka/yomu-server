@@ -58,6 +58,35 @@ fn markdown(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, body:
     });
 }
 
+thread_local! {
+    /// 自分のメモがある論文（マイライブラリの一覧と一緒に届く。まだなら None）
+    static NOTED: RefCell<Option<std::collections::HashSet<String>>> = const { RefCell::new(None) };
+}
+
+/// 一覧と一緒に届いた「メモがある論文」を覚える（開く前から、メモがあると分かるように）。
+pub fn set_noted(keys: &[String]) {
+    NOTED.with(|n| *n.borrow_mut() = Some(keys.iter().cloned().collect()));
+}
+
+/// 取り込みなどでメモが変わったかもしれないので、読み直させる（書きかけのものは残す）。
+pub fn mark_stale() {
+    NOTES.with(|n| {
+        for e in n.borrow_mut().values_mut().filter(|e| e.draft.is_none()) {
+            e.data = None;
+            e.error = None;
+        }
+    });
+}
+
+/// まだ読んでいないメモの見出し。
+fn unread_label(key: &str) -> &'static str {
+    match NOTED.with(|n| n.borrow().as_ref().map(|s| s.contains(key))) {
+        Some(true) => "\u{E34C} メモあり",
+        Some(false) => "\u{E34C} メモを書く",
+        None => "\u{E34C} メモ",
+    }
+}
+
 fn with<R>(key: &str, f: impl FnOnce(&mut Entry) -> R) -> R {
     NOTES.with(|n| f(n.borrow_mut().entry(key.to_string()).or_default()))
 }
@@ -126,15 +155,17 @@ pub fn note_box(ui: &mut egui::Ui, p: &Palette, key: &str, eager: bool) {
     if need {
         load(ui.ctx(), key);
     }
-    let (mine, shared_count) = with(key, |e| {
+    let (loaded, mine, shared_count) = with(key, |e| {
         let d = e.data.as_ref();
         (
+            d.is_some(),
             d.and_then(|d| d.mine.clone()),
             d.map(|d| d.shared.len()).unwrap_or(0),
         )
     });
     ui.horizontal_wrapped(|ui| {
         let label = match (&mine, shared_count) {
+            _ if !loaded => unread_label(key).to_string(),
             (Some(_), 0) => "\u{E34C} メモ".to_string(),
             (Some(_), n) => format!("\u{E34C} メモ・共有 {n}"),
             (None, 0) => "\u{E34C} メモを書く".to_string(),

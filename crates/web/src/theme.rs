@@ -570,7 +570,8 @@ pub fn confirm_delete_button(
 }
 
 /// 確認を挟むボタン（2 段階）。1 回目で `confirm_label` と「やめる」・注意書きに変わり、`confirm_label` を押した回だけ true。
-/// 状態は egui のメモリに `id_salt` ごとに持つ（画面を離れても次のフレームまでで消える）。
+/// 状態は egui のメモリに `id_salt` ごとに持つ。押すまで確認を出し続け、この部品を描かなくなったら（画面を離れる・
+/// メニューを閉じる）元に戻す。折り返す行の中では、確認を 1 行使って出す（隣のボタンを押しつぶさない）。
 pub fn confirm_button(
     ui: &mut egui::Ui,
     id_salt: impl std::hash::Hash + std::fmt::Debug,
@@ -581,22 +582,25 @@ pub fn confirm_button(
 ) -> bool {
     let p = palette(ui.ctx());
     let id = ui.scope_id().with(("confirm_delete", id_salt));
-    // 押してから 5 秒たったら元に戻す（メニューを閉じても確認が残らないように）
-    let now = ui.ctx().input(|i| i.time);
-    let armed = match ui.ctx().data(|d| d.get_temp::<f64>(id)) {
-        Some(at) if now - at < 5.0 => {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs_f64(5.0 - (now - at)));
-            true
+    // 最後に描いた回を覚え、間が空いていたら確認をやめる
+    let now = ui.ctx().cumulative_pass_nr();
+    let armed = ui
+        .ctx()
+        .data(|d| d.get_temp::<u64>(id))
+        .is_some_and(|last| now.saturating_sub(last) <= 2);
+    ui.ctx().data_mut(|d| {
+        if armed {
+            d.insert_temp(id, now);
+        } else {
+            d.remove::<u64>(id);
         }
-        Some(_) => {
-            ui.ctx().data_mut(|d| d.remove::<f64>(id));
-            false
-        }
-        None => false,
-    };
+    });
+    let wraps = ui.layout().is_horizontal() && ui.layout().main_wrap();
     let mut confirmed = false;
     if armed {
+        if wraps {
+            ui.end_row();
+        }
         ui.horizontal_wrapped(|ui| {
             if !warning.is_empty() {
                 ui.label(RichText::new(warning).size(body()).color(p.error));
@@ -610,12 +614,15 @@ pub fn confirm_button(
                 .clicked()
             {
                 confirmed = true;
-                ui.ctx().data_mut(|d| d.remove::<f64>(id));
+                ui.ctx().data_mut(|d| d.remove::<u64>(id));
             }
             if subtle_button(ui, "やめる").clicked() {
-                ui.ctx().data_mut(|d| d.remove::<f64>(id));
+                ui.ctx().data_mut(|d| d.remove::<u64>(id));
             }
         });
+        if wraps {
+            ui.end_row();
+        }
     } else if ui
         .add_enabled_ui(enabled, |ui| danger_button(ui, label))
         .inner

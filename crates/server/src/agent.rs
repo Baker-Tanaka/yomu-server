@@ -133,7 +133,7 @@ fn text(args: &Value, key: &str) -> String {
 }
 
 /// 渡してはいけないものの鍵。
-async fn hidden(pool: &SqlitePool, user_id: i64) -> sqlx::Result<HashSet<String>> {
+pub(crate) async fn hidden(pool: &SqlitePool, user_id: i64) -> sqlx::Result<HashSet<String>> {
     Ok(secrecy::list_for(pool, user_id)
         .await?
         .into_iter()
@@ -233,7 +233,12 @@ async fn check_papers(pool: &SqlitePool, user_id: i64, args: &Value) -> AppResul
         .filter(|i| !hidden.contains(&i.paper_id))
         .map(|i| (i.paper_id, same(&i.title)))
         .collect();
-    let skipped = research::skipped_before(pool, user_id).await?;
+    let skipped: Vec<_> = research::skipped_before(pool, user_id)
+        .await?
+        .into_iter()
+        // 社外秘にしたものは、前に扱ったことも知らせない
+        .filter(|s| !s.key.is_empty() && !hidden.contains(&s.key))
+        .collect();
     let mut counts = [0usize; 3];
     let result: Vec<Value> = papers
         .iter()
@@ -242,20 +247,22 @@ async fn check_papers(pool: &SqlitePool, user_id: i64, args: &Value) -> AppResul
             let (key, name) = (key_of(&id), same(&title));
             let hit =
                 |k: &str, t: &str| key.as_deref() == Some(k) || (!name.is_empty() && name == t);
-            let old = skipped
-                .iter()
-                .find(|(k, t, _)| !k.is_empty() && hit(k, &same(t)));
-            let (status, reason) = if owned.iter().any(|(k, t)| hit(k, t)) {
+            let old = skipped.iter().find(|s| hit(&s.key, &same(&s.title)));
+            let mut out = json!({ "id": id, "title": title });
+            let status = if owned.iter().any(|(k, t)| hit(k, t)) {
                 counts[0] += 1;
-                ("owned", "")
-            } else if let Some((_, _, reason)) = old {
+                "owned"
+            } else if let Some(s) = old {
                 counts[1] += 1;
-                ("skipped_before", reason.as_str())
+                out["skipped_by"] = json!(if s.by_user { "user" } else { "ai" });
+                out["reason"] = json!(s.reason);
+                "skipped_before"
             } else {
                 counts[2] += 1;
-                ("new", "")
+                "new"
             };
-            json!({ "id": id, "title": title, "status": status, "reason": reason })
+            out["status"] = json!(status);
+            out
         })
         .collect();
     Ok(AgentReply {
@@ -270,26 +277,42 @@ async fn check_papers(pool: &SqlitePool, user_id: i64, args: &Value) -> AppResul
 async fn list_trees(pool: &SqlitePool, user: &CurrentUser) -> AppResult<AgentReply> {
     let trees = crate::trees::list_trees(pool, user).await?;
     let names: Vec<String> = trees.iter().map(|t| t.name.clone()).collect();
+    // 件数も、渡してよい論文だけで数える（差から、隠した論文があると分かってしまうため）
+    let hidden = hidden(pool, user.id).await?;
+    let mut counts = Vec::with_capacity(trees.len());
+    for t in &trees {
+        counts.push(visible_nodes(pool, user, t.id, &hidden).await?.len());
+    }
     Ok(AgentReply {
         passed: passed_titles(&names),
         result: trees
             .iter()
-            .map(|t| json!({ "id": t.id, "name": t.name, "owner": t.owner, "mine": t.mine, "papers": t.count }))
+            .zip(counts)
+            .map(|(t, n)| json!({ "id": t.id, "name": t.name, "owner": t.owner, "mine": t.mine, "papers": n }))
             .collect(),
     })
 }
 
-async fn get_tree(pool: &SqlitePool, user: &CurrentUser, args: &Value) -> AppResult<AgentReply> {
-    let id = args.get("tree_id").and_then(Value::as_i64).unwrap_or(0);
-    let view = crate::trees::resolve(pool, user, Some(id)).await?;
+/// 1 つのツリーの、渡してよい論文。持ち主が社外秘にしているものも、自分が社外秘にしているものも除く。
+async fn visible_nodes(
+    pool: &SqlitePool,
+    user: &CurrentUser,
+    tree_id: i64,
+    hidden: &HashSet<String>,
+) -> AppResult<Vec<paper_reader_shared::library::LibraryNode>> {
+    let view = crate::trees::resolve(pool, user, Some(tree_id)).await?;
     let nodes = crate::library::tree_nodes(pool, view.owner_id, view.tree_id).await?;
     let nodes = crate::library::hide_confidential(pool, view.owner_id, nodes).await?;
-    // ほかの人のツリーでも、自分が社外秘にしている論文は渡さない
-    let hidden = hidden(pool, user.id).await?;
-    let nodes: Vec<_> = nodes
+    Ok(nodes
         .into_iter()
         .filter(|n| !hidden.contains(&n.paper_id))
-        .collect();
+        .collect())
+}
+
+async fn get_tree(pool: &SqlitePool, user: &CurrentUser, args: &Value) -> AppResult<AgentReply> {
+    let id = args.get("tree_id").and_then(Value::as_i64).unwrap_or(0);
+    let hidden = hidden(pool, user.id).await?;
+    let nodes = visible_nodes(pool, user, id, &hidden).await?;
     let titles: Vec<String> = nodes.iter().map(|n| n.title.clone()).collect();
     Ok(AgentReply {
         passed: passed_titles(&titles),
@@ -360,16 +383,7 @@ async fn get_card(
     {
         return Ok(none());
     }
-    let rows: Vec<String> =
-        sqlx::query_scalar("SELECT json FROM paper_cards WHERE user_id = ? AND item_key = ?")
-            .bind(user_id)
-            .bind(&key)
-            .fetch_all(pool)
-            .await?;
-    let entries: Vec<CardEntry> = rows
-        .iter()
-        .filter_map(|j| serde_json::from_str(j).ok())
-        .collect();
+    let entries: Vec<CardEntry> = crate::paper_card::saved(pool, user_id, &key).await?;
     if entries.is_empty() {
         return Ok(none());
     }
@@ -491,15 +505,17 @@ async fn ask_library(
     )
     .await?;
     let answer = crate::llm::extract_json_object(&content)
-        .and_then(|j| serde_json::from_str::<Value>(j).ok())
+        .and_then(|j| serde_json::from_str::<Value>(&j).ok())
         .map(|v| text(&v, "answer"))
         .filter(|a| !a.is_empty())
         .ok_or_else(|| AppError::ServiceUnavailable("LLM が答えを作れませんでした".into()))?;
+    let hint = format!("{question} {answer}");
     let sources: Vec<Value> = found[..n]
         .iter()
         .enumerate()
         .map(|(i, f)| {
-            let mut v = source(&f.key, f.loc, &passages::quote(&f.text), scope);
+            let quote = passages::quote_for(&f.text, &hint, &[]);
+            let mut v = source(&f.key, f.loc, &quote, scope);
             v["n"] = json!(i + 1);
             v["id"] = json!(f.key);
             v["title"] = json!(f.title);
@@ -667,6 +683,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn counts_and_old_decisions_do_not_reveal_confidential_papers() {
+        let pool = pool().await;
+        // ツリーの件数は、見せる論文の数と同じ
+        let r = call(&pool, 1, "yomu_list_trees", json!({}), AgentScope::Titles).await;
+        assert_eq!(r.result[0]["papers"], 1);
+        // 社外秘にする前に見送っていても、扱ったことを知らせない（ID でも題名でも）
+        let start = paper_reader_shared::agent::ResearchStart {
+            ai: "X".into(),
+            purpose: "p".into(),
+            skipped: vec![paper_reader_shared::agent::SkippedPaper {
+                id: "2301.00007".into(),
+                title: "Skipped".into(),
+                by_user: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::research::start(&pool, 1, &start).await.unwrap();
+        crate::secrecy::set(&pool, 1, "2301.00007", Some(Secrecy::Confidential))
+            .await
+            .unwrap();
+        let args =
+            json!({"papers": [{"id": "2301.00007"}, {"title": "Skipped"}, {"id": "2301.00002"}]});
+        let r = call(&pool, 1, "yomu_check_papers", args, AgentScope::Titles).await;
+        for x in r.result.as_array().unwrap() {
+            assert_eq!(x["status"], "new", "{x}");
+        }
+    }
+
+    #[tokio::test]
     async fn check_papers_reports_owned_and_skipped_before() {
         let pool = pool().await;
         let start = paper_reader_shared::agent::ResearchStart {
@@ -677,6 +723,7 @@ mod tests {
                 title: "Skipped".into(),
                 reason: "範囲外".into(),
                 by_user: true,
+                ..Default::default()
             }],
             ..Default::default()
         };
@@ -694,6 +741,7 @@ mod tests {
             .collect();
         assert_eq!(s, ["owned", "owned", "skipped_before", "new"]);
         assert_eq!(r.result[2]["reason"], "範囲外");
+        assert_eq!(r.result[2]["skipped_by"], "user");
     }
 
     #[tokio::test]

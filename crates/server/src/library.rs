@@ -433,7 +433,7 @@ struct QueriesOut {
 /// LLM の出力から検索キーワードを取り出す。空白をまとめ、arXiv で検索できないもの・長すぎるもの・重複を除く。
 fn parse_queries(content: &str) -> Vec<String> {
     let Some(out) =
-        extract_json_object(content).and_then(|j| serde_json::from_str::<QueriesOut>(j).ok())
+        extract_json_object(content).and_then(|j| serde_json::from_str::<QueriesOut>(&j).ok())
     else {
         return Vec::new();
     };
@@ -781,7 +781,7 @@ struct InvestigationOut {
 
 /// LLM の出力から調査の結果を取り出す。関連度は 1〜5 に丸め、要点が無ければ None。
 fn parse_investigation(content: &str) -> Option<Investigation> {
-    let out: InvestigationOut = serde_json::from_str(extract_json_object(content)?).ok()?;
+    let out: InvestigationOut = serde_json::from_str(&extract_json_object(content)?).ok()?;
     let points = clean_text(&out.points, 600);
     if points.is_empty() || !out.relevance.is_finite() {
         return None;

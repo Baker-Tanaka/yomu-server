@@ -41,6 +41,10 @@ async fn response(pool: &SqlitePool, user_id: i64) -> AppResult<Json<MyLibraryRe
         item_tags,
         origins,
         secrecy: crate::secrecy::list_for(pool, user_id).await?,
+        noted: sqlx::query_scalar("SELECT item_key FROM paper_notes WHERE user_id = ?")
+            .bind(user_id)
+            .fetch_all(pool)
+            .await?,
     }))
 }
 

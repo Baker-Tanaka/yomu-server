@@ -142,10 +142,45 @@ pub fn chat_body(
 }
 
 /// 前後に文章やコードブロックが付いていても、最初の `{` から最後の `}` までを取り出す。
-pub fn extract_json_object(s: &str) -> Option<&str> {
+/// 文字列の中の LaTeX（`\text` など）は、JSON の書き方に直してから返す。
+pub fn extract_json_object(s: &str) -> Option<String> {
     let start = s.find('{')?;
     let end = s.rfind('}')?;
-    (end > start).then(|| &s[start..=end])
+    (end > start).then(|| escape_latex(&s[start..=end]))
+}
+
+/// LLM は JSON の中に `\text{…}` を 1 本の `\` で書くことがある。そのまま読むと `\t` がタブになって文が崩れ、
+/// `\alpha` は JSON として読めない。LaTeX の命令の `\` を `\\` に直す（改行の `\n` などは変えない）。
+pub fn escape_latex(json: &str) -> String {
+    /// `\n` で始まる命令（改行のあとに英単語が続く場合と区別するため、名前で見る）
+    const N_COMMANDS: [&str; 5] = ["nu", "nabla", "neq", "notin", "nonumber"];
+    let mut out = String::with_capacity(json.len());
+    let mut rest = json;
+    while let Some(i) = rest.find('\\') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        let word: String = after
+            .chars()
+            .take_while(char::is_ascii_alphabetic)
+            .collect();
+        let latex = match after.chars().next() {
+            Some('"' | '\\' | '/') | None => false,
+            Some('n') => N_COMMANDS.contains(&word.as_str()),
+            // 正しい JSON にも出るが、あとに英字が続くタブ・改ページなどを LLM が書くことは無い
+            Some('b' | 'f' | 'r' | 't') => word.len() > 1,
+            Some('u') => {
+                after.len() < 5 || !after.bytes().skip(1).take(4).all(|b| b.is_ascii_hexdigit())
+            }
+            Some(_) => true,
+        };
+        out.push_str(if latex { "\\\\" } else { "\\" });
+        // `\\` は 2 文字で 1 組なので、次の `\` を命令の始まりと読まない
+        let skip = usize::from(!latex && after.starts_with('\\'));
+        out.push_str(&after[..skip]);
+        rest = &after[skip..];
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
@@ -175,9 +210,35 @@ mod tests {
     fn json_extraction() {
         assert_eq!(
             extract_json_object("x ```json\n{\"a\":{}}\n``` y"),
-            Some("{\"a\":{}}")
+            Some("{\"a\":{}}".to_string())
         );
         assert_eq!(extract_json_object("no json"), None);
         assert_eq!(extract_json_object("} {"), None);
+    }
+
+    #[test]
+    fn latex_in_json_is_not_read_as_escapes() {
+        let read = |raw: &str| -> String {
+            let v: Value = serde_json::from_str(&extract_json_object(raw).unwrap()).unwrap();
+            v["a"].as_str().unwrap().to_string()
+        };
+        // \text の \t はタブ、\frac の \f は改ページと読まれてしまう。\alpha は JSON として読めない
+        for tex in [
+            r"\text{x}",
+            r"\frac{1}{2}",
+            r"\beta",
+            r"\rho",
+            r"\nu = 1",
+            r"\alpha",
+            r"\upsilon",
+        ] {
+            assert_eq!(read(&format!(r#"{{"a":"{tex}"}}"#)), tex);
+        }
+        // 正しい書き方は変えない
+        assert_eq!(
+            read(r#"{"a":"x\ny \"q\" \\text \u3042"}"#),
+            "x\ny \"q\" \\text あ"
+        );
+        assert_eq!(read(r#"{"a":"1.\nNext"}"#), "1.\nNext");
     }
 }

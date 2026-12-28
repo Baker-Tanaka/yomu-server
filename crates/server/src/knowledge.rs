@@ -543,7 +543,7 @@ struct RawNote {
 
 /// LLM の応答を検証する（空・長すぎるものは捨てる。長い要点は文の切れ目で詰める）。
 pub fn parse_note(content: &str) -> Option<(String, String)> {
-    let raw: RawNote = serde_json::from_str(extract_json_object(content)?).ok()?;
+    let raw: RawNote = serde_json::from_str(&extract_json_object(content)?).ok()?;
     let term = one_line(&raw.term)
         .trim_matches(|c: char| matches!(c, '"' | '「' | '」' | '#' | '*' | ' '))
         .to_string();

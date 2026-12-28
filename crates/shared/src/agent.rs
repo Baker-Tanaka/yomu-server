@@ -275,16 +275,24 @@ pub enum Decision {
     SkippedByAi,
     /// 利用者が確認の画面で外した
     SkippedByUser,
+    /// 前から持っていた（見送りには数えない）
+    Owned,
 }
 
 impl Decision {
-    pub const ALL: [Self; 3] = [Self::Adopted, Self::SkippedByAi, Self::SkippedByUser];
+    pub const ALL: [Self; 4] = [
+        Self::Adopted,
+        Self::SkippedByAi,
+        Self::SkippedByUser,
+        Self::Owned,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Adopted => "adopted",
             Self::SkippedByAi => "skipped_by_ai",
             Self::SkippedByUser => "skipped_by_user",
+            Self::Owned => "owned",
         }
     }
 
@@ -297,6 +305,7 @@ impl Decision {
             Self::Adopted => "採用",
             Self::SkippedByAi => "AI が見送り",
             Self::SkippedByUser => "自分が見送り",
+            Self::Owned => "持っている",
         }
     }
 }
@@ -307,7 +316,10 @@ impl Decision {
 pub struct SkippedPaper {
     pub id: String,
     pub title: String,
+    /// 見送った理由（書いたのは、外した人）
     pub reason: String,
+    /// 利用者が外した論文を、エージェントが勧めた理由
+    pub ai_reason: String,
     /// 利用者が外したか（false ならエージェント）
     pub by_user: bool,
 }
@@ -336,6 +348,28 @@ pub struct ResearchItem {
     pub title: String,
     pub decision: Decision,
     pub reason: String,
+    /// 利用者が外した論文を、エージェントが勧めた理由
+    #[serde(default)]
+    pub ai_reason: String,
+}
+
+impl ResearchItem {
+    /// 画面と報告に出す理由（利用者の理由のあとに、エージェントの理由を分けて添える）。
+    pub fn reason_text(&self) -> String {
+        match (self.reason.as_str(), self.ai_reason.as_str()) {
+            (r, "") => r.to_string(),
+            ("", a) => format!("AI の理由: {a}"),
+            (r, a) => format!("{r}（AI の理由: {a}）"),
+        }
+    }
+}
+
+/// `POST /api/agent/research` の応答。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ResearchStarted {
+    pub id: i64,
+    /// 候補のうち前から持っている論文（エージェントに伝えてよいものだけ。版なしの ID）
+    pub owned: Vec<String>,
 }
 
 /// 調査 1 つ。
@@ -379,6 +413,12 @@ pub fn research_markdown(r: &Research, time: impl Fn(i64) -> String) -> String {
         count(Decision::Adopted),
         count(Decision::SkippedByAi) + count(Decision::SkippedByUser),
     );
+    let owned = count(Decision::Owned);
+    if owned > 0 {
+        // 見送りの数のすぐ後ろに添える
+        out.truncate(out.trim_end().len());
+        out.push_str(&format!("・持っている {owned} 件\n"));
+    }
     if let Some((_, title)) = &r.lineage {
         out.push_str(&format!("- 系統図: {title}\n"));
     }
@@ -397,7 +437,7 @@ pub fn research_markdown(r: &Research, time: impl Fn(i64) -> String) -> String {
             "| {} | {} | {} | {} |\n",
             i.decision.label(),
             cell(&i.title),
-            cell(&i.reason),
+            cell(&i.reason_text()),
             i.key
         ));
     }
@@ -484,10 +524,18 @@ mod tests {
                     title: "A | B".into(),
                     decision: Decision::Adopted,
                     reason: "伝導度が\n高い".into(),
+                    ..Default::default()
                 },
                 ResearchItem {
                     title: "C".into(),
                     decision: Decision::SkippedByUser,
+                    reason: "範囲外".into(),
+                    ai_reason: "原典".into(),
+                    ..Default::default()
+                },
+                ResearchItem {
+                    title: "D".into(),
+                    decision: Decision::Owned,
                     ..Default::default()
                 },
             ],
@@ -501,7 +549,11 @@ mod tests {
             md.contains("| 採用 | A \\| B | 伝導度が 高い | 2301.00001 |"),
             "{md}"
         );
-        assert!(md.contains("| 自分が見送り | C |"));
+        assert!(
+            md.contains("| 自分が見送り | C | 範囲外（AI の理由: 原典） |"),
+            "{md}"
+        );
+        assert!(md.contains("見送り 1 件・持っている 1 件"), "{md}");
         assert!(md.contains("系譜"));
     }
 
@@ -514,6 +566,12 @@ mod tests {
                 "webmcp.js に {} が無い",
                 t.name
             );
+        }
+        // 画面の「要る範囲」も、ここと同じ
+        let core = include_str!("../../web/assets/agent_core.js");
+        for t in AGENT_TOOLS.iter().filter(|t| t.needs > AgentScope::Titles) {
+            let scope = serde_json::to_string(&t.needs).unwrap();
+            assert!(core.contains(&format!("{}: {scope}", t.name)), "{}", t.name);
         }
     }
 }

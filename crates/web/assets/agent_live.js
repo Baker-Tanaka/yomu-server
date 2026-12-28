@@ -3,12 +3,18 @@
 // - 状態の計算は agent_core.js。ここは描くだけ。動きは、本当に起きた通信のときだけ出す
 // - エージェントが渡した文字は信用しない。必ず textContent で入れる（innerHTML に入れない）
 // - 動くものが無いときは描画を止める。OS の「動きを減らす」では粒を流さない
-import { initial, reduce, view } from "/agent_core.js";
+import { SCOPES, initial, placeDock, reduce, scopeLabel, scopeRank, view } from "/agent_core.js";
 
 const POS_KEY = "paper-reader.agent-live";
 const SVG = "http://www.w3.org/2000/svg";
-const SCOPES = [["titles", "題名だけ"], ["summaries", "要点まで"], ["excerpts", "本文の抜粋まで"]];
 const APPROVAL_LIMIT_MS = 15 * 60_000;
+/** 順番を待てる確認の数 */
+const MAX_WAITING = 5;
+/** 確認を出してから押せるようにするまで（前の確認の 2 度押しで、次を承認しないように） */
+const ARM_MS = 700;
+const MAX_REASON_CHARS = 200;
+/** 小さな表示を置いていないときの場所（左端・下端からの px） */
+const HOME = [60, 18];
 const MAX_STARS = 28;
 /** 図の点（x, y）と名前 */
 const NODES = {
@@ -21,10 +27,15 @@ let env = null;
 let el = null;
 let size = "small";
 let asking = null;
+/** 順番を待っている確認（出す関数） */
+let waiting = [];
+/** 小さな表示の場所（左端・下端からの割合。null なら既定） */
+let spot = null;
 let demoing = false;
 let ticker = 0;
 let demoTimers = [];
 
+const phone = () => window.matchMedia("(max-width: 800px)").matches;
 const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function h(tag, cls, text, attrs) {
@@ -76,7 +87,7 @@ function build() {
   const recent = h("ul", "al-recent");
   const actions = h("div", "al-actions");
   card.append(recent, actions);
-  const approval = h("div", "al-approval");
+  const approval = h("div", "al-confirm");
   approval.hidden = true;
   const dock = h("div", "al-dock");
   dock.append(approval, card, pill);
@@ -86,8 +97,8 @@ function build() {
   document.body.append(root);
   el = { root, dock, pill, open, arc, who, headline, card, recent, actions, approval, drawer, flow: null, log: null };
   buildDrawer();
-  drag(pill, dock);
-  restore(dock);
+  drag(pill);
+  restore();
   root.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || size === "small") return;
     e.stopPropagation();
@@ -168,20 +179,21 @@ function setSize(next) {
   if (next === "large") el.drawer.querySelector(".al-icon").focus({ preventScroll: true });
 }
 
-function drag(handle, box) {
+function drag(handle) {
   let from = null;
   let dragged = false;
   handle.addEventListener("click", (e) => dragged && e.stopPropagation(), true);
   handle.addEventListener("pointerdown", (e) => {
-    const r = box.getBoundingClientRect();
-    from = { id: e.pointerId, x: e.clientX, y: e.clientY, left: r.left, bottom: window.innerHeight - r.bottom, moved: false };
+    const r = handle.getBoundingClientRect();
+    from = { id: e.pointerId, x: e.clientX, y: e.clientY, left: r.left, bottom: innerHeight - r.bottom, moved: false };
   });
   window.addEventListener("pointermove", (e) => {
-    if (!from || e.pointerId !== from.id || matchMedia("(max-width: 760px)").matches) return;
+    if (!from || e.pointerId !== from.id || phone()) return;
     const [dx, dy] = [e.clientX - from.x, e.clientY - from.y];
     if (!from.moved && Math.hypot(dx, dy) < 6) return;
     from.moved = true;
-    place(box, from.left + dx, from.bottom - dy);
+    spot = [(from.left + dx) / innerWidth, (from.bottom - dy) / innerHeight];
+    layout();
   });
   const up = (e) => {
     if (!from || e.pointerId !== from.id) return;
@@ -191,9 +203,10 @@ function drag(handle, box) {
     // 動かしたあとの離しは、押したことにしない
     dragged = true;
     setTimeout(() => (dragged = false), 60);
-    const r = box.getBoundingClientRect();
+    const r = handle.getBoundingClientRect();
+    spot = [r.left / innerWidth, (innerHeight - r.bottom) / innerHeight];
     try {
-      localStorage.setItem(POS_KEY, JSON.stringify([r.left / innerWidth, (innerHeight - r.bottom) / innerHeight]));
+      localStorage.setItem(POS_KEY, JSON.stringify(spot));
     } catch (_) {
       // 覚えられなくても動かせる
     }
@@ -202,18 +215,39 @@ function drag(handle, box) {
   window.addEventListener("pointercancel", up);
 }
 
-function place(box, left, bottom) {
-  const w = el.pill.offsetWidth || 220;
-  box.style.left = `${Math.min(Math.max(8, left), Math.max(8, innerWidth - w - 8))}px`;
-  box.style.bottom = `${Math.min(Math.max(8, bottom), innerHeight - 60)}px`;
-}
-
-function restore(box) {
+function restore() {
+  spot = null;
   try {
     const [x, y] = JSON.parse(localStorage.getItem(POS_KEY) || "null") || [];
-    if (Number.isFinite(x) && Number.isFinite(y)) place(box, x * innerWidth, y * innerHeight);
+    if (Number.isFinite(x) && Number.isFinite(y)) spot = [x, y];
   } catch (_) {
     // 読めなければ既定の位置
+  }
+}
+
+/** 小さな表示とパネルの場所を決める（計算は agent_core.js）。表示の文字・画面の大きさが変わるたびに呼ぶ。 */
+function layout() {
+  if (!el || el.root.hidden) return;
+  const { dock, pill, card, approval } = el;
+  const panels = [card, approval];
+  if (phone()) {
+    // スマホは上の帯（CSS）
+    dock.removeAttribute("style");
+    dock.classList.remove("al-down");
+    for (const n of panels) n.removeAttribute("style");
+    return;
+  }
+  const [left, bottom] = spot ? [spot[0] * innerWidth, spot[1] * innerHeight] : HOME;
+  const at = placeDock({
+    left, bottom, pillW: pill.offsetWidth, pillH: pill.offsetHeight, panelW: Math.min(400, innerWidth - 32), vw: innerWidth, vh: innerHeight,
+  });
+  dock.classList.toggle("al-down", at.down);
+  dock.style.left = `${at.left}px`;
+  dock.style.bottom = at.down ? "auto" : `${at.bottom}px`;
+  dock.style.top = at.down ? `${innerHeight - at.bottom - pill.offsetHeight}px` : "auto";
+  for (const n of panels) {
+    n.style.marginLeft = `${at.shift}px`;
+    n.style.maxHeight = `${at.maxH}px`;
   }
 }
 
@@ -226,39 +260,59 @@ function render() {
   el.root.hidden = !v.visible && size === "small" && !asking;
   el.root.dataset.phase = v.phase;
   el.root.dataset.size = size;
-  el.who.textContent = state.ai;
+  el.who.textContent = v.ai || state.ai;
   el.headline.textContent = v.headline || "待っています";
   el.arc.classList.toggle("al-spin", v.ratio === null && (v.phase === "reading" || v.phase === "writing"));
   el.arc.style.strokeDasharray = v.ratio === null ? "28 72" : `${Math.max(2, v.ratio * 100)} 100`;
   el.open.setAttribute("aria-expanded", String(size !== "small"));
   el.approval.hidden = !asking;
+  const queue = el.approval.querySelector(".al-queue");
+  if (queue) queue.textContent = waiting.length ? `このあとに、確認が ${waiting.length} 件待っています` : "";
   el.card.hidden = size !== "mid" || Boolean(asking);
   el.drawer.inert = size !== "large";
   const { paused } = state;
   el.pause.textContent = paused ? "▶ 再開" : "⏸ 一時停止";
   el.pause.title = paused ? "AI エージェントがまた使えるようにします" : "動いているものを止め、AI エージェントの呼び出しを断ります";
+  // スマホの帯の分だけ、下の画面を下げる（「戻る」などを覆わない）
+  document.body.classList.toggle("agent-strip", !el.root.hidden);
   if (size === "mid") renderCard();
   if (size === "large") renderLog();
   for (const [k, g] of Object.entries(el.flow.dots)) {
     g.classList.toggle("al-busy", state.log.some((r) => r.state === "running" && (r.dest === k || k === "yomu")));
   }
+  layout();
   clearInterval(ticker);
   // 時間がたつと変わる表示（終わりました → 指示待ち → 隠す）があるあいだだけ見直す
   if (v.visible && !["reading", "writing", "approval", "paused", "error"].includes(v.phase)) ticker = setInterval(render, 1_000);
 }
 
+/** 行の色の種類（承認待ちは wait） */
+const rowClass = (r) => `al-${r.state === "approval" ? "wait" : r.widened ? "cancelled" : r.state}`;
 const STATES = { running: "動作中", approval: "承認待ち", done: "完了", error: "失敗", cancelled: "取りやめ" };
 
 function renderCard() {
   el.recent.replaceChildren(
     ...state.log.slice(-3).reverse().map((r) => {
-      const li = h("li", `al-row al-${r.state}`);
-      li.append(h("span", "al-dot2"), h("span", "al-row-name", r.label), h("span", "al-row-note", r.error || r.passed || STATES[r.state]));
+      const li = h("li", `al-row ${rowClass(r)}`);
+      li.append(h("span", "al-dot2"), h("span", "al-row-name", r.label), h("span", "al-row-note", r.widened || r.error || r.passed || STATES[r.state]));
       return li;
     }),
   );
   const last = state.log.findLast((r) => r.undo);
-  el.actions.replaceChildren(...(last ? [undoButton(last)] : []), button("al-btn", state.paused ? "▶ 再開" : "⏸ 一時停止", "", togglePause));
+  const short = state.log.at(-1);
+  el.actions.replaceChildren(...(short ? widenButton(short) : []), ...(last ? [undoButton(last)] : []), button("al-btn", state.paused ? "▶ 再開" : "⏸ 一時停止", "", togglePause));
+}
+
+/** 範囲が足りずに断ったとき、その場で広げるボタン（管理者の上限を超えるなら出さない）。 */
+function widenButton(r) {
+  const { policy } = env.settings;
+  if (!r.needs || !policy.enabled || scopeRank(r.needs) > scopeRank(policy.max_scope)) return [];
+  const label = scopeLabel(r.needs);
+  return [
+    button("al-btn", `範囲を「${label}」に変える`, "このあと AI に渡してよいものを広げます。社外秘・極秘のものは渡しません", async (e) => {
+      if (e.isTrusted && (await save({ ...env.settings.prefs, scope: r.needs }))) emit({ type: "widened", id: r.id, label });
+    }),
+  ];
 }
 
 function undoButton(r) {
@@ -281,7 +335,7 @@ function renderLog() {
   const old = new Map([...el.log.children].map((n) => [n.dataset.id, n]));
   el.log.replaceChildren(
     ...rows.map((r) => {
-      const stamp = `${r.state}/${r.done}/${r.undo}/${r.passed}`;
+      const stamp = `${r.state}/${r.done}/${r.undo}/${r.passed}/${r.needs}/${r.widened}`;
       const prev = old.get(String(r.id));
       if (prev && prev.dataset.stamp === stamp) return prev;
       const li = logRow(r);
@@ -295,7 +349,7 @@ function renderLog() {
 }
 
 function logRow(r) {
-  const li = h("li", `al-item al-${r.state}`);
+  const li = h("li", `al-item ${rowClass(r)}`);
   const d = h("details");
   const sum = h("summary");
   sum.append(
@@ -303,7 +357,8 @@ function logRow(r) {
     h("span", "al-row-note", r.detail), h("span", "al-ms", r.state === "running" && r.total ? `${r.done}/${r.total}` : r.state === "done" ? (r.ms < 100 ? "0.1 秒未満" : `${(r.ms / 1000).toFixed(1)} 秒`) : STATES[r.state]),
   );
   d.append(sum);
-  if (r.error) d.append(h("p", "al-err", r.error));
+  if (r.error) d.append(h("p", "al-err", r.error), ...widenButton(r));
+  if (r.widened) d.append(h("p", "al-passed", r.widened));
   if (r.steps.length) {
     const ul = h("ul", "al-steps");
     for (const st of r.steps) ul.append(h("li", st.ok ? "al-ok" : "al-ng", st.ok ? st.title : `${st.title} — ${st.message}`));
@@ -381,6 +436,7 @@ export function emit(ev) {
     if (demoing) endDemo();
     if (!el) return;
   }
+  if (ev.type === "end" && env && !ev.demo) ev = { ...ev, scope: currentScope() };
   state = reduce(state, ev);
   const row = state.log.find((r) => r.id === ev.id);
   if (row && ev.type === "start") fly([["agent", true], [row.dest, true]], "al-out");
@@ -391,34 +447,58 @@ export function emit(ev) {
 
 // ───────────── 確認（ページを止めない） ─────────────
 
-/** 利用者に選んでもらう。{ ok, picked: 選んだ番号, lineage } を返す。signal で止めたら ok: false。 */
+/**
+ * 利用者に選んでもらう。{ ok: true, picked: 選んだ番号, lineage, reasons: 番号 → 外す理由 } か { ok: false, why } を返す。
+ * 確認は 1 つずつ出す。先の確認が済むまで、次は順番を待つ（先のものを黙って閉じない）。
+ */
 export function approve(spec, signal) {
-  if (!el) return Promise.resolve({ ok: false });
-  if (asking) asking({ ok: false });
+  if (!el) return Promise.resolve({ ok: false, why: "closed" });
+  if (waiting.length >= MAX_WAITING) return Promise.resolve({ ok: false, why: "busy" });
   return new Promise((resolve) => {
     const picked = new Set(spec.items.map((_, i) => i).filter((i) => !spec.items[i].owned));
+    const reasons = new Map();
     let lineage = Boolean(spec.lineage);
-    const timer = setTimeout(() => finish({ ok: false }), APPROVAL_LIMIT_MS);
-    const stop = () => finish({ ok: false });
+    let timer = 0;
+    let shownAt = 0;
+    let over = false;
+    const stop = () => finish({ ok: false, why: (signal.reason && signal.reason.why) || "closed" });
     function finish(r) {
-      if (asking !== finish) return;
-      asking = null;
+      if (over) return;
+      over = true;
       clearTimeout(timer);
       signal?.removeEventListener("abort", stop);
-      el.approval.replaceChildren();
+      waiting = waiting.filter((w) => w !== show);
+      if (asking === finish) {
+        asking = null;
+        el.approval.replaceChildren();
+        const next = waiting.shift();
+        if (next) next();
+      }
       resolve(r);
       render();
     }
-    asking = finish;
+    function show() {
+      asking = finish;
+      shownAt = Date.now();
+      timer = setTimeout(() => finish({ ok: false, why: "timeout" }), APPROVAL_LIMIT_MS);
+      el.approval.replaceChildren(box);
+      el.approval.scrollTop = 0;
+    }
+    if (signal?.aborted) {
+      stop();
+      return;
+    }
     signal?.addEventListener("abort", stop);
 
     const box = h("div", "al-ask", undefined, { role: "group", "aria-label": "AI エージェントからの確認" });
     const what = spec.kind === "lineage" ? `系統図「${spec.lineage}」を作ろうとしています` : `論文 ${spec.items.length} 件の取り込みを提案しています`;
-    box.append(h("strong", "", `${spec.ai || "AI エージェント"} が${what}`));
-    if (spec.purpose) box.append(h("p", "al-row-note", spec.purpose));
+    // 名前と目的は、いつも見える所に置く。長すぎるものは切る（一覧やボタンを押し出させない）
+    const cut = (t, n) => (t.length > n ? `${t.slice(0, n)}…` : t);
+    box.append(h("strong", "", `${cut(spec.ai || "AI エージェント", 40)} が${what}`));
+    if (spec.purpose) box.append(h("p", "al-row-note", cut(spec.purpose, 160)));
     const ok = button("al-btn al-primary", "", "", (e) => {
       // スクリプトからの押したふりは受け付けない
-      if (e.isTrusted) finish({ ok: true, picked, lineage });
+      if (e.isTrusted && Date.now() - shownAt > ARM_MS) finish({ ok: true, picked, lineage, reasons });
     });
     const label = () => {
       const n = picked.size;
@@ -430,9 +510,20 @@ export function approve(spec, signal) {
       const l = h("label");
       const c = h("input", "", undefined, { type: "checkbox" });
       c.checked = picked.has(i);
+      const why = h("input", "al-why", undefined, {
+        type: "text", maxlength: MAX_REASON_CHARS, placeholder: "外す理由（任意。AI にも伝えます）", "aria-label": `「${p.title}」を外す理由`,
+      });
+      why.hidden = true;
+      why.addEventListener("input", () => reasons.set(i, why.value.trim()));
       c.addEventListener("change", () => {
-        if (c.checked) picked.add(i);
-        else picked.delete(i);
+        if (c.checked) {
+          picked.add(i);
+          reasons.delete(i);
+        } else {
+          picked.delete(i);
+          reasons.set(i, why.value.trim());
+        }
+        why.hidden = c.checked || p.owned;
         label();
       });
       const t = h("span");
@@ -441,7 +532,7 @@ export function approve(spec, signal) {
       if (p.reason) t.append(h("small", "", p.reason.length > 160 ? `${p.reason.slice(0, 160)}…` : p.reason));
       l.append(c, t);
       const li = h("li");
-      li.append(l);
+      li.append(l, why);
       ul.append(li);
     });
     if (spec.items.length) box.append(ul);
@@ -457,33 +548,44 @@ export function approve(spec, signal) {
       box.append(l);
     }
     if (spec.skipped) box.append(h("p", "al-row-note", `ほかに AI が見送った ${spec.skipped} 件を、理由つきで調査の記録に残します`));
+    box.append(h("p", "al-row-note al-queue"));
     const row = h("div", "al-actions");
-    row.append(button("al-btn", "やめる", "", (e) => e.isTrusted && finish({ ok: false })), ok);
+    row.append(button("al-btn", "やめる", "", (e) => e.isTrusted && Date.now() - shownAt > ARM_MS && finish({ ok: false, why: "declined" })), ok);
     label();
     box.append(row);
-    el.approval.replaceChildren(box);
+    if (asking) waiting.push(show);
+    else show();
     render();
   });
 }
 
 // ───────────── 設定・つなぐ・外す ─────────────
 
+/** いま効いている範囲（自分の設定と、管理者の上限の狭いほう）。 */
+function currentScope() {
+  const { prefs, policy } = env.settings;
+  return scopeRank(prefs.scope) < scopeRank(policy.max_scope) ? prefs.scope : policy.max_scope;
+}
+
+/** 設定を保存する。できたら true。 */
 async function save(prefs) {
+  let ok = true;
   try {
     env.settings = await env.save(prefs);
     el.note.textContent = "社外秘・極秘のものは、どの範囲でも渡しません";
   } catch (e) {
+    ok = false;
     el.note.textContent = `変えられませんでした: ${e.message}`;
   }
-  sync();
+  if (el) sync();
+  return ok;
 }
 
 function sync() {
   const { prefs, policy } = env.settings;
-  const order = SCOPES.map(([v]) => v);
   for (const i of el.scopes) {
     i.checked = i.value === prefs.scope;
-    i.disabled = order.indexOf(i.value) > order.indexOf(policy.max_scope);
+    i.disabled = scopeRank(i.value) > scopeRank(policy.max_scope);
     i.parentElement.title = i.disabled ? "管理者が、ここまでは渡せないように決めています" : "";
   }
   state = reduce(state, { type: "paused", on: prefs.paused });
@@ -498,13 +600,19 @@ function togglePause() {
 
 export function mount(e) {
   env = e;
-  if (!el) build();
+  if (!el) {
+    build();
+    window.addEventListener("resize", layout);
+  }
   sync();
 }
 
 export function unmount() {
   endDemo();
-  if (asking) asking({ ok: false });
+  waiting = [];
+  if (asking) asking({ ok: false, why: "closed" });
+  window.removeEventListener("resize", layout);
+  document.body.classList.remove("agent-strip");
   clearInterval(ticker);
   cancelAnimationFrame(frame);
   frame = 0;

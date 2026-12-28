@@ -286,7 +286,7 @@ struct RawLabeling {
 
 /// LLM の応答を検証する。種類が不明・JSON が壊れていれば None。
 pub fn parse_labeling(content: &str) -> Option<Labeling> {
-    let raw: RawLabeling = serde_json::from_str(extract_json_object(content)?).ok()?;
+    let raw: RawLabeling = serde_json::from_str(&extract_json_object(content)?).ok()?;
     let kind = raw.kind.trim().to_string();
     if label(&kind)?.kind != LabelKind::Type {
         return None;

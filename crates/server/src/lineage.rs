@@ -433,7 +433,7 @@ pub async fn save_generated(
     answer: &str,
 ) -> AppResult<LineageCreated> {
     let answer: GeneratedLineage = crate::llm::extract_json_object(answer)
-        .and_then(|j| serde_json::from_str(j).ok())
+        .and_then(|j| serde_json::from_str(&j).ok())
         .ok_or_else(|| {
             AppError::ServiceUnavailable(
                 "LLM の答えを系統図として読めませんでした。もう一度試してください".into(),

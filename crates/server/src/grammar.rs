@@ -294,7 +294,7 @@ pub fn parse_tagging_response(content: &str, g: &GrammarData, sentence: &str) ->
     let Some(json) = extract_json_object(content) else {
         return Vec::new();
     };
-    let Ok(value) = serde_json::from_str::<Value>(json) else {
+    let Ok(value) = serde_json::from_str::<Value>(&json) else {
         return Vec::new();
     };
     let Some(items) = value.get("tags").and_then(Value::as_array) else {

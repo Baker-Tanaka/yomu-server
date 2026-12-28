@@ -389,4 +389,4 @@
 
 - `GET /api/agent/settings` → `{ prefs: { scope, paused }, policy: { enabled, max_scope } }`、`PUT /api/agent/settings` body: `{ scope, paused }`、`PUT /api/agent/policy`（Webアプリのアドミン）
 - `POST /api/agent/call` body: `{ tool, args, ai }` → `{ result, passed }`（読むツールと質問。範囲の不足・一時停止・無効は 403）
-- `GET・POST /api/agent/research`、`DELETE /api/agent/research/<id>`、`POST …/<id>/paper`（1 件取り込む）、`POST …/<id>/undo`、`POST /api/agent/lineage` body: `{ xml, ai, research_id }`
+- `POST /api/agent/research` → `{ id, owned }`（`owned` は前から持っている候補。社外秘のものは入れない）、`GET /api/agent/research`、`DELETE /api/agent/research/<id>`、`POST …/<id>/paper`（1 件取り込む）、`POST …/<id>/undo`、`POST /api/agent/lineage` body: `{ xml, ai, research_id }`

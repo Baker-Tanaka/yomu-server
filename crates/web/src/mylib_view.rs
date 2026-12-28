@@ -93,6 +93,14 @@ pub fn mark_stale() {
     });
 }
 
+/// 一度でも読んでいれば、いま読み直す（左の件数・「マイライブラリにあり」の印を、画面を移らなくても合わせる）。
+pub fn refresh(ctx: &egui::Context) {
+    mark_stale();
+    if with(|m| m.data.is_some()) {
+        ensure_loaded(ctx);
+    }
+}
+
 /// マイライブラリにあるか（読んでいなければ false）。
 pub fn contains(key: &str) -> bool {
     with(|m| m.data.as_ref().is_some_and(|d| d.contains(key)))
@@ -152,6 +160,7 @@ fn apply(seq: u64, result: Result<MyLibraryResponse, String>) {
         m.loading = seq < m.sent;
         match result {
             Ok(d) => {
+                crate::note_view::set_noted(&d.noted);
                 m.data = Some(d);
                 m.error = None;
                 m.retry_at = 0.0;

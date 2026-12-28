@@ -11,7 +11,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use paper_reader_shared::agent::{
     Decision, MAX_REASON_CHARS, MAX_RESEARCH_SUMMARY_CHARS, MAX_SKIPPED, Research, ResearchItem,
-    ResearchList, ResearchPaper, ResearchStart, UndoResult, agent_name,
+    ResearchList, ResearchPaper, ResearchStart, ResearchStarted, UndoResult, agent_name,
 };
 use paper_reader_shared::ai_import::{
     ImportItemResult, ImportManifest, ImportTarget, MAX_IMPORT_PAPERS, check_manifest,
@@ -61,14 +61,23 @@ pub async fn start(pool: &SqlitePool, user_id: i64, req: &ResearchStart) -> AppR
     .fetch_one(&mut *tx)
     .await?;
     for (seq, s) in req.skipped.iter().take(MAX_SKIPPED).enumerate() {
-        let decision = if s.by_user {
-            Decision::SkippedByUser
-        } else {
-            Decision::SkippedByAi
+        let id_in_url = paper_reader_shared::paper_packet::openable_id(&s.id).unwrap_or_default();
+        // マイライブラリ・「前に見送った」と比べられるよう、版の番号を外す
+        let key = crate::arxiv::base_id(&id_in_url);
+        let owned: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM my_library WHERE user_id = ? AND paper_id = ?)",
+        )
+        .bind(user_id)
+        .bind(key)
+        .fetch_one(&mut *tx)
+        .await?;
+        let decision = match (owned, s.by_user) {
+            (true, _) => Decision::Owned,
+            (_, true) => Decision::SkippedByUser,
+            _ => Decision::SkippedByAi,
         };
-        let key = paper_reader_shared::paper_packet::openable_id(&s.id).unwrap_or_default();
         sqlx::query(
-            "INSERT INTO research_items (research_id, user_id, seq, item_key, title, decision, reason) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO research_items (research_id, user_id, seq, item_key, title, decision, reason, ai_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id)
         .bind(user_id)
@@ -77,6 +86,7 @@ pub async fn start(pool: &SqlitePool, user_id: i64, req: &ResearchStart) -> AppR
         .bind(clean_text(&s.title, MAX_TITLE_CHARS))
         .bind(decision.as_str())
         .bind(clean_text(&s.reason, MAX_REASON_CHARS))
+        .bind(clean_text(&s.ai_reason, MAX_REASON_CHARS))
         .execute(&mut *tx)
         .await?;
     }
@@ -341,7 +351,7 @@ pub async fn undo(pool: &SqlitePool, user_id: i64, id: i64) -> AppResult<UndoRes
 }
 
 type Row = (i64, String, String, String, i64, i64, i64, Option<String>);
-type ItemRow = (i64, String, String, String, String);
+type ItemRow = (i64, String, String, String, String, String);
 
 /// 自分の調査（新しい順）。`id` があればその 1 つ。
 async fn load(pool: &SqlitePool, user_id: i64, id: Option<i64>) -> sqlx::Result<Vec<Research>> {
@@ -355,7 +365,7 @@ async fn load(pool: &SqlitePool, user_id: i64, id: Option<i64>) -> sqlx::Result<
     .fetch_all(pool)
     .await?;
     let items: Vec<ItemRow> = sqlx::query_as(
-        "SELECT research_id, item_key, title, decision, reason FROM research_items
+        "SELECT research_id, item_key, title, decision, reason, ai_reason FROM research_items
          WHERE user_id = ?1 AND (?2 IS NULL OR research_id = ?2)
          ORDER BY research_id, decision <> 'adopted', seq",
     )
@@ -364,12 +374,13 @@ async fn load(pool: &SqlitePool, user_id: i64, id: Option<i64>) -> sqlx::Result<
     .fetch_all(pool)
     .await?;
     let mut by: HashMap<i64, Vec<ResearchItem>> = HashMap::new();
-    for (rid, key, title, decision, reason) in items {
+    for (rid, key, title, decision, reason, ai_reason) in items {
         by.entry(rid).or_default().push(ResearchItem {
             key,
             title,
             decision: Decision::parse(&decision).unwrap_or_default(),
             reason,
+            ai_reason,
         });
     }
     Ok(rows
@@ -389,6 +400,7 @@ async fn load(pool: &SqlitePool, user_id: i64, id: Option<i64>) -> sqlx::Result<
         .collect())
 }
 
+#[cfg(test)]
 pub async fn get(pool: &SqlitePool, user_id: i64, id: i64) -> AppResult<Research> {
     load(pool, user_id, Some(id))
         .await?
@@ -397,14 +409,34 @@ pub async fn get(pool: &SqlitePool, user_id: i64, id: i64) -> AppResult<Research
         .ok_or_else(missing)
 }
 
+/// 前に見送った論文。
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct Skipped {
+    pub key: String,
+    pub title: String,
+    pub reason: String,
+    /// 見送ったのが利用者か（false ならエージェント）
+    pub by_user: bool,
+}
+
+/// この調査の候補のうち、前から持っていて、そのことをエージェントに伝えてよい論文（社外秘のものは除く）。
+async fn owned_to_tell(pool: &SqlitePool, user_id: i64, id: i64) -> sqlx::Result<Vec<String>> {
+    let hidden = crate::agent::hidden(pool, user_id).await?;
+    let keys: Vec<String> = sqlx::query_scalar(
+        "SELECT item_key FROM research_items WHERE research_id = ? AND user_id = ? AND decision = 'owned' ORDER BY seq",
+    )
+    .bind(id)
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(keys.into_iter().filter(|k| !hidden.contains(k)).collect())
+}
+
 /// 前に見送った論文と理由（同じ論文を何度も勧められないように）。新しい判断を先に。
-pub async fn skipped_before(
-    pool: &SqlitePool,
-    user_id: i64,
-) -> sqlx::Result<Vec<(String, String, String)>> {
+pub async fn skipped_before(pool: &SqlitePool, user_id: i64) -> sqlx::Result<Vec<Skipped>> {
     sqlx::query_as(
-        "SELECT item_key, title, reason FROM research_items
-         WHERE user_id = ? AND decision <> 'adopted' ORDER BY research_id DESC, seq",
+        "SELECT item_key AS key, title, reason, decision = 'skipped_by_user' AS by_user FROM research_items
+         WHERE user_id = ? AND decision IN ('skipped_by_ai', 'skipped_by_user') ORDER BY research_id DESC, seq",
     )
     .bind(user_id)
     .fetch_all(pool)
@@ -423,12 +455,12 @@ pub async fn get_list(
     }))
 }
 
-/// `POST /api/agent/research` → 作った調査
+/// `POST /api/agent/research` → 作った調査の番号と、前から持っている候補
 pub async fn post_start(
     State(state): State<AppState>,
     user: CurrentUser,
     body: Result<Json<ResearchStart>, JsonRejection>,
-) -> AppResult<Json<Research>> {
+) -> AppResult<Json<ResearchStarted>> {
     let req = json_body(body)?;
     crate::audit::note(format!(
         "{} / 調査を始める「{}」",
@@ -442,7 +474,10 @@ pub async fn post_start(
     )
     .await?;
     let id = start(&state.db, user.id, &req).await?;
-    Ok(Json(get(&state.db, user.id, id).await?))
+    Ok(Json(ResearchStarted {
+        id,
+        owned: owned_to_tell(&state.db, user.id, id).await?,
+    }))
 }
 
 /// `POST /api/agent/research/{id}/paper` — 1 件取り込む。
@@ -521,6 +556,7 @@ mod tests {
                 title: "Old".into(),
                 reason: "古い".into(),
                 by_user: true,
+                ..Default::default()
             }],
         }
     }
@@ -582,6 +618,53 @@ mod tests {
         assert!(get(&pool, 2, id).await.is_err());
         assert!(add_paper(&pool, 2, id, &paper("2301.00002")).await.is_err());
         assert!(undo(&pool, 2, id).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn papers_the_user_already_has_are_not_counted_as_skipped() {
+        let pool = pool().await;
+        for id in ["2301.00001", "2301.00002"] {
+            crate::my_library::put_item(&pool, 1, id, "mine", &[], 100)
+                .await
+                .unwrap();
+        }
+        crate::secrecy::set(
+            &pool,
+            1,
+            "2301.00002",
+            Some(paper_reader_shared::governance::Secrecy::Confidential),
+        )
+        .await
+        .unwrap();
+        let left = |id: &str| SkippedPaper {
+            id: id.into(),
+            title: id.into(),
+            ai_reason: "原典".into(),
+            by_user: true,
+            ..Default::default()
+        };
+        let req = ResearchStart {
+            skipped: vec![
+                left("2301.00001v3"),
+                left("2301.00002"),
+                left("2301.00003v1"),
+            ],
+            ..begin()
+        };
+        let id = start(&pool, 1, &req).await.unwrap();
+        let got = get(&pool, 1, id).await.unwrap();
+        let d: Vec<_> = got.items.iter().map(|i| i.decision).collect();
+        assert_eq!(
+            d,
+            [Decision::Owned, Decision::Owned, Decision::SkippedByUser]
+        );
+        assert_eq!(got.items[2].ai_reason, "原典");
+        // 前に見送ったのは 1 件だけ（版の番号は付けずに残す）
+        let old = skipped_before(&pool, 1).await.unwrap();
+        assert_eq!(old.len(), 1);
+        assert_eq!((old[0].key.as_str(), old[0].by_user), ("2301.00003", true));
+        // 社外秘のものは、持っていることも AI に知らせない
+        assert_eq!(owned_to_tell(&pool, 1, id).await.unwrap(), ["2301.00001"]);
     }
 
     #[tokio::test]

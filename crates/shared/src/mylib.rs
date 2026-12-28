@@ -72,6 +72,9 @@ pub struct MyLibraryResponse {
     /// 情報の区分（効いているもの）。キーはタグと同じ
     #[serde(default)]
     pub secrecy: Vec<(String, crate::governance::Secrecy)>,
+    /// 自分のメモがある論文（一覧で、開く前から分かるように）
+    #[serde(default)]
+    pub noted: Vec<String>,
 }
 
 /// `PUT /api/my-library` の body。

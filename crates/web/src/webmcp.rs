@@ -43,10 +43,11 @@ thread_local! {
 
 /// AI エージェント・ファイルからの取り込みで変わりうる一覧を、画面を移らなくても出るように読み直す。
 pub fn refresh_views(ctx: &eframe::egui::Context) {
-    crate::mylib_view::mark_stale();
+    crate::mylib_view::refresh(ctx);
     crate::pdf_view::mark_list_stale();
     crate::lineage_view::refresh_list(ctx);
     crate::research_view::mark_stale();
+    crate::note_view::mark_stale();
     ctx.request_repaint();
 }
 

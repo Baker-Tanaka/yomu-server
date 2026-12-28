@@ -203,6 +203,36 @@ pub fn warm_up(state: &AppState) {
     });
 }
 
+/// LLM のモデルを載せ直しておく（1 文字だけ作らせる）。LLM の枠を取ってから呼ぶ。失敗しても困らない。
+pub async fn reload_model(state: &AppState) {
+    let cfg = &state.config;
+    if cfg.llm_model.is_empty() {
+        return;
+    }
+    let mut body = chat_stream_body(
+        &cfg.llm_model,
+        &prompts::translation_system_prompt(),
+        "a",
+        1,
+        cfg.llm_disable_thinking,
+    );
+    body["stream"] = json!(false);
+    let url = format!(
+        "{}/chat/completions",
+        cfg.llm_base_url.trim_end_matches('/')
+    );
+    let sent = state
+        .llm_stream_http
+        .post(url)
+        .json(&body)
+        .timeout(WARM_UP_TIMEOUT)
+        .send()
+        .await;
+    if let Err(e) = sent {
+        tracing::debug!(error = %e, "model reload failed");
+    }
+}
+
 const WARM_UP_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// 文字数の上限などを検証する。

@@ -46,7 +46,11 @@ fn half_width(s: &str) -> String {
 
 /// 特許の本文から請求項を取り出す。見つからなければ空。
 pub fn parse_claims(text: &str) -> Vec<Claim> {
-    let text = half_width(text);
+    let mut text = half_width(text);
+    // OCR の公報には、句読点の前に空白が入ったもの（「1 .」「is :」）がある
+    for m in ['.', ',', ';', ':'] {
+        text = text.replace(&format!(" {m}"), &m.to_string());
+    }
     let mut claims = parse_japanese(&text);
     if claims.is_empty() {
         claims = parse_english(&text);
@@ -347,6 +351,16 @@ mod tests {
         assert_eq!(c[1].refers, [1]);
         assert_eq!(c[2].refers, [1, 2]);
         assert!(!c[2].text.contains('*'));
+    }
+
+    #[test]
+    fn reads_ocr_spacing() {
+        let c = parse_claims(
+            "What is claimed is :\n1 . A system comprising : a cell ; and a frame .\n2 . The system of claim 1 , wherein x .",
+        );
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0].elements, ["A system comprising", "a cell", "a frame."]);
+        assert_eq!(c[1].refers, [1]);
     }
 
     #[test]

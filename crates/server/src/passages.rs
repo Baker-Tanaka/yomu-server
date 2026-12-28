@@ -1,7 +1,9 @@
 //! 本文の段落（`/api/passages`）: 画面が取り出した本文を場所つきで受け取り、埋め込みを付けて検索できるようにする。
 //!
 //! - 利用者ごとに持つ。期限の過ぎた共有の PDF・もう持っていない PDF の段落は使わない（[`READABLE`]）
-//! - 埋め込みは後ろで少しずつ作る（受け取りは待たせない）。1 次元 1 バイトに丸めて、読む量を 4 分の 1 にする
+//! - 埋め込みは後ろで作る（受け取りは待たせない）。Ollama がモデルを 1 つずつしか載せられない Mac では、
+//!   LLM と交互に呼ぶたびに数秒の載せ替えが起きる。LLM の枠の中でまとめて作り、終わったら LLM を載せ直しておく。
+//!   1 次元 1 バイトに丸めて、読む量を 4 分の 1 にする
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -24,7 +26,11 @@ use crate::my_library::valid_tag_key;
 /// 1 人が取り込める文書の数（超えたら古いものから消す。取り込み直せる）
 const MAX_DOCS: i64 = 1_000;
 /// 1 回に埋め込みを頼む段落の数
-const EMBED_BATCH: i64 = 16;
+const EMBED_BATCH: i64 = 32;
+/// LLM の枠を 1 回取るあいだに作る段落の数（およそ 5 秒。長い文書の途中で、ほかの人の解説に譲る）
+const EMBED_PER_TURN: usize = 128;
+/// 覚えておく問い合わせの埋め込みの数
+const QUERY_CACHE: usize = 64;
 const EMBED_TIMEOUT: Duration = Duration::from_secs(60);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(15);
 /// 根拠として画面に出す書き出しの長さ
@@ -183,7 +189,21 @@ pub async fn replace(pool: &SqlitePool, user_id: i64, req: &PassagesPut) -> AppR
 /// まだ埋め込みの無い段落に、少しずつ付ける。
 async fn embed_all(state: &AppState, user_id: i64, key: &str) -> Result<(), String> {
     let model = state.config.embed_model.clone();
+    let mut permit = None;
+    let mut in_turn = 0;
     loop {
+        if permit.is_none() || in_turn >= EMBED_PER_TURN {
+            drop(permit.take());
+            permit = Some(
+                state
+                    .llm_gate
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .map_err(|e| e.to_string())?,
+            );
+            in_turn = 0;
+        }
         let rows: Vec<(i64, String)> = sqlx::query_as(
             "SELECT seq, text FROM doc_passages WHERE user_id = ? AND item_key = ? AND (embedding IS NULL OR embed_model <> ?)
              ORDER BY seq LIMIT ?",
@@ -196,8 +216,11 @@ async fn embed_all(state: &AppState, user_id: i64, key: &str) -> Result<(), Stri
         .await
         .map_err(|e| e.to_string())?;
         if rows.is_empty() {
+            // 次の解説を待たせないよう、LLM を載せ直しておく
+            crate::explain::reload_model(state).await;
             return Ok(());
         }
+        in_turn += rows.len();
         let inputs: Vec<String> = rows
             .iter()
             .map(|(_, t)| knowledge::document_input(&model, "none", t))
@@ -280,13 +303,25 @@ pub async fn of_doc(pool: &SqlitePool, user_id: i64, key: &str) -> sqlx::Result<
         .collect())
 }
 
-/// 問い合わせの埋め込み。
+/// 問い合わせの埋め込み（同じ問い合わせは覚えておく。要点の項目ごとの言葉はいつも同じなので、モデルの載せ替えを避けられる）。
 pub async fn embed_query(state: &AppState, q: &str) -> Result<Vec<f32>, String> {
+    static CACHE: std::sync::Mutex<Vec<(String, Vec<f32>)>> = std::sync::Mutex::new(Vec::new());
     let input = knowledge::query_input(&state.config.embed_model, q);
-    knowledge::embed(state, &[input], QUERY_TIMEOUT)
+    let id = format!("{}\n{input}", state.config.embed_model);
+    let lock = || CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((_, v)) = lock().iter().find(|(k, _)| *k == id) {
+        return Ok(v.clone());
+    }
+    let v = knowledge::embed(state, &[input], QUERY_TIMEOUT)
         .await?
         .pop()
-        .ok_or_else(|| "埋め込みが空です".into())
+        .ok_or("埋め込みが空です")?;
+    let mut cache = lock();
+    if cache.len() >= QUERY_CACHE {
+        cache.remove(0);
+    }
+    cache.push((id, v.clone()));
+    Ok(v)
 }
 
 /// 質問に近い段落を、近い順に `k` 件（1 つの文書からは `per_doc` 件まで）。`key`・`tag` は空なら絞らない。

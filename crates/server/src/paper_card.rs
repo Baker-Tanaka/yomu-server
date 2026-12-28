@@ -25,7 +25,7 @@ use crate::passages::{self, Found, KeyQuery};
 /// 抜粋の合計の長さ（文字数。英語でおよそ 2,000 トークン）
 const EXCERPT_CHARS: usize = 6_000;
 const EXCERPTS: usize = 7;
-const MAX_TOKENS: u32 = 700;
+const MAX_TOKENS: u32 = 900;
 const TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_POINTS: usize = 5;
 
@@ -140,8 +140,8 @@ fn schema() -> Value {
             "properties": { "points": { "type": "array", "maxItems": MAX_POINTS, "items": {
                 "type": "object", "additionalProperties": false, "required": ["text", "sources"],
                 "properties": {
-                    "text": { "type": "string" },
-                    "sources": { "type": "array", "items": { "type": "integer" } }
+                    "text": { "type": "string", "maxLength": 200 },
+                    "sources": { "type": "array", "maxItems": 4, "items": { "type": "integer" } }
                 }
             } } }
         } }
@@ -161,9 +161,20 @@ struct RawPoint {
     sources: Vec<i64>,
 }
 
+/// 応答の JSON。長さの上限で途中で切れたときは、最後まで書けた要点だけを使う。
+fn parse_raw(content: &str) -> Option<Raw> {
+    if let Some(r) = extract_json_object(content).and_then(|j| serde_json::from_str(j).ok()) {
+        return Some(r);
+    }
+    let start = content.find('{')?;
+    content[start..].rmatch_indices('}').find_map(|(i, _)| {
+        serde_json::from_str(&format!("{}]}}", &content[start..=start + i])).ok()
+    })
+}
+
 /// 応答を確かめる。根拠の番号が抜粋に無いもの・根拠の無い要点は捨てる。
 fn parse(content: &str, used: &[Found]) -> Option<Vec<CardPoint>> {
-    let raw: Raw = serde_json::from_str(extract_json_object(content)?).ok()?;
+    let raw = parse_raw(content)?;
     Some(
         raw.points
             .into_iter()
@@ -242,6 +253,12 @@ pub async fn post_card(
             "先に本文を取り込んでください（画面を開き直すと取り込みます）".into(),
         ));
     }
+    // 4 つの項目の言葉をまとめて埋め込みにしておく（項目のたびにモデルを載せ替えない）
+    for f in CardField::ALL {
+        if passages::embed_query(&state, query(f)).await.is_err() {
+            break;
+        }
+    }
     let near = match passages::embed_query(&state, query(req.field)).await {
         Ok(v) => passages::search(&state.db, user.id, &v, &key, "", EXCERPTS, EXCERPTS).await?,
         Err(e) => {
@@ -314,6 +331,9 @@ mod tests {
         assert!(p[0].unsupported.is_empty());
         assert_eq!(p[1].unsupported, ["200"]);
         assert!(parse("わかりません", &used).is_none());
+        // 途中で切れても、書き終えた要点は使う
+        let cut = r#"{"points":[{"text":"容量は 150 mAh/g","sources":[1]},{"text":"課題が残"#;
+        assert_eq!(parse(cut, &used).unwrap().len(), 1);
     }
 
     #[test]

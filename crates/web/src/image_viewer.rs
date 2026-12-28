@@ -489,6 +489,8 @@ fn ask_explain() {
         Ok(image) => {
             let caption = CAPTION.with(|c| c.borrow().clone());
             EXPLAIN.with(|e| *e.borrow_mut() = vec![(image, caption)]);
+            // 重ねた表示は右ペインの説明を隠すので閉じる（図は本文に見えている）
+            close();
             crate::app_chrome::repaint();
         }
         Err(e) => log::warn!("図を画像にできません: {e}"),

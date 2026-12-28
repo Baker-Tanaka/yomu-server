@@ -15,7 +15,8 @@ MacBook Air
   ├─ LLM ランタイム（Ollama または llama.cpp の llama-server, 127.0.0.1 のみ）
   ├─ 埋め込みモデル（EMBED_MODEL。知識（RAG）の検索用。LLM ランタイムの /embeddings を使う）
   └─ SQLite（辞書・解説キャッシュ・論文キャッシュ・知識）
-外部: arxiv.org・biorxiv.org・medrxiv.org・chemrxiv.org（サーバーからのみアクセス）。Issue にするときだけ api.github.com かWebアプリのアドミンが設定した GitLab（利用者のトークンで）。論文ライブラリの全分野の検索では api.openalex.org（OPENALEX_SEARCH=false で使わない）。チャットで利用者が Web 検索をオンにしたときだけ ollama.com の Web 検索 API（サーバーから）
+外部: arxiv.org・biorxiv.org・medrxiv.org・chemrxiv.org（サーバーからのみアクセス）。Issue にするときだけ api.github.com かWebアプリのアドミンが設定した GitLab（利用者のトークンで）。論文ライブラリの全分野の検索では api.openalex.org（OPENALEX_SEARCH=false で使わない）。チャットで利用者が Web 検索をオンにしたときだけ ollama.com の Web 検索 API（サーバーから）。
+  設定したときだけ api.jstage.jst.go.jp・cir.nii.ac.jp・api.unpaywall.org、利用者が Teams の Webhook を登録した新着のお知らせだけ Microsoft のホスト（shared の watch::is_teams_webhook）
 実験モード（既定オフ）: 端末の WebGPU で小さな LLM を動かす。WebLLM とモデルは scripts/fetch_webllm.py で Mac に置き、
   サーバーが /webllm/ で配信する（端末から外部へは直接アクセスしない）。オフのあいだは関係するファイルを読み込まない
 
@@ -99,6 +100,28 @@ GET  /api/library/trees / POST /api/library/trees / POST・DELETE /api/library/t
                                    `tree_id = 0` は利用者ごとの「マイツリー」（消せない）。ツリーを消すと論文は「マイツリー」へ移る。共有の範囲はグループ
 GET  /api/backup / PUT /api/backup / POST /api/backup/run
                                  … データのバックアップ（#103。Webアプリのアドミンだけ）: 毎日の時刻（日本時間）・残す数・使うか。SQLite の VACUUM INTO で 1 ファイルに書き出して確かめ、古いものを消す
+GET  /api/audit / PUT /api/audit / GET /api/audit/csv
+                                 … 操作の記録（Webアプリのアドミンだけ）。残す操作は shared の governance::audit_action で決め、auth.rs の require_login で書く。
+                                   選択した文字・質問・解説の中身は残さない。対象はハンドラが audit::note で知らせる
+GET・PUT /api/secrecy / PUT /api/share-policy / PUT /api/groups/{id}/policy
+                                 … 情報の区分（公開情報・社内・社外秘・極秘。PDF は持つ人の中でいちばん厳しいものが全員に効く）と、共有の決まり（PDF の中身を渡さない・期限の上限）。
+                                   期限つきで受け取った PDF は、期限が過ぎると中身を開けず、又貸しもできない
+GET・PUT /api/biblio / GET /api/export/references / POST /api/import/references / GET /api/doi / POST /api/doi/import
+                                 … 書誌（DOI・掲載誌・報告書や特許の番号）、BibTeX・RIS の書き出しと読み込み、DOI で引く（OpenAlex・Unpaywall）。
+                                   サーバーが PDF を取り込むのは ALLOWED_HOSTS のサイトだけ。検索（/api/search）の source に jstage・cinii もある（ja_search.rs）
+GET・PUT /api/passages           … 画面が取り出した本文を場所つきの段落（HTML は付箋と同じ番号、PDF はページ）で受け取り、埋め込みを付ける。
+                                   LLM の枠の中でまとめて作る（Ollama がモデルを 1 つずつしか載せないため、交互に呼ぶと遅い）
+GET・POST /api/card / GET・POST /api/ask / GET・POST /api/translation / POST /api/figure / POST /api/claim
+                                 … 要点カード（根拠の場所つき）、ライブラリへの質問（SSE。根拠は sources）、段落ごとの対訳、図・表の画像の読み解き、特許の請求項の読み解き
+GET /api/layout-translate / POST /api/pdfs/{id}/layout-translate
+                                 … 組版を保った対訳 PDF（BABELDOC_BIN があるときだけ。BabelDOC を別のプロセスで動かす。同時に 1 つ）。
+                                   BabelDOC からの LLM への問い合わせは /api/jobs/llm/{合言葉}/… を通し、LLM の枠を守る（この Mac からだけ）
+GET・POST /api/glossary / POST /api/glossary/import / DELETE /api/glossary/{id}
+                                 … 用語集（自分だけか、グループ）。文章に出てくる用語だけを和訳・解説・要点・対訳のプロンプトに添え、解説キャッシュのキーに含める
+GET・POST /api/groups/{id}/comments / DELETE /api/groups/{id}/comments/{comment_id} / GET /api/groups/{id}/discussions
+                                 … 抄読会（グループのメンバーだけ。Webアプリのアドミンも、入っていなければ読めない）
+GET・POST /api/watches / PUT・DELETE /api/watches/{id} / POST /api/watches/{id}/check / POST /api/watches/seen
+                                 … 新着のお知らせ（毎週月曜 7 時に arXiv を探す）。Teams の Webhook の URL は ISSUE_TOKEN_KEY で暗号化して置く
 GET  /api/dashboard             … Webアプリのアドミンのダッシュボード（#83。Webアプリのアドミンだけ）: 利用者ごとのアクセス数（ログイン中の API の要求をためて user_access に日ごとに足す）と DB の使用量
 PUT  /api/bookmark              … 論文に付箋（どこまで読んだか）を貼る。body: { paper_id, block, offset, snippet }。版なしの ID で 1 論文 1 枚
 DELETE /api/bookmark?paper_id=  … 付箋をはがす（付箋は /api/paper の応答にも含める）
@@ -183,6 +206,11 @@ OLLAMA_API_KEY=<key>                                    # チャットの Web �
 ISSUE_TOKEN_KEY=<64 桁の 16 進>                         # 利用者の GitHub・GitLab のトークンを DB に暗号化して置く鍵（scripts/setup_env.sh が作る。空なら登録できない）
 PDF_MAX_MB=50                                           # アップロードできる PDF 1 つの上限
 BACKUP_DIR=                                             # バックアップ（#103）の置き場所。空なら DB のあるフォルダの backups/
+JSTAGE_SEARCH=false                                     # J-STAGE の検索（営利目的なら JST への申請が要る）
+CINII_APPID=                                            # CiNii Research の検索のアプリケーション ID（空なら使わない）
+UNPAYWALL_EMAIL=                                        # Unpaywall に名乗るメールアドレス（空なら使わない）
+VISION_MODEL=                                           # 図・表の画像を読ませるモデル（空なら LLM_MODEL）
+BABELDOC_BIN=                                           # 組版を保った対訳 PDF に使う BabelDOC のコマンド（空なら使わない）
 OPENALEX_SEARCH=true                                    # 論文ライブラリの全分野の検索（api.openalex.org）。false なら arXiv だけ
 PDF_STORE_MAX_MB=2048                                   # 保存する PDF 全体（全員の合計。中身は全員で 1 つにまとめ、同じファイルは 1 回だけ数える）の上限
 

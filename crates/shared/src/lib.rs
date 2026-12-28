@@ -37,6 +37,7 @@ pub mod pdf_bookmark;
 pub mod pdf_column;
 pub mod pdf_gesture;
 pub mod pdf_layout;
+pub mod pdf_order;
 pub mod pdf_outline;
 pub mod pdf_panels;
 pub mod pdf_paragraph;

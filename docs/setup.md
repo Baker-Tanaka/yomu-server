@@ -113,3 +113,15 @@ cargo run -p paper-reader-server   # http://127.0.0.1:8080 で UI も配信
 
 `.env` の作成・更新は `scripts/setup_env.sh` で行えます。`.env.example` に増えた設定は既定値で足し、既にある値は変えません。
 `ISSUE_TOKEN_KEY` が空なら作ります（配置先の `.env` に鍵があればそれを使います）。
+
+## 組版を保った対訳 PDF（BabelDOC）
+
+任意です。[BabelDOC](https://github.com/funstory-ai/BabelDOC)（AGPL-3.0）を別に入れると、図・数式・段組みを残した対訳 PDF を作れます。
+
+```sh
+uv tool install --python 3.12 BabelDOC
+which babeldoc     # この場所を .env の BABELDOC_BIN に書いて、サーバーを起動し直す
+```
+
+- 初めて動かすとき、BabelDOC がレイアウトを読むモデルとフォントをインターネットから取ります（文書は送りません）
+- 翻訳の問い合わせは Yomu のサーバーを通り、ほかの解説と順番に処理します。MacBook Air（M2）では 1 本に数十分かかります

@@ -354,3 +354,33 @@
   - 書く（実行の前にブラウザーの確かめの画面を出し、断られたら何もしない）: `yomu_import_papers`（`POST /api/import`）、`yomu_create_lineage`（`POST /api/lineage`）
   - ツールの名前は `paper_reader_shared::ai_import::WEBMCP_TOOLS` と同じ（テストで確かめる）
 
+## 操作の記録・情報の区分・共有の決まり
+
+- `GET /api/audit?user=&action=&q=&before=`（Webアプリのアドミン）→ `{ items: [{ id, at, user, action, target, status }], settings: { keep_days }, more }`（新しい順に 100 件）
+- `GET /api/audit/csv`（同じしぼり込み）→ CSV（BOM つき。`= + - @` で始まる値には `'` を付ける）。`PUT /api/audit` body: `{ keep_days }`
+- `GET /api/secrecy?key=`・`PUT /api/secrecy` body: `{ key, level }`（`public`・`internal`・`confidential`・`secret`・null）→ `{ key, mine, effective, revoked }`
+- `PUT /api/share-policy`（Webアプリのアドミン）・`PUT /api/groups/<id>/policy`（グループの管理者も）body: `{ meta_only, max_days }`
+- `PUT /api/shares` に `days`（期限）・`meta_only`（題名だけ）を足した。一覧の `expires_at`・`meta_only`・`viewers`（公開した本人にだけ）も
+
+## 書誌・DOI・文献の受け渡し
+
+- `GET /api/biblio?key=`・`PUT /api/biblio` body: `{ key, biblio }`（題名が空なら消す）
+- `GET /api/export/references?format=bibtex|ris&key=&tag=`、`POST /api/import/references`（本文に BibTeX か RIS）→ `{ added, skipped }`
+- `GET /api/doi?doi=` → `{ biblio, summary, paper_id, oa_url, importable }`、`POST /api/doi/import` body: `{ doi }` → 加えた PDF（ALLOWED_HOSTS のサイトだけ）
+- `GET /api/search` の `source` に `jstage`・`cinii`。`q` が DOI ならその 1 件
+- ツリー・マイライブラリの ID に、自分の PDF（`pdf:<共有キー>`）も使える
+
+## 要点・質問・対訳・図・請求項
+
+- `PUT /api/passages` body: `{ key, title, passages: [{ loc, text }] }`・`GET /api/passages?key=` → `{ passages, embedded }`
+- `GET /api/card?key=`・`POST /api/card` body: `{ key, field, regenerate }`（`goal`・`method`・`result`・`limit`）→ `{ field, points: [{ text, sources: [{ loc, quote }], unsupported }] }`
+- `GET /api/ask` → 質問に使える文書、`POST /api/ask` body: `{ question, key?, tag? }`（SSE: sources / queued / started / token / done / error）
+- `GET /api/translation?key=`・`POST /api/translation` body: `{ key, seq }` → 1 段落の訳
+- `POST /api/figure` body: `{ image, caption, question }`（`image` は PNG・JPEG の data URL）、`POST /api/claim` body: `{ number, text, parent }`（どちらも SSE）
+- `GET /api/layout-translate` → `{ available, job }`、`POST /api/pdfs/<id>/layout-translate`（BABELDOC_BIN が無ければ 400、動いていれば 409）
+
+## 用語集・抄読会・新着のお知らせ
+
+- `GET・POST /api/glossary`、`POST /api/glossary/import` body: `{ group_id, text }`、`DELETE /api/glossary/<id>`
+- `GET・POST /api/groups/<id>/comments`、`DELETE /api/groups/<id>/comments/<コメント>`、`GET /api/groups/<id>/discussions`（メンバーだけ）
+- `GET・POST /api/watches`、`PUT・DELETE /api/watches/<id>`、`POST /api/watches/<id>/check`、`POST /api/watches/seen`。Webhook の URL は返さない（`teams` だけ）

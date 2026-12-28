@@ -65,7 +65,15 @@ pub async fn cinii(
             },
         )
         .append_pair("appid", appid.expose());
-    let body = crate::openalex::fetch_from(&state.openalex_http, url, "CiNii").await?;
+    let body = crate::openalex::fetch_from(&state.openalex_http, url, "CiNii")
+        .await
+        .map_err(|e| match e {
+            // CiNii は、ID が正しくないときも 403 を返す
+            AppError::ServiceUnavailable(m) => AppError::ServiceUnavailable(format!(
+                "{m}。続くときは、サーバーの CINII_APPID が正しいかをWebアプリのアドミンに確かめてもらってください"
+            )),
+            e => e,
+        })?;
     parse_cinii(&body, start)
         .ok_or_else(|| AppError::Upstream("CiNii の検索結果を解釈できません".into()))
 }

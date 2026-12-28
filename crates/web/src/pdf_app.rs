@@ -209,8 +209,8 @@ pub fn all_text(max: u32) -> Option<Result<Vec<paper_reader_shared::passage::Pas
         Some(Ok((0..n)
             .filter_map(|i| {
                 let g = view.glyphs(i)?;
-                let text = paper_reader_shared::pdf_text::text_of(g, 0, g.len().checked_sub(1)?);
-                Some(paper_reader_shared::passage::Passage {
+                let text = paper_reader_shared::pdf_order::reading_text(g);
+                (!text.is_empty()).then_some(paper_reader_shared::passage::Passage {
                     loc: i as u32 + 1,
                     text,
                 })

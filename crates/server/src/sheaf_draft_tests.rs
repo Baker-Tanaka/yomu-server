@@ -101,6 +101,7 @@ fn all() -> DraftApply {
     DraftApply {
         skip: Some(vec![]),
         seq: 0,
+        rev: None,
     }
 }
 
@@ -353,4 +354,100 @@ async fn shared_sheaves_are_read_only_and_hide_confidential_papers() {
     let list = crate::sheaves::list(&pool, &other).await.unwrap();
     assert_eq!(list[0].papers.len(), 1);
     assert_eq!(detail(&pool, &me, id).await.unwrap().body.cells.len(), 2);
+}
+
+/// 利用者が自分で書いた結論は、下書きより前のものでも、そのまま反映しても残る。
+#[tokio::test]
+async fn a_conclusion_the_user_wrote_survives_the_default_apply() {
+    let pool = pool().await;
+    let me = user(1, false);
+    let id = sheaf(&pool, true).await;
+    let mine = SheafBody {
+        conclusion: "自分の結論".into(),
+        ..Default::default()
+    };
+    save_body(&pool, &me, id, &SheafBodyPut { body: mine, rev: 0 })
+        .await
+        .unwrap();
+    write(&pool, &me, put(id)).await.unwrap();
+    let d = detail(&pool, &me, id).await.unwrap();
+    let seq = d.seq;
+    // 見ていた中身から変わっていたら、反映しない
+    let stale = DraftApply {
+        skip: Some(vec![]),
+        seq,
+        rev: Some(d.rev - 1),
+    };
+    assert!(apply_draft(&pool, &me, id, &stale).await.is_err());
+    let keep = DraftApply {
+        skip: None,
+        seq,
+        rev: Some(d.rev),
+    };
+    apply_draft(&pool, &me, id, &keep).await.unwrap();
+    assert_eq!(load_body(&pool, id).await.unwrap().0.conclusion, "自分の結論");
+}
+
+/// 社外秘の本文は、下書きの照合でも読まない（本文を探れないようにする）。
+#[tokio::test]
+async fn confidential_text_is_never_used_to_check_a_quote() {
+    let pool = pool().await;
+    let me = user(1, false);
+    let id = sheaf(&pool, true).await;
+    text(&pool, "2301.00002", "It has an ionic conductivity of 9.4 mS/cm.").await;
+    crate::secrecy::set(&pool, 1, "2301.00002", Some(Secrecy::Confidential))
+        .await
+        .unwrap();
+    let mut p = put(id);
+    p.draft.cells = vec![cell("2301.00002", "9.4 mS/cm", "ionic conductivity of 9.4 mS/cm")];
+    let w = write(&pool, &me, p).await.unwrap();
+    assert!(
+        w.state
+            .draft
+            .cells
+            .iter()
+            .all(|c| c.check == QuoteCheck::NoText),
+        "{:?}",
+        w.state.draft.cells
+    );
+}
+
+/// 持ち主の応答には、書き出しに印を付けるための社外秘の鍵が入る。
+#[tokio::test]
+async fn the_owner_learns_which_papers_are_confidential() {
+    let pool = pool().await;
+    let me = user(1, false);
+    let id = sheaf(&pool, true).await;
+    crate::secrecy::set(&pool, 1, "2301.00001", Some(Secrecy::Secret))
+        .await
+        .unwrap();
+    let d = detail(&pool, &me, id).await.unwrap();
+    assert_eq!(d.secret, vec!["2301.00001".to_string()]);
+}
+
+/// 元に戻したあと、Sheaf にある論文はマイライブラリにもある（片方だけ残さない）。
+#[tokio::test]
+async fn undo_keeps_the_sheaf_and_the_library_in_step() {
+    let pool = pool().await;
+    let me = user(1, false);
+    let id = sheaf(&pool, true).await;
+    let r = {
+        write(&pool, &me, put(id)).await.unwrap();
+        apply_draft(&pool, &me, id, &all()).await.unwrap()
+    };
+    // 反映のあとに、利用者がそのマスを直した（マスは残る）
+    let (mut body, rev) = load_body(&pool, id).await.unwrap();
+    for c in &mut body.cells {
+        if c.paper == "2301.00002" {
+            c.value = "直した値".into();
+            c.by_ai = false;
+        }
+    }
+    save_body(&pool, &me, id, &SheafBodyPut { body, rev })
+        .await
+        .unwrap();
+    undo(&pool, &me, r.research_id).await.unwrap();
+    let info = crate::sheaves::list(&pool, &me).await.unwrap();
+    assert!(info[0].has_paper("2301.00002"));
+    assert_eq!(library(&pool).await, 1);
 }

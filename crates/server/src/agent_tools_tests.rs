@@ -243,3 +243,53 @@ async fn cards_and_selected_text_follow_the_scope() {
         ]
     );
 }
+
+#[tokio::test]
+async fn the_agent_is_told_what_was_left_out_and_what_it_wrote() {
+    let (pool, id) = setup().await;
+    classify(&pool).await;
+    let req = paper_reader_shared::sheaf::AgentDraftPut {
+        sheaf_id: id,
+        finish: true,
+        draft: paper_reader_shared::sheaf_body::SheafDraft {
+            ai: "Claude".into(),
+            skipped: vec![SkippedPaper {
+                id: "2301.00009".into(),
+                title: "S".into(),
+                reason: "古い".into(),
+                ..Default::default()
+            }],
+            columns: vec![SheafColumn {
+                name: "値".into(),
+                hint: String::new(),
+            }],
+            ..Default::default()
+        },
+    };
+    let w = crate::sheaf_draft::write(&pool, &user(1), req).await.unwrap();
+    assert!(
+        w.rejected.iter().any(|r| r.contains("値")),
+        "すでにある列は、そう知らせる: {:?}",
+        w.rejected
+    );
+    let r = read_sheaf(&pool, &user(1), &json!({ "sheaf_id": id }), AgentScope::Summaries)
+        .await
+        .unwrap()
+        .result;
+    // 空ではなく「渡していない」と分かるようにする。理由（社外秘）は言わない
+    assert!(r["conclusion_withheld"].is_string(), "{r}");
+    assert!(r.get("conclusion").is_none() && r.get("open_points").is_none(), "{r}");
+    assert!(!r.to_string().contains("Secret"), "{r}");
+    assert!(r.get("column_examples").is_none(), "{r}");
+    assert_eq!(r["draft"]["skipped"][0]["id"], "2301.00009", "{r}");
+}
+
+#[tokio::test]
+async fn unknown_papers_are_reported_as_not_found() {
+    let (pool, _) = setup().await;
+    let r = read_paper(&pool, 1, &json!({ "id": "2399.99999" }), AgentScope::Summaries, None)
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(r["found"], false, "{r}");
+}

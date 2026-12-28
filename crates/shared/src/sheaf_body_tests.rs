@@ -234,6 +234,7 @@ fn the_table_and_report_show_how_sure_each_value_is() {
         &b,
         &papers,
         &[("C".into(), "古い".into())],
+        &[],
     );
     assert!(md.starts_with("# 電解質\n"));
     for s in [
@@ -258,4 +259,64 @@ fn column_sets_fit_the_limits() {
             assert!(n.chars().count() <= MAX_COLUMN_CHARS && h.chars().count() <= MAX_HINT_CHARS);
         }
     }
+}
+
+#[test]
+fn what_the_user_wrote_is_not_overwritten_by_default() {
+    // 下書きより前に利用者が書いた結論・未解決の点・問いは、AI の反映だと分かるもの以外は守る
+    let mut now = body();
+    now.open_points = vec!["自分で書いた点".into()];
+    let mut d = draft();
+    d.question = Some("別の問い".into());
+    d.open_points = Some(vec!["AI の点".into()]);
+    let found = conflicts(&now, &now, &d);
+    for id in ["question", "conclusion", "open_points"] {
+        assert!(found.contains(&id.to_string()), "{id}: {found:?}");
+    }
+    // 前に AI の下書きを反映した所は、次もそのまま反映してよい
+    now.ai_written = vec!["conclusion".into()];
+    assert!(!conflicts(&now, &now, &d).contains(&"conclusion".to_string()));
+    // 空の所は、守るものが無い
+    let empty = SheafBody::default();
+    assert!(conflicts(&empty, &empty, &d).is_empty());
+}
+
+#[test]
+fn applying_marks_and_reverting_restores_who_wrote_it() {
+    let before = body();
+    let after = apply(&before, &draft(), &set(&[]), &set(&["a", "b"]));
+    assert_eq!(after.ai_written, vec!["conclusion".to_string()]);
+    let (back, _) = revert(&before, &after, &after);
+    assert!(back.ai_written.is_empty());
+}
+
+#[test]
+fn an_owner_export_says_which_papers_are_confidential() {
+    let papers = [("a".to_string(), "A".to_string()), ("b".into(), "B".into())];
+    let (marked, notice) = mark_confidential(&papers, &["b".to_string()]);
+    assert_eq!(marked[0].1, "A");
+    assert_eq!(marked[1].1, "【社外秘】B");
+    assert!(notice.unwrap().contains("社外秘"));
+    assert!(mark_confidential(&papers, &[]).1.is_none());
+    let md = report("x", "d", &body(), &marked, &[], &["注意の文"]);
+    assert!(md.contains("注意の文"), "{md}");
+}
+
+#[test]
+fn numbers_written_with_different_units_match() {
+    for (value, quote) in [
+        ("450 万", "we use 4.5 million sentence pairs"),
+        ("3.6億", "about 360 million words in total"),
+        ("12k", "a corpus of 12,000 sentences"),
+    ] {
+        assert_eq!(
+            check_quote(value, quote, &[quote]),
+            QuoteCheck::Matched,
+            "{value}"
+        );
+    }
+    assert_eq!(
+        check_quote("450 万", "we use 4.6 million pairs", &["we use 4.6 million pairs"]),
+        QuoteCheck::NumbersDiffer
+    );
 }

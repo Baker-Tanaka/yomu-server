@@ -264,6 +264,8 @@ pub fn open() {
     if fill().is_none() {
         return;
     }
+    // 引用文献の窓と重ねない
+    crate::cite_peek::close();
     if let Some(panel) = by_id(PANEL_ID) {
         panel.set_hidden(false);
         update();

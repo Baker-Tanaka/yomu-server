@@ -2172,7 +2172,7 @@ fn paper_card(
                             Some(&parent.paper_id),
                         )));
                     }
-                    if let Some(parent) = add_menu(ui, "\u{EB58} 論文グラフへ ▾", c.nodes, &HashSet::new())
+                    if let Some(parent) = add_menu(ui, "\u{EB58} 論文グラフに追加 ▾", c.nodes, &HashSet::new())
                     {
                         actions.push(Action::AddToTree(put_from_item(item, parent.as_deref())));
                     }

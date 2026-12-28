@@ -165,7 +165,7 @@ fn legacy_warning(keys: &[String]) -> Option<String> {
     (!keys.is_empty()).then(|| {
         format!(
             "{} はもう使いません（アプリから Claude Code で Issue を実装する機能は削除しました）。\
-             Issue の送り先はWebアプリのアドミンが ⚙ で、各自のアカウントは ⚙ のアカウントで登録します。.env から消してください",
+             Issue の送り先はWebアプリのアドミンが ⚙ で、各自のアカウントは設定の「不具合・要望」で登録します。.env から消してください",
             keys.join("・")
         )
     })

@@ -83,6 +83,12 @@ pub fn quote(text: &str) -> String {
 /// 抜粋の、`hint`（要点や質問の文）に当たる文からの引用。段落の頭は、許諾の文や前の話題のことがあるため。
 /// 数・英単語・漢字とカタカナの並びの重なりで選び、手がかりが無ければ段落の頭から。`words` はその項目でよく出る語。
 pub fn quote_for(text: &str, hint: &str, words: &[&str]) -> String {
+    // 本文の組版で入る見えない文字は、抜き書きに残さない
+    let text: String = text
+        .chars()
+        .filter(|c| !matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{feff}'))
+        .collect();
+    let text = text.as_str();
     let hint = hint.to_lowercase();
     let terms: Vec<&str> = hint
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
@@ -614,5 +620,15 @@ mod tests {
         assert_eq!(n, 1);
         assert!(s.starts_with("[1] a") && !s.contains('b'));
         assert_eq!(numbered(&items, 1000, true).1, 2);
+    }
+
+    #[test]
+    fn quotes_drop_invisible_characters() {
+        let q = quote_for(
+            "The model\u{200b} is \u{2062}small\u{ad}.",
+            "model small",
+            &[],
+        );
+        assert_eq!(q, "The model is small.");
     }
 }

@@ -295,7 +295,7 @@ fn word_form(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette, busy: bool) {
                     .desired_width(f32::INFINITY),
             );
             ui.label(
-                RichText::new("同じ語がすでにあれば、入力した項目だけを置き換えます。自分で登録した語は自動では削除されません。")
+                RichText::new("同じ語がすでにあれば、入力した項目だけを置き換えます。つづりを変えると別の語として登録します（元の語は一覧で選んで消せます）。自分で登録した語は自動では削除されません。")
                     .size(crate::theme::caption())
                     .color(p.weak),
             );

@@ -669,7 +669,7 @@ impl PaperReaderApp {
                                             ui,
                                             ("knowledge", item.id),
                                             "削除",
-                                            "",
+                                            "この知識を削除します。",
                                             true,
                                         ) {
                                             delete = Some(item.id);

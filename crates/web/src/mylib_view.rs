@@ -1265,10 +1265,18 @@ fn article_form(ui: &mut egui::Ui, p: &Palette, host: &mut dyn PageHost) {
                     authors: Vec::new(),
                     url: u,
                 };
+                let known = with(|m| {
+                    m.data
+                        .as_ref()
+                        .is_some_and(|d| d.items.iter().any(|x| x.url == req.url))
+                });
                 send(&ctx, async move { crate::api::put_my_library(&req).await });
                 search_input::set_value(Field::ArticleUrl, "");
                 search_input::set_value(Field::ArticleTitle, "");
-                error = None;
+                error = known.then(|| {
+                    "この URL は登録してありました（題名を入れたときは、新しい題名にしました）"
+                        .to_string()
+                });
             }
             Err(e) => error = Some(e),
         }

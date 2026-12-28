@@ -46,6 +46,8 @@ pub fn pace_wpm(samples: &[PaceSample], now_ms: f64) -> Option<f64> {
 }
 
 /// 残りの語数をそのペースで読むのにかかる分（切り上げ。残りが無ければ 0）。
+const MIN_ESTIMATE_WPM: f64 = 60.0;
+
 pub fn remaining_minutes(remaining_words: u32, wpm: f64) -> Option<u32> {
     if remaining_words == 0 {
         return Some(0);
@@ -53,7 +55,8 @@ pub fn remaining_minutes(remaining_words: u32, wpm: f64) -> Option<u32> {
     if !(wpm.is_finite() && wpm > 0.0) {
         return None;
     }
-    let m = (f64::from(remaining_words) / wpm).ceil();
+    // 中断や戻り読みで遅く出たペースは、下限の速さにする（何百分という見積もりを出さない）
+    let m = (f64::from(remaining_words) / wpm.max(MIN_ESTIMATE_WPM)).ceil();
     Some(if m > f64::from(u32::MAX) {
         u32::MAX
     } else {
@@ -136,5 +139,11 @@ mod tests {
         let mut v = vec![s(0.0, 0), s(100.0, 10), s(200.0, 20), s(400.0, 40)];
         prune_samples(&mut v, 400_000.0);
         assert_eq!(v, vec![s(100.0, 10), s(200.0, 20), s(400.0, 40)]);
+    }
+
+    #[test]
+    fn a_very_slow_pace_does_not_give_an_absurd_estimate() {
+        // 戻り読みや中断でペースが落ちても、下限の速さで見積もる
+        assert_eq!(remaining_minutes(6_000, 5.0), Some(100));
     }
 }

@@ -134,8 +134,12 @@ pub(crate) async fn tree_nodes(
     tree_id: i64,
 ) -> sqlx::Result<Vec<LibraryNode>> {
     let rows: Vec<NodeRow> = sqlx::query_as(
-        "SELECT paper_id, parent_id, title, authors, summary, added_at FROM library_nodes
-         WHERE user_id = ? AND tree_id = ? AND paper_id <> '' ORDER BY added_at, paper_id",
+        // 著者の無いまま入れた論文は、マイライブラリの著者を使う
+        "SELECT n.paper_id, n.parent_id, n.title,
+                CASE WHEN n.authors IN ('', '[]') THEN COALESCE(m.authors, n.authors) ELSE n.authors END AS authors,
+                n.summary, n.added_at
+         FROM library_nodes n LEFT JOIN my_library m ON m.user_id = n.user_id AND m.paper_id = n.paper_id
+         WHERE n.user_id = ? AND n.tree_id = ? AND n.paper_id <> '' ORDER BY n.added_at, n.paper_id",
     )
     .bind(owner)
     .bind(tree_id)
@@ -987,5 +991,19 @@ mod tests {
         let ids = |v: Vec<LibraryNode>| v.into_iter().map(|n| n.paper_id).collect::<Vec<_>>();
         assert_eq!(ids(tree_nodes(&pool, 1, 5).await.unwrap()), ["b"]);
         assert_eq!(ids(tree_nodes(&pool, 1, 0).await.unwrap()), ["a", "c"]);
+    }
+
+    #[tokio::test]
+    async fn nodes_without_authors_take_them_from_the_my_library() {
+        let pool = crate::groups::tests::pool().await;
+        sqlx::query("INSERT INTO library_nodes (user_id, paper_id, title, authors, summary, added_at, tree_id) VALUES (1, '1111.00001', 'T', '[]', '', 0, 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        crate::my_library::put_item(&pool, 1, "1111.00001", "T", &["A. Author".into()], 1)
+            .await
+            .unwrap();
+        let nodes = tree_nodes(&pool, 1, 0).await.unwrap();
+        assert_eq!(nodes[0].authors, ["A. Author"]);
     }
 }

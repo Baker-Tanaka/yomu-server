@@ -303,6 +303,22 @@ pub fn import_prompt(ai: &str, purpose: &str, lineage: &LineageAsk) -> String {
     format!("{base}{}", lineage_section(lineage, &how))
 }
 
+/// 読み込みに失敗した JSON の理由を、日本語にする。
+pub fn describe_json_error(e: &serde_json::Error) -> String {
+    let text = e.to_string();
+    match text
+        .strip_prefix("missing field `")
+        .and_then(|rest| rest.split('`').next())
+    {
+        Some(field) => format!("項目「{field}」がありません（{} 行目）", e.line()),
+        None => format!(
+            "JSON の書き方が正しくありません（{} 行目の {} 文字目のあたり）",
+            e.line(),
+            e.column()
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -480,5 +496,18 @@ mod tests {
         assert!(old.lineage.is_empty(), "lineage の無い JSON も読める");
         let r: ImportResult = serde_json::from_str(r#"{"imported":0,"items":[]}"#).unwrap();
         assert!(r.lineage.is_none());
+    }
+
+    #[test]
+    fn json_errors_are_explained_in_japanese() {
+        let e =
+            |s: &str| describe_json_error(&serde_json::from_str::<ImportManifest>(s).unwrap_err());
+        let missing = e(r#"{"purpose":"p","papers":[]}"#);
+        assert!(missing.contains("「ai」がありません"), "{missing}");
+        let broken = e("{ai:");
+        assert!(
+            broken.contains("1 行目") && !broken.contains("key"),
+            "{broken}"
+        );
     }
 }

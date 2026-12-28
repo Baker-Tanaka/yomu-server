@@ -12,6 +12,7 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::HeaderMap;
+use paper_reader_shared::ai_import::describe_json_error;
 use paper_reader_shared::ai_import::{
     CheckedManifest, ImportItemResult, ImportManifest, ImportResult, ImportTarget,
     LINEAGE_FILE_NAME, LineageImport, MANIFEST_NAME, PaperOrigin, valid_pdf_name,
@@ -55,8 +56,9 @@ pub async fn post_import(
             .map_err(|e| AppError::Internal(e.into()))?
             .map_err(AppError::BadRequest)?
     } else {
-        let manifest = serde_json::from_slice::<ImportManifest>(&body)
-            .map_err(|e| AppError::BadRequest(format!("JSON を読めません: {e}")))?;
+        let manifest = serde_json::from_slice::<ImportManifest>(&body).map_err(|e| {
+            AppError::BadRequest(format!("JSON を読めません: {}", describe_json_error(&e)))
+        })?;
         (manifest, HashMap::new())
     };
     let checked =
@@ -128,8 +130,9 @@ pub fn read_zip(
             );
         } else if is_manifest {
             manifest = Some(
-                serde_json::from_slice::<ImportManifest>(&data)
-                    .map_err(|e| format!("{MANIFEST_NAME} を読めません: {e}"))?,
+                serde_json::from_slice::<ImportManifest>(&data).map_err(|e| {
+                    format!("{MANIFEST_NAME} を読めません: {}", describe_json_error(&e))
+                })?,
             );
         } else {
             pdfs.insert(name, data);

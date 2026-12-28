@@ -310,7 +310,7 @@ async fn load_token(
     let aad = token_aad(user_id, tracker.provider, &host_url);
     cipher(state)?.open(&nonce, &sealed, &aad).map(Some).ok_or_else(|| {
         AppError::Conflict(
-            "登録したトークンを読めません（サーバーの鍵が変わった可能性があります）。⚙ のアカウントで登録し直してください"
+            "登録したトークンを読めません（サーバーの鍵が変わった可能性があります）。設定の「不具合・要望」で登録し直してください"
                 .into(),
         )
     })
@@ -545,7 +545,7 @@ fn rejection_message(provider: IssueProvider, status: u16, creating: bool) -> St
     let name = provider.label();
     match status {
         401 => format!(
-            "{name} がトークンを受け付けませんでした（期限切れか取り消された可能性があります）。⚙ のアカウントで登録し直してください"
+            "{name} がトークンを受け付けませんでした（期限切れか取り消された可能性があります）。設定の「不具合・要望」で登録し直してください"
         ),
         403 if creating => {
             format!("{name} のトークンに、このリポジトリの Issue を作る権限がありません")
@@ -672,7 +672,7 @@ pub async fn create_issue(
     let tracker = require_tracker(&state.db).await?;
     let token = load_token(state, user_id, &tracker).await?.ok_or_else(|| {
         AppError::Conflict(format!(
-            "{} のアカウントが登録されていません。⚙ のアカウントで、自分の {} のトークンを登録してください",
+            "{} のアカウントが登録されていません。設定の「不具合・要望」で、自分の {} のトークンを登録してください",
             tracker.provider.label(),
             tracker.provider.label()
         ))
@@ -711,7 +711,7 @@ async fn fetch_issue_list(
     let status = resp.status().as_u16();
     if token.is_none() && matches!(status, 401 | 403 | 404) && !is_rate_limited(&resp) {
         return Err(AppError::Conflict(format!(
-            "{} のリポジトリを認証なしでは見られません（非公開の可能性があります）。⚙ のアカウントで、自分の {} のトークンを登録してください",
+            "{} のリポジトリを認証なしでは見られません（非公開の可能性があります）。設定の「不具合・要望」で、自分の {} のトークンを登録してください",
             provider.label(),
             provider.label()
         )));
@@ -721,7 +721,7 @@ async fn fetch_issue_list(
         // 認証なしの枠（GitHub は 1 時間に 60 回）はサーバー全体で共有する
         if token.is_none() && is_rate_limited(&resp) {
             return Err(AppError::Upstream(format!(
-                "{} の認証なしの読み取りの回数制限に達しました。⚙ のアカウントで自分の {} のトークンを登録すると読めます",
+                "{} の認証なしの読み取りの回数制限に達しました。設定の「不具合・要望」で自分の {} のトークンを登録すると読めます",
                 provider.label(),
                 provider.label()
             )));

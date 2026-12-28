@@ -345,10 +345,10 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                             .small()
                             .color(p.weak),
                     );
-                    if ui.small_button("開く").clicked() {
+                    if theme::subtle_button(ui, "開く").clicked() {
                         action = Some(Action::Open(item.clone()));
                     }
-                    if ui.small_button("題名を変える").clicked() {
+                    if theme::subtle_button(ui, "題名を変える").clicked() {
                         l.renaming = Some((item.id, item.title.clone()));
                     }
                     match published.get(item.share_key.as_str()) {
@@ -386,7 +386,7 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                         crate::biblio_view::open(ui.ctx(), &key);
                     }
                     if ui
-                        .small_button("\u{EB58} 論文グラフへ")
+                        .small_button("\u{EB58} 論文グラフに追加")
                         .on_hover_text("いま選んでいるツリーのいちばん上に入れます")
                         .clicked()
                     {

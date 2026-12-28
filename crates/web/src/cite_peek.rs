@@ -173,6 +173,7 @@ fn button(
 }
 
 fn show(paper: &Element, link: &Element, item: &Element, on_action: Handler) {
+    crate::toc::close();
     close();
     if build(paper, link, item, on_action).is_none() {
         close();

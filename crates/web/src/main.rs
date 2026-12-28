@@ -15,6 +15,8 @@ mod app_chrome;
 #[cfg(target_arch = "wasm32")]
 mod audit_view;
 #[cfg(target_arch = "wasm32")]
+mod biblio_view;
+#[cfg(target_arch = "wasm32")]
 mod cite_peek;
 #[cfg(target_arch = "wasm32")]
 mod cleanup_view;

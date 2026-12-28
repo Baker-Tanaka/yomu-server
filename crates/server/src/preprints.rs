@@ -489,6 +489,42 @@ pub async fn fetch_chemrxiv(state: &AppState, uid: i64, item_id: &str) -> AppRes
     }
 }
 
+/// 無料で公開されている版の PDF を取ってきて、利用者の PDF に保存する（許可したサイトだけ。`download` が確かめる）。
+pub async fn import_open_pdf(
+    state: &AppState,
+    uid: i64,
+    pdf_url: &str,
+    title: &str,
+    doi: &str,
+) -> AppResult<PdfItem> {
+    let safe: String = doi
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let filename = format!("doi-{safe}.pdf");
+    if let Some(item) = crate::pdfs::find_fetched(&state.db, uid, &filename).await? {
+        return Ok(item);
+    }
+    let page = format!("https://doi.org/{doi}");
+    let url = Url::parse(pdf_url)
+        .map_err(|_| upload_hint("論文のサイト", &page, "PDF の場所が不正です"))?;
+    match download(state, &url, state.config.pdf_max_bytes as usize).await {
+        Ok((_, data)) if crate::pdfs::is_pdf(&data) => {
+            crate::pdfs::store(
+                state,
+                uid,
+                title.to_string(),
+                filename,
+                Bytes::from(data),
+                true,
+            )
+            .await
+        }
+        Ok(_) => Err(upload_hint("論文のサイト", &page, &why(&DlError::Blocked))),
+        Err(e) => Err(upload_hint("論文のサイト", &page, &why(&e))),
+    }
+}
+
 /// ChemRxiv の公開 API の記事から、題名と PDF の URL。
 pub fn chemrxiv_meta(v: &Value) -> Option<(String, String)> {
     let pdf = v

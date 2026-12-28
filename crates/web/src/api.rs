@@ -1,6 +1,8 @@
 //! サーバー API の呼び出し（fetch）。
 
+mod biblio;
 mod governance;
+pub use biblio::*;
 pub use governance::*;
 
 use paper_reader_shared::{
@@ -72,10 +74,7 @@ pub async fn fetch_search(
         SearchSort::Relevance => "relevance",
         SearchSort::Newest => "newest",
     };
-    let source = match source {
-        paper_reader_shared::SearchSource::Arxiv => "arxiv",
-        paper_reader_shared::SearchSource::Openalex => "openalex",
-    };
+    let source = source.as_str();
     get_json(&format!(
         "/api/search?q={encoded}&start={start}&sort={sort}&source={source}"
     ))

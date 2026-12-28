@@ -205,6 +205,8 @@ enum Action {
     Open(PdfItem),
     Rename(i64, String),
     Delete(i64),
+    /// 論文グラフのツリーに入れる
+    ToGraph(PdfItem),
     /// 全員に公開する
     Publish(PdfItem),
     /// 公開を取り消す（共有の番号）
@@ -323,6 +325,20 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                 {
                     action = Some(Action::Open(item.clone()));
                 }
+                crate::mylib_view::tag_row(
+                    ui,
+                    p,
+                    &paper_reader_shared::mylib::pdf_tag_key(&item.share_key),
+                );
+                if let Some(t) = item.expires_at {
+                    theme::chip(
+                        ui,
+                        &format!("共有の期限 {}", crate::app::format_time(t)),
+                        p.weak,
+                        p.accent_soft,
+                    )
+                    .on_hover_text("期限が過ぎると開けなくなります（付箋とメモは残ります）");
+                }
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new(format!("{}・{}", item.filename, mb(item.size)))
@@ -361,6 +377,22 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                             }
                         }
                     }
+                    let key = paper_reader_shared::mylib::pdf_tag_key(&item.share_key);
+                    if ui
+                        .small_button("書誌…")
+                        .on_hover_text("題名・著者・DOI や、報告書・特許の番号を付けます")
+                        .clicked()
+                    {
+                        crate::biblio_view::open(ui.ctx(), &key);
+                    }
+                    if ui
+                        .small_button("\u{EB58} 論文グラフへ")
+                        .on_hover_text("いま選んでいるツリーのいちばん上に入れます")
+                        .clicked()
+                    {
+                        action = Some(Action::ToGraph(item.clone()));
+                    }
+                    crate::mylib_view::mine_button(ui, p, &key, &item.title, &[]);
                     if theme::confirm_delete_button(
                         ui,
                         ("pdf_delete", item.id),
@@ -388,6 +420,26 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             spawn_update(&ctx, async move { crate::api::delete_pdf(id).await });
             // 消した PDF の公開はサーバーが取り消すので、共有の一覧も読み直す
             shared.borrow_mut().library.shares_loaded = false;
+        }
+        Some(Action::ToGraph(item)) => {
+            crate::library_view::put_node(
+                shared,
+                &ctx,
+                paper_reader_shared::library::LibraryPut {
+                    paper_id: paper_reader_shared::mylib::pdf_tag_key(&item.share_key),
+                    parent_id: None,
+                    title: item.title.clone(),
+                    authors: Vec::new(),
+                    summary: String::new(),
+                    tree_id: 0,
+                },
+            );
+            with_list(|l| {
+                l.message = Some((
+                    true,
+                    "論文グラフのツリーに加えています（「論文グラフ」で確かめられます）".into(),
+                ))
+            });
         }
         Some(Action::Publish(item)) => {
             crate::publish_dialog::open(paper_reader_shared::publish::SharePut {

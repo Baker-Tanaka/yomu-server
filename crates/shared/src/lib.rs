@@ -5,6 +5,7 @@ pub mod account;
 pub mod ai_import;
 pub mod auto_explain;
 pub mod backup;
+pub mod biblio;
 pub mod chrome;
 pub mod citations;
 mod cite;
@@ -173,7 +174,7 @@ pub fn paper_source_name(id: &str) -> &'static str {
         "medRxiv"
     } else if id.starts_with(CHEMRXIV_ID_PREFIX) {
         "ChemRxiv"
-    } else if id.starts_with(pdf::PDF_PAPER_PREFIX) {
+    } else if id.starts_with(pdf::PDF_PAPER_PREFIX) || id.starts_with("pdf:") {
         "PDF"
     } else {
         "arXiv"
@@ -326,6 +327,11 @@ pub struct HealthResponse {
     /// 全分野の検索（OpenAlex）が使えるか（OPENALEX_SEARCH が無効でないか）
     #[serde(default)]
     pub openalex: bool,
+    /// J-STAGE・CiNii の検索が使えるか（JSTAGE_SEARCH・CINII_APPID）
+    #[serde(default)]
+    pub jstage: bool,
+    #[serde(default)]
+    pub cinii: bool,
 }
 
 /// `GET /api/dict?word=` のクエリ。
@@ -894,6 +900,10 @@ pub enum SearchSource {
     Arxiv,
     /// OpenAlex（api.openalex.org）。arXiv・bioRxiv・medRxiv・ChemRxiv・学術誌をまとめて探す
     Openalex,
+    /// J-STAGE（api.jstage.jst.go.jp）。日本の学協会の論文誌
+    Jstage,
+    /// CiNii Research（cir.nii.ac.jp）。日本の論文・記事
+    Cinii,
 }
 
 impl SearchSource {
@@ -901,6 +911,18 @@ impl SearchSource {
         match self {
             Self::Arxiv => "arXiv",
             Self::Openalex => "全分野（OpenAlex）",
+            Self::Jstage => "J-STAGE",
+            Self::Cinii => "CiNii",
+        }
+    }
+
+    /// API のクエリに入れる名前（serde と同じ）
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Arxiv => "arxiv",
+            Self::Openalex => "openalex",
+            Self::Jstage => "jstage",
+            Self::Cinii => "cinii",
         }
     }
 }
@@ -939,6 +961,15 @@ pub struct SearchItem {
     /// 外部の論文ページ（`id` が空 = この画面で開けない論文は、ここを新しいタブで開く）
     #[serde(default)]
     pub link: String,
+    /// DOI（分かれば）
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub doi: String,
+    /// 無料で読める版の URL（DOI で引いたとき。無ければ空）
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oa_link: String,
+    /// 無料で読める版の PDF を、サーバーが取り込めるか
+    #[serde(default)]
+    pub importable: bool,
 }
 
 /// `GET /api/search` の応答。

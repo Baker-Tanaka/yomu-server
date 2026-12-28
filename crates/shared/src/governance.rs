@@ -214,7 +214,7 @@ pub fn audit_action(method: &str, path: &str) -> Option<&'static str> {
         // 画面で開くたびに来る。中身の取得（ブラウザーに残っていれば来ない）とは分けて残す
         ("POST", ["pdfs", _, "open"]) => "open",
         ("GET", ["pdfs", _, "file"]) => "fetch",
-        ("POST", ["pdfs"] | ["import"]) => "upload",
+        ("POST", ["pdfs"] | ["import"] | ["import", "references"] | ["doi", "import"]) => "upload",
         ("POST", ["pdfs", "shared", _]) => "upload",
         ("DELETE", ["pdfs", _] | ["lineage", _] | ["papers"]) => "delete",
         ("POST", ["papers", "delete"]) => "delete",

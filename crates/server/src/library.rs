@@ -75,7 +75,11 @@ pub async fn get_library(
 ) -> AppResult<Json<LibraryResponse>> {
     let tree = query.ok().and_then(|Query(q)| q.tree);
     let view = crate::trees::resolve(&state.db, &user, tree).await?;
-    let nodes = tree_nodes(&state.db, view.owner_id, view.tree_id).await?;
+    let mut nodes = tree_nodes(&state.db, view.owner_id, view.tree_id).await?;
+    if view.read_only {
+        // 区分が社外秘以上のものは、題名もほかの人のツリーには出さない（下の論文はいちばん上に並ぶ）
+        nodes = hide_confidential(&state.db, view.owner_id, nodes).await?;
+    }
     // 自動サーチ論文は自分のもの。共有されたツリーを読むときは出さない
     let suggestions = if view.read_only {
         Vec::new()
@@ -98,6 +102,29 @@ pub async fn get_library(
             String::new()
         },
     }))
+}
+
+/// 社外秘以上のものを除く。親が除かれた論文は、いちばん上に出す。
+pub(crate) async fn hide_confidential(
+    pool: &SqlitePool,
+    owner: i64,
+    nodes: Vec<LibraryNode>,
+) -> sqlx::Result<Vec<LibraryNode>> {
+    use paper_reader_shared::governance::Secrecy;
+    let hidden: HashSet<String> = crate::secrecy::list_for(pool, owner)
+        .await?
+        .into_iter()
+        .filter(|(_, l)| *l >= Secrecy::Confidential)
+        .map(|(k, _)| k)
+        .collect();
+    Ok(nodes
+        .into_iter()
+        .filter(|n| !hidden.contains(&n.paper_id))
+        .map(|n| LibraryNode {
+            parent_id: n.parent_id.filter(|p| !hidden.contains(p)),
+            ..n
+        })
+        .collect())
 }
 
 /// 持ち主の、1 つのツリーの論文（見てよいかは呼ぶ側が trees::resolve で確かめる）。
@@ -129,10 +156,10 @@ pub async fn put_node(
 
 /// 論文をツリーに入れる（すでにあれば親・題名などを新しくする）。
 pub(crate) async fn save_node(pool: &SqlitePool, user_id: i64, req: &LibraryPut) -> AppResult<()> {
-    let id = valid_openable_base_id(&req.paper_id)?.to_string();
+    let id = crate::biblio::valid_node_id(pool, user_id, &req.paper_id).await?;
     let parent = match req.parent_id.as_deref().map(str::trim) {
         None | Some("") => None,
-        Some(p) => Some(valid_openable_base_id(p)?.to_string()),
+        Some(p) => Some(crate::biblio::valid_node_form(p)?),
     };
     let title = clean_text(&req.title, MAX_TITLE_CHARS);
     if title.is_empty() {
@@ -230,7 +257,7 @@ pub async fn delete_node(
     query: Result<Query<LibraryDeleteQuery>, QueryRejection>,
 ) -> AppResult<StatusCode> {
     let Query(q) = query.map_err(|_| AppError::BadRequest("paper_id を指定してください".into()))?;
-    let id = valid_openable_base_id(&q.paper_id)?.to_string();
+    let id = crate::biblio::valid_node_form(&q.paper_id)?;
     let mut tx = state.db.begin().await?;
     let parent: Option<Option<String>> = sqlx::query_scalar(
         "SELECT parent_id FROM library_nodes WHERE user_id = ? AND paper_id = ?",

@@ -4,6 +4,7 @@ mod arxiv;
 mod audit;
 mod auth;
 mod backup;
+mod biblio;
 mod bookmark;
 mod cache;
 mod chat;
@@ -13,6 +14,7 @@ mod config;
 mod dashboard;
 mod db;
 mod dict;
+mod doi;
 mod error;
 mod explain;
 mod feedback;
@@ -22,6 +24,7 @@ mod group_links;
 pub(crate) mod groups;
 mod history;
 mod issues;
+mod ja_search;
 mod knowledge;
 mod library;
 mod lineage;
@@ -267,6 +270,11 @@ fn router(state: AppState, config: &Config) -> Router {
             "/secrecy",
             get(secrecy::get_secrecy).put(secrecy::put_secrecy),
         )
+        .route("/biblio", get(biblio::get_biblio).put(biblio::put_biblio))
+        .route("/export/references", get(biblio::get_export))
+        .route("/import/references", post(biblio::post_import))
+        .route("/doi", get(doi::get_doi))
+        .route("/doi/import", post(doi::post_import))
         .route("/share-policy", put(secrecy::put_everyone))
         .route("/groups/{id}/policy", put(secrecy::put_group))
         .route("/backup", get(backup::get_backup).put(backup::put_backup))
@@ -468,6 +476,8 @@ async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         web_search: state.config.ollama_api_key.is_some(),
         feedback: state.config.feedback_enabled,
         openalex: state.config.openalex_search,
+        jstage: state.config.jstage_search,
+        cinii: state.config.cinii_appid.is_some(),
     })
 }
 

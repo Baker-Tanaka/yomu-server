@@ -117,33 +117,44 @@ fn api_url(input: &str, start: u32, sort: SearchSort) -> Result<Url, url::ParseE
     Ok(url)
 }
 
-async fn fetch(client: &reqwest::Client, url: Url) -> AppResult<Vec<u8>> {
+pub(crate) async fn fetch(client: &reqwest::Client, url: Url) -> AppResult<Vec<u8>> {
+    fetch_from(client, url, "OpenAlex").await
+}
+
+/// 書誌のサイト `name` から JSON・XML を取る（宛先は呼ぶ側が固定する。リダイレクトは追わない）。
+/// URL には鍵が入ることがあるので、エラーの文に出さない。
+pub(crate) async fn fetch_from(
+    client: &reqwest::Client,
+    url: Url,
+    name: &str,
+) -> AppResult<Vec<u8>> {
     let mut resp = client.get(url).send().await.map_err(|e| {
         if e.is_timeout() {
-            AppError::UpstreamTimeout("OpenAlex の検索がタイムアウトしました".into())
+            AppError::UpstreamTimeout(format!("{name} の検索がタイムアウトしました"))
         } else {
-            AppError::Upstream(format!("OpenAlex に接続できません: {e}"))
+            AppError::Upstream(format!("{name} に接続できません: {}", e.without_url()))
         }
     })?;
     let status = resp.status().as_u16();
     if matches!(status, 403 | 429 | 503) {
         return Err(AppError::ServiceUnavailable(format!(
-            "OpenAlex の検索が混み合っているか、一時的に制限されています（HTTP {status}）。少し待ってからお試しください"
+            "{name} の検索が混み合っているか、一時的に制限されています（HTTP {status}）。少し待ってからお試しください"
         )));
     }
     if !resp.status().is_success() {
         return Err(AppError::Upstream(format!(
-            "OpenAlex の検索に失敗しました（HTTP {status}）"
+            "{name} の検索に失敗しました（HTTP {status}）"
         )));
     }
     let mut buf = Vec::new();
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|e| AppError::Upstream(format!("OpenAlex の応答を受信できません: {e}")))?
-    {
+    while let Some(chunk) = resp.chunk().await.map_err(|e| {
+        AppError::Upstream(format!(
+            "{name} の応答を受信できません: {}",
+            e.without_url()
+        ))
+    })? {
         if buf.len() + chunk.len() > MAX_BODY_BYTES {
-            return Err(AppError::Upstream("OpenAlex の応答が大きすぎます".into()));
+            return Err(AppError::Upstream(format!("{name} の応答が大きすぎます")));
         }
         buf.extend_from_slice(&chunk);
     }
@@ -170,7 +181,7 @@ pub fn parse_works(body: &[u8], start: u32) -> Option<SearchResponse> {
     })
 }
 
-fn parse_work(w: &Value) -> Option<SearchItem> {
+pub(crate) fn parse_work(w: &Value) -> Option<SearchItem> {
     let title = normalize_whitespace(w.get("display_name").and_then(Value::as_str)?);
     if title.is_empty() {
         return None;
@@ -237,6 +248,8 @@ fn parse_work(w: &Value) -> Option<SearchItem> {
         primary_category,
         venue,
         link,
+        doi: paper_reader_shared::biblio::clean_doi(doi).unwrap_or_default(),
+        ..Default::default()
     })
 }
 

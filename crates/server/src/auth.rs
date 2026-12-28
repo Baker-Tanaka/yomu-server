@@ -352,6 +352,7 @@ const PERSONAL_TABLES: &[&str] = &[
     "paper_tags",
     "tag_notes",
     "paper_secrecy",
+    "item_biblio",
     "share_viewers",
 ];
 

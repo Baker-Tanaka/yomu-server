@@ -439,6 +439,7 @@ mod tests {
                 primary_category: String::new(),
                 venue: String::new(),
                 link: String::new(),
+                ..Default::default()
             },
             query: "q".into(),
             investigation: None,

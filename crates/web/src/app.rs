@@ -1564,6 +1564,14 @@ impl PaperReaderApp {
                 if taggable && open {
                     theme::card(ui, |ui| {
                         crate::mylib_view::tag_row(ui, &p, &key);
+                        if theme::subtle_button(ui, "\u{E0E6} 書誌・引用…")
+                            .on_hover_text(
+                                "題名・著者・DOI などを見て直し、BibTeX・RIS に書き出します",
+                            )
+                            .clicked()
+                        {
+                            crate::biblio_view::open(ui.ctx(), &key);
+                        }
                         crate::note_view::note_box(ui, &p, &key, true);
                     });
                 }
@@ -2340,6 +2348,7 @@ impl PaperReaderApp {
         }
         crate::paper_qr::show(&ctx, &p);
         crate::publish_dialog::show(&self.shared, &ctx, &p);
+        crate::biblio_view::show(&ctx, &p);
         // QR で読んだ論文: 論文の QR（#96）は「論文」タブのカードに、論文のリンクの QR はそのまま開く
         match crate::qr_scan::take_paper() {
             Some(crate::qr_scan::ScannedPaper::Packet(packet)) => {

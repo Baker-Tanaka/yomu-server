@@ -265,6 +265,28 @@ pub async fn get_search(
     if let Some(id) = paper_reader_shared::library::arxiv_id_in_input(&q.q) {
         return lookup_one(&state, &id).await.map(Json);
     }
+    // DOI なら、その論文を書誌のサイトで引く
+    if let Some(doi) = paper_reader_shared::biblio::clean_doi(&q.q) {
+        return crate::doi::search_one(&state, &doi).await.map(Json);
+    }
+    if matches!(
+        q.source,
+        paper_reader_shared::SearchSource::Jstage | paper_reader_shared::SearchSource::Cinii
+    ) {
+        let input: String = paper_reader_shared::normalize_whitespace(&q.q)
+            .chars()
+            .take(MAX_QUERY_CHARS)
+            .collect();
+        if input.is_empty() {
+            return Err(AppError::BadRequest("検索語を入れてください".into()));
+        }
+        let r = if q.source == paper_reader_shared::SearchSource::Jstage {
+            crate::ja_search::jstage(&state, &input, q.start).await?
+        } else {
+            crate::ja_search::cinii(&state, &input, q.start, q.sort).await?
+        };
+        return Ok(Json(r));
+    }
     let plan = plan_search(&q.q).map_err(AppError::BadRequest)?;
     if q.source == paper_reader_shared::SearchSource::Openalex {
         if !state.config.openalex_search {
@@ -581,6 +603,7 @@ pub fn parse_feed(xml: &str) -> Result<Feed, roxmltree::Error> {
             published,
             primary_category,
             venue: "arXiv".into(),
+            ..Default::default()
         });
     }
     Ok(Feed::Results(SearchResponse {

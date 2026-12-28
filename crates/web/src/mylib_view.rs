@@ -948,6 +948,8 @@ fn all_tab(
     {
         cleanup_view::open(ui.ctx(), Target::Mine);
     }
+    let one_tag = with(|m| (m.filter.len() == 1).then(|| m.filter[0].clone()));
+    crate::biblio_view::exchange_menu(ui, p, one_tag.as_deref());
     ui.add_space(4.0);
     let query = crate::list_search::field(ui, p, "mine", "題名・著者・タグ・メモで探す");
     ui.add_space(4.0);

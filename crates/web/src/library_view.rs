@@ -664,14 +664,19 @@ fn search_with(this: &SharedRef, ctx: &egui::Context, prompt: &str, force_direct
         return;
     }
     // URL・arXiv ID: arXiv はその論文 1 本を結果に出し（AI のキーワード作りは飛ばす）、ほかの論文の URL はそのまま開く
+    let is_doi = paper_reader_shared::biblio::clean_doi(&prompt).is_some();
     let kind = paper_reader_shared::library::classify_prompt(&prompt);
-    if let paper_reader_shared::library::PromptKind::OpenUrl(url) = &kind {
+    if !is_doi && let paper_reader_shared::library::PromptKind::OpenUrl(url) = &kind {
         close(this, ctx);
         state::open_paper(this, ctx, url.clone());
         return;
     }
     // LLM をオフにしていれば（#88）、入力した語でそのまま探す
+    let source = this.borrow().library.source;
     let direct = force_direct
+        || is_doi
+        // 日本語の文献は、入れた日本語のまま探す（英語のキーワードにしない）
+        || matches!(source, SearchSource::Jstage | SearchSource::Cinii)
         || matches!(kind, paper_reader_shared::library::PromptKind::Arxiv(_))
         || !this.borrow().features.search_llm;
     let (seq, source) = {
@@ -873,7 +878,7 @@ fn run_investigations(this: &SharedRef, ctx: &egui::Context, jobs: Vec<InvJob>) 
 }
 
 /// ツリーに入れる・親を変える。
-fn put_node(this: &SharedRef, ctx: &egui::Context, mut req: LibraryPut) {
+pub(crate) fn put_node(this: &SharedRef, ctx: &egui::Context, mut req: LibraryPut) {
     // 共有されたツリーは読むだけ（#100）。いちばん上に入れるときは、見ているツリーに入れる
     {
         let s = this.borrow();
@@ -978,6 +983,8 @@ pub(crate) enum Action {
     AddLater(ReadLaterPut),
     /// ツリーに入れる（親）
     AddToTree(LibraryPut),
+    /// 無料で読める版の PDF を取り込んで開く（DOI）
+    ImportDoi(String),
     Remove(String),
     AutoSearch(String),
     InvestigateTop(String),
@@ -1218,6 +1225,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
             Action::Investigate(job) => run_investigations(this, &ctx, vec![job]),
             Action::AddLater(req) => state::add_read_later(this, &ctx, req),
             Action::AddToTree(req) => put_node(this, &ctx, req),
+            Action::ImportDoi(doi) => import_doi(this, &ctx, doi),
             Action::Remove(_) | Action::AutoSearch(_) | Action::MoveToTree(..)
                 if this.borrow().library.read_only =>
             {
@@ -1254,10 +1262,14 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
 fn prompt_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, host: &mut dyn PageHost) {
     use crate::search_input::Field;
     let text = crate::search_input::value(Field::Library);
-    let (busy, mut source, openalex) = {
+    let (busy, mut source, openalex, jstage, cinii) = {
         let s = this.borrow();
-        let openalex = matches!(&s.health, state::HealthStatus::Ok(h) if h.openalex);
-        (s.library.making_queries, s.library.source, openalex)
+        let (openalex, jstage, cinii) = match &s.health {
+            state::HealthStatus::Ok(h) => (h.openalex, h.jstage, h.cinii),
+            _ => (false, false, false),
+        };
+        let l = &s.library;
+        (l.making_queries, l.source, openalex, jstage, cinii)
     };
     let mut submit = crate::search_input::take_submitted(Field::Library) && !text.trim().is_empty();
     ui.horizontal(|ui| {
@@ -1302,6 +1314,12 @@ fn prompt_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, host: &mut dyn P
         if openalex {
             options.push((SearchSource::Openalex, "全分野（bioRxiv・学術誌も）"));
         }
+        if jstage {
+            options.push((SearchSource::Jstage, "J-STAGE"));
+        }
+        if cinii {
+            options.push((SearchSource::Cinii, "CiNii"));
+        }
         if options.len() > 1 && theme::segmented(ui, &mut source, &options) {
             this.borrow_mut().library.source = source;
         } else if options.len() == 1 {
@@ -1312,6 +1330,19 @@ fn prompt_bar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, host: &mut dyn P
             );
         }
     });
+    // どちらも、使っていることを示すのが利用の条件
+    let credit = match source {
+        SearchSource::Jstage => "Powered by J-STAGE",
+        SearchSource::Cinii => "CiNii Research（国立情報学研究所）の検索を使っています",
+        _ => "",
+    };
+    if !credit.is_empty() {
+        ui.label(
+            RichText::new(credit)
+                .size(crate::theme::caption())
+                .color(p.weak),
+        );
+    }
     if submit && !busy {
         search(this, ui.ctx(), &text);
     }
@@ -2036,6 +2067,7 @@ fn paper_card(
             } else if !item.link.is_empty() {
                 ui.hyperlink_to(RichText::new("外部のページで開く ↗").size(crate::theme::body()), &item.link);
             }
+            open_version(ui, item, actions);
             if openable && !c.later && theme::subtle_button(ui, "＋ 後で読む").clicked() {
                 actions.push(Action::AddLater(ReadLaterPut {
                     paper_id: item.id.clone(),
@@ -2105,6 +2137,40 @@ fn paper_card(
                 }
             });
         });
+    });
+}
+
+/// 無料で読める版（DOI で引いたとき）への入口。
+fn open_version(ui: &mut egui::Ui, item: &SearchItem, actions: &mut Vec<Action>) {
+    if item.id.is_empty() && item.importable {
+        if theme::primary_button(ui, "PDF を取り込んで読む", true)
+            .on_hover_text("無料で公開されている版の PDF を自分の PDF に加えて開きます")
+            .clicked()
+        {
+            actions.push(Action::ImportDoi(item.doi.clone()));
+        }
+    } else if item.id.is_empty() && !item.oa_link.is_empty() {
+        ui.hyperlink_to(
+            RichText::new("無料で読める版 ↗").size(crate::theme::body()),
+            &item.oa_link,
+        )
+        .on_hover_text("PDF を保存して「PDF」からアップロードすると、この画面で読めます");
+    }
+}
+
+/// 無料で読める版の PDF を取り込んで開く。
+fn import_doi(this: &SharedRef, ctx: &egui::Context, doi: String) {
+    let (this, ctx) = (this.clone(), ctx.clone());
+    state::toast(&this, &ctx, "PDF を取り込んでいます…", false);
+    wasm_bindgen_futures::spawn_local(async move {
+        match crate::api::import_doi(&doi).await {
+            Ok(item) => {
+                crate::pdf_view::mark_list_stale();
+                close(&this, &ctx);
+                state::open_pdf(&this, &ctx, item);
+            }
+            Err(e) => state::toast(&this, &ctx, e, true),
+        }
     });
 }
 

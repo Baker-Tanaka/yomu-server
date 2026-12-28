@@ -56,6 +56,12 @@ pub struct Config {
     pub pdf_store_max_bytes: u64,
     /// 全分野の論文検索（OpenAlex: api.openalex.org）を使うか。外への通信を増やしたくなければ false
     pub openalex_search: bool,
+    /// J-STAGE の検索（営利目的で使うなら JST への申請が要る。既定は使わない）
+    pub jstage_search: bool,
+    /// CiNii Research の検索のアプリケーション ID（未設定なら使わない）
+    pub cinii_appid: Option<Secret>,
+    /// Unpaywall（無料で読める版を探す）に名乗るメールアドレス（未設定なら使わない）
+    pub unpaywall_email: Option<String>,
     /// バックアップ（#103）の置き場所
     pub backup_dir: PathBuf,
 }
@@ -124,6 +130,10 @@ impl Config {
                 10..=1_000_000,
             )?,
             openalex_search: parse_bool(&get("OPENALEX_SEARCH", "true")),
+            jstage_search: parse_opt_in(&get("JSTAGE_SEARCH", "false")),
+            cinii_appid: secret(&get("CINII_APPID", "")),
+            unpaywall_email: Some(get("UNPAYWALL_EMAIL", "").trim().to_string())
+                .filter(|s| s.contains('@')),
             backup_dir: crate::backup::backup_dir(
                 &get("DATABASE_URL", "sqlite://data/app.db"),
                 Some(&get("BACKUP_DIR", "")),

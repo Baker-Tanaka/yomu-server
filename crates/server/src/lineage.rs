@@ -393,7 +393,10 @@ pub async fn source_papers(
     tree_id: i64,
 ) -> AppResult<(String, Vec<SourcePaper>)> {
     let view = crate::trees::resolve(pool, user, Some(tree_id)).await?;
-    let nodes = crate::library::tree_nodes(pool, view.owner_id, view.tree_id).await?;
+    let mut nodes = crate::library::tree_nodes(pool, view.owner_id, view.tree_id).await?;
+    if view.read_only {
+        nodes = crate::library::hide_confidential(pool, view.owner_id, nodes).await?;
+    }
     if nodes.is_empty() {
         return Err(AppError::BadRequest(
             "このツリーに論文がありません。論文グラフに論文を入れてから作ってください".into(),

@@ -60,7 +60,7 @@ pub async fn put(
 ) -> AppResult<Json<MyLibraryResponse>> {
     let req = json_body(body)?;
     let added = if req.url.trim().is_empty() {
-        let id = valid_openable_base_id(&req.paper_id)?;
+        let id = &crate::biblio::valid_node_id(&state.db, user.id, &req.paper_id).await?;
         let title = clean_text(&req.title, MAX_TITLE_CHARS);
         if title.is_empty() {
             return Err(AppError::BadRequest("論文の題名がありません".into()));
@@ -118,7 +118,7 @@ pub async fn post_delete(
 /// 外すものの鍵（論文は版なしの ID、ネット記事は `web:…`）。
 fn valid_item_id(key: &str) -> AppResult<&str> {
     let key = key.trim();
-    if is_article_key(key) {
+    if is_article_key(key) || crate::biblio::valid_node_form(key).is_ok_and(|k| k == key) {
         Ok(key)
     } else {
         valid_openable_base_id(key)

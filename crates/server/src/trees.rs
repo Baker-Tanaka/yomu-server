@@ -21,7 +21,6 @@ use crate::auth::CurrentUser;
 use crate::clock::now_secs;
 use crate::error::json_body;
 use crate::error::{AppError, AppResult};
-use crate::read_later::valid_openable_base_id;
 
 /// 見ているツリーの持ち主と読むだけかどうか。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,7 +237,7 @@ pub async fn delete_tree(pool: &SqlitePool, uid: i64, id: i64) -> AppResult<()> 
 
 /// 論文とその下の論文を別のツリーへ移す（親から離れていちばん上になる）。
 pub async fn move_node(pool: &SqlitePool, uid: i64, paper_id: &str, tree_id: i64) -> AppResult<()> {
-    let id = valid_openable_base_id(paper_id)?.to_string();
+    let id = crate::biblio::valid_node_form(paper_id)?;
     check_own_tree(pool, uid, tree_id).await?;
     let nodes = crate::library::list_nodes(pool, uid).await?;
     if !nodes.iter().any(|n| n.paper_id == id) {

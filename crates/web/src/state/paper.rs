@@ -28,6 +28,11 @@ pub fn submit_input(this: &SharedRef, ctx: &egui::Context, input: &str) {
     if input.is_empty() {
         return;
     }
+    // DOI は論文ライブラリの検索で引く（開ける版・無料の版・出版社のページを見せる）
+    if paper_reader_shared::biblio::clean_doi(input).is_some() {
+        crate::library_view::search_direct(this, ctx, input);
+        return;
+    }
     match paper_url_from_input(input) {
         Some(url) => open_paper(this, ctx, url),
         None => search(this, ctx, input),
@@ -69,6 +74,19 @@ pub fn trail_jump(this: &SharedRef, ctx: &egui::Context, idx: usize) {
 
 /// 論文の ID で開く。PDF（`pdf-<番号>`）は自分の PDF の一覧から探して開く。
 pub fn open_by_id(this: &SharedRef, ctx: &egui::Context, id: &str) {
+    // マイライブラリ・論文グラフの PDF（共有キー）
+    if let Some(key) = id.strip_prefix("pdf:") {
+        super::open_shared_pdf(
+            this,
+            ctx,
+            paper_reader_shared::share::PdfShareTarget {
+                key: key.to_string(),
+                page: None,
+                quote: String::new(),
+            },
+        );
+        return;
+    }
     let Some(pdf) = paper_reader_shared::pdf::pdf_id_of(id) else {
         open_paper(this, ctx, paper_reader_shared::paper_open_url(id));
         return;

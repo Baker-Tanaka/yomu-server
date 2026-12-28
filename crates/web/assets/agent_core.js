@@ -96,7 +96,7 @@ export function view(state, now) {
     return make(running.write ? "writing" : "reading", `${running.label}${count}`, running.total > 0 ? running.done / running.total : null);
   }
   if (state.paused) return make("paused", "一時停止中");
-  const error = state.log.findLast((r) => r.state === "error" && !r.seen);
+  const error = last && last.state === "error" && !last.seen ? last : null;
   if (!last) return { visible: false, phase: "idle", headline: "", ratio: null };
   const idle = now - state.lastAt;
   // 失敗は、詳細を開いて見るまで出しておく

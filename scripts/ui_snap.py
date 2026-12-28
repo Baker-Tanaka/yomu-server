@@ -333,7 +333,9 @@ def launch_browser() -> subprocess.Popen:
     p = subprocess.Popen(
         [exe, "--headless=new", "--remote-debugging-port=0", f"--user-data-dir={prof}",
          "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--mute-audio",
-         "--enable-unsafe-webgpu", "--use-angle=metal", "about:blank"],
+         "--enable-unsafe-webgpu", "--use-angle=metal",
+         # 足したい起動オプション（例: UI_SNAP_ARGS=--enable-features=WebMCP,WebMCPTesting）
+         *os.environ.get("UI_SNAP_ARGS", "").split(), "about:blank"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
     )
     port_file = prof / "DevToolsActivePort"  # ブラウザが選んだポートを書く

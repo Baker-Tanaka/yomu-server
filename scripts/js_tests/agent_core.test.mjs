@@ -48,6 +48,11 @@ test("失敗は、見るまで隠さない", () => {
   assert.equal(view(run([{ type: "seen" }], s), 200 + LINGER_MS * 5).visible, false);
 });
 
+test("失敗のあとに成功したら、失敗は知らせ続けない", () => {
+  const s = run([start(1), { type: "end", id: 1, ok: false, error: "だめ", at: 200 }, start(2, "yomu_get_tree", 300), { type: "end", id: 2, ok: true, at: 400 }]);
+  assert.equal(view(s, 500).phase, "done");
+});
+
 test("利用者が断ったのは失敗ではない", () => {
   const s = run([start(1, "yomu_import_papers"), { type: "end", id: 1, ok: true, cancelled: true, at: 5 }]);
   assert.equal(s.log[0].state, "cancelled");

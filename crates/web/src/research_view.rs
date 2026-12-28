@@ -61,6 +61,10 @@ fn run(ctx: &egui::Context, act: Option<Act>) {
                 .map(|e| (false, e)),
         };
         let changed = message.is_some();
+        if changed {
+            // ほかの一覧も変わっている。ここの一覧は、このあと読んだもので置き換える
+            crate::webmcp::refresh_views(&ctx);
+        }
         let r = crate::api::fetch_researches().await;
         with(|s| {
             s.loading = false;
@@ -75,7 +79,7 @@ fn run(ctx: &egui::Context, act: Option<Act>) {
                 }
             }
         });
-        crate::webmcp::refresh_views(&ctx);
+        ctx.request_repaint();
     });
 }
 

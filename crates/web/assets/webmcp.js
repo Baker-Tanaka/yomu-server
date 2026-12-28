@@ -54,7 +54,8 @@ async function track(tool, label, args, run) {
   } catch (e) {
     const message = e && e.name === "AbortError" ? "利用者が止めました" : e && e.message ? e.message : String(e);
     live.emit({ type: "end", id, ok: false, error: message, at: Date.now() });
-    throw new Error(message);
+    // 例外にすると、ブラウザーが理由を「Tool execution failed.」に置き換えてエージェントに届かない
+    return { ...reply({ error: message }), isError: true };
   }
 }
 

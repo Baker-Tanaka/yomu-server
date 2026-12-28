@@ -78,8 +78,12 @@ POST /api/my-library/delete     … 選んだものをまとめてマイライ�
 PUT  /api/tags / PUT /api/tags/note … 論文（か共有された PDF の pdf:<共有キー>）の自分のタグと、タグの説明（利用者ごと）
 POST /api/import                … 生成 AI が調べた論文の取り込み（#97）: JSON（ai・purpose・papers・lineage）か、manifest.json と PDF（と lineage.xml）の ZIP。論文はマイライブラリ、PDF は自分の PDF に入れ、
                                    タグ（足す）・メモ（無いときだけ）と、経緯（paper_origins。タグとは別で消えない）を付ける。ログインしているときだけ（#111 で連携トークンはやめた）。
-                                   ブラウザーの AI エージェントは WebMCP（#111。crates/web/assets/webmcp.js が document.modelContext にツールを登録。このタブのログインで API を呼び、
-                                   書き込みは利用者に確かめてから）で取り込む
+                                   ブラウザーの AI エージェントは WebMCP（#111。下の /api/agent/*）で取り込む
+GET・PUT /api/agent/settings / PUT /api/agent/policy / POST /api/agent/call / GET・POST /api/agent/research …
+                                 … ブラウザーの AI エージェント（WebMCP。crates/web/assets/webmcp.js が document.modelContext にツールを登録）の入口。ツールは shared の agent::AGENT_TOOLS と同じ名前にし、
+                                   必ずここを通す。渡す範囲（既定は題名だけ）・一時停止・管理者の上限・社外秘の除外はサーバーで確かめ、渡したものの説明を操作の記録に残す。
+                                   書き込みは利用者が画面の確認（agent_live.js。ページを止めない）で選んでから。調査ごとに採用・見送りを残し、増えた分だけを元に戻せる。
+                                   エージェントから来た文字は信用しない（textContent で入れる）。状態の計算は agent_core.js（テストは scripts/js_tests/）
 GET  /api/notes?key= / PUT /api/notes … 論文のメモ（#84。利用者ごとに論文 1 つにつき 1 つ。Markdown（#86）で、画面はリンクを http・https だけ開く）。
                                    共有したメモはログインしている全員が読める（直す・消すのは本人だけ）
 GET  /api/groups / POST /api/groups / POST /api/groups/{id} / DELETE /api/groups/{id} / PUT・DELETE /api/groups/{id}/members / GET /api/members

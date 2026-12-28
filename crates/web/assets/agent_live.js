@@ -300,7 +300,7 @@ function logRow(r) {
   const sum = h("summary");
   sum.append(
     h("span", "al-dot2"), h("time", "", new Date(r.at).toLocaleTimeString("ja-JP")), h("b", "", r.label),
-    h("span", "al-row-note", r.detail), h("span", "al-ms", r.state === "running" && r.total ? `${r.done}/${r.total}` : r.ms ? `${(r.ms / 1000).toFixed(1)} 秒` : STATES[r.state]),
+    h("span", "al-row-note", r.detail), h("span", "al-ms", r.state === "running" && r.total ? `${r.done}/${r.total}` : r.state === "done" ? (r.ms < 100 ? "0.1 秒未満" : `${(r.ms / 1000).toFixed(1)} 秒`) : STATES[r.state]),
   );
   d.append(sum);
   if (r.error) d.append(h("p", "al-err", r.error));

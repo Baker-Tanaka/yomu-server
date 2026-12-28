@@ -384,3 +384,9 @@
 - `GET・POST /api/glossary`、`POST /api/glossary/import` body: `{ group_id, text }`、`DELETE /api/glossary/<id>`
 - `GET・POST /api/groups/<id>/comments`、`DELETE /api/groups/<id>/comments/<コメント>`、`GET /api/groups/<id>/discussions`（メンバーだけ）
 - `GET・POST /api/watches`、`PUT・DELETE /api/watches/<id>`、`POST /api/watches/<id>/check`、`POST /api/watches/seen`。Webhook の URL は返さない（`teams` だけ）
+
+## AI エージェント（WebMCP）
+
+- `GET /api/agent/settings` → `{ prefs: { scope, paused }, policy: { enabled, max_scope } }`、`PUT /api/agent/settings` body: `{ scope, paused }`、`PUT /api/agent/policy`（Webアプリのアドミン）
+- `POST /api/agent/call` body: `{ tool, args, ai }` → `{ result, passed }`（読むツールと質問。範囲の不足・一時停止・無効は 403）
+- `GET・POST /api/agent/research`、`DELETE /api/agent/research/<id>`、`POST …/<id>/paper`（1 件取り込む）、`POST …/<id>/undo`、`POST /api/agent/lineage` body: `{ xml, ai, research_id }`

@@ -89,7 +89,7 @@ pub struct AgentSettings {
 impl AgentSettings {
     /// 効いている範囲（利用者の設定と、管理者の上限の狭いほう）。
     pub fn scope(&self) -> AgentScope {
-        todo!()
+        self.prefs.scope.min(self.policy.max_scope)
     }
 }
 
@@ -120,18 +120,78 @@ const fn tool(
 
 /// WebMCP に見せるツール（assets/webmcp.js と同じ名前。テストで確かめる）。
 pub const AGENT_TOOLS: &[AgentTool] = &[
-    tool("yomu_search_my_library", "論文を探す", "マイライブラリの論文を語で探す", AgentScope::Titles),
-    tool("yomu_check_papers", "持っているか確かめる", "論文を持っているか、前に見送ったかを確かめる", AgentScope::Titles),
-    tool("yomu_list_trees", "ツリーの一覧", "論文グラフのツリーの一覧", AgentScope::Titles),
-    tool("yomu_get_tree", "ツリーを読む", "論文グラフのツリーの論文（ID・題名・親）", AgentScope::Titles),
-    tool("yomu_current_reading", "読んでいる論文", "いま読んでいる論文と、選んでいる文", AgentScope::Titles),
-    tool("yomu_ask_library", "ライブラリに質問", "手元の論文と PDF から、根拠つきで答える", AgentScope::Summaries),
-    tool("yomu_get_card", "要点を読む", "論文の要点カード（目的・手法・結果・限界）", AgentScope::Summaries),
-    tool("yomu_get_glossary", "用語集を読む", "決まった訳語", AgentScope::Summaries),
-    tool("yomu_lineage_spec", "系統図の書き方", "系統図の XML の書き方とひな形", AgentScope::Titles),
-    tool("yomu_import_papers", "論文を取り込む", "調べた論文をマイライブラリに取り込み、調査の記録に残す（利用者が選んでから）", AgentScope::Titles),
-    tool("yomu_create_lineage", "系統図を作る", "系統図の XML から系統図を作る（利用者が確かめてから）", AgentScope::Titles),
-    tool("yomu_draft_comment", "コメントの下書き", "読んでいる論文の抄読会に、コメントの下書きを入れる（送るのは利用者）", AgentScope::Titles),
+    tool(
+        "yomu_search_my_library",
+        "論文を探す",
+        "マイライブラリの論文を語で探す",
+        AgentScope::Titles,
+    ),
+    tool(
+        "yomu_check_papers",
+        "持っているか確かめる",
+        "論文を持っているか、前に見送ったかを確かめる",
+        AgentScope::Titles,
+    ),
+    tool(
+        "yomu_list_trees",
+        "ツリーの一覧",
+        "論文グラフのツリーの一覧",
+        AgentScope::Titles,
+    ),
+    tool(
+        "yomu_get_tree",
+        "ツリーを読む",
+        "論文グラフのツリーの論文（ID・題名・親）",
+        AgentScope::Titles,
+    ),
+    tool(
+        "yomu_current_reading",
+        "読んでいる論文",
+        "いま読んでいる論文と、選んでいる文",
+        AgentScope::Titles,
+    ),
+    tool(
+        "yomu_ask_library",
+        "ライブラリに質問",
+        "手元の論文と PDF から、根拠つきで答える",
+        AgentScope::Summaries,
+    ),
+    tool(
+        "yomu_get_card",
+        "要点を読む",
+        "論文の要点カード（目的・手法・結果・限界）",
+        AgentScope::Summaries,
+    ),
+    tool(
+        "yomu_get_glossary",
+        "用語集を読む",
+        "決まった訳語",
+        AgentScope::Summaries,
+    ),
+    tool(
+        "yomu_lineage_spec",
+        "系統図の書き方",
+        "系統図の XML の書き方とひな形",
+        AgentScope::Titles,
+    ),
+    tool(
+        "yomu_import_papers",
+        "論文を取り込む",
+        "調べた論文をマイライブラリに取り込み、調査の記録に残す（利用者が選んでから）",
+        AgentScope::Titles,
+    ),
+    tool(
+        "yomu_create_lineage",
+        "系統図を作る",
+        "系統図の XML から系統図を作る（利用者が確かめてから）",
+        AgentScope::Titles,
+    ),
+    tool(
+        "yomu_draft_comment",
+        "コメントの下書き",
+        "読んでいる論文の抄読会に、コメントの下書きを入れる（送るのは利用者）",
+        AgentScope::Titles,
+    ),
 ];
 
 pub fn agent_tool(name: &str) -> Option<&'static AgentTool> {
@@ -140,14 +200,26 @@ pub fn agent_tool(name: &str) -> Option<&'static AgentTool> {
 
 /// ツールを使ってよいか（だめなら、エージェントと利用者に見せる理由）。
 pub fn check_tool(name: &str, s: &AgentSettings) -> Result<&'static AgentTool, String> {
-    let _ = (name, s);
-    todo!()
+    let tool = agent_tool(name).ok_or_else(|| format!("ツール {name} はありません"))?;
+    if !s.policy.enabled {
+        return Err("このサーバーでは、AI エージェントとの連携を使えません".into());
+    }
+    if s.prefs.paused {
+        return Err("利用者が AI エージェントを一時停止しています".into());
+    }
+    if s.scope() < tool.needs {
+        return Err(format!(
+            "渡してよい範囲が「{}」なので使えません。「{}」に変えると使えます（利用者が Yomu の画面で変えます）",
+            s.scope().label(),
+            tool.needs.label()
+        ));
+    }
+    Ok(tool)
 }
 
 /// エージェントに渡してよい区分か（社外秘・極秘は、題名も渡さない）。
 pub fn may_hand_over(level: Option<Secrecy>) -> bool {
-    let _ = level;
-    todo!()
+    level.is_none_or(|l| l < Secrecy::Confidential)
 }
 
 /// `POST /api/agent/call` の body。
@@ -170,14 +242,24 @@ pub struct AgentReply {
 
 /// エージェントの名前（空なら「名乗りなし」。1 行にして短くする）。
 pub fn agent_name(ai: &str) -> String {
-    let _ = ai;
-    todo!()
+    let name = crate::normalize_whitespace(&ai.replace(char::is_control, " "));
+    if name.is_empty() {
+        return "名乗りなし".into();
+    }
+    name.chars()
+        .take(crate::ai_import::MAX_AI_NAME_CHARS)
+        .collect()
 }
 
 /// 渡した題名の短い説明（「3 件: A、B、C」。多ければ先頭だけ）。
 pub fn passed_titles(titles: &[String]) -> String {
-    let _ = titles;
-    todo!()
+    const SHOWN: usize = 3;
+    if titles.is_empty() {
+        return "0 件".into();
+    }
+    let head: Vec<&str> = titles.iter().take(SHOWN).map(String::as_str).collect();
+    let more = if titles.len() > SHOWN { " ほか" } else { "" };
+    format!("{} 件: {}{more}", titles.len(), head.join("、"))
 }
 
 // ───────────── 調査の記録 ─────────────
@@ -287,8 +369,39 @@ pub struct UndoResult {
 
 /// 調査を 1 枚の Markdown にする（報告・特許調査の証跡に貼る）。`time` は時刻を読める形にする関数。
 pub fn research_markdown(r: &Research, time: impl Fn(i64) -> String) -> String {
-    let _ = (r, time(0));
-    todo!()
+    let cell = |s: &str| crate::normalize_whitespace(s).replace('|', "\\|");
+    let count = |d: Decision| r.items.iter().filter(|i| i.decision == d).count();
+    let mut out = format!(
+        "# {}\n\n- 調べた AI: {}\n- 日時: {}\n- 採用 {} 件・見送り {} 件\n",
+        crate::normalize_whitespace(&r.purpose),
+        r.ai,
+        time(r.created_at),
+        count(Decision::Adopted),
+        count(Decision::SkippedByAi) + count(Decision::SkippedByUser),
+    );
+    if let Some((_, title)) = &r.lineage {
+        out.push_str(&format!("- 系統図: {title}\n"));
+    }
+    if r.undone_at > 0 {
+        out.push_str(&format!(
+            "- 取り込みを元に戻した日時: {}\n",
+            time(r.undone_at)
+        ));
+    }
+    if !r.summary.trim().is_empty() {
+        out.push_str(&format!("\n## まとめ\n\n{}\n", r.summary.trim()));
+    }
+    out.push_str("\n## 候補の論文\n\n| 判断 | 題名 | 理由 | ID |\n|---|---|---|---|\n");
+    for i in &r.items {
+        out.push_str(&format!(
+            "| {} | {} | {} | {} |\n",
+            i.decision.label(),
+            cell(&i.title),
+            cell(&i.reason),
+            i.key
+        ));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -384,7 +497,10 @@ mod tests {
         assert!(md.starts_with("# 固体電解質\n"));
         assert!(md.contains("t5") && md.contains("Claude") && md.contains("硫化物系が有望"));
         // 表が崩れないよう、縦棒と改行を直す
-        assert!(md.contains("| 採用 | A \\| B | 伝導度が 高い | 2301.00001 |"), "{md}");
+        assert!(
+            md.contains("| 採用 | A \\| B | 伝導度が 高い | 2301.00001 |"),
+            "{md}"
+        );
         assert!(md.contains("| 自分が見送り | C |"));
         assert!(md.contains("系譜"));
     }

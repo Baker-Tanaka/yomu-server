@@ -1,3 +1,4 @@
+mod agent;
 mod ai_import;
 mod app_settings;
 mod arxiv;
@@ -47,6 +48,7 @@ mod prompts;
 mod ranking;
 mod read_later;
 mod request_guard;
+mod research;
 mod sanitize;
 mod search;
 mod secrecy;

@@ -1,17 +1,16 @@
 //! 論文ライブラリの「Sheaf」（#119）: 論文整理のまとまりに、論文と、論文グラフのツリー・系統図を紐づけて管理する。
 //!
 //! - 一覧: 自分の Sheaf。押すとその Sheaf の画面へ。下に、論文グラフのツリーと系統図の全部（ここが論文グラフの入口）
-//! - Sheaf の画面: 名前・説明、紐づけた論文（マイライブラリと同じカード）、論文グラフ・系統図（開く・外す）、紐づけられるもの
+//! - Sheaf の画面: AI の下書きの知らせと、まとめ・比較表・論文・グラフ・履歴のタブ（それぞれ別のファイル。中身は [`crate::sheaf_detail`]）
 //! - ほかの画面の論文には「Sheaf ▾」（[`paper_menu`]）を置き、入れる・外すができる
 //! - 書き換えたら、応答の一覧で置き換える
 
 use std::cell::RefCell;
 
 use eframe::egui::{self, RichText};
-use paper_reader_shared::mylib::MyLibraryItem;
 use paper_reader_shared::sheaf::{
-    MAX_SHEAF_NAME_CHARS, MAX_SHEAF_NOTE_CHARS, MAX_SHEAF_PAPERS_AT_ONCE, SheafEntry, SheafInfo,
-    SheafItem, SheafKind, SheafPaper, SheafPut, SheafUpdate, SheavesResponse, linkable,
+    MAX_SHEAF_NAME_CHARS, MAX_SHEAF_NOTE_CHARS, SheafDetail, SheafInfo, SheafKind, SheafPaper,
+    SheafPut, SheafUpdate, SheavesResponse,
 };
 
 use crate::library_view::{Action, LibraryView};
@@ -20,8 +19,17 @@ use crate::text_field::TextField;
 use crate::theme::{self, Palette};
 
 const ICON: &str = "\u{E466}";
-/// 紐づける論文を選ぶ欄に、一度に出す数
-const PICKER_ROWS: usize = 30;
+
+/// Sheaf の画面のタブ。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Tab {
+    #[default]
+    Summary,
+    Table,
+    Papers,
+    Graphs,
+    History,
+}
 
 #[derive(Default)]
 struct State {
@@ -33,8 +41,11 @@ struct State {
     new_name: String,
     /// 名前と説明の編集（保存するまでの文字）
     edit: Option<(String, String)>,
-    /// 紐づける論文を選ぶ欄を開いている
-    picking: bool,
+    tab: Tab,
+    /// 下書きの画面を開いている
+    drafting: bool,
+    /// 通信中に、もう一度読むように頼まれた
+    again: bool,
 }
 
 thread_local! {
@@ -52,6 +63,10 @@ pub fn count() -> Option<usize> {
 
 /// 一覧を読み直す（画面を開いたとき）。
 pub fn refresh(ctx: &egui::Context) {
+    if with(|s| s.busy) {
+        with(|s| s.again = true);
+        return;
+    }
     send(ctx, crate::api::fetch_sheaves(), |_| {});
 }
 
@@ -78,16 +93,37 @@ fn send(
                 Err(e) => s.error = Some(e),
             }
         });
+        if with(|s| std::mem::take(&mut s.again)) {
+            refresh(&ctx);
+        }
         ctx.request_repaint();
     });
 }
 
-fn update(ctx: &egui::Context, id: i64, req: SheafUpdate) {
+pub fn update(ctx: &egui::Context, id: i64, req: SheafUpdate) {
     send(
         ctx,
         async move { crate::api::update_sheaf(id, &req).await },
         |_| {},
     );
+}
+
+/// AI が書いた・反映したあとに、一覧と開いている Sheaf を読み直す。
+pub fn mark_changed(ctx: &egui::Context) {
+    crate::sheaf_detail::mark_stale();
+    refresh(ctx);
+}
+
+/// Sheaf の画面を開く（下書きがあれば、下書きから）。0 なら一覧のまま。
+pub fn open(id: i64) {
+    if id > 0 {
+        with(|s| {
+            s.current = Some(id);
+            s.drafting = true;
+            s.edit = None;
+        });
+        crate::sheaf_detail::mark_stale();
+    }
 }
 
 /// 開いている Sheaf の名前（論文グラフから戻るボタンに出す）。
@@ -105,7 +141,11 @@ pub fn paper_menu(ui: &mut egui::Ui, key: &str, title: &str, authors: &[String])
     if list.is_none() && !busy && !failed {
         refresh(ui.ctx());
     }
-    let list = list.unwrap_or_default();
+    let list: Vec<SheafInfo> = list
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| s.mine)
+        .collect();
     let inside: Vec<&str> = list
         .iter()
         .filter(|s| s.has_paper(key))
@@ -184,7 +224,8 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<
         Some(sheaf) => detail(this, ui, p, sheaf, busy, actions),
         None => {
             index(ui, p, &list, busy);
-            all_graphs(this, ui, p, actions);
+            crate::sheaf_links_view::all_graphs(this, ui, p, actions);
+            old_records(ui, p, actions);
         }
     }
 }
@@ -215,7 +256,8 @@ fn index(ui: &mut egui::Ui, p: &Palette, list: &[SheafInfo], busy: bool) {
                     // 作ったもの（番号がいちばん大きい）を開いて、続けて紐づけられるようにする
                     s.current = s.list.iter().flatten().map(|x| x.id).max();
                     s.edit = None;
-                    s.picking = true;
+                    s.tab = Tab::Summary;
+                    crate::sheaf_links_view::set_picking(true);
                 },
             );
         }
@@ -230,7 +272,7 @@ fn index(ui: &mut egui::Ui, p: &Palette, list: &[SheafInfo], busy: bool) {
             ui,
             ICON,
             "まだ Sheaf はありません",
-            "テーマごとに Sheaf を作り、関係する論文と、論文グラフ・系統図をいくつでもまとめておけます",
+            "テーマごとに Sheaf を作り、知りたいこと・結論・比較表・論文・グラフを 1 つにまとめます。調べるのは AI に任せられます",
             None,
         );
     }
@@ -254,6 +296,16 @@ fn index(ui: &mut egui::Ui, p: &Palette, list: &[SheafInfo], busy: bool) {
                 .size(theme::caption())
                 .color(p.weak),
             );
+            if !sheaf.mine {
+                caption(
+                    ui,
+                    &format!("\u{E4D6} {} さんが共有（読むだけ）", sheaf.owner),
+                    p.weak,
+                );
+            }
+            if let Some(d) = sheaf.draft {
+                caption(ui, &format!("\u{E6A2} {}", d.label()), p.accent);
+            }
             if let Some(line) = sheaf.note.lines().next() {
                 ui.label(RichText::new(line).size(theme::caption()).color(p.text));
             }
@@ -263,184 +315,34 @@ fn index(ui: &mut egui::Ui, p: &Palette, list: &[SheafInfo], busy: bool) {
                 s.current = Some(sheaf.id);
                 s.edit = None;
                 s.error = None;
-                s.picking = sheaf.papers.is_empty();
+                s.tab = Tab::Summary;
+                s.drafting = false;
+                crate::sheaf_links_view::set_picking(sheaf.papers.is_empty());
             });
         }
         ui.add_space(6.0);
     }
 }
 
-/// 論文グラフのツリーと系統図の全部（Sheaf に入れていないものも、ここから開く）。
-fn all_graphs(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<Action>) {
-    let ctx = ui.ctx().clone();
+fn caption(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
+    ui.label(RichText::new(text).size(theme::caption()).color(color));
+}
+
+/// Sheaf ができる前の、調査の記録への入口（あるときだけ）。
+fn old_records(ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<Action>) {
+    let n = crate::research_view::old_count(ui.ctx());
+    if n == 0 {
+        return;
+    }
     ui.add_space(16.0);
-    theme::section_title(ui, "\u{EB58} 論文グラフと系統図");
-    ui.label(
-        RichText::new("どの Sheaf にも入れていないものも、ここから開けます。新しいツリー・系統図は、開いた先の画面で作れます")
-            .size(theme::caption())
-            .color(p.weak),
+    theme::section_title(ui, "\u{E198} 過去の調査の記録");
+    caption(
+        ui,
+        "Sheaf に結びついていない、前の版の取り込みの記録です",
+        p.weak,
     );
-    ui.add_space(4.0);
-    let trees = this.borrow().library.trees.clone();
-    let charts = crate::lineage_view::cached_list(&ctx);
-    ui.horizontal_wrapped(|ui| {
-        for e in linkable(&trees, &charts) {
-            if theme::subtle_button(ui, &entry_label(&e)).clicked() {
-                open_item(this, &ctx, e.item());
-                actions.push(Action::SetView(LibraryView::Graph));
-            }
-        }
-    });
-}
-
-/// 紐づけた論文（マイライブラリと同じカード）と、紐づける論文を選ぶ欄。
-fn papers(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, sheaf: &SheafInfo, busy: bool) {
-    ui.add_space(12.0);
-    let mut picking = with(|s| s.picking);
-    ui.horizontal_wrapped(|ui| {
-        theme::section_title(ui, &format!("\u{E46A} 論文 {}", sheaf.papers.len()));
-        let label = if picking {
-            "選ぶ欄を閉じる"
-        } else {
-            "＋ 論文を紐づける"
-        };
-        if theme::subtle_button(ui, label).clicked() {
-            picking = !picking;
-        }
-    });
-    with(|s| s.picking = picking);
-    ui.add_space(4.0);
-    if picking {
-        theme::card(ui, |ui| picker(ui, p, sheaf, busy));
-        ui.add_space(8.0);
-    }
-    if sheaf.papers.is_empty() {
-        ui.label(
-            RichText::new("まだありません。上の欄か、論文のカードの「Sheaf ▾」で紐づけます")
-                .size(theme::caption())
-                .color(p.weak),
-        );
-        return;
-    }
-    let query = crate::list_search::field(ui, p, "sheaf_papers", "題名・著者・タグ・メモで探す");
-    let items: Vec<MyLibraryItem> = sheaf.papers.iter().map(as_item).collect();
-    let shown: Vec<&MyLibraryItem> = items
-        .iter()
-        .filter(|i| crate::mylib_view::matches_item(i, &query))
-        .collect();
-    crate::list_search::count_label(ui, p, shown.len(), items.len());
-    for item in shown {
-        crate::mylib_view::paper_card(this, ui, p, item, "紐づけ", |ui| {
-            if ui
-                .add_enabled(!busy, egui::Button::new("この Sheaf から外す"))
-                .on_hover_text("論文そのもの・タグ・メモは消えません")
-                .clicked()
-            {
-                let req = SheafUpdate {
-                    remove_papers: vec![item.paper_id.clone()],
-                    ..Default::default()
-                };
-                update(ui.ctx(), sheaf.id, req);
-                ui.close();
-            }
-            // ネット記事は URL が要るので、マイライブラリの登録欄から入れる
-            if item.url.is_empty() {
-                crate::mylib_view::mine_button(ui, p, &item.paper_id, &item.title, &item.authors);
-            }
-        });
-        ui.add_space(6.0);
-    }
-}
-
-fn as_item(p: &SheafPaper) -> MyLibraryItem {
-    MyLibraryItem {
-        paper_id: p.key.clone(),
-        title: p.title.clone(),
-        authors: p.authors.clone(),
-        added_at: p.added_at,
-        url: p.url.clone(),
-    }
-}
-
-/// マイライブラリから、紐づける論文を選ぶ。
-fn picker(ui: &mut egui::Ui, p: &Palette, sheaf: &SheafInfo, busy: bool) {
-    let ctx = ui.ctx().clone();
-    ui.label(
-        RichText::new("マイライブラリから選びます。タグの名前でも絞れます")
-            .size(theme::caption())
-            .color(p.weak),
-    );
-    let query = crate::list_search::field(ui, p, "sheaf_pick", "題名・著者・タグ・メモで探す");
-    let Some(found) = crate::mylib_view::search(&ctx, &query) else {
-        ui.spinner();
-        return;
-    };
-    let rest: Vec<MyLibraryItem> = found
-        .into_iter()
-        .filter(|i| !sheaf.has_paper(&i.paper_id))
-        .collect();
-    let add = |items: &[MyLibraryItem]| SheafUpdate {
-        add_papers: items
-            .iter()
-            .map(|i| SheafPaper {
-                key: i.paper_id.clone(),
-                title: i.title.clone(),
-                authors: i.authors.clone(),
-                ..Default::default()
-            })
-            .collect(),
-        ..Default::default()
-    };
-    if rest.is_empty() {
-        ui.label(
-            RichText::new("紐づけられる論文はありません（入っているか、条件に合いません）")
-                .size(theme::caption())
-                .color(p.weak),
-        );
-        return;
-    }
-    ui.horizontal_wrapped(|ui| {
-        ui.label(
-            RichText::new(format!("{} 件", rest.len()))
-                .size(theme::caption())
-                .color(p.weak),
-        );
-        // 絞り込んだときだけ（うっかり全部を入れないように）
-        if !query.trim().is_empty()
-            && rest.len() > 1
-            && rest.len() <= MAX_SHEAF_PAPERS_AT_ONCE
-            && theme::subtle_button(ui, &format!("＋ この {} 件を全部入れる", rest.len())).clicked()
-            && !busy
-        {
-            update(&ctx, sheaf.id, add(&rest));
-        }
-    });
-    for item in rest.iter().take(PICKER_ROWS) {
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled_ui(!busy, |ui| {
-                    theme::named(
-                        theme::subtle_button(ui, "＋"),
-                        &format!("{} を紐づける", item.title),
-                    )
-                })
-                .inner
-                .clicked()
-            {
-                update(&ctx, sheaf.id, add(std::slice::from_ref(item)));
-            }
-            ui.add(egui::Label::new(RichText::new(&item.title).color(p.text)).wrap());
-        });
-    }
-    if rest.len() > PICKER_ROWS {
-        ui.label(
-            RichText::new(format!(
-                "ほかに {} 件あります。文字で絞ってください",
-                rest.len() - PICKER_ROWS
-            ))
-            .size(theme::caption())
-            .color(p.weak),
-        );
+    if theme::subtle_button(ui, &format!("開く（{n} 件）")).clicked() {
+        actions.push(Action::SetView(LibraryView::Research));
     }
 }
 
@@ -453,13 +355,16 @@ fn detail(
     actions: &mut Vec<Action>,
 ) {
     let ctx = ui.ctx().clone();
+    let snap = crate::sheaf_detail::get(&ctx, sheaf.id);
+    let busy = busy || snap.busy;
     ui.horizontal_wrapped(|ui| {
         if theme::subtle_button(ui, "← Sheaf の一覧").clicked() {
             with(|s| {
                 s.current = None;
                 s.edit = None;
-                s.picking = false;
+                s.drafting = false;
             });
+            crate::sheaf_detail::set_notice(None);
         }
         ui.label(
             RichText::new(&sheaf.name)
@@ -467,141 +372,109 @@ fn detail(
                 .strong()
                 .color(p.strong),
         );
+        if !sheaf.mine {
+            let who = format!("\u{E4D6} {} さんの Sheaf（読むだけ）", sheaf.owner);
+            theme::chip(ui, &who, p.accent, p.accent_soft);
+        }
         if busy {
             ui.spinner();
         }
     });
+    if let Some(e) = &snap.error {
+        crate::app::notice(ui, p, e);
+        if theme::subtle_button(ui, "読み直す").clicked() {
+            crate::sheaf_detail::mark_stale();
+        }
+    }
+    if let Some(n) = &snap.notice {
+        ui.label(RichText::new(n).color(p.ok));
+    }
+    let Some(d) = snap.data else {
+        return;
+    };
+    if let Some(draft) = &d.draft {
+        if with(|s| s.drafting) {
+            if crate::sheaf_draft_view::page(ui, p, sheaf, &d, draft, busy) {
+                with(|s| s.drafting = false);
+            }
+            return;
+        }
+        if crate::sheaf_draft_view::banner(ui, p, draft) {
+            with(|s| s.drafting = true);
+        }
+        ui.add_space(8.0);
+    } else {
+        with(|s| s.drafting = false);
+    }
     if !sheaf.note.is_empty() {
         ui.label(RichText::new(&sheaf.note).size(theme::body()).color(p.text));
     }
-    edit_row(ui, sheaf, busy);
-    papers(this, ui, p, sheaf, busy);
-
-    let trees = this.borrow().library.trees.clone();
-    let charts = crate::lineage_view::cached_list(&ctx);
-    let candidates = linkable(&trees, &charts);
-    for (kind, title, empty) in [
-        (
-            SheafKind::Tree,
-            "\u{EB58} 論文グラフ",
-            "まだありません。下の「論文グラフ・系統図を紐づける」から選びます",
-        ),
-        (
-            SheafKind::Lineage,
-            "\u{E67C} 系統図",
-            "まだありません。下の「論文グラフ・系統図を紐づける」から選びます",
-        ),
-    ] {
-        ui.add_space(12.0);
-        theme::section_title(ui, title);
-        ui.add_space(4.0);
-        let mut any = false;
-        for e in sheaf.items.iter().filter(|e| e.kind == kind) {
-            any = true;
-            linked_card(this, ui, p, sheaf.id, e, busy, actions);
-            ui.add_space(4.0);
-        }
-        if !any {
-            ui.label(RichText::new(empty).size(theme::caption()).color(p.weak));
-        }
+    let mut tab = with(|s| s.tab);
+    let mut tabs = vec![
+        (Tab::Summary, "まとめ"),
+        (Tab::Table, "比較表"),
+        (Tab::Papers, "論文"),
+        (Tab::Graphs, "グラフ"),
+    ];
+    if sheaf.mine {
+        tabs.push((Tab::History, "履歴"));
+    } else if tab == Tab::History {
+        tab = Tab::Summary;
     }
-
-    ui.add_space(12.0);
-    theme::section_title(ui, "＋ 論文グラフ・系統図を紐づける");
-    ui.add_space(4.0);
-    let rest: Vec<&SheafEntry> = candidates
-        .iter()
-        .filter(|c| !sheaf.items.iter().any(|i| i.item() == c.item()))
-        .collect();
-    if rest.is_empty() {
-        ui.label(
-            RichText::new(
-                "紐づけられるものは全部入っています。Sheaf の一覧の「論文グラフと系統図」から開いた画面で、ツリーや系統図を作れます",
-            )
-            .size(theme::caption())
-            .color(p.weak),
-        );
+    if theme::segmented(ui, &mut tab, &tabs) {
+        crate::sheaf_detail::set_notice(None);
     }
-    ui.horizontal_wrapped(|ui| {
-        for e in rest {
-            if theme::subtle_button(ui, &format!("＋ {}", entry_label(e)))
-                .on_hover_text("この Sheaf に紐づけます（ほかの Sheaf にも入れられます）")
-                .clicked()
-                && !busy
-            {
-                update(
-                    &ctx,
-                    sheaf.id,
-                    SheafUpdate {
-                        add: vec![e.item()],
-                        ..Default::default()
-                    },
-                );
+    with(|s| s.tab = tab);
+    ui.add_space(8.0);
+    match tab {
+        Tab::Summary => {
+            crate::sheaf_summary_view::page(this, ui, p, sheaf, &d, busy);
+            if sheaf.mine {
+                ui.add_space(12.0);
+                edit_row(ui, sheaf, busy);
             }
         }
-    });
-}
-
-fn entry_label(e: &SheafEntry) -> String {
-    let icon = match e.kind {
-        SheafKind::Tree => "\u{EB58}",
-        SheafKind::Lineage => "\u{E67C}",
-    };
-    let label = format!("{icon} {}（{} 本）", e.title, e.papers);
-    if e.mine {
-        label
-    } else {
-        format!("{label}・{} さん", e.owner)
+        Tab::Table => crate::sheaf_table_view::page(this, ui, p, sheaf, &d, busy),
+        Tab::Papers => crate::sheaf_links_view::papers(this, ui, p, sheaf, busy),
+        Tab::Graphs => crate::sheaf_links_view::graphs(this, ui, p, sheaf, busy, actions),
+        Tab::History => history(this, ui, p, sheaf, &d, busy),
     }
 }
 
-/// 紐づけたもの 1 件（開く・外す）。
-fn linked_card(
+/// 反映の履歴（1 回分ずつ、理由を見る・元に戻す・その時点の報告をコピーする）。
+fn history(
     this: &SharedRef,
     ui: &mut egui::Ui,
     p: &Palette,
-    sheaf: i64,
-    e: &SheafEntry,
+    sheaf: &SheafInfo,
+    d: &SheafDetail,
     busy: bool,
-    actions: &mut Vec<Action>,
 ) {
-    let ctx = ui.ctx().clone();
-    theme::card(ui, |ui| {
+    crate::research_view::message(ui, p);
+    if d.history.is_empty() {
         ui.label(
-            RichText::new(entry_label(e))
-                .size(theme::body())
-                .color(p.strong),
+            RichText::new("AI の下書きを反映すると、何を採り、何を見送ったかが理由つきで残ります。1 回分ずつ元に戻せます")
+                .size(theme::caption())
+                .color(p.weak),
         );
-        ui.horizontal_wrapped(|ui| {
-            if theme::primary_button(ui, "開く", true).clicked() {
-                open_item(this, &ctx, e.item());
-                actions.push(Action::SetView(LibraryView::Graph));
-            }
-            if theme::subtle_button(ui, "外す")
-                .on_hover_text("この Sheaf から外します（論文グラフ・系統図は消えません）")
-                .clicked()
-                && !busy
+    }
+    for h in &d.history {
+        theme::card(ui, |ui| {
+            crate::research_view::sheet(this, ui, p, h, busy);
+            if let Some(after) = h.after.as_ref().filter(|_| h.undone_at == 0)
+                && theme::subtle_button(ui, "この時点の報告をコピー")
+                    .on_hover_text("反映した直後の問い・結論・比較表で作ります")
+                    .clicked()
             {
-                update(
-                    &ctx,
+                ui.ctx().copy_text(crate::sheaf_summary_view::report_of(
                     sheaf,
-                    SheafUpdate {
-                        remove: vec![e.item()],
-                        ..Default::default()
-                    },
-                );
+                    h.created_at,
+                    after,
+                    d,
+                ));
             }
         });
-    });
-}
-
-fn open_item(this: &SharedRef, ctx: &egui::Context, item: SheafItem) {
-    match item.kind {
-        SheafKind::Tree => {
-            crate::lineage_view::set_active(false);
-            crate::tree_bar::select(this, ctx, item.id);
-        }
-        SheafKind::Lineage => crate::lineage_view::open_chart(ctx, item.id),
+        ui.add_space(6.0);
     }
 }
 

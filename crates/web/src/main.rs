@@ -118,6 +118,17 @@ mod research_view;
 mod search_input;
 #[cfg(target_arch = "wasm32")]
 mod selection_menu;
+#[cfg(target_arch = "wasm32")]
+mod sheaf_detail;
+#[cfg(target_arch = "wasm32")]
+mod sheaf_draft_view;
+#[cfg(target_arch = "wasm32")]
+mod sheaf_links_view;
+#[cfg(target_arch = "wasm32")]
+mod sheaf_summary_view;
+#[cfg(target_arch = "wasm32")]
+mod sheaf_table_view;
+#[cfg(target_arch = "wasm32")]
 mod sheaf_view;
 #[cfg(target_arch = "wasm32")]
 mod slash_view;

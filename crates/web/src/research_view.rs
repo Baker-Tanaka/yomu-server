@@ -29,8 +29,22 @@ pub fn mark_stale() {
     with(|s| s.items = None);
 }
 
-pub fn count() -> Option<usize> {
-    with(|s| s.items.as_ref().map(Vec::len))
+/// Sheaf に結びついていない記録の数（まだなら読みに行き、0 を返す）。
+pub fn old_count(ctx: &egui::Context) -> usize {
+    if with(|s| s.items.is_none() && !s.loading) {
+        run(ctx, None);
+    }
+    with(|s| {
+        let items = s.items.iter().flatten();
+        items.filter(|r| r.sheaf_id == 0).count()
+    })
+}
+
+/// 元に戻した結果などの知らせ（Sheaf の履歴でも出す）。
+pub fn message(ui: &mut egui::Ui, p: &Palette) {
+    if let Some((ok, m)) = with(|s| s.message.clone()) {
+        ui.label(RichText::new(m).color(if ok { p.ok } else { p.error }));
+    }
 }
 
 enum Act {
@@ -63,6 +77,7 @@ fn run(ctx: &egui::Context, act: Option<Act>) {
         let changed = message.is_some();
         if changed {
             // ほかの一覧も変わっている。ここの一覧は、このあと読んだもので置き換える
+            crate::sheaf_detail::set_notice(None);
             crate::webmcp::refresh_views(&ctx);
         }
         let r = crate::api::fetch_researches().await;
@@ -85,23 +100,26 @@ fn run(ctx: &egui::Context, act: Option<Act>) {
 
 pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     let ctx = ui.ctx().clone();
-    let (items, loading, message) = with(|s| (s.items.clone(), s.loading, s.message.clone()));
+    if theme::subtle_button(ui, "← Sheaf").clicked() {
+        crate::library_view::set_view(this, &ctx, crate::library_view::LibraryView::Sheaves);
+    }
+    let (items, loading) = with(|s| (s.items.clone(), s.loading));
     if items.is_none() && !loading {
         run(&ctx, None);
     }
-    if let Some((ok, m)) = message {
-        ui.label(RichText::new(m).color(if ok { p.ok } else { p.error }));
-    }
+    message(ui, p);
     let Some(items) = items else {
         ui.spinner();
         return;
     };
+    // Sheaf に反映したものは、Sheaf の「履歴」にある
+    let items: Vec<Research> = items.into_iter().filter(|r| r.sheaf_id == 0).collect();
     if items.is_empty() {
         theme::empty_state(
             ui,
             "\u{E6A2}",
-            "AI エージェントに頼んだ調査が、ここに残ります",
-            "何を採り、何を見送ったかを理由つきで見返せます。使い方は「AI から取り込む」の「AI エージェントと連携する」にあります",
+            "Sheaf に結びついていない記録はありません",
+            "AI に頼んだ調査は、Sheaf の「履歴」に残ります",
             None,
         );
         return;
@@ -126,7 +144,7 @@ fn matches(r: &Research, query: &str) -> bool {
 }
 
 /// 調査 1 つ分の 1 枚。
-fn sheet(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, r: &Research, loading: bool) {
+pub fn sheet(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, r: &Research, loading: bool) {
     let caption = |ui: &mut egui::Ui, t: &str| {
         ui.label(RichText::new(t).size(theme::caption()).color(p.weak));
     };

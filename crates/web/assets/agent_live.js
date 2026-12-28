@@ -536,11 +536,20 @@ export function review(spec, signal) {
       return { why: "applied", papers: r.papers, left_out: r.skipped, failed: r.failed };
     }));
     const later = button("al-btn", "あとで", "下書きを残して閉じます。Sheaf の画面でいつでも反映できます", act(async () => ({ why: "later" })));
-    const see = button("al-btn", "中身を見る", "Sheaf の画面で、変わる所を 1 つずつ確かめて選べます", () => env.openSheaf(spec.sheaf));
+    const see = button("al-btn", "中身を見る", "Sheaf の画面で、変わる所を 1 つずつ確かめて選べます", () => {
+      // Sheaf の画面で選べるので、重ならないように小さくする
+      box.classList.add("al-mini");
+      env.openSheaf(spec.sheaf);
+      layout();
+    });
+    const back = button("al-btn al-back", "ここで決める", "この確認を元の大きさに戻します", () => {
+      box.classList.remove("al-mini");
+      layout();
+    });
     buttons.push(revise, apply, later);
     box.append(h("p", "al-row-note al-queue"), text, say);
     const row = h("div", "al-actions");
-    row.append(see, later, revise, apply);
+    row.append(see, later, revise, apply, back);
     box.append(row);
     open.push({ sheaf: spec.sheaf, finish });
     if (asking) waiting.push(show);

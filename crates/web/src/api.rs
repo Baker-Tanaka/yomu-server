@@ -2,7 +2,9 @@
 
 mod agent;
 mod biblio;
+mod sheaf;
 pub use agent::*;
+pub use sheaf::*;
 mod governance;
 pub use biblio::*;
 pub use governance::*;

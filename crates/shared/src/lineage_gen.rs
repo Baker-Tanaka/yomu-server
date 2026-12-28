@@ -656,7 +656,8 @@ mod tests {
         assert!(xml.contains("type=\"direct\""));
         assert!(xml.contains("<arxiv>cs/0701001</arxiv>"));
         let lanes: Vec<Lane> = c.lanes.clone();
-        for l in lanes {
+        // 「その他」の行は書かない（読み取るときに足される）
+        for l in lanes.into_iter().filter(|l| l.id != DEFAULT_LANE) {
             assert!(xml.contains(&format!("<lane id=\"{}\"", l.id)));
         }
         let _ = (

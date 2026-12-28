@@ -2,7 +2,7 @@
 //!
 //! - ブラウザーが `document.modelContext`（古い版は `navigator.modelContext`）を持ち、ログインしているときだけ
 //!   webmcp.js を import() して登録する。持たないブラウザーでは何も読み込まない（体感速度を落とさない）
-//! - ツールはこのタブのログインで同じオリジンの API を呼ぶ。トークンは使わない。書き込むツールは実行の前に利用者に確かめる
+//! - ツールはこのタブのログインで同じオリジンの API を呼ぶ。トークンは使わない。AI が書くのは Sheaf の下書きだけで、反映は利用者が決める
 //! - ログアウトしたら登録を外す
 
 use std::cell::{Cell, RefCell};
@@ -48,6 +48,7 @@ pub fn refresh_views(ctx: &eframe::egui::Context) {
     crate::lineage_view::refresh_list(ctx);
     crate::research_view::mark_stale();
     crate::note_view::mark_stale();
+    crate::sheaf_view::mark_changed(ctx);
     ctx.request_repaint();
 }
 
@@ -151,33 +152,35 @@ fn hooks(this: &SharedRef, ctx: &eframe::egui::Context) -> JsValue {
             serde_json::json!({ "key": key, "title": title, "selection": selection }).to_string()
         })
     };
-    // 抄読会の下書き。論文を開いていなければ false
-    let draft = {
-        let (this, ctx) = (this.clone(), ctx.clone());
-        Closure::<dyn Fn(String) -> bool>::new(move |text: String| {
-            if crate::doc_text::current(&this).is_none() {
-                return false;
-            }
-            crate::discussion_view::add_draft(&text);
-            crate::paper_tools::show(crate::paper_tools::Tool::Discuss);
-            this.borrow_mut().tab = crate::state::Tab::Paper;
-            ctx.request_repaint();
-            true
-        })
-    };
     let open = {
         let (this, ctx) = (this.clone(), ctx.clone());
-        Closure::<dyn Fn()>::new(move || {
+        Closure::<dyn Fn(f64)>::new(move |id: f64| {
             crate::library_view::open(&this, &ctx);
-            crate::library_view::set_view(&this, &ctx, crate::library_view::LibraryView::Research);
+            crate::sheaf_view::open(id as i64);
+            crate::library_view::set_view(&this, &ctx, crate::library_view::LibraryView::Sheaves);
         })
     };
     put("reading", reading.into_js_value());
-    put("draft", draft.into_js_value());
-    put("openResearch", open.into_js_value());
+    put("openSheaf", open.into_js_value());
     let out: JsValue = out.into();
     HOOKS.with(|h| *h.borrow_mut() = Some(out.clone()));
     out
+}
+
+/// Sheaf の画面で下書きを決めたことを、返事を待っている AI に伝える（webmcp.js を使っていなければ何もしない）。
+pub fn decided(ctx: &eframe::egui::Context, sheaf: i64, why: &str, mut more: serde_json::Value) {
+    if GLUE.with(|g| g.borrow().is_none()) {
+        return;
+    }
+    more["sheaf"] = serde_json::json!(sheaf);
+    more["why"] = serde_json::json!(why);
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(e) = call("decided", &[JsValue::from_str(&more.to_string())]).await {
+            log::warn!("AI に返事を伝えられませんでした: {e}");
+        }
+        ctx.request_repaint();
+    });
 }
 
 /// 動きの見本を見せる（WebMCP に対応していないブラウザーでも見られる。何も送らない）。

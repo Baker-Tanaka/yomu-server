@@ -79,10 +79,10 @@ PUT  /api/tags / PUT /api/tags/note … 論文（か共有された PDF の pdf:
 POST /api/import                … 生成 AI が調べた論文の取り込み（#97）: JSON（ai・purpose・papers・lineage）か、manifest.json と PDF（と lineage.xml）の ZIP。論文はマイライブラリ、PDF は自分の PDF に入れ、
                                    タグ（足す）・メモ（無いときだけ）と、経緯（paper_origins。タグとは別で消えない）を付ける。ログインしているときだけ（#111 で連携トークンはやめた）。
                                    ブラウザーの AI エージェントは WebMCP（#111。下の /api/agent/*）で取り込む
-GET・PUT /api/agent/settings / PUT /api/agent/policy / POST /api/agent/call / GET・POST /api/agent/research …
-                                 … ブラウザーの AI エージェント（WebMCP。crates/web/assets/webmcp.js が document.modelContext にツールを登録）の入口。ツールは shared の agent::AGENT_TOOLS と同じ名前にし、
-                                   必ずここを通す。渡す範囲（既定は題名だけ）・一時停止・管理者の上限・社外秘の除外はサーバーで確かめ、渡したものの説明を操作の記録に残す。
-                                   書き込みは利用者が画面の確認（agent_live.js。ページを止めない）で選んでから。調査ごとに採用・見送りを残し、増えた分だけを元に戻せる。
+GET・PUT /api/agent/settings / PUT /api/agent/policy / POST /api/agent/call / POST /api/agent/draft …
+                                 … ブラウザーの AI エージェント（WebMCP。crates/web/assets/webmcp.js が document.modelContext にツールを登録）の入口。ツールは shared の agent::AGENT_TOOLS の 6 個
+                                   （上限 MAX_AGENT_TOOLS = 8。増やす前に、今あるツールの項目で足す）。渡す範囲（既定は題名だけ）・一時停止・管理者の上限・社外秘の除外はサーバーで確かめ、渡したものの説明を操作の記録に残す。
+                                   AI が書くのは「AI に任せる」をオンにした Sheaf の下書き（sheaf_drafts）だけで、反映・直しの依頼・破棄は利用者が決める（仕上げの呼び出しは agent_live.js で返事を待つ）。
                                    エージェントから来た文字は信用しない（textContent で入れる）。状態の計算は agent_core.js（テストは scripts/js_tests/）
 GET  /api/notes?key= / PUT /api/notes … 論文のメモ（#84。利用者ごとに論文 1 つにつき 1 つ。Markdown（#86）で、画面はリンクを http・https だけ開く）。
                                    共有したメモはログインしている全員が読める（直す・消すのは本人だけ）
@@ -98,6 +98,8 @@ GET  /api/lineage / POST /api/lineage / GET・POST・DELETE /api/lineage/{id} / 
                                    generate（#110）は論文グラフのツリーの論文からローカル LLM が系統・省略名・関係を JSON で答え、題名・年月（arXiv の ID）はツリーから決めて作る
 GET  /api/sheaves / POST /api/sheaves / POST・DELETE /api/sheaves/{id}
                                  … Sheaf（#119）: 論文整理のまとまり。論文（マイライブラリと同じ鍵）と、論文グラフのツリー・系統図を紐づける。画面の論文グラフは Sheaf から開く（自分だけのもの。同じものを複数の Sheaf に入れてよい）。
+                                   中身（問い・結論・比較表。shared の sheaf_body）は PUT …/{id}/body、AI の下書きは …/{id}/draft/apply・revise・restore。下書きの決まり（反映・差し戻し・引用の照合）は shared の sheaf_rules。
+                                   反映は 1 回分ずつ researches に前後の中身を残して戻せる。共有（読むだけ）と AI には、社外秘の論文と、それがあるときの結論を出さない
                                    紐づけられるのは見られるものだけで、見られなくなったものは返さない。Sheaf を消してもツリー・系統図は残る
 GET  /api/library/trees / POST /api/library/trees / POST・DELETE /api/library/trees/{id} / POST /api/library/move
                                  … 論文グラフのツリー（#100）: 名前を付けて分ける。`GET /api/library?tree=` はそのツリーの論文（共有されたツリーは読むだけ）。

@@ -349,10 +349,7 @@
   題名・arXiv の ID・年月（ID の YYMM から）はツリーの論文から決め、実機の確かめは「未確認」。LLM が関係を返さなければ、ツリーの親子を推定の関係にする。
   答えを XML にして、ふつうの系統図と同じ確かめをしてから保存する（読めない答えは 503 で保存しない）。LLM の枠は解説と共通（待ちが長ければ 503）
 - WebMCP（#111）: ブラウザーが `document.modelContext`（古い版は `navigator.modelContext`）を持ち、ログインしているときだけ、画面が `/webmcp.js` を読み込んで
-  ツールを登録する（ログアウトで外す）。ツールはこのタブのログイン（Cookie）で同じオリジンの API を呼ぶだけで、サーバーの API は増やしていない。
-  - 読むだけ: `yomu_search_my_library`（`GET /api/my-library` を語で絞る）、`yomu_list_trees`（`GET /api/library/trees`）、`yomu_get_tree`（`GET /api/library?tree=`）、`yomu_lineage_spec`（系統図の書き方）
-  - 書く（実行の前にブラウザーの確かめの画面を出し、断られたら何もしない）: `yomu_import_papers`（`POST /api/import`）、`yomu_create_lineage`（`POST /api/lineage`）
-  - ツールの名前は `paper_reader_shared::ai_import::WEBMCP_TOOLS` と同じ（テストで確かめる）
+  ツールを登録する（ログアウトで外す）。ツールはこのタブのログイン（Cookie）で `/api/agent/*` を呼ぶ。6 個のツールは usage.md、入口は下の「AI エージェント（WebMCP）」。
 
 ## 操作の記録・情報の区分・共有の決まり
 
@@ -389,4 +386,15 @@
 
 - `GET /api/agent/settings` → `{ prefs: { scope, paused }, policy: { enabled, max_scope } }`、`PUT /api/agent/settings` body: `{ scope, paused }`、`PUT /api/agent/policy`（Webアプリのアドミン）
 - `POST /api/agent/call` body: `{ tool, args, ai }` → `{ result, passed }`（読むツールと質問。範囲の不足・一時停止・無効は 403）
-- `POST /api/agent/research` → `{ id, owned }`（`owned` は前から持っている候補。社外秘のものは入れない）、`GET /api/agent/research`、`DELETE /api/agent/research/<id>`、`POST …/<id>/paper`（1 件取り込む）、`POST …/<id>/undo`、`POST /api/agent/lineage` body: `{ xml, ai, research_id }`
+- `POST /api/agent/draft` body: `{ sheaf_id, finish, draft: { ai, summary, question?, conclusion?, open_points?, columns, cells: [{ paper, column, value, quote }], papers: [{ paper, reason }], skipped, lineage? } }`
+  → `{ name, seq, revision, rejected, checks?, papers, cells, unverified, conflicts, changed }`（AI が下書きに書く。「AI に任せる」をオンにした自分の Sheaf だけ。`checks` は抜粋まで渡してよいときだけ）
+- `GET /api/agent/research`（過去の記録）、`DELETE /api/agent/research/<id>`、`POST /api/agent/research/<id>/undo`（Sheaf に反映したものは、中身も 1 回分戻す）
+
+## Sheaf の中身と下書き
+
+- `GET /api/sheaves/<id>` → `{ id, body: { question, conclusion, open_points, columns, cells }, rev, withheld, draft, seq, history }`（共有された Sheaf では下書き・履歴は無く、社外秘に関わる所を除く）
+- `PUT /api/sheaves/<id>/body` body: `{ body, rev }`（`rev` が古ければ 409。引用の照合はサーバーでやり直す）
+- `POST /api/sheaves/<id>/draft/apply` body: `{ skip?: [変更の印], seq }`（`skip` を省くと、利用者の手が入っている所を残す。下書きが変わっていれば 409）
+- `POST …/draft/revise` body: `{ request }`、`POST …/draft/restore` body: `{ revision }`、`DELETE …/draft`
+- `POST /api/sheaves/<id>` に `ai`・`shared`・`groups` も渡せる。お知らせ（`/api/watches`）の `sheaf_id` で Sheaf に結びつける
+

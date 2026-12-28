@@ -375,7 +375,13 @@ async fn lineage_xml(
             .collect(),
         papers: nodes,
     };
-    Ok(chart_from_generated(&l.title, &papers, answer)
+    // 題名と同じ言葉を渡すと「の系統図」が付くので、題名があるときは渡さない
+    let topic = if l.title.trim().is_empty() {
+        "Sheaf"
+    } else {
+        ""
+    };
+    Ok(chart_from_generated(topic, &papers, answer)
         .map(|mut c| {
             c.description = format!(
                 "{} が作りました（年月は arXiv の ID から。実機での確かめは未確認）",

@@ -774,7 +774,7 @@ fn legend(ui: &mut egui::Ui, p: &Palette) {
     });
 }
 
-fn safe_file_name(title: &str) -> String {
+pub fn safe_file_name(title: &str) -> String {
     let name: String = title
         .chars()
         .map(|c| {
@@ -794,7 +794,7 @@ fn safe_file_name(title: &str) -> String {
 }
 
 /// 文字（SVG・XML）をファイルとして保存させる。
-fn download_text(file_name: &str, mime: &str, text: &str) -> (bool, String) {
+pub fn download_text(file_name: &str, mime: &str, text: &str) -> (bool, String) {
     use wasm_bindgen::JsCast;
     let run = || -> Option<()> {
         let doc = web_sys::window()?.document()?;

@@ -70,6 +70,9 @@
 #agent-live textarea.al-why { width: 100%; margin: 8px 0 0; resize: vertical; line-height: 1.5; }
 #agent-live [hidden].al-why { display: none; }
 .al-ask > .al-err:empty { display: none; }
+.al-ask .al-back { display: none; }
+.al-mini > :not(strong, .al-actions), .al-mini .al-btn:not(.al-back) { display: none; }
+.al-mini .al-back { display: inline-block; }
 .al-facts li { padding: 3px 4px; overflow-wrap: anywhere; }
 .al-facts .al-warn { color: var(--error); }
 #agent-live .al-why::placeholder { color: var(--placeholder); opacity: 1; }
@@ -135,6 +138,7 @@
   .al-main, .al-icon { min-height: 44px; }
   .al-headline { flex: 1; text-align: left; }
   .al-card, .al-confirm { width: auto; margin: 8px; max-height: calc(100dvh - 70px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
+  .al-mini > strong { display: none; }
   /* iPhone は 16px 未満の入力欄で画面を拡大する */
   #agent-live .al-why { font-size: 16px; min-height: 44px; }
   .al-drawer { top: 0; width: 100vw; padding-top: calc(12px + env(safe-area-inset-top, 0px)); }

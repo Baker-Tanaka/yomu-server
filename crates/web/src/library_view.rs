@@ -66,14 +66,13 @@ pub enum LibraryView {
 }
 
 impl LibraryView {
-    /// サイドバー・切り替えに並べるもの（論文グラフは Sheaf の中から開く）
-    const ALL: [LibraryView; 15] = [
+    /// サイドバー・切り替えに並べるもの（論文グラフと、前の版の調査の記録は Sheaf の中から開く）
+    const ALL: [LibraryView; 14] = [
         LibraryView::Home,
         LibraryView::Search,
         LibraryView::Ask,
         LibraryView::Watch,
         LibraryView::Import,
-        LibraryView::Research,
         LibraryView::Mine,
         LibraryView::Later,
         LibraryView::Visited,
@@ -123,7 +122,7 @@ impl LibraryView {
             LibraryView::Ask => "質問する",
             LibraryView::Watch => "新着のお知らせ",
             LibraryView::Glossary => "用語集",
-            LibraryView::Research => "調査の記録",
+            LibraryView::Research => "過去の調査の記録",
         }
     }
 
@@ -151,7 +150,7 @@ impl LibraryView {
                 "共有せずに自分だけの一覧に登録した論文。タグ（説明つき）を付けて整理し、タグで絞れます"
             }
             LibraryView::Sheaves => {
-                "論文整理のまとまり（Sheaf）。テーマごとに、論文と、論文グラフのツリー・系統図をいくつでも紐づけて管理します。論文グラフもここから開きます"
+                "1 つのテーマの調査をまとめる場所（Sheaf）。知りたいこと・結論・比較表・論文・グラフを持ち、AI に下書きを頼めます。論文グラフもここから開きます"
             }
             LibraryView::Ask => {
                 "持っている論文・PDF の全体に質問すると、根拠の文書と場所を付けて答えます"
@@ -180,7 +179,7 @@ impl LibraryView {
     /// サイドバー・切り替えで印を付ける項目（論文グラフは Sheaf の中）
     fn nav(self) -> Self {
         match self {
-            LibraryView::Graph => LibraryView::Sheaves,
+            LibraryView::Graph | LibraryView::Research => LibraryView::Sheaves,
             v => v,
         }
     }
@@ -189,16 +188,15 @@ impl LibraryView {
     fn group(self) -> &'static str {
         match self {
             LibraryView::Home => "",
-            LibraryView::Search
-            | LibraryView::Import
-            | LibraryView::Ask
-            | LibraryView::Watch
-            | LibraryView::Research => "探す",
+            LibraryView::Search | LibraryView::Import | LibraryView::Ask | LibraryView::Watch => {
+                "探す"
+            }
             LibraryView::Mine | LibraryView::Later | LibraryView::Visited | LibraryView::Pdf => {
                 "マイ論文"
             }
             LibraryView::Shared | LibraryView::Groups => "共有",
             LibraryView::Sheaves
+            | LibraryView::Research
             | LibraryView::Graph
             | LibraryView::Tags
             | LibraryView::Glossary => "整理する",
@@ -260,7 +258,6 @@ fn view_count(this: &SharedRef, v: LibraryView) -> Option<usize> {
         LibraryView::Groups => crate::groups_view::count(),
         LibraryView::Sheaves => crate::sheaf_view::count(),
         LibraryView::Watch => crate::watch_view::unseen(),
-        LibraryView::Research => crate::research_view::count(),
         _ => None,
     }
 }
@@ -337,7 +334,7 @@ pub fn set_view(this: &SharedRef, ctx: &egui::Context, v: LibraryView) {
         refresh_shares(this, ctx);
     }
     if v == LibraryView::Sheaves {
-        crate::sheaf_view::refresh(ctx);
+        crate::sheaf_view::mark_changed(ctx);
     }
     if matches!(v, LibraryView::Groups | LibraryView::Sheaves) {
         // グループ・Sheaf の画面に出すツリー・系統図を読み直す

@@ -3,7 +3,9 @@
 use std::cell::RefCell;
 
 use eframe::egui::{self, RichText};
-use paper_reader_shared::watch::{MAX_WATCH_NAME_CHARS, Watch, WatchPut, WatchesResponse};
+use paper_reader_shared::watch::{
+    MAX_WATCH_NAME_CHARS, Watch, WatchItem, WatchPut, WatchesResponse,
+};
 
 use crate::state::SharedRef;
 use crate::text_field::TextField;
@@ -21,6 +23,8 @@ struct Form {
     /// 前からの Teams への送り先を外す
     remove_teams: bool,
     had_teams: bool,
+    /// 結びつける Sheaf（0 なら無し）
+    sheaf_id: i64,
 }
 
 #[derive(Default)]
@@ -51,6 +55,49 @@ pub fn unseen() -> Option<usize> {
             .map(WatchesResponse::unseen)
             .filter(|n| *n > 0)
     })
+}
+
+/// この Sheaf に結びつけたお知らせがあるかと、見つけた論文（まだなら読みに行く）。
+pub fn for_sheaf(ctx: &egui::Context, id: i64) -> (bool, Vec<WatchItem>) {
+    ensure_loaded(ctx);
+    with(|s| {
+        let all = s.data.iter().flat_map(|d| &d.watches);
+        let mine: Vec<&Watch> = all.filter(|w| w.sheaf_id == id).collect();
+        let items = mine.iter().flat_map(|w| w.items.clone()).collect();
+        (!mine.is_empty(), items)
+    })
+}
+
+/// Sheaf の新着の言葉を書く欄を開く（もうあれば、直す）。
+pub fn edit_for_sheaf(id: i64, name: &str) {
+    with(|s| {
+        let old = s
+            .data
+            .iter()
+            .flat_map(|d| &d.watches)
+            .find(|w| w.sheaf_id == id);
+        s.form = match old {
+            Some(w) => form_of(w),
+            None => Form {
+                open: true,
+                name: name.chars().take(MAX_WATCH_NAME_CHARS).collect(),
+                sheaf_id: id,
+                ..Default::default()
+            },
+        };
+    });
+}
+
+fn form_of(w: &Watch) -> Form {
+    Form {
+        id: Some(w.id),
+        open: true,
+        name: w.name.clone(),
+        queries: w.queries.join("\n"),
+        had_teams: w.teams,
+        sheaf_id: w.sheaf_id,
+        ..Default::default()
+    }
 }
 
 fn run(
@@ -194,6 +241,7 @@ fn editor(ui: &mut egui::Ui, p: &Palette, mut f: Form, loading: bool) {
                     name: f.name.clone(),
                     queries: f.queries.lines().map(str::to_string).collect(),
                     webhook,
+                    sheaf_id: f.sheaf_id,
                 };
                 let id = f.id;
                 run(
@@ -218,6 +266,9 @@ fn watch(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, w: &Watch, loading: b
     let ctx = ui.ctx().clone();
     ui.horizontal_wrapped(|ui| {
         theme::section_title(ui, &format!("\u{E0CE} {}", w.name));
+        if w.sheaf_id > 0 {
+            theme::chip(ui, "\u{E466} Sheaf の新着", p.accent, p.accent_soft);
+        }
         if w.teams {
             theme::chip(ui, "Teams にも送る", p.ok, p.ok.gamma_multiply(0.12));
         }
@@ -230,16 +281,7 @@ fn watch(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, w: &Watch, loading: b
             );
         }
         if theme::subtle_button(ui, "直す").clicked() {
-            with(|s| {
-                s.form = Form {
-                    id: Some(w.id),
-                    open: true,
-                    name: w.name.clone(),
-                    queries: w.queries.join("\n"),
-                    had_teams: w.teams,
-                    ..Default::default()
-                };
-            });
+            with(|s| s.form = form_of(w));
         }
         if theme::confirm_delete_button(
             ui,

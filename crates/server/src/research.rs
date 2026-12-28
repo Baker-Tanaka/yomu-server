@@ -351,6 +351,7 @@ struct Row {
 #[derive(Debug, Clone, Copy)]
 pub enum Pick {
     All,
+    #[cfg(test)]
     One(i64),
     /// 1 つの Sheaf に反映したもの（中身も付ける。新しいものから）
     Sheaf(i64),
@@ -362,8 +363,9 @@ type ItemRow = (i64, String, String, String, String, String);
 
 /// 自分の調査（新しい順）。
 pub async fn load(pool: &SqlitePool, user_id: i64, pick: Pick) -> sqlx::Result<Vec<Research>> {
-    let (id, sheaf) = match pick {
+    let (id, sheaf): (Option<i64>, Option<i64>) = match pick {
         Pick::All => (None, None),
+        #[cfg(test)]
         Pick::One(id) => (Some(id), None),
         Pick::Sheaf(s) => (None, Some(s)),
     };

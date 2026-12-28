@@ -11,7 +11,7 @@ use std::cell::RefCell;
 
 use eframe::egui::{self, RichText};
 use paper_reader_shared::ai_import::{
-    ImportResult, LineageAsk, MAX_AI_NAME_CHARS, MAX_PURPOSE_CHARS, import_prompt, webmcp_prompt,
+    ImportResult, LineageAsk, MAX_AI_NAME_CHARS, MAX_PURPOSE_CHARS, import_prompt,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -57,7 +57,7 @@ pub fn page(this: &crate::state::SharedRef, ui: &mut egui::Ui, p: &Palette) {
     ui.add_space(8.0);
     file_section(ui, p, &ctx, &ask);
     ui.add_space(12.0);
-    webmcp_section(this, ui, p, &ctx, &ask);
+    webmcp_section(this, ui, p, &ctx);
 }
 
 /// 系統図も作らせるか（#109）。レ点と、対象（調べた論文だけか、論文グラフのツリーの論文も入れるか）、書き方。
@@ -423,7 +423,6 @@ fn webmcp_section(
     ui: &mut egui::Ui,
     p: &Palette,
     ctx: &egui::Context,
-    ask: &LineageAsk,
 ) {
     use crate::webmcp::Status;
     theme::card(ui, |ui| {
@@ -433,8 +432,9 @@ fn webmcp_section(
         );
         ui.label(
             RichText::new(
-                "WebMCP に対応したブラウザーでこの画面を開いていると、ブラウザーの AI エージェントが下のツールで論文を調べて取り込めます。\
-                 動いているあいだは画面の隅に進み具合が出て、⤢ で詳しく見られます。取り込む論文は、あなたが選びます",
+                "WebMCP に対応したブラウザーでこの画面を開いていると、ブラウザーの AI エージェントが下のツールで調べ、Sheaf に下書きを書けます。\
+                 動いているあいだは画面の隅に進み具合が出て、⤢ で詳しく見られます。下書きは、あなたが反映するまで本物のデータになりません。\
+                 頼むときは、Sheaf の「AI に任せる」をオンにして、そこの頼む文を使うのがいちばん簡単です",
             )
             .size(crate::theme::caption())
             .color(p.weak),
@@ -506,7 +506,11 @@ fn webmcp_section(
             p,
             ctx,
             "ai_import_webmcp",
-            &webmcp_prompt(&purpose, ask),
+            &paper_reader_shared::sheaf_prompt::sheaf_prompt(
+                paper_reader_shared::sheaf_prompt::SheafTask::Research,
+                None,
+                &purpose,
+            ),
             "\u{E198} AI エージェント用のプロンプトをコピー",
         );
     });

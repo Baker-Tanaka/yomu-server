@@ -278,6 +278,7 @@ async fn undo_takes_back_one_round() {
     let r = apply_draft(&pool, &me, id, &all()).await.unwrap();
     let info = crate::sheaves::list(&pool, &me).await.unwrap();
     assert_eq!(info[0].items.len(), 1, "系統図も Sheaf に入る");
+    assert_eq!(info[0].items[0].title, "系譜");
     undo(&pool, &me, r.research_id).await.unwrap();
     let (body, _) = load_body(&pool, id).await.unwrap();
     assert_eq!(body, SheafBody::default());

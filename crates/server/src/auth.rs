@@ -349,6 +349,7 @@ const PERSONAL_TABLES: &[&str] = &[
     "sheaves",
     "sheaf_items",
     "sheaf_papers",
+    "sheaf_drafts",
     "my_library",
     "paper_tags",
     "tag_notes",
@@ -467,6 +468,13 @@ async fn remove_user(pool: &SqlitePool, id: i64) -> sqlx::Result<bool> {
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    // Sheaf の共有の範囲（Sheaf そのものは下で消える）
+    sqlx::query(
+        "DELETE FROM sheaf_groups WHERE sheaf_id IN (SELECT id FROM sheaves WHERE user_id = ?)",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     for table in PERSONAL_TABLES {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE user_id = ?"

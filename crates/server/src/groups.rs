@@ -109,7 +109,17 @@ pub async fn delete_group(pool: &SqlitePool, id: i64, actor: i64) -> AppResult<(
     .bind(id)
     .execute(&mut *tx)
     .await?;
+    // Sheaf も同じく、このグループだけに共有していたものは自分だけに戻す
+    sqlx::query(
+        "UPDATE sheaves SET shared = 0
+         WHERE id IN (SELECT sheaf_id FROM sheaf_groups WHERE group_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM sheaf_groups o WHERE o.sheaf_id = sheaves.id AND o.group_id <> ?1)",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     for sql in [
+        "DELETE FROM sheaf_groups WHERE group_id = ?",
         "DELETE FROM share_groups WHERE group_id = ?",
         "DELETE FROM library_tree_groups WHERE group_id = ?",
         "DELETE FROM lineage_chart_groups WHERE group_id = ?",

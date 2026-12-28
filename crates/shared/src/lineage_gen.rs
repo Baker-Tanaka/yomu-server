@@ -373,7 +373,9 @@ pub fn to_xml(chart: &LineageChart) -> String {
         ));
     }
     s.push_str("  <lanes>\n");
-    for l in &chart.lanes {
+    // 系統を書かなかった論文の行（DEFAULT_LANE）は、読み取るときに自動で足される。
+    // その名前は ID に使えない字なので、書くと読み戻せない
+    for l in chart.lanes.iter().filter(|l| l.id != DEFAULT_LANE) {
         s.push_str(&format!(
             "    <lane id=\"{}\" name=\"{}\"/>\n",
             e(&l.id),
@@ -391,7 +393,9 @@ pub fn to_xml(chart: &LineageChart) -> String {
         if !p.short.is_empty() {
             s.push_str(&format!(" short=\"{}\"", e(&p.short)));
         }
-        s.push_str(&format!(" lane=\"{}\"", e(&p.lane)));
+        if p.lane != DEFAULT_LANE {
+            s.push_str(&format!(" lane=\"{}\"", e(&p.lane)));
+        }
         if let Some(y) = p.year {
             s.push_str(&format!(" year=\"{y}\""));
         }
@@ -622,6 +626,19 @@ mod tests {
         };
         let c = chart_from_generated("マイツリー", &papers(), echoed).unwrap();
         assert_eq!(c.title, "マイツリー の系統図");
+    }
+
+    #[test]
+    fn papers_without_a_lane_can_be_read_back() {
+        let papers = [SourcePaper {
+            id: "2301.00001".into(),
+            title: "A".into(),
+            ..Default::default()
+        }];
+        let c = chart_from_generated("t", &papers, GeneratedLineage::default()).unwrap();
+        assert_eq!(c.papers[0].lane, DEFAULT_LANE);
+        // 読み取りはサーバー（使えない字の ID を断る）なので、書かないことを確かめる
+        assert!(!to_xml(&c).contains(DEFAULT_LANE));
     }
 
     #[test]

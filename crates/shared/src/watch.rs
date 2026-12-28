@@ -20,6 +20,9 @@ pub struct WatchPut {
     /// Teams の Webhook の URL。None なら変えない、空なら外す
     #[serde(default)]
     pub webhook: Option<String>,
+    /// 結びつける Sheaf（0 なら無し）
+    #[serde(default)]
+    pub sheaf_id: i64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -39,6 +42,8 @@ pub struct Watch {
     pub checked_at: i64,
     #[serde(default)]
     pub last_error: String,
+    #[serde(default)]
+    pub sheaf_id: i64,
     /// 見つけた論文（新しい順）
     pub items: Vec<WatchItem>,
 }
@@ -97,6 +102,7 @@ pub fn clean_watch(w: &WatchPut) -> Result<WatchPut, String> {
         },
         queries,
         webhook,
+        sheaf_id: w.sheaf_id,
     })
 }
 
@@ -205,6 +211,7 @@ mod tests {
                 "solid state battery".into(),
             ],
             webhook: Some(String::new()),
+            sheaf_id: 0,
         })
         .unwrap();
         assert_eq!(

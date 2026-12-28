@@ -1,0 +1,245 @@
+use super::*;
+use paper_reader_shared::agent::{ResearchStart, SkippedPaper};
+use paper_reader_shared::governance::Secrecy;
+use paper_reader_shared::sheaf::{SheafBodyPut, SheafItem, SheafPaper, SheafPut, SheafUpdate};
+use paper_reader_shared::sheaf_body::{SheafBody, SheafColumn};
+
+fn user(id: i64) -> CurrentUser {
+    CurrentUser {
+        id,
+        name: format!("u{id}"),
+        admin: false,
+    }
+}
+
+/// 論文 2 本（片方は社外秘）と、それを入れた Sheaf。
+async fn setup() -> (SqlitePool, i64) {
+    let pool = crate::test_db::with_users(&[(1, "a", false), (2, "b", false)]).await;
+    for (id, title) in [
+        ("2301.00001", "Solid Battery"),
+        ("2301.00002", "Secret Battery"),
+    ] {
+        crate::my_library::put_item(&pool, 1, id, title, &["A".into()], 100)
+            .await
+            .unwrap();
+        crate::library::save_node(
+            &pool,
+            1,
+            &paper_reader_shared::library::LibraryPut {
+                paper_id: id.into(),
+                parent_id: None,
+                title: title.into(),
+                authors: vec![],
+                summary: String::new(),
+                tree_id: 0,
+            },
+        )
+        .await
+        .unwrap();
+    }
+    let id = crate::sheaves::create(
+        &pool,
+        1,
+        &SheafPut {
+            name: "電解質".into(),
+            note: String::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let paper = |k: &str| SheafPaper {
+        key: k.into(),
+        title: "t".into(),
+        ..Default::default()
+    };
+    let req = SheafUpdate {
+        ai: Some(true),
+        add: vec![SheafItem {
+            kind: SheafKind::Tree,
+            id: 0,
+        }],
+        add_papers: vec![paper("2301.00001"), paper("2301.00002")],
+        ..Default::default()
+    };
+    crate::sheaves::update(&pool, &user(1), id, &req)
+        .await
+        .unwrap();
+    let cell = |k: &str, v: &str| SheafCell {
+        paper: k.into(),
+        column: "値".into(),
+        value: v.into(),
+        quote: "ORIGINAL".into(),
+        ..Default::default()
+    };
+    let body = SheafBody {
+        question: "いちばん高いのは".into(),
+        conclusion: "結論X".into(),
+        columns: vec![SheafColumn {
+            name: "値".into(),
+            hint: String::new(),
+        }],
+        cells: vec![cell("2301.00001", "9.4"), cell("2301.00002", "31.7")],
+        ..Default::default()
+    };
+    crate::sheaf_content::save_body(&pool, &user(1), id, &SheafBodyPut { body, rev: 0 })
+        .await
+        .unwrap();
+    (pool, id)
+}
+
+async fn classify(pool: &SqlitePool) {
+    crate::secrecy::set(pool, 1, "2301.00002", Some(Secrecy::Confidential))
+        .await
+        .unwrap();
+}
+
+fn all(r: &AgentReply) -> String {
+    format!("{}{}", r.result, r.passed)
+}
+
+#[tokio::test]
+async fn a_sheaf_is_read_only_when_the_user_turned_it_on() {
+    let (pool, id) = setup().await;
+    let args = json!({ "sheaf_id": id });
+    let r = read_sheaf(&pool, &user(1), &args, AgentScope::Excerpts)
+        .await
+        .unwrap();
+    assert_eq!(r.result["conclusion"], "結論X");
+    assert_eq!(r.result["table"].as_array().unwrap().len(), 2);
+    assert_eq!(r.result["graphs"][0]["papers"].as_array().unwrap().len(), 2);
+    let off = SheafUpdate {
+        ai: Some(false),
+        ..Default::default()
+    };
+    crate::sheaves::update(&pool, &user(1), id, &off)
+        .await
+        .unwrap();
+    assert!(
+        read_sheaf(&pool, &user(1), &args, AgentScope::Excerpts)
+            .await
+            .is_err()
+    );
+    let r = read_sheaf(&pool, &user(1), &json!({}), AgentScope::Excerpts)
+        .await
+        .unwrap();
+    assert!(!all(&r).contains("電解質"), "{}", all(&r));
+}
+
+#[tokio::test]
+async fn the_scope_decides_how_much_of_a_sheaf_is_handed_over() {
+    let (pool, id) = setup().await;
+    let args = json!({ "sheaf_id": id });
+    let r = read_sheaf(&pool, &user(1), &args, AgentScope::Titles)
+        .await
+        .unwrap();
+    let t = all(&r);
+    assert!(t.contains("いちばん高いのは") && t.contains("Solid Battery"));
+    assert!(!t.contains("結論X") && !t.contains("9.4") && !t.contains("ORIGINAL"));
+    let r = read_sheaf(&pool, &user(1), &args, AgentScope::Summaries)
+        .await
+        .unwrap();
+    let t = all(&r);
+    assert!(t.contains("結論X") && t.contains("9.4") && !t.contains("ORIGINAL"));
+}
+
+#[tokio::test]
+async fn confidential_papers_do_not_appear_in_any_reading_tool() {
+    let (pool, id) = setup().await;
+    classify(&pool).await;
+    let me = user(1);
+    let max = AgentScope::Excerpts;
+    let sheaf = json!({ "sheaf_id": id });
+    let mut out = vec![
+        read_sheaf(&pool, &me, &json!({}), max).await.unwrap(),
+        read_sheaf(&pool, &me, &sheaf, max).await.unwrap(),
+    ];
+    // 一覧の件数も、見せる分だけ
+    assert_eq!(out[0].result["sheaves"][0]["papers"], 1);
+    for args in [
+        json!({ "query": "battery" }),
+        json!({}),
+        json!({ "papers": [{ "id": "2301.00002" }], "sheaf_id": id }),
+    ] {
+        out.push(find_papers(&pool, &me, &args).await.unwrap());
+    }
+    assert_eq!(out[4].result[0]["status"], "new");
+    assert_eq!(out[4].result[0]["in_sheaf"], false);
+    for args in [
+        json!({ "id": "2301.00002" }),
+        json!({ "reading": { "key": "2301.00002", "title": "Secret Battery", "selection": "x" } }),
+    ] {
+        out.push(read_paper(&pool, 1, &args, max, None).await.unwrap());
+    }
+    for r in &out {
+        let t = all(r);
+        assert!(!t.contains("Secret") && !t.contains("31.7"), "{t}");
+        // 社外秘の論文を含む Sheaf では、結論も渡さない
+        assert!(!t.contains("結論X"), "{t}");
+    }
+}
+
+#[tokio::test]
+async fn candidates_are_owned_skipped_or_new() {
+    let (pool, id) = setup().await;
+    let start = ResearchStart {
+        ai: "X".into(),
+        purpose: "p".into(),
+        skipped: vec![SkippedPaper {
+            id: "2301.00007".into(),
+            title: "Skipped".into(),
+            reason: "範囲外".into(),
+            by_user: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::research::start(&pool, 1, &start).await.unwrap();
+    let args = json!({ "sheaf_id": id, "papers": [
+        { "id": "https://arxiv.org/abs/2301.00001v3" }, { "title": " solid  battery " },
+        { "id": "2301.00007" }, { "id": "2301.00099", "title": "New" }] });
+    let r = find_papers(&pool, &user(1), &args).await.unwrap();
+    let list = r.result.as_array().unwrap();
+    let s: Vec<_> = list.iter().map(|x| x["status"].as_str().unwrap()).collect();
+    assert_eq!(s, ["owned", "owned", "skipped_before", "new"]);
+    assert_eq!(list[0]["in_sheaf"], true);
+    assert_eq!(list[2]["reason"], "範囲外");
+    assert_eq!(list[2]["skipped_by"], "user");
+    // 社外秘にしたら、前に扱ったことも知らせない（ID でも題名でも）
+    crate::secrecy::set(&pool, 1, "2301.00007", Some(Secrecy::Confidential))
+        .await
+        .unwrap();
+    let args = json!({ "papers": [{ "id": "2301.00007" }, { "title": "Skipped" }] });
+    let r = find_papers(&pool, &user(1), &args).await.unwrap();
+    for x in r.result.as_array().unwrap() {
+        assert_eq!(x["status"], "new", "{x}");
+    }
+}
+
+#[tokio::test]
+async fn cards_and_selected_text_follow_the_scope() {
+    let (pool, _) = setup().await;
+    sqlx::query("INSERT INTO paper_cards (user_id, item_key, field, json, created_at) VALUES (1, '2301.00001', 'goal', ?, 0)")
+        .bind(r#"{"field":"goal","points":[{"text":"目的です","sources":[{"loc":3,"quote":"ORIGINAL"}]}]}"#)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let args = json!({ "reading": { "key": "2301.00001", "title": "Solid Battery", "selection": "We propose X." } });
+    let mut seen = Vec::new();
+    for scope in AgentScope::ALL {
+        let t = all(&read_paper(&pool, 1, &args, scope, None).await.unwrap());
+        assert!(t.contains("Solid Battery"));
+        seen.push((
+            t.contains("目的です"),
+            t.contains("ORIGINAL"),
+            t.contains("We propose"),
+        ));
+    }
+    assert_eq!(
+        seen,
+        [
+            (false, false, false),
+            (true, false, false),
+            (true, true, true)
+        ]
+    );
+}

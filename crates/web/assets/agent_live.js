@@ -12,14 +12,14 @@ const APPROVAL_LIMIT_MS = 15 * 60_000;
 const MAX_WAITING = 5;
 /** 確認を出してから押せるようにするまで（前の確認の 2 度押しで、次を承認しないように） */
 const ARM_MS = 700;
-const MAX_REASON_CHARS = 200;
+const MAX_REQUEST_CHARS = 2000;
 /** 小さな表示を置いていないときの場所（左端・下端からの px） */
 const HOME = [60, 18];
 const MAX_STARS = 28;
-/** 図の点（x, y）と名前 */
+/** 図の点（x, y）と名前。library・sheaf などは agent_core.js の行き先 */
 const NODES = {
   agent: [52, 92, "AI"], yomu: [178, 92, "Yomu"],
-  library: [318, 34, "ライブラリ"], graph: [330, 78, "論文グラフ"], ask: [330, 122, "この Mac の LLM"], reading: [318, 164, "読んでいる論文"],
+  library: [318, 34, "ライブラリ"], sheaf: [330, 78, "Sheaf の下書き"], ask: [330, 122, "この Mac の LLM"], reading: [318, 164, "読んでいる論文"],
 };
 
 let state = initial();
@@ -27,6 +27,8 @@ let env = null;
 let el = null;
 let size = "small";
 let asking = null;
+/** 返事を待っている確認（Sheaf の番号と、終わらせる関数） */
+let open = [];
 /** 順番を待っている確認（出す関数） */
 let waiting = [];
 /** 小さな表示の場所（左端・下端からの割合。null なら既定） */
@@ -126,7 +128,7 @@ function buildDrawer() {
   const [ax, ay] = NODES.agent;
   const [yx, yy] = NODES.yomu;
   const edges = { agent: s("path", { d: `M${ax} ${ay} L${yx} ${yy}`, class: "al-edge" }) };
-  for (const k of ["library", "graph", "ask", "reading"]) {
+  for (const k of ["library", "sheaf", "ask", "reading"]) {
     const [x, y] = NODES[k];
     edges[k] = s("path", { d: `M${yx} ${yy} C${yx + 60} ${yy} ${x - 70} ${y} ${x} ${y}`, class: "al-edge" });
   }
@@ -161,9 +163,9 @@ function buildDrawer() {
   el.log = h("ol", "al-log");
   const foot = h("footer", "al-foot");
   foot.append(
-    button("al-btn", "調査の記録を開く", "", () => {
+    button("al-btn", "Sheaf を開く", "下書きと、反映の履歴を見ます", () => {
       setSize("small");
-      env.openResearch();
+      env.openSheaf(0);
     }),
     button("al-btn", "表示を消す", "この一覧だけを消します（操作の記録は残ります）", () => emit({ type: "clear" })),
   );
@@ -298,9 +300,8 @@ function renderCard() {
       return li;
     }),
   );
-  const last = state.log.findLast((r) => r.undo);
   const short = state.log.at(-1);
-  el.actions.replaceChildren(...(short ? widenButton(short) : []), ...(last ? [undoButton(last)] : []), button("al-btn", state.paused ? "▶ 再開" : "⏸ 一時停止", "", togglePause));
+  el.actions.replaceChildren(...(short ? widenButton(short) : []), button("al-btn", state.paused ? "▶ 再開" : "⏸ 一時停止", "", togglePause));
 }
 
 /** 範囲が足りずに断ったとき、その場で広げるボタン（管理者の上限を超えるなら出さない）。 */
@@ -315,27 +316,13 @@ function widenButton(r) {
   ];
 }
 
-function undoButton(r) {
-  const b = button("al-btn", "取り込みを元に戻す", "この取り込みで増えたものだけを消します", async () => {
-    b.disabled = true;
-    try {
-      const u = await env.undo(r.undo);
-      emit({ type: "undone", id: r.id, message: `元に戻しました（${u.removed} 件を外し、${u.kept} 件は残しました）` });
-    } catch (e) {
-      b.disabled = false;
-      b.textContent = e.message;
-    }
-  });
-  return b;
-}
-
 /** 開いている行を保ったまま、変わった行だけを作り直す。 */
 function renderLog() {
   const rows = state.log.slice().reverse();
   const old = new Map([...el.log.children].map((n) => [n.dataset.id, n]));
   el.log.replaceChildren(
     ...rows.map((r) => {
-      const stamp = `${r.state}/${r.done}/${r.undo}/${r.passed}/${r.needs}/${r.widened}`;
+      const stamp = `${r.state}/${r.done}/${r.outcome}/${r.passed}/${r.needs}/${r.widened}`;
       const prev = old.get(String(r.id));
       if (prev && prev.dataset.stamp === stamp) return prev;
       const li = logRow(r);
@@ -366,7 +353,6 @@ function logRow(r) {
   }
   if (r.passed) d.append(h("p", "al-passed", `AI に渡したもの: ${r.passed}`));
   if (r.result) d.append(h("pre", "", r.result.length > 6_000 ? `${r.result.slice(0, 6_000)}\n…` : r.result));
-  if (r.undo) d.append(undoButton(r));
   li.append(d);
   return li;
 }
@@ -448,29 +434,30 @@ export function emit(ev) {
 // ───────────── 確認（ページを止めない） ─────────────
 
 /**
- * 利用者に選んでもらう。{ ok: true, picked: 選んだ番号, lineage, reasons: 番号 → 外す理由 } か { ok: false, why } を返す。
+ * 仕上がった下書きを知らせ、利用者の返事を待つ。{ why: "applied" | "revise" | "later" | "discarded" | 返事が無い理由, … } を返す。
+ * 中身は Sheaf の画面で見られる。そちらで決めたとき（[decided]）も、ここの確認は閉じる。
  * 確認は 1 つずつ出す。先の確認が済むまで、次は順番を待つ（先のものを黙って閉じない）。
  */
-export function approve(spec, signal) {
-  if (!el) return Promise.resolve({ ok: false, why: "closed" });
-  if (waiting.length >= MAX_WAITING) return Promise.resolve({ ok: false, why: "busy" });
+export function review(spec, signal) {
+  if (!el) return Promise.resolve({ why: "closed" });
+  // 同じ Sheaf の前の確認は、新しい案で置き換える
+  decided({ sheaf: spec.sheaf, why: "later" });
+  if (waiting.length >= MAX_WAITING) return Promise.resolve({ why: "busy" });
   return new Promise((resolve) => {
-    const picked = new Set(spec.items.map((_, i) => i).filter((i) => !spec.items[i].owned));
-    const reasons = new Map();
-    let lineage = Boolean(spec.lineage);
     let timer = 0;
     let shownAt = 0;
     let over = false;
-    const stop = () => finish({ ok: false, why: (signal.reason && signal.reason.why) || "closed" });
+    const stop = () => finish({ why: (signal.reason && signal.reason.why) || "closed" });
     function finish(r) {
       if (over) return;
       over = true;
       clearTimeout(timer);
       signal?.removeEventListener("abort", stop);
+      open = open.filter((o) => o.finish !== finish);
       waiting = waiting.filter((w) => w !== show);
       if (asking === finish) {
         asking = null;
-        el.approval.replaceChildren();
+        if (el) el.approval.replaceChildren();
         const next = waiting.shift();
         if (next) next();
       }
@@ -480,7 +467,7 @@ export function approve(spec, signal) {
     function show() {
       asking = finish;
       shownAt = Date.now();
-      timer = setTimeout(() => finish({ ok: false, why: "timeout" }), APPROVAL_LIMIT_MS);
+      timer = setTimeout(() => finish({ why: "timeout" }), APPROVAL_LIMIT_MS);
       el.approval.replaceChildren(box);
       el.approval.scrollTop = 0;
     }
@@ -490,73 +477,81 @@ export function approve(spec, signal) {
     }
     signal?.addEventListener("abort", stop);
 
-    const box = h("div", "al-ask", undefined, { role: "group", "aria-label": "AI エージェントからの確認" });
-    const what = spec.kind === "lineage" ? `系統図「${spec.lineage}」を作ろうとしています` : `論文 ${spec.items.length} 件の取り込みを提案しています`;
-    // 名前と目的は、いつも見える所に置く。長すぎるものは切る（一覧やボタンを押し出させない）
+    const d = spec.draft;
+    // 名前は、いつも見える所に置く。長すぎるものは切る（一覧やボタンを押し出させない）
     const cut = (t, n) => (t.length > n ? `${t.slice(0, n)}…` : t);
-    box.append(h("strong", "", `${cut(spec.ai || "AI エージェント", 40)} が${what}`));
-    if (spec.purpose) box.append(h("p", "al-row-note", cut(spec.purpose, 160)));
-    const ok = button("al-btn al-primary", "", "", (e) => {
-      // スクリプトからの押したふりは受け付けない
-      if (e.isTrusted && Date.now() - shownAt > ARM_MS) finish({ ok: true, picked, lineage, reasons });
-    });
-    const label = () => {
-      const n = picked.size;
-      ok.textContent = spec.kind === "lineage" ? "作る" : n ? `${n} 件を取り込む` : lineage ? "系統図だけを作る" : "選んでください";
-      ok.disabled = spec.kind !== "lineage" && !n && !lineage;
+    const box = h("div", "al-ask", undefined, { role: "group", "aria-label": "AI の下書きの確認" });
+    box.append(h("strong", "", `${cut(spec.ai || "AI エージェント", 40)} が「${cut(d.name, 60)}」の下書きを仕上げました`));
+    box.append(h("p", "al-row-note", `案 ${d.revision}・まだ反映していません`));
+    const ul = h("ul", "al-pick al-facts");
+    const fact = (text, warn) => ul.append(h("li", warn ? "al-warn" : "", text));
+    if (spec.summary) fact(cut(spec.summary, 200));
+    if (d.papers) fact(`論文 ${d.papers} 件`);
+    if (d.cells) fact(`比較表 ${d.cells} マス`);
+    if (d.changed.length) fact(`${d.changed.join("・")}を書き換え`);
+    if (d.unverified) fact(`原文と一致しない・根拠の無い値が ${d.unverified} 件`, true);
+    if (d.conflicts) fact(`あなたが直した所と重なる変更が ${d.conflicts} 件（このまま反映すると、あなたのほうを残します）`, true);
+    box.append(ul);
+
+    const say = h("p", "al-err");
+    const buttons = [];
+    let sending = false;
+    /** 押されたら通信し、できたら返事を返す。スクリプトからの押したふりと、2 度押しは受け付けない。 */
+    const act = (run) => async (e) => {
+      if (!e.isTrusted || sending || Date.now() - shownAt <= ARM_MS) return;
+      sending = true;
+      for (const b of buttons) b.disabled = true;
+      say.textContent = "";
+      try {
+        finish(await run());
+      } catch (err) {
+        say.textContent = err.message;
+      }
+      sending = false;
+      for (const b of buttons) b.disabled = false;
     };
-    const ul = h("ul", "al-pick");
-    spec.items.forEach((p, i) => {
-      const l = h("label");
-      const c = h("input", "", undefined, { type: "checkbox" });
-      c.checked = picked.has(i);
-      const why = h("input", "al-why", undefined, {
-        type: "text", maxlength: MAX_REASON_CHARS, placeholder: "外す理由（任意。AI にも伝えます）", "aria-label": `「${p.title}」を外す理由`,
-      });
-      why.hidden = true;
-      why.addEventListener("input", () => reasons.set(i, why.value.trim()));
-      c.addEventListener("change", () => {
-        if (c.checked) {
-          picked.add(i);
-          reasons.delete(i);
-        } else {
-          picked.delete(i);
-          reasons.set(i, why.value.trim());
-        }
-        why.hidden = c.checked || p.owned;
-        label();
-      });
-      const t = h("span");
-      t.append(h("b", "", p.title));
-      if (p.owned) t.append(h("em", "al-tag", "持っています"));
-      if (p.reason) t.append(h("small", "", p.reason.length > 160 ? `${p.reason.slice(0, 160)}…` : p.reason));
-      l.append(c, t);
-      const li = h("li");
-      li.append(l, why);
-      ul.append(li);
+    const path = `/api/sheaves/${spec.sheaf}/draft`;
+    const text = h("textarea", "al-why", undefined, { rows: 3, maxlength: MAX_REQUEST_CHARS, placeholder: "例: 単位を mS/cm にそろえて。2020 年より前の論文は外して", "aria-label": "どう直すか" });
+    text.hidden = true;
+    const revise = button("al-btn", "直しを頼む", "どう直すかを書いて、AI に返します", (e) => {
+      if (text.hidden) {
+        text.hidden = false;
+        revise.textContent = "この内容で頼む";
+        text.focus();
+        layout();
+        return;
+      }
+      const request = text.value.trim();
+      if (!request) {
+        say.textContent = "どう直すかを書いてください";
+        return;
+      }
+      act(async () => {
+        await env.act("POST", `${path}/revise`, { request });
+        return { why: "revise", feedback: request };
+      })(e);
     });
-    if (spec.items.length) box.append(ul);
-    if (spec.lineage && spec.kind !== "lineage") {
-      const l = h("label", "al-line");
-      const c = h("input", "", undefined, { type: "checkbox" });
-      c.checked = true;
-      c.addEventListener("change", () => {
-        lineage = c.checked;
-        label();
-      });
-      l.append(c, h("span", "", `系統図「${spec.lineage}」も作る`));
-      box.append(l);
-    }
-    if (spec.skipped) box.append(h("p", "al-row-note", `ほかに AI が見送った ${spec.skipped} 件を、理由つきで調査の記録に残します`));
-    box.append(h("p", "al-row-note al-queue"));
+    const apply = button("al-btn al-primary", "反映する", "マイライブラリと Sheaf に入れます。あとで 1 回分ずつ元に戻せます", act(async () => {
+      const r = await env.act("POST", `${path}/apply`, { skip: null, seq: d.seq });
+      return { why: "applied", papers: r.papers, left_out: r.skipped, failed: r.failed };
+    }));
+    const later = button("al-btn", "あとで", "下書きを残して閉じます。Sheaf の画面でいつでも反映できます", act(async () => ({ why: "later" })));
+    const see = button("al-btn", "中身を見る", "Sheaf の画面で、変わる所を 1 つずつ確かめて選べます", () => env.openSheaf(spec.sheaf));
+    buttons.push(revise, apply, later);
+    box.append(h("p", "al-row-note al-queue"), text, say);
     const row = h("div", "al-actions");
-    row.append(button("al-btn", "やめる", "", (e) => e.isTrusted && Date.now() - shownAt > ARM_MS && finish({ ok: false, why: "declined" })), ok);
-    label();
+    row.append(see, later, revise, apply);
     box.append(row);
+    open.push({ sheaf: spec.sheaf, finish });
     if (asking) waiting.push(show);
     else show();
     render();
   });
+}
+
+/** Sheaf の画面で決めた。返事を待っている確認があれば、それを AI に返す。 */
+export function decided(d) {
+  for (const o of open.filter((x) => x.sheaf === d.sheaf)) o.finish(d);
 }
 
 // ───────────── 設定・つなぐ・外す ─────────────
@@ -610,7 +605,7 @@ export function mount(e) {
 export function unmount() {
   endDemo();
   waiting = [];
-  if (asking) asking({ ok: false, why: "closed" });
+  for (const o of open.slice()) o.finish({ why: "closed" });
   window.removeEventListener("resize", layout);
   document.body.classList.remove("agent-strip");
   clearInterval(ticker);
@@ -646,12 +641,14 @@ export function demo() {
   setSize("large");
   const at = (ms, ev) => demoTimers.push(setTimeout(() => emit({ ...ev, demo: true, at: Date.now() }), ms));
   const begin = (ms, id, tool, label, detail) => at(ms, { type: "start", id, tool, label, ai: "見本の AI", detail });
-  begin(300, -1, "yomu_check_papers", "持っているか確かめる", "8 件の候補");
-  at(1_500, { type: "end", id: -1, ok: true, passed: "持っている 2 件・前に見送った 1 件・新しい 5 件" });
-  begin(2_200, -2, "yomu_ask_library", "ライブラリに質問", "イオン伝導度がいちばん高いのは？");
-  at(5_200, { type: "end", id: -2, ok: true, passed: "答えと根拠 — 2 件: 見本 A、見本 B" });
-  begin(6_000, -3, "yomu_import_papers", "論文を取り込む", "固体電解質の動向");
-  for (let i = 1; i <= 5; i += 1) at(6_600 + i * 450, { type: "step", id: -3, done: i, total: 5, title: `見本の論文 ${i}`, ok: true });
-  at(9_600, { type: "end", id: -3, ok: true, passed: "5 件を取り込んだ結果" });
+  begin(300, -1, "yomu_read_sheaf", "Sheaf を読む", "固体電解質の動向");
+  at(1_300, { type: "end", id: -1, ok: true, passed: "「固体電解質の動向」の問いと論文 4 件" });
+  begin(1_900, -2, "yomu_find_papers", "論文を探す", "8 件の候補");
+  at(2_900, { type: "end", id: -2, ok: true, passed: "持っている 2 件・前に見送った 1 件・新しい 5 件" });
+  begin(3_500, -3, "yomu_ask", "手元の文書に質問", "イオン伝導度がいちばん高いのは？");
+  at(5_500, { type: "end", id: -3, ok: true, passed: "答えと根拠 — 2 件: 見本 A、見本 B" });
+  begin(6_100, -4, "yomu_add_papers", "論文を下書きに入れる", "見つけた 5 件");
+  for (let i = 1; i <= 5; i += 1) at(6_600 + i * 400, { type: "step", id: -4, done: i, total: 5, title: `見本の論文 ${i}`, ok: true });
+  at(9_400, { type: "end", id: -4, ok: true, passed: "下書きに入れた結果（論文 5 件）" });
   demoTimers.push(setTimeout(() => (el.banner.textContent = "見本はここまでです。何も送信・保存していません"), 10_200));
 }

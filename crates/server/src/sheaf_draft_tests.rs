@@ -83,12 +83,14 @@ fn put(id: i64) -> AgentDraftPut {
 }
 
 async fn text(pool: &SqlitePool, key: &str, text: &str) {
-    sqlx::query("INSERT INTO doc_passages (user_id, item_key, seq, loc, text) VALUES (1, ?, 0, 1, ?)")
-        .bind(key)
-        .bind(text)
-        .execute(pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO doc_passages (user_id, item_key, seq, loc, text) VALUES (1, ?, 0, 1, ?)",
+    )
+    .bind(key)
+    .bind(text)
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 async fn library(pool: &SqlitePool) -> usize {
@@ -107,7 +109,12 @@ async fn nothing_changes_until_the_draft_is_applied() {
     let pool = pool().await;
     let me = user(1, false);
     let id = sheaf(&pool, true).await;
-    text(&pool, "2301.00001", "It has an ionic conductivity of 9.4 mS/cm.").await;
+    text(
+        &pool,
+        "2301.00001",
+        "It has an ionic conductivity of 9.4 mS/cm.",
+    )
+    .await;
     let w = write(&pool, &me, put(id)).await.unwrap();
     // 読めない ID と、Sheaf に無い論文のマスは断り、理由を返す
     assert_eq!(w.rejected.len(), 2, "{:?}", w.rejected);
@@ -141,7 +148,10 @@ async fn revisions_go_back_and_forth_before_applying() {
     write(&pool, &me, put(id)).await.unwrap();
     revise(&pool, &me, id, "結論を短く").await.unwrap();
     let s = load_draft(&pool, 1, id).await.unwrap().unwrap().0;
-    assert_eq!((s.request.as_str(), s.ready, s.revision), ("結論を短く", false, 1));
+    assert_eq!(
+        (s.request.as_str(), s.ready, s.revision),
+        ("結論を短く", false, 1)
+    );
     let mut second = put(id);
     second.draft = SheafDraft {
         ai: "Claude".into(),
@@ -180,9 +190,17 @@ async fn only_picked_changes_are_applied_and_user_edits_are_kept() {
         conclusion: "自分の結論".into(),
         ..Default::default()
     };
-    save_body(&pool, &me, id, &SheafBodyPut { body: mine.clone(), rev: 0 })
-        .await
-        .unwrap();
+    save_body(
+        &pool,
+        &me,
+        id,
+        &SheafBodyPut {
+            body: mine.clone(),
+            rev: 0,
+        },
+    )
+    .await
+    .unwrap();
     assert!(
         save_body(&pool, &me, id, &SheafBodyPut { body: mine, rev: 0 })
             .await
@@ -310,7 +328,9 @@ async fn shared_sheaves_are_read_only_and_hide_confidential_papers() {
         shared: Some(true),
         ..Default::default()
     };
-    crate::sheaves::update(&pool, &me, id, &share).await.unwrap();
+    crate::sheaves::update(&pool, &me, id, &share)
+        .await
+        .unwrap();
     write(&pool, &me, put(id)).await.unwrap();
     let d = detail(&pool, &other, id).await.unwrap();
     assert_eq!(d.body.conclusion, "硫化物系が有望");

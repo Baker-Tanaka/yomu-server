@@ -11,42 +11,47 @@ const DONE_MS = 3_000;
 
 /** ツール → 図の行き先（agent_live.js の点の名前） */
 export const DESTINATIONS = {
-  yomu_search_my_library: "library",
-  yomu_check_papers: "library",
-  yomu_list_trees: "graph",
-  yomu_get_tree: "graph",
-  yomu_current_reading: "reading",
-  yomu_ask_library: "ask",
-  yomu_get_card: "ask",
-  yomu_get_glossary: "ask",
-  yomu_lineage_spec: "graph",
-  yomu_import_papers: "library",
-  yomu_create_lineage: "graph",
-  yomu_draft_comment: "reading",
+  yomu_read_sheaf: "sheaf",
+  yomu_find_papers: "library",
+  yomu_read_paper: "reading",
+  yomu_ask: "ask",
+  yomu_add_papers: "sheaf",
+  yomu_update_sheaf: "sheaf",
 };
 
 /** 題名だけの範囲では使えないツールと、要る範囲（shared の agent::AGENT_TOOLS と同じ。テストで確かめる） */
 const NEEDS = {
-  yomu_ask_library: "summaries",
-  yomu_get_card: "summaries",
-  yomu_get_glossary: "summaries",
+  yomu_ask: "summaries",
 };
 /** 範囲（後ろほど広い）と名前 */
 export const SCOPES = [["titles", "題名だけ"], ["summaries", "要点まで"], ["excerpts", "本文の抜粋まで"]];
 export const scopeRank = (v) => SCOPES.findIndex(([name]) => name === v);
 export const scopeLabel = (v) => (SCOPES.find(([name]) => name === v) || ["", ""])[1];
 
-/** 確認が済まなかった理由 → AI への返事。断ったのでなければ、断ったと言わない。 */
-const CANCELLED = {
-  declined: "利用者が断りました",
-  paused: "確認の前に、利用者が AI エージェントを一時停止しました。再開してから、もう一度頼めます",
-  timeout: "15 分のあいだ返事が無かったので、確認を閉じました。提案が断られたわけではありません",
-  closed: "利用者がログアウトしたか、画面を開き直したので、確認を閉じました。提案が断られたわけではありません",
-  busy: "確認を待っている提案が多すぎます。前の提案の結果が返ってから、もう一度頼んでください",
+/** 利用者の返事（または返事が無かった理由）→ AI への返事。断られたのでなければ、断られたと言わない。 */
+const ANSWERS = {
+  applied: ["反映しました", "利用者が下書きを反映しました"],
+  revise: ["直しを頼みました", "利用者が直しを頼んでいます。feedback のとおりに下書きを直し、もう一度 finish: true で渡してください"],
+  later: ["あとで確かめます", "利用者はあとで確かめます。下書きは保存してあります。いまは終わりにしてください"],
+  discarded: ["下書きを捨てました", "利用者が下書きを捨てました。もう一度頼まれるまで、書かないでください"],
 };
-export function cancelled(why) {
-  const reason = CANCELLED[why] ? why : "closed";
-  return { cancelled: true, reason, message: CANCELLED[reason] };
+const NO_ANSWER = {
+  paused: ["一時停止しました", "利用者が AI エージェントを一時停止しました"],
+  timeout: ["時間切れです", "15 分のあいだ返事がありませんでした"],
+  closed: ["確認を閉じました", "利用者がログアウトしたか、画面を開き直しました"],
+  busy: ["確認が混んでいます", "確認を待っているものが多すぎます。前の返事が来てから、もう一度頼んでください"],
+};
+export function decision(why, more = {}) {
+  if (!ANSWERS[why]) {
+    const reason = NO_ANSWER[why] ? why : "closed";
+    const [label, message] = NO_ANSWER[reason];
+    return { decision: "no_answer", reason, label, message: `${message}。下書きは残っています` };
+  }
+  const [label, message] = ANSWERS[why];
+  const out = { decision: why, label, message };
+  if (why === "applied") return { ...out, papers_added: more.papers || 0, left_out: more.left_out || 0, failed: more.failed || [] };
+  if (why === "revise") return { ...out, feedback: more.feedback || "" };
+  return out;
 }
 
 const EDGE = 8;
@@ -69,7 +74,7 @@ export function placeDock({ left, bottom, pillW, pillH, panelW, vw, vh }) {
   return { left: x, bottom: y, shift: Math.min(0, Math.max(EDGE, vw - EDGE - panelW) - x), down, maxH: down ? below : above };
 }
 
-const WRITES = new Set(["yomu_import_papers", "yomu_create_lineage", "yomu_draft_comment"]);
+const WRITES = new Set(["yomu_add_papers", "yomu_update_sheaf"]);
 
 export function initial() {
   return { log: [], paused: false, lastAt: 0, ai: "" };
@@ -93,7 +98,7 @@ export function reduce(state, ev) {
       const row = {
         id: ev.id, tool: ev.tool, label: ev.label, ai: ev.ai || "", detail: ev.detail || "", at: ev.at,
         state: "running", write: WRITES.has(ev.tool), dest: DESTINATIONS[ev.tool] || "library",
-        done: 0, total: 0, steps: [], passed: "", result: "", error: "", ms: 0, count: 0, needs: "", scope: "", widened: "",
+        done: 0, total: 0, steps: [], passed: "", result: "", error: "", ms: 0, count: 0, needs: "", scope: "", widened: "", outcome: "",
       };
       return { ...state, ai: ev.ai || state.ai, lastAt: ev.at, log: trim([...state.log, row]) };
     }
@@ -109,7 +114,7 @@ export function reduce(state, ev) {
       const next = patch(state, ev.id, (r) => ({
         state: ev.cancelled ? "cancelled" : ev.ok ? "done" : "error",
         ms: Math.max(0, ev.at - r.at), passed: ev.passed || "", result: ev.result || "", error: ev.error || "",
-        undo: ev.undo || 0,
+        outcome: ev.outcome || "",
         scope: ev.scope || "",
         needs: ev.refused && scopeRank(ev.scope) < scopeRank(NEEDS[r.tool]) ? NEEDS[r.tool] : "",
       }));
@@ -117,8 +122,6 @@ export function reduce(state, ev) {
     }
     case "widened":
       return patch(state, ev.id, () => ({ needs: "", widened: `範囲を「${ev.label}」に変えました。AI にもう一度頼んでください` }));
-    case "undone":
-      return patch(state, ev.id, () => ({ undo: 0, passed: ev.message }));
     case "seen":
       return { ...state, log: state.log.map((r) => (r.state === "error" ? { ...r, seen: true } : r)) };
     case "paused":
@@ -134,10 +137,11 @@ export function reduce(state, ev) {
 function outcome(r) {
   const ng = r.steps.filter((st) => !st.ok).length;
   const ok = r.steps.length - ng;
+  if (r.outcome) return ["done", r.outcome];
   if (r.state === "cancelled") return ["done", `${r.label}: 取りやめました`];
   if (!ng) return ["done", `${r.label}: 終わりました`];
-  if (!ok) return ["error", `${r.label}: ${ng} 件とも失敗しました`];
-  return ["partial", `${ok} 件を取り込み、${ng} 件は失敗しました`];
+  if (!ok) return ["error", `${r.label}: ${ng} 件とも入りませんでした`];
+  return ["partial", `${ok} 件を入れ、${ng} 件は入りませんでした`];
 }
 
 /** いま出すもの（カプセルの文字・割合・色の種類）。 */
@@ -147,7 +151,7 @@ export function view(state, now) {
   const make = (phase, headline, ratio = null, ai = state.ai) => ({ visible: true, phase, headline, ratio, ai });
   // 確認は 1 つずつ出すので、先に来たものを知らせる
   const approval = state.log.find((r) => r.state === "approval");
-  if (approval) return make("approval", `${approval.label}: 確認してください`, null, approval.ai);
+  if (approval) return make("approval", `${approval.label}: 確かめてください`, null, approval.ai);
   // 書き込みと読み取りが重なっていたら、書き込みを見せる
   const running = state.log.findLast((r) => r.state === "running" && r.write) || find("running");
   if (running) {

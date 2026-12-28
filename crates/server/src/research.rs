@@ -6,12 +6,11 @@
 use std::collections::HashMap;
 
 use axum::Json;
-use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use paper_reader_shared::agent::{
     Decision, MAX_REASON_CHARS, MAX_RESEARCH_SUMMARY_CHARS, MAX_SKIPPED, Research, ResearchItem,
-    ResearchList, ResearchPaper, ResearchStart, ResearchStarted, UndoResult, agent_name,
+    ResearchList, ResearchPaper, ResearchStart, UndoResult, agent_name,
 };
 use paper_reader_shared::ai_import::{
     ImportItemResult, ImportManifest, ImportTarget, MAX_IMPORT_PAPERS, check_manifest,
@@ -21,7 +20,7 @@ use sqlx::SqlitePool;
 use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::clock::now_secs;
-use crate::error::{AppError, AppResult, json_body};
+use crate::error::{AppError, AppResult};
 use crate::read_later::clean_text;
 
 const MAX_TITLE_CHARS: usize = 500;
@@ -240,22 +239,6 @@ pub async fn add_paper(
     Ok(item)
 }
 
-/// 作った系統図を調査に付ける。
-pub async fn attach_lineage(
-    pool: &SqlitePool,
-    user_id: i64,
-    id: i64,
-    lineage_id: i64,
-) -> AppResult<()> {
-    sqlx::query("UPDATE researches SET lineage_id = ? WHERE id = ? AND user_id = ?")
-        .bind(lineage_id)
-        .bind(id)
-        .bind(user_id)
-        .execute(pool)
-        .await?;
-    Ok(())
-}
-
 type AddedRow = (String, bool, bool, String, String);
 
 /// 取り込みを元に戻す（この調査で作った系統図も消す）。
@@ -350,20 +333,54 @@ pub async fn undo(pool: &SqlitePool, user_id: i64, id: i64) -> AppResult<UndoRes
     Ok(out)
 }
 
-type Row = (i64, String, String, String, i64, i64, i64, Option<String>);
+#[derive(sqlx::FromRow)]
+struct Row {
+    id: i64,
+    ai: String,
+    purpose: String,
+    summary: String,
+    created_at: i64,
+    undone_at: i64,
+    lineage_id: i64,
+    lineage: Option<String>,
+    sheaf_id: i64,
+    after_json: String,
+}
+
+/// どの調査を読むか。
+#[derive(Debug, Clone, Copy)]
+pub enum Pick {
+    All,
+    One(i64),
+    /// 1 つの Sheaf に反映したもの（中身も付ける。新しいものから）
+    Sheaf(i64),
+}
+
+/// Sheaf の履歴に出す数
+const MAX_SHEAF_HISTORY: usize = 30;
 type ItemRow = (i64, String, String, String, String, String);
 
-/// 自分の調査（新しい順）。`id` があればその 1 つ。
-async fn load(pool: &SqlitePool, user_id: i64, id: Option<i64>) -> sqlx::Result<Vec<Research>> {
-    let rows: Vec<Row> = sqlx::query_as(
-        "SELECT r.id, r.ai, r.purpose, r.summary, r.created_at, r.undone_at, r.lineage_id,
-                (SELECT title FROM lineage_charts c WHERE c.id = r.lineage_id AND c.owner_id = r.user_id)
-         FROM researches r WHERE r.user_id = ?1 AND (?2 IS NULL OR r.id = ?2) ORDER BY r.id DESC",
+/// 自分の調査（新しい順）。
+pub async fn load(pool: &SqlitePool, user_id: i64, pick: Pick) -> sqlx::Result<Vec<Research>> {
+    let (id, sheaf) = match pick {
+        Pick::All => (None, None),
+        Pick::One(id) => (Some(id), None),
+        Pick::Sheaf(s) => (None, Some(s)),
+    };
+    let mut rows: Vec<Row> = sqlx::query_as(
+        "SELECT r.id, r.ai, r.purpose, r.summary, r.created_at, r.undone_at, r.lineage_id, r.sheaf_id, r.after_json,
+                (SELECT title FROM lineage_charts c WHERE c.id = r.lineage_id AND c.owner_id = r.user_id) AS lineage
+         FROM researches r WHERE r.user_id = ?1 AND (?2 IS NULL OR r.id = ?2) AND (?3 IS NULL OR r.sheaf_id = ?3)
+         ORDER BY r.id DESC",
     )
     .bind(user_id)
     .bind(id)
+    .bind(sheaf)
     .fetch_all(pool)
     .await?;
+    if sheaf.is_some() {
+        rows.truncate(MAX_SHEAF_HISTORY);
+    }
     let items: Vec<ItemRow> = sqlx::query_as(
         "SELECT research_id, item_key, title, decision, reason, ai_reason FROM research_items
          WHERE user_id = ?1 AND (?2 IS NULL OR research_id = ?2)
@@ -385,24 +402,24 @@ async fn load(pool: &SqlitePool, user_id: i64, id: Option<i64>) -> sqlx::Result<
     }
     Ok(rows
         .into_iter()
-        .map(
-            |(id, ai, purpose, summary, created_at, undone_at, lineage_id, title)| Research {
-                id,
-                ai,
-                purpose,
-                summary,
-                created_at,
-                undone_at,
-                lineage: title.map(|t| (lineage_id, t)),
-                items: by.remove(&id).unwrap_or_default(),
-            },
-        )
+        .map(|r| Research {
+            items: by.remove(&r.id).unwrap_or_default(),
+            id: r.id,
+            ai: r.ai,
+            purpose: r.purpose,
+            summary: r.summary,
+            created_at: r.created_at,
+            undone_at: r.undone_at,
+            lineage: r.lineage.map(|t| (r.lineage_id, t)),
+            sheaf_id: r.sheaf_id,
+            after: sheaf.and_then(|_| serde_json::from_str(&r.after_json).ok()),
+        })
         .collect())
 }
 
 #[cfg(test)]
 pub async fn get(pool: &SqlitePool, user_id: i64, id: i64) -> AppResult<Research> {
-    load(pool, user_id, Some(id))
+    load(pool, user_id, Pick::One(id))
         .await?
         .into_iter()
         .next()
@@ -417,19 +434,6 @@ pub struct Skipped {
     pub reason: String,
     /// 見送ったのが利用者か（false ならエージェント）
     pub by_user: bool,
-}
-
-/// この調査の候補のうち、前から持っていて、そのことをエージェントに伝えてよい論文（社外秘のものは除く）。
-async fn owned_to_tell(pool: &SqlitePool, user_id: i64, id: i64) -> sqlx::Result<Vec<String>> {
-    let hidden = crate::agent::hidden(pool, user_id).await?;
-    let keys: Vec<String> = sqlx::query_scalar(
-        "SELECT item_key FROM research_items WHERE research_id = ? AND user_id = ? AND decision = 'owned' ORDER BY seq",
-    )
-    .bind(id)
-    .bind(user_id)
-    .fetch_all(pool)
-    .await?;
-    Ok(keys.into_iter().filter(|k| !hidden.contains(k)).collect())
 }
 
 /// 前に見送った論文と理由（同じ論文を何度も勧められないように）。新しい判断を先に。
@@ -451,51 +455,8 @@ pub async fn get_list(
     user: CurrentUser,
 ) -> AppResult<Json<ResearchList>> {
     Ok(Json(ResearchList {
-        items: load(&state.db, user.id, None).await?,
+        items: load(&state.db, user.id, Pick::All).await?,
     }))
-}
-
-/// `POST /api/agent/research` → 作った調査の番号と、前から持っている候補
-pub async fn post_start(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    body: Result<Json<ResearchStart>, JsonRejection>,
-) -> AppResult<Json<ResearchStarted>> {
-    let req = json_body(body)?;
-    crate::audit::note(format!(
-        "{} / 調査を始める「{}」",
-        agent_name(&req.ai),
-        req.purpose
-    ));
-    crate::agent::require(
-        &state,
-        user.id,
-        paper_reader_shared::ai_import::WEBMCP_IMPORT_TOOL,
-    )
-    .await?;
-    let id = start(&state.db, user.id, &req).await?;
-    Ok(Json(ResearchStarted {
-        id,
-        owned: owned_to_tell(&state.db, user.id, id).await?,
-    }))
-}
-
-/// `POST /api/agent/research/{id}/paper` — 1 件取り込む。
-pub async fn post_paper(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    Path(id): Path<i64>,
-    body: Result<Json<ResearchPaper>, JsonRejection>,
-) -> AppResult<Json<ImportItemResult>> {
-    let req = json_body(body)?;
-    crate::audit::note(format!("調査 {id} / 論文を取り込む: {}", req.paper.title));
-    crate::agent::require(
-        &state,
-        user.id,
-        paper_reader_shared::ai_import::WEBMCP_IMPORT_TOOL,
-    )
-    .await?;
-    Ok(Json(add_paper(&state.db, user.id, id, &req).await?))
 }
 
 /// `POST /api/agent/research/{id}/undo` — 利用者が画面から元に戻す（一時停止中でも使える）。
@@ -504,7 +465,18 @@ pub async fn post_undo(
     user: CurrentUser,
     Path(id): Path<i64>,
 ) -> AppResult<Json<UndoResult>> {
-    let r = undo(&state.db, user.id, id).await?;
+    // Sheaf に反映したものは、Sheaf の中身も一緒に戻す
+    let sheaf: Option<i64> =
+        sqlx::query_scalar("SELECT sheaf_id FROM researches WHERE id = ? AND user_id = ?")
+            .bind(id)
+            .bind(user.id)
+            .fetch_optional(&state.db)
+            .await?;
+    let r = if sheaf.unwrap_or(0) > 0 {
+        crate::sheaf_draft::undo(&state.db, &user, id).await?
+    } else {
+        undo(&state.db, user.id, id).await?
+    };
     crate::audit::note(format!(
         "調査 {id} の取り込みを元に戻す（{} 件）",
         r.removed
@@ -663,8 +635,6 @@ mod tests {
         let old = skipped_before(&pool, 1).await.unwrap();
         assert_eq!(old.len(), 1);
         assert_eq!((old[0].key.as_str(), old[0].by_user), ("2301.00003", true));
-        // 社外秘のものは、持っていることも AI に知らせない
-        assert_eq!(owned_to_tell(&pool, 1, id).await.unwrap(), ["2301.00001"]);
     }
 
     #[tokio::test]

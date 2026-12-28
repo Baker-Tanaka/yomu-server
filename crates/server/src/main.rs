@@ -1,4 +1,5 @@
 mod agent;
+mod agent_tools;
 mod ai_import;
 mod app_settings;
 mod arxiv;
@@ -54,6 +55,8 @@ mod search;
 mod secrecy;
 mod settings;
 mod shares;
+mod sheaf_content;
+mod sheaf_draft;
 mod sheaves;
 mod static_files;
 mod stored_issues;
@@ -338,13 +341,9 @@ fn router(state: AppState, config: &Config) -> Router {
         )
         .route("/agent/policy", put(agent::put_policy))
         .route("/agent/call", post(agent::post_call))
-        .route("/agent/lineage", post(agent::post_lineage))
-        .route(
-            "/agent/research",
-            get(research::get_list).post(research::post_start),
-        )
+        .route("/agent/draft", post(agent::post_draft))
+        .route("/agent/research", get(research::get_list))
         .route("/agent/research/{id}", delete(research::delete_one))
-        .route("/agent/research/{id}/paper", post(research::post_paper))
         .route("/agent/research/{id}/undo", post(research::post_undo))
         .route("/ask", get(ask::get_scope).post(ask::post_ask))
         .route(
@@ -428,7 +427,17 @@ fn router(state: AppState, config: &Config) -> Router {
         )
         .route(
             "/sheaves/{id}",
-            post(sheaves::post_update).delete(sheaves::delete_handler),
+            get(sheaf_content::get_detail)
+                .post(sheaves::post_update)
+                .delete(sheaves::delete_handler),
+        )
+        .route("/sheaves/{id}/body", put(sheaf_content::put_body))
+        .route("/sheaves/{id}/draft", delete(sheaf_draft::delete_draft))
+        .route("/sheaves/{id}/draft/apply", post(sheaf_draft::post_apply))
+        .route("/sheaves/{id}/draft/revise", post(sheaf_draft::post_revise))
+        .route(
+            "/sheaves/{id}/draft/restore",
+            post(sheaf_draft::post_restore),
         )
         .route("/library/move", post(trees::post_move))
         .route("/library/queries", post(library::post_queries))

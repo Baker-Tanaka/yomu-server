@@ -7,8 +7,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::agent::Research;
 use crate::library::TreeInfo;
 use crate::lineage::LineageInfo;
+use crate::sheaf_body::{DraftState, QuoteCheck, SheafBody, SheafDraft};
 
 /// 1 人が作れる Sheaf の数
 pub const MAX_SHEAVES: usize = 100;
@@ -99,6 +101,145 @@ pub struct SheafInfo {
     #[serde(default)]
     pub papers: Vec<SheafPaper>,
     pub updated_at: i64,
+    /// 自分のものか（false なら共有されたもの。読むだけ）
+    #[serde(default = "yes")]
+    pub mine: bool,
+    #[serde(default)]
+    pub owner: String,
+    /// AI エージェントに任せるか
+    #[serde(default)]
+    pub ai: bool,
+    #[serde(default)]
+    pub shared: bool,
+    /// 共有の範囲（空なら全員）
+    #[serde(default)]
+    pub groups: Vec<i64>,
+    /// AI の下書きの状態（無ければ None）
+    #[serde(default)]
+    pub draft: Option<DraftMark>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// 下書きの状態。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DraftMark {
+    /// AI が作業している
+    Working,
+    /// 確かめるのを待っている
+    Ready,
+    /// 直しを頼んだ（AI の番）
+    Requested,
+}
+
+impl DraftMark {
+    pub fn of(s: &DraftState) -> Self {
+        if !s.request.is_empty() {
+            Self::Requested
+        } else if s.ready {
+            Self::Ready
+        } else {
+            Self::Working
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Working => "AI が作業中",
+            Self::Ready => "下書きの確認待ち",
+            Self::Requested => "直しを依頼中",
+        }
+    }
+}
+
+/// `GET /api/sheaves/{id}` の応答。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SheafDetail {
+    pub id: i64,
+    pub body: SheafBody,
+    pub rev: i64,
+    /// 社外秘の論文を含むので、結論などを出していない（共有された Sheaf だけ）
+    pub withheld: bool,
+    pub draft: Option<DraftState>,
+    /// 下書きの番号（反映するときに送り返す）
+    pub seq: i64,
+    /// 反映の履歴（新しい順）
+    pub history: Vec<Research>,
+}
+
+/// `PUT /api/sheaves/{id}/body` の body。`rev` は見ていた中身の番号。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheafBodyPut {
+    pub body: SheafBody,
+    pub rev: i64,
+}
+
+/// `POST /api/sheaves/{id}/draft/apply` の body。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DraftApply {
+    /// 反映しない変更の印。None なら、利用者の手が入っている所を残す
+    pub skip: Option<Vec<String>>,
+    /// 見ていた下書きの番号（0 なら確かめない）
+    pub seq: i64,
+}
+
+/// 反映した結果。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DraftApplied {
+    pub research_id: i64,
+    /// 入れた論文の数
+    pub papers: usize,
+    /// 残した（反映しなかった）変更の数
+    pub skipped: usize,
+    /// 取り込めなかった論文と理由
+    pub failed: Vec<String>,
+}
+
+/// `POST /api/sheaves/{id}/draft/revise` の body。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftRevise {
+    pub request: String,
+}
+
+/// `POST /api/sheaves/{id}/draft/restore` の body。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftRestore {
+    pub revision: u32,
+}
+
+/// `POST /api/agent/draft` の body。AI が下書きに書く。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentDraftPut {
+    pub sheaf_id: i64,
+    /// 仕上がった（利用者の確認を待つ）
+    pub finish: bool,
+    pub draft: SheafDraft,
+}
+
+/// `POST /api/agent/draft` の応答。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentDraftReply {
+    pub name: String,
+    pub seq: i64,
+    pub revision: u32,
+    /// 入れなかったものと理由
+    pub rejected: Vec<String>,
+    /// 引用の照合の結果（抜粋を渡してよいときだけ）
+    pub checks: Option<Vec<(String, String, QuoteCheck)>>,
+    pub papers: usize,
+    pub cells: usize,
+    /// 画面に出す: 未確認の値の数、利用者の手が入っている所の数、変わる項目
+    pub unverified: usize,
+    pub conflicts: usize,
+    pub changed: Vec<String>,
 }
 
 impl SheafInfo {
@@ -142,6 +283,14 @@ pub struct SheafUpdate {
     /// 外す論文の鍵
     #[serde(default)]
     pub remove_papers: Vec<String>,
+    /// AI エージェントに任せるか
+    #[serde(default)]
+    pub ai: Option<bool>,
+    /// 共有するか・範囲（空なら全員）
+    #[serde(default)]
+    pub shared: Option<bool>,
+    #[serde(default)]
+    pub groups: Option<Vec<i64>>,
 }
 
 /// 名前を整える（空・長すぎ・制御文字は Err）。

@@ -67,6 +67,11 @@
 /* 画面が低いときは、一覧だけを縮めてスクロールさせる（名前・目的・ボタンはいつも見える） */
 .al-ask > .al-pick { flex: 0 1 auto; min-height: 72px; max-height: 380px; overflow: auto; margin: 8px -4px 0; }
 #agent-live .al-why { display: block; box-sizing: border-box; width: calc(100% - 32px); min-height: 32px; margin: 0 4px 6px 27px; padding: 4px 8px; font: inherit; color: inherit; background: var(--paper-bg); border: 1px solid var(--control); border-radius: 8px; }
+#agent-live textarea.al-why { width: 100%; margin: 8px 0 0; resize: vertical; line-height: 1.5; }
+#agent-live [hidden].al-why { display: none; }
+.al-ask > .al-err:empty { display: none; }
+.al-facts li { padding: 3px 4px; overflow-wrap: anywhere; }
+.al-facts .al-warn { color: var(--error); }
 #agent-live .al-why::placeholder { color: var(--placeholder); opacity: 1; }
 .al-pick label, .al-line { display: flex; gap: 10px; padding: 7px 4px; border-radius: 8px; cursor: pointer; }
 .al-pick label:hover { background: var(--abstract-bg); }

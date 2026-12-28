@@ -118,78 +118,48 @@ const fn tool(
     }
 }
 
+/// WebMCP に見せるツールの数の上限。多いと AI が選び間違え、説明だけで文脈を使う。
+/// 新しい機能は、まず今あるツールの項目で足りないかを考える。
+pub const MAX_AGENT_TOOLS: usize = 8;
+/// 下書きに書くツールの名前
+pub const UPDATE_SHEAF_TOOL: &str = "yomu_update_sheaf";
+
 /// WebMCP に見せるツール（assets/webmcp.js と同じ名前。テストで確かめる）。
 pub const AGENT_TOOLS: &[AgentTool] = &[
     tool(
-        "yomu_search_my_library",
+        "yomu_read_sheaf",
+        "Sheaf を読む",
+        "任せた Sheaf の一覧。1 つ選ぶと、問い・結論・比較表・論文・グラフ・直しの依頼・新着",
+        AgentScope::Titles,
+    ),
+    tool(
+        "yomu_find_papers",
         "論文を探す",
-        "マイライブラリの論文を語で探す",
+        "手元の論文を語で探す。候補を渡すと、持っているか・前に見送ったかを確かめる",
         AgentScope::Titles,
     ),
     tool(
-        "yomu_check_papers",
-        "持っているか確かめる",
-        "論文を持っているか、前に見送ったかを確かめる",
+        "yomu_read_paper",
+        "論文を読む",
+        "要点と、本文の近い段落。ID が無ければ、いま読んでいる論文と選んでいる文",
         AgentScope::Titles,
     ),
     tool(
-        "yomu_list_trees",
-        "ツリーの一覧",
-        "論文グラフのツリーの一覧",
-        AgentScope::Titles,
-    ),
-    tool(
-        "yomu_get_tree",
-        "ツリーを読む",
-        "論文グラフのツリーの論文（ID・題名・親）",
-        AgentScope::Titles,
-    ),
-    tool(
-        "yomu_current_reading",
-        "読んでいる論文",
-        "いま読んでいる論文と、選んでいる文",
-        AgentScope::Titles,
-    ),
-    tool(
-        "yomu_ask_library",
-        "ライブラリに質問",
-        "手元の論文と PDF から、根拠つきで答える",
+        "yomu_ask",
+        "手元の文書に質問",
+        "論文と PDF から、根拠つきで答える（Sheaf で絞れる）",
         AgentScope::Summaries,
     ),
     tool(
-        "yomu_get_card",
-        "要点を読む",
-        "論文の要点カード（目的・手法・結果・限界）",
-        AgentScope::Summaries,
-    ),
-    tool(
-        "yomu_get_glossary",
-        "用語集を読む",
-        "決まった訳語",
-        AgentScope::Summaries,
-    ),
-    tool(
-        "yomu_lineage_spec",
-        "系統図の書き方",
-        "系統図の XML の書き方とひな形",
+        "yomu_add_papers",
+        "論文を下書きに入れる",
+        "調べた論文と、見送った論文を、理由つきで下書きに入れる",
         AgentScope::Titles,
     ),
     tool(
-        "yomu_import_papers",
-        "論文を取り込む",
-        "調べた論文をマイライブラリに取り込み、調査の記録に残す（利用者が選んでから）",
-        AgentScope::Titles,
-    ),
-    tool(
-        "yomu_create_lineage",
-        "系統図を作る",
-        "系統図の XML から系統図を作る（利用者が確かめてから）",
-        AgentScope::Titles,
-    ),
-    tool(
-        "yomu_draft_comment",
-        "コメントの下書き",
-        "読んでいる論文の抄読会に、コメントの下書きを入れる（送るのは利用者）",
+        UPDATE_SHEAF_TOOL,
+        "下書きを書く",
+        "問い・結論・未解決の点・比較表・系統図を下書きに書き、仕上がったら確認を待つ",
         AgentScope::Titles,
     ),
 ];
@@ -324,7 +294,7 @@ pub struct SkippedPaper {
     pub by_user: bool,
 }
 
-/// `POST /api/agent/research` の body: 調査を始める。
+/// 調査を始めるときに渡すもの。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct ResearchStart {
@@ -334,7 +304,7 @@ pub struct ResearchStart {
     pub skipped: Vec<SkippedPaper>,
 }
 
-/// `POST /api/agent/research/{id}/paper` の body。
+/// 調査に取り込む論文。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct ResearchPaper {
@@ -364,14 +334,6 @@ impl ResearchItem {
     }
 }
 
-/// `POST /api/agent/research` の応答。
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ResearchStarted {
-    pub id: i64,
-    /// 候補のうち前から持っている論文（エージェントに伝えてよいものだけ。版なしの ID）
-    pub owned: Vec<String>,
-}
-
 /// 調査 1 つ。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Research {
@@ -385,6 +347,12 @@ pub struct Research {
     /// 作った系統図（番号と題名）
     pub lineage: Option<(i64, String)>,
     pub items: Vec<ResearchItem>,
+    /// 反映した Sheaf（0 なら、Sheaf ができる前の記録）
+    #[serde(default)]
+    pub sheaf_id: i64,
+    /// 反映したあとの中身（版の報告に使う。Sheaf の履歴でだけ返す）
+    #[serde(default)]
+    pub after: Option<crate::sheaf_body::SheafBody>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -465,8 +433,8 @@ mod tests {
     fn only_titles_are_handed_over_by_default() {
         let s = AgentSettings::default();
         assert_eq!(s.scope(), AgentScope::Titles);
-        assert!(check_tool("yomu_search_my_library", &s).is_ok());
-        let e = check_tool("yomu_ask_library", &s).unwrap_err();
+        assert!(check_tool("yomu_find_papers", &s).is_ok());
+        let e = check_tool("yomu_ask", &s).unwrap_err();
         assert!(e.contains("要点まで"), "{e}");
     }
 
@@ -555,6 +523,15 @@ mod tests {
         );
         assert!(md.contains("見送り 1 件・持っている 1 件"), "{md}");
         assert!(md.contains("系譜"));
+    }
+
+    #[test]
+    fn the_tool_list_stays_small() {
+        assert!(AGENT_TOOLS.len() <= MAX_AGENT_TOOLS);
+        // 画面側だけで増やすのも防ぐ
+        let js = include_str!("../../web/assets/webmcp.js");
+        let named = js.matches("name: \"yomu_").count();
+        assert_eq!(named, AGENT_TOOLS.len());
     }
 
     #[test]

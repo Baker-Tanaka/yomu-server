@@ -49,17 +49,17 @@ fn open(state: &AppState, user_id: i64, stored: &str) -> Option<String> {
         .map(|s| s.expose().to_string())
 }
 
-type Row = (i64, String, String, String, i64, String);
+type Row = (i64, String, String, String, i64, String, i64);
 
-async fn list(pool: &SqlitePool, user_id: i64) -> sqlx::Result<WatchesResponse> {
+pub(crate) async fn list(pool: &SqlitePool, user_id: i64) -> sqlx::Result<WatchesResponse> {
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id, name, queries, webhook, checked_at, last_error FROM watches WHERE user_id = ? ORDER BY id",
+        "SELECT id, name, queries, webhook, checked_at, last_error, sheaf_id FROM watches WHERE user_id = ? ORDER BY id",
     )
     .bind(user_id)
     .fetch_all(pool)
     .await?;
     let mut watches = Vec::new();
-    for (id, name, queries, webhook, checked_at, last_error) in rows {
+    for (id, name, queries, webhook, checked_at, last_error, sheaf_id) in rows {
         let items: Vec<(String, i64, bool)> = sqlx::query_as(
             "SELECT json, found_at, seen FROM watch_items WHERE watch_id = ? ORDER BY found_at DESC, paper_id DESC",
         )
@@ -73,6 +73,7 @@ async fn list(pool: &SqlitePool, user_id: i64) -> sqlx::Result<WatchesResponse> 
             teams: !webhook.is_empty(),
             checked_at,
             last_error,
+            sheaf_id,
             items: items
                 .into_iter()
                 .filter_map(|(j, found_at, seen)| {
@@ -103,6 +104,7 @@ pub async fn post_watch(
     body: Result<Json<WatchPut>, JsonRejection>,
 ) -> AppResult<Json<WatchesResponse>> {
     let w = clean_watch(&json_body(body)?).map_err(AppError::BadRequest)?;
+    own_sheaf(&state.db, user.id, w.sheaf_id).await?;
     let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM watches WHERE user_id = ?")
         .bind(user.id)
         .fetch_one(&state.db)
@@ -114,13 +116,14 @@ pub async fn post_watch(
     }
     let queries = serde_json::to_string(&w.queries).map_err(|e| AppError::Internal(e.into()))?;
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO watches (user_id, name, queries, webhook, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id",
+        "INSERT INTO watches (user_id, name, queries, webhook, created_at, sheaf_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(user.id)
     .bind(&w.name)
     .bind(queries)
     .bind(seal(&state, user.id, w.webhook.as_deref().unwrap_or(""))?)
     .bind(now_secs())
+    .bind(w.sheaf_id)
     .fetch_one(&state.db)
     .await?;
     check(&state, id).await?;
@@ -136,21 +139,32 @@ pub async fn put_watch(
 ) -> AppResult<Json<WatchesResponse>> {
     let w = clean_watch(&json_body(body)?).map_err(AppError::BadRequest)?;
     own(&state.db, user.id, id).await?;
+    own_sheaf(&state.db, user.id, w.sheaf_id).await?;
     let queries = serde_json::to_string(&w.queries).map_err(|e| AppError::Internal(e.into()))?;
     let webhook = match &w.webhook {
         Some(u) => Some(seal(&state, user.id, u)?),
         None => None,
     };
     sqlx::query(
-        "UPDATE watches SET name = ?, queries = ?, webhook = COALESCE(?, webhook) WHERE id = ?",
+        "UPDATE watches SET name = ?, queries = ?, webhook = COALESCE(?, webhook), sheaf_id = ? WHERE id = ?",
     )
     .bind(&w.name)
     .bind(queries)
     .bind(webhook)
+    .bind(w.sheaf_id)
     .bind(id)
     .execute(&state.db)
     .await?;
     Ok(Json(list(&state.db, user.id).await?))
+}
+
+/// 結びつける Sheaf が自分のものか（0 は「無し」）。
+async fn own_sheaf(pool: &SqlitePool, user_id: i64, sheaf: i64) -> AppResult<()> {
+    if sheaf == 0 {
+        return Ok(());
+    }
+    let mut conn = pool.acquire().await?;
+    crate::sheaves::check_owner(&mut conn, user_id, sheaf).await
 }
 
 async fn own(pool: &SqlitePool, user_id: i64, id: i64) -> AppResult<()> {

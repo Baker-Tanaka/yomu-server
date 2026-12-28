@@ -5,7 +5,7 @@
 //! - 論文は鍵と、紐づけたときの題名を持つ。マイライブラリから外しても残る。見られなくなった PDF は出さない
 //! - ツリー・系統図が消えたら、紐づけも消す（`forget`）
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
@@ -80,7 +80,11 @@ async fn check_papers(
 }
 
 /// 自分の Sheaf か（ほかの人のものは、あることも知らせない）。
-async fn check_owner(conn: &mut sqlx::SqliteConnection, uid: i64, id: i64) -> AppResult<()> {
+pub(crate) async fn check_owner(
+    conn: &mut sqlx::SqliteConnection,
+    uid: i64,
+    id: i64,
+) -> AppResult<()> {
     let own: Option<i64> = sqlx::query_scalar("SELECT 1 FROM sheaves WHERE id = ? AND user_id = ?")
         .bind(id)
         .bind(uid)
@@ -90,35 +94,86 @@ async fn check_owner(conn: &mut sqlx::SqliteConnection, uid: i64, id: i64) -> Ap
         .ok_or_else(|| AppError::NotFound("その Sheaf はありません".into()))
 }
 
+/// 見られる Sheaf か: 自分のものか、共有の範囲に入っているもの（?1 が見る人）。
+const VISIBLE: &str = "(s.user_id = ?1 OR (s.shared <> 0 AND (
+    NOT EXISTS (SELECT 1 FROM sheaf_groups g WHERE g.sheaf_id = s.id)
+    OR EXISTS (SELECT 1 FROM sheaf_groups g JOIN group_members m ON m.group_id = g.group_id
+               WHERE g.sheaf_id = s.id AND m.user_id = ?1))))";
+
+/// 見られる Sheaf の持ち主（見られなければ、あることも知らせない）。
+pub(crate) async fn owner_of(pool: &SqlitePool, user: &CurrentUser, id: i64) -> AppResult<i64> {
+    let owner: Option<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT s.user_id FROM sheaves s WHERE s.id = ?2 AND {VISIBLE}"
+    )))
+    .bind(user.id)
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    owner.ok_or_else(|| AppError::NotFound("その Sheaf はありません".into()))
+}
+
+/// 1 つの Sheaf の論文の鍵（社外秘のものも入る。持ち主の処理で使う）。
+pub(crate) async fn paper_keys(pool: &SqlitePool, id: i64) -> sqlx::Result<HashSet<String>> {
+    let keys: Vec<String> =
+        sqlx::query_scalar("SELECT item_key FROM sheaf_papers WHERE sheaf_id = ?")
+            .bind(id)
+            .fetch_all(pool)
+            .await?;
+    Ok(keys.into_iter().collect())
+}
+
+#[derive(sqlx::FromRow)]
+struct SheafRow {
+    id: i64,
+    user_id: i64,
+    owner: String,
+    name: String,
+    note: String,
+    updated_at: i64,
+    ai: bool,
+    shared: bool,
+}
+
 type PaperRow = (i64, String, String, String, String, i64);
 
-/// 自分の Sheaf（最後に変えた順）。
+/// 見られる Sheaf（自分のものを、最後に変えた順。そのあとに共有されたもの）。
 pub async fn list(pool: &SqlitePool, user: &CurrentUser) -> AppResult<Vec<SheafInfo>> {
-    let rows: Vec<(i64, String, String, i64)> = sqlx::query_as(
-        "SELECT id, name, note, updated_at FROM sheaves WHERE user_id = ? ORDER BY updated_at DESC, id DESC",
-    )
+    let rows: Vec<SheafRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT s.id, s.user_id, COALESCE(u.name, '') AS owner, s.name, s.note, s.updated_at, s.ai <> 0 AS ai,
+                s.shared <> 0 AS shared
+         FROM sheaves s LEFT JOIN users u ON u.id = s.user_id WHERE {VISIBLE}
+         ORDER BY (s.user_id <> ?1), s.updated_at DESC, s.id DESC"
+    )))
     .bind(user.id)
     .fetch_all(pool)
     .await?;
     if rows.is_empty() {
         return Ok(Vec::new());
     }
+    let ids = serde_json::to_string(&rows.iter().map(|r| r.id).collect::<Vec<_>>())
+        .map_err(|e| AppError::Internal(e.into()))?;
     let links: Vec<(i64, String, i64)> = sqlx::query_as(
-        "SELECT sheaf_id, kind, ref_id FROM sheaf_items WHERE user_id = ? ORDER BY id",
+        "SELECT sheaf_id, kind, ref_id FROM sheaf_items WHERE sheaf_id IN (SELECT value FROM json_each(?)) ORDER BY id",
     )
-    .bind(user.id)
+    .bind(&ids)
+    .fetch_all(pool)
+    .await?;
+    let groups: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT sheaf_id, group_id FROM sheaf_groups WHERE sheaf_id IN (SELECT value FROM json_each(?)) ORDER BY group_id",
+    )
+    .bind(&ids)
     .fetch_all(pool)
     .await?;
     let visible = visible_entries(pool, user).await?;
     // 期限が過ぎた・消した PDF は、題名も出さない
     let papers: Vec<PaperRow> = sqlx::query_as(
         "SELECT p.sheaf_id, p.item_key, p.title, p.authors, p.url, p.added_at FROM sheaf_papers p
-         WHERE p.user_id = ? AND (p.item_key NOT LIKE 'pdf:%' OR EXISTS (
+         WHERE p.sheaf_id IN (SELECT value FROM json_each(?)) AND (p.item_key NOT LIKE 'pdf:%' OR EXISTS (
              SELECT 1 FROM pdf_docs d WHERE d.user_id = p.user_id AND 'pdf:' || d.sha256 = p.item_key
                AND (d.expires_at IS NULL OR d.expires_at > unixepoch())))
          ORDER BY p.id DESC",
     )
-    .bind(user.id)
+    .bind(&ids)
     .fetch_all(pool)
     .await?;
     let mut by_sheaf: HashMap<i64, Vec<SheafPaper>> = HashMap::new();
@@ -131,21 +186,45 @@ pub async fn list(pool: &SqlitePool, user: &CurrentUser) -> AppResult<Vec<SheafI
             added_at,
         });
     }
+    let mut hidden: HashMap<i64, HashSet<String>> = HashMap::new();
+    for r in rows.iter().filter(|r| r.user_id != user.id) {
+        if let std::collections::hash_map::Entry::Vacant(e) = hidden.entry(r.user_id) {
+            e.insert(crate::agent::hidden(pool, r.user_id).await?);
+        }
+    }
+    let mut drafts = crate::sheaf_draft::marks(pool, user.id).await?;
     Ok(rows
         .into_iter()
-        .map(|(id, name, note, updated_at)| {
+        .map(|r| {
+            let mine = r.user_id == user.id;
             let items: Vec<SheafItem> = links
                 .iter()
-                .filter(|l| l.0 == id)
+                .filter(|l| l.0 == r.id)
                 .filter_map(|l| SheafKind::parse(&l.1).map(|kind| SheafItem { kind, id: l.2 }))
+                // 0 は「見ている人のマイツリー」なので、ほかの人の Sheaf では出さない
+                .filter(|i| mine || i.id != 0)
                 .collect();
+            let mut papers = by_sheaf.remove(&r.id).unwrap_or_default();
+            if let Some(h) = hidden.get(&r.user_id).filter(|_| !mine) {
+                papers.retain(|p| !h.contains(&p.key));
+            }
             SheafInfo {
-                id,
-                name,
-                note,
+                id: r.id,
+                name: r.name,
+                note: r.note,
                 items: resolve(&items, &visible),
-                papers: by_sheaf.remove(&id).unwrap_or_default(),
-                updated_at,
+                papers,
+                updated_at: r.updated_at,
+                mine,
+                owner: r.owner,
+                ai: mine && r.ai,
+                shared: r.shared,
+                groups: groups
+                    .iter()
+                    .filter(|g| mine && g.0 == r.id)
+                    .map(|g| g.1)
+                    .collect(),
+                draft: drafts.remove(&r.id),
             }
         })
         .collect())
@@ -199,6 +278,10 @@ pub async fn update(
         )));
     }
     let papers = check_papers(pool, user.id, &req.add_papers).await?;
+    let groups = match &req.groups {
+        Some(g) => Some(crate::groups::check_scope(pool, user, g).await?),
+        None => None,
+    };
     if !req.add.is_empty() {
         let visible = visible_entries(pool, user).await?;
         if resolve(&req.add, &visible).len() != req.add.len() {
@@ -210,14 +293,30 @@ pub async fn update(
     let mut tx = pool.begin().await?;
     check_owner(&mut tx, user.id, id).await?;
     sqlx::query(
-        "UPDATE sheaves SET name = COALESCE(?, name), note = COALESCE(?, note), updated_at = ? WHERE id = ?",
+        "UPDATE sheaves SET name = COALESCE(?, name), note = COALESCE(?, note), ai = COALESCE(?, ai),
+            shared = COALESCE(?, shared), updated_at = ? WHERE id = ?",
     )
     .bind(name)
     .bind(note)
+    .bind(req.ai)
+    .bind(req.shared)
     .bind(now_secs())
     .bind(id)
     .execute(&mut *tx)
     .await?;
+    if let Some(groups) = groups {
+        sqlx::query("DELETE FROM sheaf_groups WHERE sheaf_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        for g in groups {
+            sqlx::query("INSERT INTO sheaf_groups (sheaf_id, group_id) VALUES (?, ?)")
+                .bind(id)
+                .bind(g)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
     for item in &req.remove {
         sqlx::query("DELETE FROM sheaf_items WHERE sheaf_id = ? AND kind = ? AND ref_id = ?")
             .bind(id)
@@ -287,6 +386,10 @@ pub async fn delete(pool: &SqlitePool, uid: i64, id: i64) -> AppResult<()> {
     for sql in [
         "DELETE FROM sheaf_items WHERE sheaf_id = ?",
         "DELETE FROM sheaf_papers WHERE sheaf_id = ?",
+        "DELETE FROM sheaf_drafts WHERE sheaf_id = ?",
+        "DELETE FROM sheaf_groups WHERE sheaf_id = ?",
+        "UPDATE watches SET sheaf_id = 0 WHERE sheaf_id = ?",
+        "UPDATE researches SET sheaf_id = 0 WHERE sheaf_id = ?",
         "DELETE FROM sheaves WHERE id = ?",
     ] {
         sqlx::query(sql).bind(id).execute(&mut *tx).await?;
@@ -353,310 +456,5 @@ pub async fn delete_handler(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::groups::tests::{pool, user};
-    use paper_reader_shared::library::TreeUpdate;
-
-    fn named(name: &str) -> SheafPut {
-        SheafPut {
-            name: name.into(),
-            note: String::new(),
-        }
-    }
-
-    fn tree(id: i64) -> SheafItem {
-        SheafItem {
-            kind: SheafKind::Tree,
-            id,
-        }
-    }
-
-    fn add(items: &[SheafItem]) -> SheafUpdate {
-        SheafUpdate {
-            add: items.to_vec(),
-            ..Default::default()
-        }
-    }
-
-    async fn chart(pool: &SqlitePool, owner: i64, title: &str) -> SheafItem {
-        let id = sqlx::query_scalar(
-            "INSERT INTO lineage_charts (owner_id, title, xml, papers, created_at, updated_at)
-             VALUES (?, ?, '', 2, 0, 0) RETURNING id",
-        )
-        .bind(owner)
-        .bind(title)
-        .fetch_one(pool)
-        .await
-        .unwrap();
-        SheafItem {
-            kind: SheafKind::Lineage,
-            id,
-        }
-    }
-
-    fn titles(s: &SheafInfo) -> Vec<&str> {
-        s.items.iter().map(|i| i.title.as_str()).collect()
-    }
-
-    #[tokio::test]
-    async fn trees_and_charts_are_linked_to_several_sheaves_and_unlinked() {
-        let pool = pool().await;
-        let me = user(1, false);
-        let t = crate::trees::create_tree(&pool, 1, "VLA").await.unwrap();
-        let c = chart(&pool, 1, "系統").await;
-        let a = create(&pool, 1, &named(" 調査 A ")).await.unwrap();
-        let b = create(&pool, 1, &named("調査 B")).await.unwrap();
-        update(&pool, &me, a, &add(&[c, tree(t), tree(0)]))
-            .await
-            .unwrap();
-        // 同じものをもう一度紐づけても増えない
-        update(&pool, &me, a, &add(&[tree(t)])).await.unwrap();
-        update(&pool, &me, b, &add(&[tree(t)])).await.unwrap();
-        let all = list(&pool, &me).await.unwrap();
-        let of = |id: i64| all.iter().find(|s| s.id == id).unwrap();
-        assert_eq!(of(a).name, "調査 A");
-        assert_eq!(titles(of(a)), ["系統", "VLA", "マイツリー"]);
-        assert_eq!(titles(of(b)), ["VLA"]);
-
-        let req = SheafUpdate {
-            name: Some("改名".into()),
-            note: Some("メモ".into()),
-            remove: vec![c],
-            ..Default::default()
-        };
-        update(&pool, &me, a, &req).await.unwrap();
-        let all = list(&pool, &me).await.unwrap();
-        let s = all.iter().find(|s| s.id == a).unwrap();
-        assert_eq!((s.name.as_str(), s.note.as_str()), ("改名", "メモ"));
-        assert_eq!(titles(s), ["VLA", "マイツリー"]);
-
-        // Sheaf を消してもツリーは残る
-        delete(&pool, 1, a).await.unwrap();
-        assert_eq!(list(&pool, &me).await.unwrap().len(), 1);
-        assert!(crate::trees::check_own_tree(&pool, 1, t).await.is_ok());
-        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sheaf_items WHERE sheaf_id = ?")
-            .bind(a)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(left, 0);
-    }
-
-    fn paper(key: &str, title: &str) -> SheafPaper {
-        SheafPaper {
-            key: key.into(),
-            title: title.into(),
-            ..Default::default()
-        }
-    }
-
-    fn add_papers(papers: &[SheafPaper]) -> SheafUpdate {
-        SheafUpdate {
-            add_papers: papers.to_vec(),
-            ..Default::default()
-        }
-    }
-
-    fn keys(s: &SheafInfo) -> Vec<&str> {
-        s.papers.iter().map(|p| p.key.as_str()).collect()
-    }
-
-    #[tokio::test]
-    async fn papers_are_linked_to_several_sheaves_and_survive_the_library() {
-        let pool = pool().await;
-        let me = user(1, false);
-        let a = create(&pool, 1, &named("A")).await.unwrap();
-        let b = create(&pool, 1, &named("B")).await.unwrap();
-        crate::my_library::put_item(&pool, 1, "1706.03762", "Attention", &["V".into()], 10)
-            .await
-            .unwrap();
-        let two = [
-            paper("1706.03762", "ちがう題名"),
-            paper("1512.03385", "ResNet"),
-        ];
-        update(&pool, &me, a, &add_papers(&two)).await.unwrap();
-        // もう一度入れても増えない
-        update(&pool, &me, a, &add_papers(&two[..1])).await.unwrap();
-        update(&pool, &me, b, &add_papers(&two[..1])).await.unwrap();
-        let all = list(&pool, &me).await.unwrap();
-        let of = |id: i64| all.iter().find(|s| s.id == id).unwrap();
-        assert_eq!(keys(of(a)), ["1512.03385", "1706.03762"]);
-        // マイライブラリの題名・著者を使う
-        assert_eq!(of(b).papers[0].title, "Attention");
-        assert_eq!(of(b).papers[0].authors, ["V"]);
-        assert!(of(b).has_paper("1706.03762v5") && !of(b).has_paper("1512.03385"));
-        // マイライブラリから外しても、Sheaf には残る
-        crate::my_library::delete_item(&pool, 1, "1706.03762")
-            .await
-            .unwrap();
-        let req = SheafUpdate {
-            remove_papers: vec!["1512.03385".into()],
-            ..Default::default()
-        };
-        update(&pool, &me, a, &req).await.unwrap();
-        delete(&pool, 1, b).await.unwrap();
-        let all = list(&pool, &me).await.unwrap();
-        assert_eq!(keys(&all[0]), ["1706.03762"]);
-        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sheaf_papers")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(left, 1);
-    }
-
-    #[tokio::test]
-    async fn only_readable_papers_are_linked_and_shown() {
-        let pool = pool().await;
-        let me = user(1, false);
-        let a = create(&pool, 1, &named("A")).await.unwrap();
-        let pdf = format!("pdf:{}", "a".repeat(64));
-        let web = paper_reader_shared::mylib::article_key("https://example.com/x");
-        // 持っていない PDF・登録していない記事・題名の無い論文・壊れた ID は入らず、一緒に頼んだものも入らない
-        for bad in [
-            paper(&pdf, "PDF"),
-            paper(&web, "記事"),
-            paper("1512.03385", " "),
-            paper("../etc", "x"),
-        ] {
-            let req = add_papers(&[paper("1706.03762", "ok"), bad]);
-            assert!(update(&pool, &me, a, &req).await.is_err());
-        }
-        assert!(list(&pool, &me).await.unwrap()[0].papers.is_empty());
-        // 記事は、マイライブラリの URL を使う（画面から来た URL は使わない）
-        crate::my_library::put_article(&pool, 1, &web, "記事", "https://example.com/x", 10)
-            .await
-            .unwrap();
-        let fake = SheafPaper {
-            url: "javascript:alert(1)".into(),
-            ..paper(&web, "記事")
-        };
-        update(&pool, &me, a, &add_papers(&[fake])).await.unwrap();
-        assert_eq!(
-            list(&pool, &me).await.unwrap()[0].papers[0].url,
-            "https://example.com/x"
-        );
-        // 期限が過ぎた PDF は、題名も出さない
-        sqlx::query(
-            "INSERT INTO sheaf_papers (sheaf_id, user_id, item_key, title, added_at) VALUES (?, 1, ?, 'ひみつ', 0)",
-        )
-        .bind(a)
-        .bind(&pdf)
-        .execute(&pool)
-        .await
-        .unwrap();
-        assert_eq!(list(&pool, &me).await.unwrap()[0].papers.len(), 1);
-        // ほかの人の Sheaf には入れられない
-        let other = user(2, false);
-        let req = add_papers(&[paper("1706.03762", "x")]);
-        assert!(update(&pool, &other, a, &req).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn the_number_of_papers_is_capped() {
-        let pool = pool().await;
-        let me = user(1, false);
-        let a = create(&pool, 1, &named("A")).await.unwrap();
-        let many: Vec<SheafPaper> = (0..MAX_SHEAF_PAPERS + 1)
-            .map(|i| paper(&format!("2301.{i:05}"), "t"))
-            .collect();
-        assert!(update(&pool, &me, a, &add_papers(&many)).await.is_err());
-        for part in many[..MAX_SHEAF_PAPERS].chunks(MAX_SHEAF_PAPERS_AT_ONCE) {
-            update(&pool, &me, a, &add_papers(part)).await.unwrap();
-        }
-        let last = &many[MAX_SHEAF_PAPERS..];
-        assert!(update(&pool, &me, a, &add_papers(last)).await.is_err());
-        assert_eq!(
-            list(&pool, &me).await.unwrap()[0].papers.len(),
-            MAX_SHEAF_PAPERS
-        );
-    }
-
-    #[tokio::test]
-    async fn sheaves_belong_to_their_owner() {
-        let pool = pool().await;
-        let (me, other) = (user(1, false), user(2, false));
-        let a = create(&pool, 1, &named("A")).await.unwrap();
-        assert!(list(&pool, &other).await.unwrap().is_empty());
-        let rename = SheafUpdate {
-            name: Some("x".into()),
-            ..Default::default()
-        };
-        assert!(update(&pool, &other, a, &rename).await.is_err());
-        assert!(update(&pool, &other, a, &add(&[tree(0)])).await.is_err());
-        assert!(delete(&pool, 2, a).await.is_err());
-        let mine = list(&pool, &me).await.unwrap();
-        assert_eq!((mine[0].name.as_str(), mine[0].items.len()), ("A", 0));
-    }
-
-    #[tokio::test]
-    async fn only_visible_things_are_linked_and_shown() {
-        let pool = pool().await;
-        let me = user(1, false);
-        let a = create(&pool, 1, &named("A")).await.unwrap();
-        let t = crate::trees::create_tree(&pool, 2, "ひみつ").await.unwrap();
-        let c = chart(&pool, 2, "ひみつの図").await;
-        for item in [tree(t), c, tree(999)] {
-            assert!(update(&pool, &me, a, &add(&[item])).await.is_err());
-        }
-        let share = |on: bool| TreeUpdate {
-            shared: Some(on),
-            ..Default::default()
-        };
-        let owner = user(2, false);
-        crate::trees::update_tree(&pool, &owner, t, &share(true))
-            .await
-            .unwrap();
-        update(&pool, &me, a, &add(&[tree(t)])).await.unwrap();
-        assert_eq!(titles(&list(&pool, &me).await.unwrap()[0]), ["ひみつ"]);
-        // 共有が止まったら題名も出さず、戻せばまた出る
-        crate::trees::update_tree(&pool, &owner, t, &share(false))
-            .await
-            .unwrap();
-        assert!(list(&pool, &me).await.unwrap()[0].items.is_empty());
-        crate::trees::update_tree(&pool, &owner, t, &share(true))
-            .await
-            .unwrap();
-        assert_eq!(list(&pool, &me).await.unwrap()[0].items.len(), 1);
-    }
-
-    #[tokio::test]
-    async fn deleting_a_tree_or_chart_removes_the_link() {
-        let pool = pool().await;
-        let me = user(1, false);
-        let t = crate::trees::create_tree(&pool, 1, "T").await.unwrap();
-        let c = chart(&pool, 1, "C").await;
-        let a = create(&pool, 1, &named("A")).await.unwrap();
-        update(&pool, &me, a, &add(&[tree(t), c])).await.unwrap();
-        crate::trees::delete_tree(&pool, 1, t).await.unwrap();
-        crate::lineage::delete_chart(&pool, 1, c.id).await.unwrap();
-        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sheaf_items")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(left, 0);
-    }
-
-    #[tokio::test]
-    async fn bad_requests_change_nothing_and_counts_are_capped() {
-        let pool = pool().await;
-        let me = user(1, false);
-        assert!(create(&pool, 1, &named(" ")).await.is_err());
-        let a = create(&pool, 1, &named("A")).await.unwrap();
-        // 途中で断られたら、名前も変えない
-        let req = SheafUpdate {
-            name: Some("B".into()),
-            add: vec![tree(999)],
-            ..Default::default()
-        };
-        assert!(update(&pool, &me, a, &req).await.is_err());
-        assert_eq!(list(&pool, &me).await.unwrap()[0].name, "A");
-        let many = vec![tree(0); MAX_SHEAF_ITEMS + 1];
-        assert!(update(&pool, &me, a, &add(&many)).await.is_err());
-        for i in 1..MAX_SHEAVES {
-            create(&pool, 1, &named(&format!("S{i}"))).await.unwrap();
-        }
-        assert!(create(&pool, 1, &named("多すぎ")).await.is_err());
-        assert!(create(&pool, 2, &named("別の人")).await.is_ok());
-    }
-}
+#[path = "sheaves_tests.rs"]
+mod tests;

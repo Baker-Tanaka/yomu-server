@@ -116,6 +116,7 @@ pub fn send_chat(this: &SharedRef, ctx: &egui::Context, question: &str) -> bool 
             .collect();
         let style = s.explain.style;
         let web_available = matches!(&s.health, HealthStatus::Ok(h) if h.web_search);
+        let key = s.item_key().unwrap_or_default();
         let chat = &mut s.explain.chat;
         chat.abort();
         chat.pending_sources.clear();
@@ -138,6 +139,7 @@ pub fn send_chat(this: &SharedRef, ctx: &egui::Context, question: &str) -> bool 
             style,
             messages: recent_chat_messages(&chat.turns).to_vec(),
             web_search: web_available && chat.web_search,
+            key,
         };
         (req, chat.seq, signal)
     };

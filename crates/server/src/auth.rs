@@ -351,6 +351,8 @@ const PERSONAL_TABLES: &[&str] = &[
     "my_library",
     "paper_tags",
     "tag_notes",
+    "paper_secrecy",
+    "share_viewers",
 ];
 
 /// `PERSONAL_TABLES` に入れない、利用者の列を持つテーブルと、利用者を消したときの扱い。
@@ -364,6 +366,7 @@ const OTHER_USER_TABLES: &[(&str, &str)] = &[
         "shares",
         "公開を取り消し、記録は残す（取り込んだ人の手元のものは消さない）",
     ),
+    ("audit_log", "残す（監査の記録。設定の日数で消える）"),
     (
         "stored_issues",
         "残す（ログイン中の全員が見る Issue の記録）",
@@ -512,6 +515,11 @@ pub async fn require_login(
     mut req: Request,
     next: Next,
 ) -> Response {
+    // 操作の記録: 記録する要求だけ、終わってから 1 件書く（audit.rs）
+    let path = req.uri().path().trim_start_matches("/api").to_string();
+    let method = req.method().clone();
+    let action = paper_reader_shared::governance::audit_action(method.as_str(), &path);
+    let query = action.and_then(|_| req.uri().query().map(str::to_string));
     let user = match session_token(req.headers()) {
         Some(token) => match user_by_session(&state.db, &token).await {
             Ok(u) => u,
@@ -519,6 +527,7 @@ pub async fn require_login(
         },
         None => None,
     };
+    let actor = user.as_ref().map(|u| (u.id, u.name.clone()));
     match user {
         Some(user) => {
             // アクセス数（#83）: 開いた回数は /api/auth/me で数える
@@ -530,7 +539,39 @@ pub async fn require_login(
         None if is_public(req.uri().path()) => {}
         None => return not_logged_in().into_response(),
     }
-    next.run(req).await
+    let Some(action) = action else {
+        return next.run(req).await;
+    };
+    let (resp, note) = crate::audit::scope(next.run(req)).await;
+    let status = resp.status().as_u16();
+    let (id, name, action, target) = match (action, actor) {
+        // ログインの前なので、利用者はハンドラが知らせた名前で残す
+        ("login", _) => {
+            let action = if status < 400 {
+                "login"
+            } else {
+                "login_failed"
+            };
+            (
+                LEGACY_USER_ID,
+                note.unwrap_or_default(),
+                action,
+                String::new(),
+            )
+        }
+        (_, Some((id, name))) => {
+            let target = note.unwrap_or_else(|| {
+                crate::audit::default_target(method.as_str(), &path, query.as_deref())
+            });
+            (id, name, action, target)
+        }
+        (_, None) => {
+            let target = crate::audit::default_target(method.as_str(), &path, None);
+            (LEGACY_USER_ID, String::new(), action, target)
+        }
+    };
+    crate::audit::record(&state.db, id, &name, action, &target, status).await;
+    resp
 }
 
 // ───────────── ハンドラ ─────────────
@@ -592,6 +633,11 @@ pub async fn post_login(
             .bind(&name)
             .fetch_optional(&state.db)
             .await?;
+    // 操作の記録に残す名前。登録の無い名前は残さない（利用者名の欄に打ったパスワードなどを残さないため）
+    crate::audit::note(match &row {
+        Some((_, name, _, _)) => name.as_str(),
+        None => "（登録の無い利用者名）",
+    });
     let ok = match &row {
         Some((_, _, _, hash)) => check_password(req.password, hash.clone()).await?,
         None => {

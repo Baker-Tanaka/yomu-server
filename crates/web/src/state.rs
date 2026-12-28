@@ -302,6 +302,21 @@ impl Shared {
         let pdf_id = paper_reader_shared::pdf::pdf_id_of(id)?;
         self.pdf_share.clone().filter(|(i, _, _)| *i == pdf_id)
     }
+
+    /// 表示中の論文・PDF の鍵（タグ・メモ・区分と同じ形）。
+    pub fn item_key(&self) -> Option<String> {
+        let (id, _) = self.paper_ref()?;
+        if paper_reader_shared::pdf::pdf_id_of(&id).is_none() {
+            return Some(
+                paper_reader_shared::library::arxiv_base_id(&id)
+                    .unwrap_or(&id)
+                    .to_string(),
+            );
+        }
+        let (_, key, _) = self.current_pdf_share()?;
+        paper_reader_shared::pdf::is_share_key(&key)
+            .then(|| paper_reader_shared::mylib::pdf_tag_key(&key))
+    }
 }
 
 /// サーバーと LLM の疎通を確認する。

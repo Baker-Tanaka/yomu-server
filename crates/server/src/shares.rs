@@ -12,6 +12,7 @@ use axum::Json;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
+use paper_reader_shared::governance::check_share;
 use paper_reader_shared::publish::{
     MAX_SHARE_NOTE_CHARS, MAX_SHARES_PER_USER, PublishKind, ShareDeleteQuery, SharePut,
     SharePutResponse, SharedEntry, SharesResponse,
@@ -40,6 +41,9 @@ type Row = (
     bool,
     i64,
     Option<String>,
+    Option<i64>,
+    bool,
+    i64,
 );
 
 /// `GET /api/shares` — 全員に公開されているもの（取り消していないもの）と、自分のリンクだけの共有。新しい順。
@@ -54,9 +58,10 @@ pub async fn get_shares(
 
 pub async fn list(pool: &SqlitePool, uid: i64) -> sqlx::Result<Vec<SharedEntry>> {
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT s.id, s.kind, s.ref_id, s.title, s.authors, s.note, s.owner_id, s.listed, s.created_at, u.name
+        "SELECT s.id, s.kind, s.ref_id, s.title, s.authors, s.note, s.owner_id, s.listed, s.created_at, u.name, s.expires_at, s.meta_only,
+                (SELECT COUNT(*) FROM share_viewers v WHERE v.share_id = s.id)
          FROM shares s LEFT JOIN users u ON u.id = s.owner_id
-         WHERE s.revoked_at IS NULL AND (s.owner_id = ?1 OR (s.listed = 1 AND (
+         WHERE s.revoked_at IS NULL AND (s.owner_id = ?1 OR (s.listed = 1 AND (s.expires_at IS NULL OR s.expires_at > ?3) AND (
                  NOT EXISTS (SELECT 1 FROM share_groups sg WHERE sg.share_id = s.id)
                  OR EXISTS (SELECT 1 FROM share_groups sg
                             JOIN group_members gm ON gm.group_id = sg.group_id
@@ -65,6 +70,7 @@ pub async fn list(pool: &SqlitePool, uid: i64) -> sqlx::Result<Vec<SharedEntry>>
     )
     .bind(uid)
     .bind(LIST_LIMIT)
+    .bind(now_secs())
     .fetch_all(pool)
     .await?;
     // 見せているグループの名前（#101）
@@ -77,7 +83,21 @@ pub async fn list(pool: &SqlitePool, uid: i64) -> sqlx::Result<Vec<SharedEntry>>
     Ok(rows
         .into_iter()
         .filter_map(
-            |(id, kind, ref_id, title, authors, note, owner_id, listed, created_at, owner)| {
+            |(
+                id,
+                kind,
+                ref_id,
+                title,
+                authors,
+                note,
+                owner_id,
+                listed,
+                created_at,
+                owner,
+                expires_at,
+                meta_only,
+                viewers,
+            )| {
                 Some(SharedEntry {
                     id,
                     kind: PublishKind::parse(&kind)?,
@@ -99,6 +119,9 @@ pub async fn list(pool: &SqlitePool, uid: i64) -> sqlx::Result<Vec<SharedEntry>>
                         .filter(|(sid, _, _)| *sid == id)
                         .map(|(_, _, g)| *g)
                         .collect(),
+                    expires_at,
+                    meta_only,
+                    viewers: (owner_id == uid).then_some(viewers),
                 })
             },
         )
@@ -112,9 +135,33 @@ pub async fn put_share(
     body: Result<Json<SharePut>, JsonRejection>,
 ) -> AppResult<Json<SharePutResponse>> {
     let req = json_body(body)?;
+    crate::audit::note(share_label(&state.db, &req).await?);
     let id = publish_for(&state.db, &user, &req).await?;
     tracing::info!(user = %user.name, kind = req.kind.as_str(), listed = req.listed, "shared");
     Ok(Json(SharePutResponse { id }))
+}
+
+/// 操作の記録に残す、公開の内容。
+async fn share_label(pool: &SqlitePool, req: &SharePut) -> sqlx::Result<String> {
+    let mut names: Vec<String> = Vec::new();
+    for g in &req.groups {
+        let name: Option<String> = sqlx::query_scalar("SELECT name FROM groups WHERE id = ?")
+            .bind(g)
+            .fetch_optional(pool)
+            .await?;
+        names.extend(name);
+    }
+    let scope = match (req.listed, names.is_empty()) {
+        (false, _) => "リンクだけ".to_string(),
+        (true, true) => "全員".to_string(),
+        (true, false) => names.join("・"),
+    };
+    let title = if req.title.trim().is_empty() {
+        &req.ref_id
+    } else {
+        &req.title
+    };
+    Ok(format!("{title}（範囲: {scope}）"))
 }
 
 /// 公開の行と見せる範囲を、1 つのトランザクションで書く（範囲の無い行は「全員に公開」なので、途中の状態を残さない）。
@@ -141,23 +188,44 @@ async fn publish_scoped(
                 return Err(AppError::BadRequest("PDF の共有キーの形が違います".into()));
             }
             // 公開できるのは自分が持っている PDF だけ
-            let own: Option<String> =
-                sqlx::query_scalar("SELECT title FROM pdf_docs WHERE user_id = ? AND sha256 = ?")
-                    .bind(uid)
-                    .bind(&key)
-                    .fetch_optional(pool)
-                    .await?;
-            let Some(own_title) = own else {
+            let own: Option<(String, Option<i64>)> = sqlx::query_as(
+                "SELECT title, expires_at FROM pdf_docs WHERE user_id = ? AND sha256 = ?",
+            )
+            .bind(uid)
+            .bind(&key)
+            .fetch_optional(pool)
+            .await?;
+            let Some((own_title, expires)) = own else {
                 return Err(AppError::NotFound(
                     "その PDF は自分の PDF にありません".into(),
                 ));
             };
+            if expires.is_some() {
+                return Err(AppError::Forbidden(
+                    "期限つきの共有で受け取った PDF は、ほかの人に共有できません".into(),
+                ));
+            }
             let title = Some(clean_text(&req.title, MAX_TITLE_CHARS))
                 .filter(|t| !t.is_empty())
                 .unwrap_or(own_title);
             (key, title)
         }
     };
+    // 情報の区分と、範囲ごとの決まり
+    let key = match req.kind {
+        PublishKind::Paper => ref_id.clone(),
+        PublishKind::Pdf => format!("pdf:{ref_id}"),
+    };
+    let level = crate::secrecy::effective(pool, uid, &key).await?;
+    check_share(level, req.listed, !groups.is_empty()).map_err(AppError::BadRequest)?;
+    let policy = crate::secrecy::policy_for(pool, groups).await?;
+    if req.kind == PublishKind::Pdf && !req.listed && policy.meta_only {
+        return Err(AppError::Forbidden(
+            "このサーバーでは、PDF の中身を全員に渡す共有はできない決まりです。グループを選んで公開してください".into(),
+        ));
+    }
+    let meta_only = req.meta_only || policy.meta_only;
+    let expires_at = policy.days(req.days).map(|d| now_secs() + d * 86_400);
     let authors_json = serde_json::to_string(&authors).map_err(|e| AppError::Internal(e.into()))?;
     let mut tx = pool.begin().await?;
     let existing: Option<i64> = sqlx::query_scalar(
@@ -171,9 +239,11 @@ async fn publish_scoped(
     let id = if let Some(id) = existing {
         // リンクのコピー（listed = false）で、公開済みのものを一覧から外さない。ひとことは空なら残す
         sqlx::query(
-            "UPDATE shares SET title = ?, authors = CASE WHEN ? = '[]' THEN authors ELSE ? END,
-                 note = CASE WHEN ? = '' THEN note ELSE ? END, listed = MAX(listed, ?)
-             WHERE id = ?",
+            "UPDATE shares SET title = ?1, authors = CASE WHEN ?2 = '[]' THEN authors ELSE ?3 END,
+                 note = CASE WHEN ?4 = '' THEN note ELSE ?5 END, listed = MAX(listed, ?6),
+                 expires_at = CASE WHEN ?7 THEN ?8 ELSE expires_at END,
+                 meta_only = CASE WHEN ?7 THEN ?9 ELSE meta_only END
+             WHERE id = ?10",
         )
         .bind(&title)
         .bind(&authors_json)
@@ -181,6 +251,10 @@ async fn publish_scoped(
         .bind(&note)
         .bind(&note)
         .bind(req.listed)
+        // リンクのコピーでは、公開済みのものの期限を変えない
+        .bind(req.listed)
+        .bind(expires_at)
+        .bind(meta_only)
         .bind(id)
         .execute(&mut *tx)
         .await?;
@@ -198,8 +272,8 @@ async fn publish_scoped(
             )));
         }
         sqlx::query_scalar(
-            "INSERT INTO shares (owner_id, kind, ref_id, title, authors, note, listed, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            "INSERT INTO shares (owner_id, kind, ref_id, title, authors, note, listed, created_at, expires_at, meta_only)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         )
         .bind(uid)
         .bind(req.kind.as_str())
@@ -209,6 +283,8 @@ async fn publish_scoped(
         .bind(&note)
         .bind(req.listed)
         .bind(now_secs())
+        .bind(expires_at)
+        .bind(meta_only)
         .fetch_one(&mut *tx)
         .await?
     };
@@ -266,25 +342,109 @@ pub async fn revoke(pool: &SqlitePool, user: &CurrentUser, id: i64) -> AppResult
     Ok(())
 }
 
-/// 共有キーの PDF を取り込んでよいか（取り消していない共有があるか、論文のサイトから取ってきた公開の PDF か）。
-pub async fn pdf_importable(pool: &SqlitePool, key: &str, viewer: i64) -> sqlx::Result<bool> {
+/// PDF を取り込んでよいときの条件。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PdfGrant {
+    /// 中身を開ける期限（None は期限なし）
+    pub expires_at: Option<i64>,
+}
+
+/// 共有の 1 行（持ち主・一覧に出すか・題名だけか・期限・グループを選んであるか・見る人が中身をもらえるグループにいるか）
+type GrantRow = (i64, bool, bool, Option<i64>, bool, bool);
+
+/// 共有キーの PDF を取り込んでよいか（取り消していない・期限内の・中身も渡す共有があるか、論文のサイトから取ってきた公開の PDF か）。
+/// 範囲ごとの決まり・情報の区分は、公開したあとに厳しくなっていても効くよう、ここでも確かめる。
+pub async fn pdf_grant(
+    pool: &SqlitePool,
+    key: &str,
+    viewer: i64,
+) -> sqlx::Result<Option<PdfGrant>> {
+    let fetched: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM pdf_docs WHERE sha256 = ? AND fetched = 1 AND expires_at IS NULL LIMIT 1",
+    )
+    .bind(key)
+    .fetch_optional(pool)
+    .await?;
+    if fetched.is_some() {
+        return Ok(Some(PdfGrant { expires_at: None }));
+    }
     // グループに公開した PDF は、そのグループのメンバーと公開した本人だけが取り込める（#101）
-    let ok: Option<i64> = sqlx::query_scalar(
-        "SELECT 1 WHERE EXISTS (
-             SELECT 1 FROM shares s JOIN pdf_docs d ON d.user_id = s.owner_id AND d.sha256 = s.ref_id
-             WHERE s.kind = 'pdf' AND s.ref_id = ?1 AND s.revoked_at IS NULL
-               AND (s.owner_id = ?2
-                    OR NOT EXISTS (SELECT 1 FROM share_groups sg WHERE sg.share_id = s.id)
-                    OR EXISTS (SELECT 1 FROM share_groups sg
-                               JOIN group_members gm ON gm.group_id = sg.group_id
-                               WHERE sg.share_id = s.id AND gm.user_id = ?2)))
-           OR EXISTS (SELECT 1 FROM pdf_docs WHERE sha256 = ?1 AND fetched = 1)",
+    let rows: Vec<GrantRow> = sqlx::query_as(
+        "SELECT s.owner_id, s.listed, s.meta_only, s.expires_at,
+                EXISTS (SELECT 1 FROM share_groups sg WHERE sg.share_id = s.id),
+                EXISTS (SELECT 1 FROM share_groups sg
+                        JOIN group_members gm ON gm.group_id = sg.group_id
+                        JOIN groups g ON g.id = sg.group_id
+                        WHERE sg.share_id = s.id AND gm.user_id = ?2 AND g.meta_only = 0)
+         FROM shares s JOIN pdf_docs d ON d.user_id = s.owner_id AND d.sha256 = s.ref_id
+         WHERE s.kind = 'pdf' AND s.ref_id = ?1 AND s.revoked_at IS NULL
+           AND (s.expires_at IS NULL OR s.expires_at > ?3)",
     )
     .bind(key)
     .bind(viewer)
-    .fetch_optional(pool)
+    .bind(now_secs())
+    .fetch_all(pool)
     .await?;
-    Ok(ok.is_some())
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let everyone = crate::secrecy::everyone_policy(pool).await?;
+    let level = crate::secrecy::effective(pool, viewer, &format!("pdf:{key}")).await?;
+    let grants = rows
+        .into_iter()
+        .filter(|(owner, listed, meta_only, _, scoped, in_group)| {
+            *owner == viewer
+                || (!meta_only
+                    && check_share(level, *listed, *scoped).is_ok()
+                    && if *scoped {
+                        *in_group
+                    } else {
+                        !everyone.meta_only
+                    })
+        })
+        .map(|(_, _, _, expires_at, _, _)| expires_at);
+    // いくつもあれば、いちばん長く開けるもの（期限なしがあれば期限なし）
+    Ok(grants
+        .reduce(|a, b| match (a, b) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            _ => None,
+        })
+        .map(|expires_at| PdfGrant { expires_at }))
+}
+
+/// 見ている人に見える共有のうち、これを開いたことを残す（公開した人が人数を見る）。
+pub async fn record_viewer(
+    pool: &SqlitePool,
+    viewer: i64,
+    kind: &str,
+    ref_id: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT OR IGNORE INTO share_viewers (share_id, user_id, first_at)
+         SELECT s.id, ?1, ?4 FROM shares s
+         WHERE s.kind = ?2 AND s.ref_id = ?3 AND s.revoked_at IS NULL AND s.owner_id <> ?1
+           AND (s.expires_at IS NULL OR s.expires_at > ?4)
+           AND (NOT EXISTS (SELECT 1 FROM share_groups sg WHERE sg.share_id = s.id)
+                OR EXISTS (SELECT 1 FROM share_groups sg
+                           JOIN group_members gm ON gm.group_id = sg.group_id
+                           WHERE sg.share_id = s.id AND gm.user_id = ?1))",
+    )
+    .bind(viewer)
+    .bind(kind)
+    .bind(ref_id)
+    .bind(now_secs())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) async fn pdf_importable(
+    pool: &SqlitePool,
+    key: &str,
+    viewer: i64,
+) -> sqlx::Result<bool> {
+    Ok(pdf_grant(pool, key, viewer).await?.is_some())
 }
 
 /// 利用者 `user` として公開する（見せるグループは、入っているグループだけ選べる）。
@@ -329,6 +489,8 @@ mod tests {
             note: String::new(),
             listed: true,
             groups: vec![],
+            days: None,
+            meta_only: false,
         }
     }
 
@@ -378,6 +540,8 @@ mod tests {
             note: String::new(),
             listed: false,
             groups: vec![],
+            days: None,
+            meta_only: false,
         };
         assert!(publish(&pool, 2, &put).await.is_err());
         // リンクだけの共有は、本人の一覧にだけ出る
@@ -527,6 +691,8 @@ mod tests {
             note: String::new(),
             listed: true,
             groups: vec![g],
+            days: None,
+            meta_only: false,
         };
         publish_for(&pool, &user(1, false), &put).await.unwrap();
         assert!(pdf_importable(&pool, &key, 2).await.unwrap(), "メンバー");
@@ -558,5 +724,99 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(n, 0);
+    }
+
+    async fn own_pdf(pool: &SqlitePool, uid: i64) -> String {
+        let key = "b".repeat(64);
+        sqlx::query(
+            "INSERT INTO pdf_blobs (sha256, size, data, created_at) VALUES (?, 1, x'25', 0)",
+        )
+        .bind(&key)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO pdf_docs (user_id, title, filename, size, sha256, created_at, fetched) VALUES (?, 'P', 'p.pdf', 1, ?, 0, 0)")
+            .bind(uid)
+            .bind(&key)
+            .execute(pool)
+            .await
+            .unwrap();
+        key
+    }
+
+    fn pdf_put(key: &str) -> SharePut {
+        SharePut {
+            kind: PublishKind::Pdf,
+            ref_id: key.into(),
+            days: Some(7),
+            ..paper(key)
+        }
+    }
+
+    #[tokio::test]
+    async fn expiring_share_gives_an_expiring_copy_that_cannot_be_passed_on() {
+        let pool = pool().await;
+        let key = own_pdf(&pool, 1).await;
+        let id = publish(&pool, 1, &pdf_put(&key)).await.unwrap();
+        let item = crate::pdfs::import_shared(&pool, 2, &key).await.unwrap();
+        assert!(item.expires_at.unwrap() > now_secs() + 6 * 86_400);
+        // 受け取った人は、また別の人には渡せない
+        assert!(publish(&pool, 2, &pdf_put(&key)).await.is_err());
+        // 開いた人の数は公開した本人にだけ見える
+        assert_eq!(list(&pool, 1).await.unwrap()[0].viewers, Some(1));
+        assert_eq!(list(&pool, 2).await.unwrap()[0].viewers, None);
+        // 期限が過ぎると、ほかの人の一覧から消え、新しくは取り込めない
+        sqlx::query("UPDATE shares SET expires_at = 1 WHERE id = ?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(list(&pool, 2).await.unwrap().is_empty());
+        assert!(pdf_grant(&pool, &key, 3).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn meta_only_policy_hides_the_pdf_even_after_publishing() {
+        let pool = pool().await;
+        let key = own_pdf(&pool, 1).await;
+        let g = group_with(&pool, "G", &[1, 2]).await;
+        let mut put = pdf_put(&key);
+        put.groups = vec![g];
+        publish_for(&pool, &user(1, false), &put).await.unwrap();
+        assert!(pdf_grant(&pool, &key, 2).await.unwrap().is_some());
+        // 公開したあとにグループの決まりを「題名だけ」にしても効く
+        sqlx::query("UPDATE groups SET meta_only = 1 WHERE id = ?")
+            .bind(g)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(pdf_grant(&pool, &key, 2).await.unwrap().is_none());
+        assert_eq!(list(&pool, 2).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn raising_secrecy_revokes_shares_it_forbids() {
+        use paper_reader_shared::governance::Secrecy;
+        let pool = pool().await;
+        let key = own_pdf(&pool, 1).await;
+        publish(&pool, 1, &pdf_put(&key)).await.unwrap();
+        let s = crate::secrecy::set(&pool, 1, &format!("pdf:{key}"), Some(Secrecy::Confidential))
+            .await
+            .unwrap();
+        assert_eq!(s.revoked, 1);
+        assert!(publish(&pool, 1, &pdf_put(&key)).await.is_err());
+        // 同じ PDF を持つほかの人にも、厳しいほうが効く
+        assert_eq!(
+            crate::secrecy::effective(&pool, 2, &format!("pdf:{key}"))
+                .await
+                .unwrap(),
+            Some(Secrecy::Confidential)
+        );
+        let g = group_with(&pool, "H", &[1, 2]).await;
+        let mut put = pdf_put(&key);
+        put.groups = vec![g];
+        publish_for(&pool, &user(1, false), &put).await.unwrap();
+        assert!(pdf_grant(&pool, &key, 2).await.unwrap().is_some());
+        assert!(pdf_grant(&pool, &key, 3).await.unwrap().is_none());
     }
 }

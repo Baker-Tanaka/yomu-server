@@ -69,6 +69,9 @@ pub struct MyLibraryResponse {
     /// 生成 AI から取り込んだ経緯（#97。消えないタグ）。キーはタグと同じ
     #[serde(default)]
     pub origins: Vec<(String, Vec<crate::ai_import::PaperOrigin>)>,
+    /// 情報の区分（効いているもの）。キーはタグと同じ
+    #[serde(default)]
+    pub secrecy: Vec<(String, crate::governance::Secrecy)>,
 }
 
 /// `PUT /api/my-library` の body。

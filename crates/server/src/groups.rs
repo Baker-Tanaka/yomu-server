@@ -9,6 +9,7 @@
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
+use paper_reader_shared::governance::SharePolicy;
 use paper_reader_shared::group::{
     GroupInfo, GroupMember, GroupPut, GroupRole, GroupsResponse, MAX_GROUP_MEMBERS, MAX_GROUPS,
     MAX_SHARE_GROUPS, MemberCandidate, MemberPut, can_manage, normalize_group_name,
@@ -201,8 +202,8 @@ pub async fn role_of(
 
 /// 見ている人に見えるグループ（Web アプリのアドミンは全部、ほかは入っているもの）。
 pub async fn list_for(pool: &SqlitePool, user: &CurrentUser) -> sqlx::Result<GroupsResponse> {
-    let groups: Vec<(i64, String)> = sqlx::query_as(
-        "SELECT g.id, g.name FROM groups g
+    let groups: Vec<(i64, String, bool, i64)> = sqlx::query_as(
+        "SELECT g.id, g.name, g.meta_only, g.max_days FROM groups g
          WHERE ?1 = 1 OR EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = ?2)
          ORDER BY g.name COLLATE NOCASE, g.id",
     )
@@ -218,7 +219,7 @@ pub async fn list_for(pool: &SqlitePool, user: &CurrentUser) -> sqlx::Result<Gro
     .await?;
     let out = groups
         .into_iter()
-        .map(|(id, name)| {
+        .map(|(id, name, meta_only, max_days)| {
             let members: Vec<GroupMember> = rows
                 .iter()
                 .filter(|r| r.0 == id)
@@ -241,12 +242,17 @@ pub async fn list_for(pool: &SqlitePool, user: &CurrentUser) -> sqlx::Result<Gro
                 my_role,
                 can_manage: can_manage(user.admin, my_role),
                 members,
+                policy: SharePolicy {
+                    meta_only,
+                    max_days,
+                },
             }
         })
         .collect();
     Ok(GroupsResponse {
         groups: out,
         can_create: user.admin,
+        everyone: crate::secrecy::everyone_policy(pool).await?,
     })
 }
 
@@ -300,7 +306,11 @@ pub async fn get_groups(
 }
 
 /// メンバーを管理できる人か確かめる（Web アプリのアドミンか、そのグループの管理者）。
-async fn authorize(pool: &SqlitePool, user: &CurrentUser, group_id: i64) -> AppResult<()> {
+pub(crate) async fn authorize(
+    pool: &SqlitePool,
+    user: &CurrentUser,
+    group_id: i64,
+) -> AppResult<()> {
     let role = role_of(pool, group_id, user.id).await?;
     if can_manage(user.admin, role) {
         Ok(())

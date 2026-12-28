@@ -398,6 +398,8 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                 note: String::new(),
                 listed: true,
                 groups: vec![],
+                days: None,
+                meta_only: false,
             })
         }
         Some(Action::Unpublish(id)) => crate::library_view::unpublish(shared, &ctx, id),

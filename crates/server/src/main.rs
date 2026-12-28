@@ -1,5 +1,7 @@
 mod ai_import;
+mod app_settings;
 mod arxiv;
+mod audit;
 mod auth;
 mod backup;
 mod bookmark;
@@ -37,6 +39,7 @@ mod read_later;
 mod request_guard;
 mod sanitize;
 mod search;
+mod secrecy;
 mod settings;
 mod shares;
 mod sheaves;
@@ -202,6 +205,7 @@ async fn main() -> Result<()> {
 
     dashboard::spawn_flusher(state.clone());
     backup::spawn_scheduler(state.clone());
+    audit::spawn_pruner(state.clone());
     let app = router(state, &config);
     let listener = tokio::net::TcpListener::bind(config.bind_addr)
         .await
@@ -257,6 +261,14 @@ fn router(state: AppState, config: &Config) -> Router {
             )),
         )
         .route("/dashboard", get(dashboard::get_dashboard))
+        .route("/audit", get(audit::get_audit).put(audit::put_settings))
+        .route("/audit/csv", get(audit::get_csv))
+        .route(
+            "/secrecy",
+            get(secrecy::get_secrecy).put(secrecy::put_secrecy),
+        )
+        .route("/share-policy", put(secrecy::put_everyone))
+        .route("/groups/{id}/policy", put(secrecy::put_group))
         .route("/backup", get(backup::get_backup).put(backup::put_backup))
         .route("/backup/run", post(backup::post_run))
         .route("/groups", get(groups::get_groups).post(groups::post_group))

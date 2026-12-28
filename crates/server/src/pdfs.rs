@@ -32,9 +32,20 @@ use crate::error::{AppError, AppResult};
 /// 一覧に出す最大件数
 const LIST_LIMIT: i64 = 500;
 
-type ItemRow = (i64, String, String, i64, i64, Option<i64>, String);
+type ItemRow = (
+    i64,
+    String,
+    String,
+    i64,
+    i64,
+    Option<i64>,
+    String,
+    Option<i64>,
+);
 
-fn to_item((id, title, filename, size, created_at, last_opened_at, sha256): ItemRow) -> PdfItem {
+fn to_item(
+    (id, title, filename, size, created_at, last_opened_at, sha256, expires_at): ItemRow,
+) -> PdfItem {
     PdfItem {
         id,
         title,
@@ -43,6 +54,7 @@ fn to_item((id, title, filename, size, created_at, last_opened_at, sha256): Item
         created_at,
         last_opened_at,
         share_key: sha256,
+        expires_at,
     }
 }
 
@@ -86,7 +98,7 @@ async fn used_bytes(pool: &SqlitePool) -> sqlx::Result<i64> {
 
 async fn get_item(pool: &SqlitePool, uid: i64, id: i64) -> sqlx::Result<Option<PdfItem>> {
     let row: Option<ItemRow> = sqlx::query_as(
-        "SELECT id, title, filename, size, created_at, last_opened_at, sha256 FROM pdf_docs
+        "SELECT id, title, filename, size, created_at, last_opened_at, sha256, expires_at FROM pdf_docs
          WHERE user_id = ? AND id = ?",
     )
     .bind(uid)
@@ -102,7 +114,7 @@ pub async fn get_list(
     user: CurrentUser,
 ) -> AppResult<Json<PdfListResponse>> {
     let rows: Vec<ItemRow> = sqlx::query_as(
-        "SELECT id, title, filename, size, created_at, last_opened_at, sha256 FROM pdf_docs
+        "SELECT id, title, filename, size, created_at, last_opened_at, sha256, expires_at FROM pdf_docs
          WHERE user_id = ? ORDER BY COALESCE(last_opened_at, created_at) DESC, id DESC LIMIT ?",
     )
     .bind(user.id)
@@ -145,6 +157,7 @@ pub async fn post_upload(
     }
     let filename = clean_title(q.name.rsplit(['/', '\\']).next().unwrap_or(""));
     let title = title_from_filename(&q.name);
+    crate::audit::note(format!("PDF: {title}"));
     let item = store(&state, user.id, title, filename, body, false).await?;
     tracing::info!(id = item.id, size = item.size, user = %user.name, "pdf uploaded");
     Ok(Json(item))
@@ -243,7 +256,19 @@ pub(crate) async fn store_with_sha(
 ) -> AppResult<PdfItem> {
     // 同じファイルがあればそれを返す
     if let Some(item) = own_by_key(pool, uid, sha).await? {
-        return Ok(item);
+        if item.expires_at.is_none() {
+            return Ok(item);
+        }
+        // 期限つきで受け取ったものと同じファイルを自分で用意したら、期限は無くなる
+        sqlx::query("UPDATE pdf_docs SET expires_at = NULL, fetched = ? WHERE id = ?")
+            .bind(fetched)
+            .bind(item.id)
+            .execute(pool)
+            .await?;
+        return Ok(PdfItem {
+            expires_at: None,
+            ..item
+        });
     }
     let size = body.len() as i64;
     let created_at = now_secs();
@@ -294,6 +319,7 @@ pub(crate) async fn store_with_sha(
             created_at,
             last_opened_at: None,
             share_key: sha.to_string(),
+            expires_at: None,
         }),
         // 同時に同じファイルを上げて、もう一方が先に加えたとき
         None => own_by_key(pool, uid, sha)
@@ -308,20 +334,38 @@ pub async fn import_shared(pool: &SqlitePool, uid: i64, key: &str) -> AppResult<
     if !is_share_key(key) {
         return Err(AppError::BadRequest("共有リンクの形が違います".into()));
     }
-    if let Some(item) = own_by_key(pool, uid, key).await? {
-        return Ok(item);
+    let own = own_by_key(pool, uid, key).await?;
+    if let Some(item) = own.as_ref().filter(|i| i.expires_at.is_none()) {
+        return Ok(item.clone());
     }
-    // 共有を取り消した PDF・共有していない PDF は取り込めない
-    if !crate::shares::pdf_importable(pool, key, uid).await? {
+    // 共有を取り消した PDF・共有していない PDF・題名だけの共有・期限の過ぎた共有は取り込めない
+    let Some(grant) = crate::shares::pdf_grant(pool, key, uid).await? else {
+        // 期限つきで受け取ったものは、行（付箋・メモの置き場所）はそのまま返す
+        if let Some(item) = own {
+            return Ok(item);
+        }
         return Err(AppError::NotFound(
             "共有された PDF が見つかりません（共有した人が消したか、共有を取り消したかもしれません）"
                 .into(),
         ));
+    };
+    crate::shares::record_viewer(pool, uid, "pdf", key).await?;
+    if let Some(item) = own {
+        // 共有し直されていたら、期限を新しいものにそろえる
+        sqlx::query("UPDATE pdf_docs SET expires_at = ? WHERE id = ?")
+            .bind(grant.expires_at)
+            .bind(item.id)
+            .execute(pool)
+            .await?;
+        return Ok(PdfItem {
+            expires_at: grant.expires_at,
+            ..item
+        });
     }
     // 共有した人の題名・ファイル名で加える（UNIQUE (user_id, sha256) で二重にならない）
     let id: Option<i64> = sqlx::query_scalar(
-        "INSERT OR IGNORE INTO pdf_docs (user_id, title, filename, size, sha256, created_at, fetched)
-         SELECT ?1, title, filename, size, sha256, ?2, fetched FROM pdf_docs
+        "INSERT OR IGNORE INTO pdf_docs (user_id, title, filename, size, sha256, created_at, fetched, expires_at)
+         SELECT ?1, title, filename, size, sha256, ?2, CASE WHEN ?4 IS NULL THEN fetched ELSE 0 END, ?4 FROM pdf_docs
          WHERE sha256 = ?3
          ORDER BY id LIMIT 1
          RETURNING id",
@@ -329,6 +373,7 @@ pub async fn import_shared(pool: &SqlitePool, uid: i64, key: &str) -> AppResult<
     .bind(uid)
     .bind(now_secs())
     .bind(key)
+    .bind(grant.expires_at)
     .fetch_optional(pool)
     .await?;
     if let Some(id) = id
@@ -353,6 +398,7 @@ pub async fn post_import_shared(
 ) -> AppResult<Json<PdfItem>> {
     let key = key.to_ascii_lowercase();
     let item = import_shared(&state.db, user.id, &key).await?;
+    crate::audit::note(format!("共有された PDF: {}", item.title));
     tracing::info!(id = item.id, user = %user.name, "shared pdf opened");
     Ok(Json(item))
 }
@@ -377,6 +423,16 @@ pub async fn get_file(
     user: CurrentUser,
     Path(id): Path<i64>,
 ) -> AppResult<Response> {
+    let Some(item) = get_item(&state.db, user.id, id).await? else {
+        return Err(AppError::NotFound("その PDF はありません".into()));
+    };
+    crate::audit::note(&item.title);
+    if item.expires_at.is_some_and(|t| t <= now_secs()) {
+        return Err(AppError::Forbidden(
+            "共有の期限が過ぎたので、この PDF は開けません（付箋とメモは残っています）。続けて読むときは、公開した人に頼んでください"
+                .into(),
+        ));
+    }
     let data: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT b.data FROM pdf_docs d JOIN pdf_blobs b ON b.sha256 = d.sha256
          WHERE d.user_id = ? AND d.id = ?",
@@ -413,7 +469,12 @@ pub async fn get_file(
     // 本人だけが見るもの。同じ ID の中身は変わらない
     h.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=86400"),
+        // 期限つきのものは、期限のあとにブラウザーの写しから開けないよう残さない
+        HeaderValue::from_static(if item.expires_at.is_some() {
+            "no-store"
+        } else {
+            "private, max-age=86400"
+        }),
     );
     Ok(resp)
 }
@@ -479,6 +540,9 @@ pub async fn post_open(
 ) -> AppResult<Json<paper_reader_shared::pdf::PdfOpenResponse>> {
     let req = json_body(body)?;
     let source = visit_source(req.source_url.as_deref(), &state.config.allowed_hosts);
+    if let Some(item) = get_item(&state.db, user.id, id).await? {
+        crate::audit::note(item.title);
+    }
     let bookmark = record_open(&state.db, user.id, id, source.as_deref()).await?;
     Ok(Json(paper_reader_shared::pdf::PdfOpenResponse { bookmark }))
 }
@@ -523,6 +587,9 @@ pub async fn delete_pdf(
     user: CurrentUser,
     Path(id): Path<i64>,
 ) -> AppResult<Json<Value>> {
+    if let Some(item) = get_item(&state.db, user.id, id).await? {
+        crate::audit::note(format!("PDF: {}", item.title));
+    }
     if !remove(&state.db, user.id, id).await? {
         return Err(AppError::NotFound("その PDF はありません".into()));
     }
@@ -813,6 +880,8 @@ mod tests {
                 note: String::new(),
                 listed: true,
                 groups: vec![],
+                days: None,
+                meta_only: false,
             },
         )
         .await
@@ -857,6 +926,8 @@ mod tests {
                 note: String::new(),
                 listed: false,
                 groups: vec![],
+                days: None,
+                meta_only: false,
             },
         )
         .await

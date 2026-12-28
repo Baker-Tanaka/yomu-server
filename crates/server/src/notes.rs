@@ -39,6 +39,15 @@ pub async fn put_note(
     let req = json_body(body)?;
     let key = valid_tag_key(&req.key).map_err(AppError::BadRequest)?;
     let text = normalize_note(&req.body).map_err(AppError::BadRequest)?;
+    if req.shared {
+        let level = crate::secrecy::effective(&state.db, user.id, &key).await?;
+        paper_reader_shared::governance::check_note_share(level).map_err(AppError::BadRequest)?;
+    }
+    crate::audit::note(match (text.is_empty(), req.shared) {
+        (true, _) => format!("メモを消す（{key}）"),
+        (_, true) => format!("メモを書いて共有（{key}）"),
+        _ => format!("メモを書く（{key}）"),
+    });
     if text.is_empty() {
         delete(&state.db, user.id, &key).await?;
     } else if !upsert(&state.db, user.id, &key, &text, req.shared, now_secs()).await? {

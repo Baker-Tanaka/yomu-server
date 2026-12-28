@@ -72,6 +72,9 @@ pub struct GroupInfo {
     pub my_role: Option<GroupRole>,
     /// 見ている人がメンバーを管理できるか
     pub can_manage: bool,
+    /// このグループに公開するときの決まり
+    #[serde(default)]
+    pub policy: crate::governance::SharePolicy,
 }
 
 /// `GET /api/groups` の応答。
@@ -80,6 +83,9 @@ pub struct GroupsResponse {
     pub groups: Vec<GroupInfo>,
     /// 見ている人がグループを作れるか（Web アプリのアドミンだけ）
     pub can_create: bool,
+    /// 全員に公開するとき・リンクだけの共有の決まり（Web アプリのアドミンが決める）
+    #[serde(default)]
+    pub everyone: crate::governance::SharePolicy,
 }
 
 /// `POST /api/groups` と `POST /api/groups/{id}`（名前を変える）の body。

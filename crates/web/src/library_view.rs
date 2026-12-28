@@ -1586,7 +1586,7 @@ fn shared_view(
                 )
                 .mark_button()
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-            if title.clicked() {
+            if title.clicked() && can_open_shared(e) {
                 actions.push(open_shared_action(e));
             }
             if !e.authors.is_empty() {
@@ -1611,6 +1611,7 @@ fn shared_view(
                         p.ok.gamma_multiply(0.12),
                     );
                 }
+                share_state_chips(ui, p, e);
                 ui.label(
                     RichText::new(format!(
                         "{} さんが公開・{}",
@@ -1629,7 +1630,7 @@ fn shared_view(
                 );
             }
             ui.horizontal_wrapped(|ui| {
-                if theme::primary_button(ui, "読む", true).clicked() {
+                if theme::primary_button(ui, "読む", can_open_shared(e)).clicked() {
                     actions.push(open_shared_action(e));
                 }
                 if e.kind == PublishKind::Paper
@@ -1672,6 +1673,32 @@ fn shared_view(
             crate::note_view::note_box(ui, p, &key, false);
         });
         ui.add_space(6.0);
+    }
+}
+
+/// 中身を開ける共有か（題名だけの共有は、公開した本人だけ）。
+pub fn can_open_shared(e: &SharedEntry) -> bool {
+    !e.meta_only || e.mine || e.kind == PublishKind::Paper
+}
+
+/// 共有の期限・題名だけ・開いた人の数。
+fn share_state_chips(ui: &mut egui::Ui, p: &Palette, e: &SharedEntry) {
+    if e.meta_only {
+        theme::chip(ui, "題名だけ", p.weak, p.accent_soft).on_hover_text(
+            "PDF の中身は渡さない共有です。読みたいときは公開した人に頼んでください",
+        );
+    }
+    if let Some(t) = e.expires_at {
+        let over = t <= (js_sys::Date::now() / 1000.0) as i64;
+        let text = if over {
+            "期限切れ".to_string()
+        } else {
+            format!("{} まで", crate::app::format_time(t))
+        };
+        theme::chip(ui, &text, p.weak, p.accent_soft);
+    }
+    if let Some(n) = e.viewers {
+        theme::chip(ui, &format!("{n} 人が開いた"), p.weak, p.accent_soft);
     }
 }
 
@@ -2068,6 +2095,8 @@ fn paper_card(
                         note: String::new(),
                         listed: true,
                         groups: vec![],
+                        days: None,
+                        meta_only: false,
                     }));
                     ui.close();
                 }
@@ -2559,6 +2588,8 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
                         note: String::new(),
                         listed: true,
                         groups: vec![],
+                        days: None,
+                        meta_only: false,
                     }));
                 }
                 if tree_ids.contains(base) {

@@ -44,6 +44,11 @@ pub async fn post_chat(
 ) -> AppResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
     let req = json_body(body)?;
     let req = validate(req)?;
+    if req.web_search && !req.key.is_empty() {
+        let key = crate::my_library::valid_tag_key(&req.key).map_err(AppError::BadRequest)?;
+        let level = crate::secrecy::effective(&state.db, user.id, &key).await?;
+        paper_reader_shared::governance::check_outbound(level).map_err(AppError::BadRequest)?;
+    }
     let (tx, rx) = mpsc::channel::<Event>(64);
     tokio::spawn(run(state, user.id, req, tx));
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
@@ -315,6 +320,7 @@ mod tests {
             style: Default::default(),
             messages,
             web_search: false,
+            key: String::new(),
         }
     }
 

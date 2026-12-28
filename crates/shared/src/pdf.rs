@@ -22,6 +22,9 @@ pub struct PdfItem {
     /// 共有リンクのキー（中身の SHA-256 の 16 進 64 桁）。リンクを知っていて、このサーバーにログインできる人が開ける
     #[serde(default)]
     pub share_key: String,
+    /// 期限つきの共有で受け取ったものの期限（UNIX 秒）。過ぎると中身を開けない
+    #[serde(default)]
+    pub expires_at: Option<i64>,
 }
 
 impl PdfItem {
@@ -113,6 +116,7 @@ mod tests {
             created_at: 0,
             last_opened_at: None,
             share_key: String::new(),
+            expires_at: None,
         };
         assert_eq!(item.paper_id(), "pdf-3");
         assert_eq!(pdf_id_of(&item.paper_id()), Some(3));

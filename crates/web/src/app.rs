@@ -800,6 +800,12 @@ impl PaperReaderApp {
         ui.separator();
         // 公開の範囲（#101）: 入っているグループがあれば、全員かグループだけを選べる
         let (groups, scope_ok) = crate::members_view::share_scope(ui, p);
+        let options = crate::governance_view::share_options(
+            ui,
+            p,
+            crate::members_view::policy_of(&groups),
+            pdf == Some(false),
+        );
         if ui
             .add_enabled(scope_ok, egui::Button::new("\u{E4D6} 公開する"))
             .on_hover_text(
@@ -809,6 +815,8 @@ impl PaperReaderApp {
         {
             if let Some(mut req) = state::publish_request(&self.shared.borrow()) {
                 req.groups = groups;
+                req.days = options.days;
+                req.meta_only = options.meta_only;
                 crate::library_view::publish(&self.shared, ui.ctx(), req);
             }
             close = true;

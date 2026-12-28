@@ -297,6 +297,8 @@ fn register_pdf_link(this: &SharedRef, ctx: &egui::Context, key: &str) {
         note: String::new(),
         listed: false,
         groups: vec![],
+        days: None,
+        meta_only: false,
     };
     let this = this.clone();
     let ctx = ctx.clone();
@@ -359,6 +361,8 @@ pub fn publish_request(s: &Shared) -> Option<paper_reader_shared::publish::Share
                 note: String::new(),
                 listed: true,
                 groups: vec![],
+                days: None,
+                meta_only: false,
             },
             None => SharePut {
                 kind: PublishKind::Pdf,
@@ -368,6 +372,8 @@ pub fn publish_request(s: &Shared) -> Option<paper_reader_shared::publish::Share
                 note: String::new(),
                 listed: true,
                 groups: vec![],
+                days: None,
+                meta_only: false,
             },
         });
     }
@@ -382,6 +388,8 @@ pub fn publish_request(s: &Shared) -> Option<paper_reader_shared::publish::Share
         note: String::new(),
         listed: true,
         groups: vec![],
+        days: None,
+        meta_only: false,
     })
 }
 

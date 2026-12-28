@@ -1,5 +1,8 @@
 //! サーバー API の呼び出し（fetch）。
 
+mod governance;
+pub use governance::*;
+
 use paper_reader_shared::{
     ChatRequest, DictResponse, ErrorResponse, ExplainRequest, FeedbackDraft, FeedbackMeta,
     FeedbackPreview, FeedbackSubmit, GrammarTagsResponse, HealthResponse, HistoryRecord,

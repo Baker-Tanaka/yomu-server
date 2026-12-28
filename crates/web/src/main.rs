@@ -13,6 +13,8 @@ mod app;
 #[cfg(target_arch = "wasm32")]
 mod app_chrome;
 #[cfg(target_arch = "wasm32")]
+mod audit_view;
+#[cfg(target_arch = "wasm32")]
 mod cite_peek;
 #[cfg(target_arch = "wasm32")]
 mod cleanup_view;
@@ -28,6 +30,8 @@ mod dom;
 mod feedback_fab;
 #[cfg(target_arch = "wasm32")]
 mod formula;
+mod governance_view;
+#[cfg(target_arch = "wasm32")]
 mod graph_page;
 #[cfg(target_arch = "wasm32")]
 mod groups_view;

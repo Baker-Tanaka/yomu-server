@@ -63,6 +63,12 @@ pub fn show(this: &SharedRef, ctx: &egui::Context, p: &Palette) {
                     .color(p.weak),
             );
         }
+        let options = crate::governance_view::share_options(
+            ui,
+            p,
+            crate::members_view::policy_of(&groups),
+            req.kind == PublishKind::Pdf,
+        );
         ui.add_space(4.0);
         ui.label(
             RichText::new("ひとこと（任意）")
@@ -81,6 +87,8 @@ pub fn show(this: &SharedRef, ctx: &egui::Context, p: &Palette) {
                 let mut out = req.clone();
                 out.groups = groups.clone();
                 out.listed = true;
+                out.days = options.days;
+                out.meta_only = options.meta_only;
                 send = Some(out);
             }
             if theme::subtle_button(ui, "やめる").clicked() {

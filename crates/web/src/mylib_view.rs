@@ -351,6 +351,10 @@ pub fn tag_row(ui: &mut egui::Ui, p: &Palette, key: &str) {
                 m.tags_expanded.remove(key);
             });
         }
+        let level = with(|m| {
+            let d = m.data.as_ref()?;
+            d.secrecy.iter().find(|(k, _)| k == key).map(|(_, l)| *l)
+        });
         let label = if tags.is_empty() {
             "\u{E478} タグを付ける"
         } else {
@@ -358,6 +362,9 @@ pub fn tag_row(ui: &mut egui::Ui, p: &Palette, key: &str) {
         };
         if theme::subtle_button(ui, label).clicked() {
             with(|m| m.editing = Some((key.to_string(), String::new(), tags.clone())));
+        }
+        if !key.starts_with(paper_reader_shared::mylib::ARTICLE_KEY_PREFIX) {
+            crate::governance_view::secrecy_menu(ui, p, key, level);
         }
     });
 }
@@ -881,7 +888,8 @@ fn groups_tab(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             let key = share_key(e);
             tag_row(ui, p, &key);
             ui.horizontal_wrapped(|ui| {
-                if theme::primary_button(ui, "読む", true).clicked() {
+                let can_open = crate::library_view::can_open_shared(e);
+                if theme::primary_button(ui, "読む", can_open).clicked() {
                     match e.kind {
                         PublishKind::Pdf => {
                             crate::library_view::open_shared_pdf(this, ui.ctx(), e.ref_id.clone());

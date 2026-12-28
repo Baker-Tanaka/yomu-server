@@ -27,7 +27,9 @@ enum Sel {
     #[default]
     Start,
     Dashboard,
+    Audit,
     Backup,
+    Policy,
     Member(i64),
     AddMember,
     Group(i64),
@@ -199,6 +201,12 @@ fn nav(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette, admin: bool, groups: &
         if item(ui, p, sel == Sel::Dashboard, "\u{E150} ダッシュボード") {
             chosen = Some(Sel::Dashboard);
         }
+        if item(ui, p, sel == Sel::Audit, "\u{E198} 操作の記録") {
+            chosen = Some(Sel::Audit);
+        }
+        if item(ui, p, sel == Sel::Policy, "\u{E2E2} 共有の決まり") {
+            chosen = Some(Sel::Policy);
+        }
         if item(ui, p, sel == Sel::Backup, "\u{E248} バックアップ") {
             chosen = Some(Sel::Backup);
         }
@@ -277,6 +285,22 @@ fn detail(
     match with(|s| s.sel) {
         Sel::Start => start(ui, p, me.admin),
         Sel::Dashboard if me.admin => crate::dashboard_view::show(ui, p),
+        Sel::Audit if me.admin => crate::audit_view::show(ui, p),
+        Sel::Policy if me.admin => {
+            theme::section_title(ui, "\u{E2E2} 共有の決まり");
+            ui.label(
+                RichText::new("全員への公開と、リンクだけの共有に効きます。グループごとの決まりは、各グループの画面で決めます")
+                    .size(crate::theme::caption())
+                    .color(p.weak),
+            );
+            if let Some(next) =
+                crate::governance_view::policy_editor(ui, p, "policy_everyone", groups.everyone)
+            {
+                run_group(&ctx, async move {
+                    crate::api::put_share_policy(None, &next).await
+                });
+            }
+        }
         Sel::Backup if me.admin => backup_page(ui, p, &ctx),
         Sel::Member(id) if me.admin => member_detail(acct, ui, p, me.id, id, groups),
         Sel::AddMember if me.admin => {
@@ -488,6 +512,15 @@ fn group_detail(
     if g.can_manage {
         ui.add_space(8.0);
         add_member(ui, p, ctx, g);
+        ui.add_space(8.0);
+        ui.label(RichText::new("共有の決まり").strong().color(p.strong));
+        if let Some(next) = crate::governance_view::policy_editor(ui, p, ("policy", g.id), g.policy)
+        {
+            let id = g.id;
+            run_group(ctx, async move {
+                crate::api::put_share_policy(Some(id), &next).await
+            });
+        }
     } else if let Some(me) = g.my_role {
         // 自分が抜ける（管理者でなくても）
         ui.add_space(8.0);
@@ -807,4 +840,20 @@ pub fn share_scope(ui: &mut egui::Ui, p: &Palette) -> (Vec<i64>, bool) {
     } else {
         (Vec::new(), true)
     }
+}
+
+/// 選んだ範囲（空なら全員）の共有の決まり。
+pub fn policy_of(ids: &[i64]) -> paper_reader_shared::governance::SharePolicy {
+    with(|s| {
+        let Some(g) = &s.groups else {
+            return Default::default();
+        };
+        if ids.is_empty() {
+            return g.everyone;
+        }
+        g.groups.iter().filter(|x| ids.contains(&x.id)).fold(
+            Default::default(),
+            |acc: paper_reader_shared::governance::SharePolicy, x| acc.stricter(x.policy),
+        )
+    })
 }

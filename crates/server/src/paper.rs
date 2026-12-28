@@ -163,6 +163,10 @@ async fn respond(state: &AppState, uid: i64, mut paper: PaperResponse) -> PaperR
     if let Err(e) = crate::db::record_visit(&state.db, uid, &paper).await {
         tracing::warn!(error = %e, "failed to record paper visit");
     }
+    let base = arxiv::base_id(&paper.id).to_string();
+    if let Err(e) = crate::shares::record_viewer(&state.db, uid, "paper", &base).await {
+        tracing::warn!(error = %e, "failed to record share viewer");
+    }
     paper.html = crate::papers::proxy_images(&paper.html, &state.config.allowed_hosts);
     // 付箋も一緒に返す（開いてすぐ付箋の位置へ移れるように）
     paper.bookmark = match crate::db::get_bookmark(&state.db, uid, arxiv::base_id(&paper.id)).await

@@ -12,6 +12,7 @@ pub mod cleanup;
 pub mod dashboard;
 pub mod design;
 mod formula;
+pub mod governance;
 pub mod group;
 pub mod group_link;
 pub mod issue;
@@ -803,6 +804,9 @@ pub struct ChatRequest {
     /// 今回の質問の前に Web 検索（ollama.com）し、結果を出典つきで添える
     #[serde(default)]
     pub web_search: bool,
+    /// 読んでいる論文・PDF の鍵（タグと同じ形）。区分が社外秘以上なら Web 検索を断るために使う
+    #[serde(default)]
+    pub key: String,
 }
 
 /// Web 検索の結果 1 件（回答の出典として画面に出す）。

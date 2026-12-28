@@ -52,6 +52,12 @@ pub struct SharePut {
     /// 見せるグループ（#101）。空なら全員（今までどおり）。公開するとき（`listed`）だけ使い、リンクのコピーでは今の範囲を変えない
     #[serde(default)]
     pub groups: Vec<i64>,
+    /// 共有の期限（日。None は期限なし。範囲の決まりのほうが短ければそちら）
+    #[serde(default)]
+    pub days: Option<i64>,
+    /// 題名とひとことだけを見せ、PDF の中身は渡さない
+    #[serde(default)]
+    pub meta_only: bool,
 }
 
 fn yes() -> bool {
@@ -81,6 +87,15 @@ pub struct SharedEntry {
     /// 見せているグループの番号（`groups` と同じ順。#105・#106）
     #[serde(default)]
     pub group_ids: Vec<i64>,
+    /// 期限（UNIX 秒。None は期限なし）
+    #[serde(default)]
+    pub expires_at: Option<i64>,
+    /// 題名とひとことだけの共有（PDF の中身は渡さない）
+    #[serde(default)]
+    pub meta_only: bool,
+    /// 開いた人の数（公開した本人とWebアプリのアドミンにだけ返す）
+    #[serde(default)]
+    pub viewers: Option<i64>,
 }
 
 /// `GET /api/shares` の応答（全員に公開されているもの + 自分のリンクだけの共有。新しい順）。

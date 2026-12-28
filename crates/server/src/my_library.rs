@@ -40,6 +40,7 @@ async fn response(pool: &SqlitePool, user_id: i64) -> AppResult<Json<MyLibraryRe
         tags,
         item_tags,
         origins,
+        secrecy: crate::secrecy::list_for(pool, user_id).await?,
     }))
 }
 

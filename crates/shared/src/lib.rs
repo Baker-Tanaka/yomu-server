@@ -2,6 +2,7 @@
 
 pub mod a11y_mirror;
 pub mod account;
+pub mod agent;
 pub mod ai_import;
 pub mod auto_explain;
 pub mod backup;

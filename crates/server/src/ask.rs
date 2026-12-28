@@ -167,4 +167,27 @@ pub async fn post_ask(
         }
     });
     Ok(respond(rx))
+
+    #[test]
+    fn earlier_turns_go_between_the_instructions_and_the_new_question() {
+        use paper_reader_shared::{ChatMessage, ChatRole};
+        let m = |role, content: &str| ChatMessage {
+            role,
+            content: content.into(),
+        };
+        let history = [m(ChatRole::User, "前の問い"), m(ChatRole::Assistant, "前の答え")];
+        let mut body = chat_stream_body("m", "指示", "今の問い", 10, false);
+        push_history(&mut body, &history);
+        let roles: Vec<&str> = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|x| x["role"].as_str())
+            .collect();
+        assert_eq!(roles, ["system", "user", "assistant", "user"]);
+        assert_eq!(body["messages"][3]["content"], "今の問い");
+        // 続きの質問（「それは？」）でも根拠が探せるように、前の問いを足して探す
+        assert_eq!(search_text("それは？", &history), "前の問い\nそれは？");
+        assert_eq!(search_text("問い", &[]), "問い");
+    }
 }

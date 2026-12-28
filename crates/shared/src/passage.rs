@@ -370,4 +370,40 @@ mod tests {
         );
         assert!(unsupported_numbers("８４．５％", &src).is_empty());
     }
+
+    #[test]
+    fn only_the_last_complete_turns_are_sent_back() {
+        use crate::{ChatMessage, ChatRole};
+        let m = |role, content: &str| ChatMessage {
+            role,
+            content: content.into(),
+        };
+        let mut h = vec![m(ChatRole::Assistant, "先頭の半端")];
+        for i in 0..5 {
+            h.push(m(ChatRole::User, &format!("問{i}")));
+            h.push(m(ChatRole::Assistant, &format!("答{i}{}", "長".repeat(3000))));
+        }
+        h.push(m(ChatRole::User, "答えの無い問い"));
+        let got = recent_turns(&h);
+        assert_eq!(got.len(), MAX_HISTORY_TURNS * 2);
+        assert_eq!((got[0].role, got[0].content.as_str()), (ChatRole::User, "問2"));
+        assert!(got.iter().all(|x| x.content.chars().count() <= MAX_HISTORY_CHARS));
+        assert!(recent_turns(&[]).is_empty());
+    }
+
+    #[test]
+    fn formulas_in_a_translation_are_split_from_the_text() {
+        let parts = math_segments(r"損失 $L = \sum_i x_i$ を最小化し、$$y$$ とする。$5 と書く");
+        assert_eq!(
+            parts,
+            vec![
+                (false, "損失 ".to_string()),
+                (true, r"L = \sum_i x_i".into()),
+                (false, " を最小化し、".into()),
+                (true, "y".into()),
+                (false, " とする。$5 と書く".into()),
+            ]
+        );
+        assert_eq!(math_segments("数式なし"), vec![(false, "数式なし".to_string())]);
+    }
 }

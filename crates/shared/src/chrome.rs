@@ -260,7 +260,8 @@ mod tests {
             HeaderModel {
                 font_size: true,
                 bookmark: true,
-                share: true
+                share: true,
+                translate: true
             }
         );
         // PDF は文字の大きさを使えない（拡大は PDF の道具の行）。付箋はページと位置で貼れる（#112）
@@ -270,7 +271,9 @@ mod tests {
             HeaderModel {
                 font_size: false,
                 bookmark: true,
-                share: true
+                share: true,
+                // PDF は本文の段落の位置が取れないので、「この論文」の対訳の一覧を使う
+                translate: false
             }
         );
         // 論文を開いていない・ライブラリを開いているときは出さない

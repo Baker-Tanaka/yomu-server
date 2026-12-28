@@ -426,7 +426,7 @@ impl App {
         if theme::switch_row(
             ui,
             &mut guided,
-            "\u{E63A} 補助輪モード（英語が苦手な方・初めての方向け）",
+            "\u{E63A} くわしい案内（補助輪モード）",
             Some("各画面に操作の案内を出し、単語も英文もすぐ解説します"),
         )
         .changed()

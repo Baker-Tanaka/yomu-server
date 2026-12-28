@@ -182,6 +182,7 @@ fn feedback_context(s: &Shared) -> FeedbackContext {
     };
     let tab = match s.tab {
         Tab::Explain => "解説",
+        Tab::Paper => "この論文",
         Tab::Search => "検索",
         Tab::History => "履歴",
         Tab::Grammar => "文法項目",

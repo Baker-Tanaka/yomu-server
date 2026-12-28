@@ -30,6 +30,7 @@ mod history;
 mod issues;
 mod ja_search;
 mod knowledge;
+mod layout_translate;
 mod library;
 mod lineage;
 mod llm;
@@ -117,6 +118,8 @@ pub struct AppState {
     pub access: Arc<dashboard::AccessCounter>,
     /// ログインに続けて失敗した利用者名
     pub login_guard: Arc<auth::LoginGuard>,
+    /// 組版を保った PDF の翻訳（同時に 1 つ）
+    pub layout_jobs: Arc<layout_translate::Jobs>,
     /// バックアップの最後の実行（#103。このサーバーが動き始めてから）
     pub backup_last: Arc<std::sync::Mutex<Option<paper_reader_shared::backup::LastRun>>>,
 }
@@ -197,6 +200,7 @@ async fn main() -> Result<()> {
         access: Arc::default(),
         login_guard: Arc::default(),
         backup_last: Arc::default(),
+        layout_jobs: Arc::default(),
         feedback: Arc::default(),
         knowledge: Arc::default(),
     };
@@ -317,6 +321,15 @@ fn router(state: AppState, config: &Config) -> Router {
             put(watches::put_watch).delete(watches::delete_watch),
         )
         .route("/watches/{id}/check", post(watches::post_check))
+        .route("/layout-translate", get(layout_translate::get_status))
+        .route(
+            "/pdfs/{id}/layout-translate",
+            post(layout_translate::post_start),
+        )
+        .route(
+            "/jobs/llm/{token}/chat/completions",
+            post(layout_translate::proxy),
+        )
         .route("/ask", get(ask::get_scope).post(ask::post_ask))
         .route(
             "/translation",

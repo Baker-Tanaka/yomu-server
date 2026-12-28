@@ -1419,6 +1419,27 @@ fn block_snippet(el: &Element) -> String {
         .collect()
 }
 
+/// 本文を、付箋と同じ番号を付けた段落にして取り出す（要点・対訳・質問用。数式は LaTeX にする）。
+/// 段落の中に段落があるとき（箇条書きの中の段落など）は、内側だけを取る。
+pub fn passages() -> Vec<paper_reader_shared::passage::Passage> {
+    let Some(paper) = paper_element() else {
+        return Vec::new();
+    };
+    blocks(&paper)
+        .iter()
+        .enumerate()
+        .filter(|(_, el)| el.query_selector(BLOCK_SELECTOR).ok().flatten().is_none())
+        .filter_map(|(i, el)| {
+            let text = crate::formula::element_text(el).or_else(|| el.text_content())?;
+            let text = normalize_whitespace(&text);
+            (!text.is_empty()).then_some(paper_reader_shared::passage::Passage {
+                loc: i as u32,
+                text,
+            })
+        })
+        .collect()
+}
+
 /// 段落の書き出しの照合に使う部分（付箋と共有リンクで共通）。
 pub fn snippet_key(s: &str) -> String {
     s.chars().take(SNIPPET_MATCH_CHARS).collect()

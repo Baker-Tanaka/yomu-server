@@ -62,6 +62,8 @@ pub struct Config {
     pub jstage_search: bool,
     /// CiNii Research の検索のアプリケーション ID（未設定なら使わない）
     pub cinii_appid: Option<Secret>,
+    /// 組版を保った PDF の翻訳に使う BabelDOC のコマンドの場所（未設定なら使わない）
+    pub babeldoc_bin: Option<PathBuf>,
     /// Unpaywall（無料で読める版を探す）に名乗るメールアドレス（未設定なら使わない）
     pub unpaywall_email: Option<String>,
     /// バックアップ（#103）の置き場所
@@ -137,6 +139,9 @@ impl Config {
             openalex_search: parse_bool(&get("OPENALEX_SEARCH", "true")),
             jstage_search: parse_opt_in(&get("JSTAGE_SEARCH", "false")),
             cinii_appid: secret(&get("CINII_APPID", "")),
+            babeldoc_bin: Some(get("BABELDOC_BIN", "").trim().to_string())
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from),
             unpaywall_email: Some(get("UNPAYWALL_EMAIL", "").trim().to_string())
                 .filter(|s| s.contains('@')),
             backup_dir: crate::backup::backup_dir(

@@ -190,6 +190,35 @@ pub fn scroll_to_page(page: u32) {
     repaint();
 }
 
+/// 全部のページの文字（`max` ページまで）。まだ取り出していなければ頼み、残りのページ数を Err で返す。
+/// PDF を表示していなければ None。
+pub fn all_text(max: u32) -> Option<Result<Vec<paper_reader_shared::passage::Passage>, usize>> {
+    VIEW.with(|v| {
+        let mut v = v.try_borrow_mut().ok()?;
+        let view = v.as_mut()?;
+        let n = view.pages.len().min(max as usize);
+        (0..n).for_each(|i| view.ensure_text(i));
+        let waiting = view.text[..n]
+            .iter()
+            .filter(|t| matches!(t, PageText::None | PageText::Pending(_)))
+            .count();
+        if waiting > 0 {
+            return Some(Err(waiting));
+        }
+        // 文字を取り出せなかったページ（画像だけなど）は飛ばす
+        Some(Ok((0..n)
+            .filter_map(|i| {
+                let g = view.glyphs(i)?;
+                let text = paper_reader_shared::pdf_text::text_of(g, 0, g.len().checked_sub(1)?);
+                Some(paper_reader_shared::passage::Passage {
+                    loc: i as u32 + 1,
+                    text,
+                })
+            })
+            .collect()))
+    })
+}
+
 /// 選んでいる文字と、そのページ（1 から）。選んでいなければ None（#93）。
 pub fn selected_quote() -> Option<(u32, String)> {
     VIEW.with(|v| {

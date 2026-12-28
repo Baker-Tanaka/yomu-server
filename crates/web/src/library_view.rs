@@ -55,12 +55,20 @@ pub enum LibraryView {
     Import,
     /// 共有グループ（#106）
     Groups,
+    /// 自分のライブラリ全体への質問
+    Ask,
+    /// 新着のお知らせ
+    Watch,
+    /// 用語集
+    Glossary,
 }
 
 impl LibraryView {
-    const ALL: [LibraryView; 12] = [
+    const ALL: [LibraryView; 15] = [
         LibraryView::Home,
         LibraryView::Search,
+        LibraryView::Ask,
+        LibraryView::Watch,
         LibraryView::Import,
         LibraryView::Mine,
         LibraryView::Later,
@@ -71,6 +79,7 @@ impl LibraryView {
         LibraryView::Sheaves,
         LibraryView::Graph,
         LibraryView::Tags,
+        LibraryView::Glossary,
     ];
 
     fn icon(self) -> &'static str {
@@ -87,6 +96,9 @@ impl LibraryView {
             LibraryView::Import => "\u{E6A2}",
             LibraryView::Groups => "\u{E68E}",
             LibraryView::Sheaves => "\u{E466}",
+            LibraryView::Ask => "\u{E3E8}",
+            LibraryView::Watch => "\u{E0CE}",
+            LibraryView::Glossary => "\u{E8F2}",
         }
     }
 
@@ -104,6 +116,9 @@ impl LibraryView {
             LibraryView::Import => "AI から取り込む",
             LibraryView::Groups => "共有グループ",
             LibraryView::Sheaves => "Sheaf",
+            LibraryView::Ask => "質問する",
+            LibraryView::Watch => "新着のお知らせ",
+            LibraryView::Glossary => "用語集",
         }
     }
 
@@ -133,6 +148,15 @@ impl LibraryView {
             LibraryView::Sheaves => {
                 "論文整理のまとまり（Sheaf）。テーマごとに、論文グラフのツリーと系統図をいくつでも紐づけて管理します"
             }
+            LibraryView::Ask => {
+                "持っている論文・PDF の全体に質問すると、根拠の文書と場所を付けて答えます"
+            }
+            LibraryView::Watch => {
+                "追いかけたいテーマの新しい論文を、毎週月曜の朝に arXiv から探して知らせます"
+            }
+            LibraryView::Glossary => {
+                "決まった訳語。和訳・解説・要点・対訳で、一般の訳より優先して使います"
+            }
             LibraryView::Tags => {
                 "自分のタグとその説明。タグを選ぶと、そのタグを付けた論文（マイライブラリと共有された論文）を出します"
             }
@@ -149,12 +173,17 @@ impl LibraryView {
     fn group(self) -> &'static str {
         match self {
             LibraryView::Home => "",
-            LibraryView::Search | LibraryView::Import => "探す",
+            LibraryView::Search | LibraryView::Import | LibraryView::Ask | LibraryView::Watch => {
+                "探す"
+            }
             LibraryView::Mine | LibraryView::Later | LibraryView::Visited | LibraryView::Pdf => {
                 "マイ論文"
             }
             LibraryView::Shared | LibraryView::Groups => "共有",
-            LibraryView::Sheaves | LibraryView::Graph | LibraryView::Tags => "整理する",
+            LibraryView::Sheaves
+            | LibraryView::Graph
+            | LibraryView::Tags
+            | LibraryView::Glossary => "整理する",
         }
     }
 }
@@ -212,6 +241,7 @@ fn view_count(this: &SharedRef, v: LibraryView) -> Option<usize> {
         LibraryView::Mine => crate::mylib_view::count(),
         LibraryView::Groups => crate::groups_view::count(),
         LibraryView::Sheaves => crate::sheaf_view::count(),
+        LibraryView::Watch => crate::watch_view::unseen(),
         _ => None,
     }
 }
@@ -267,6 +297,10 @@ pub fn set_view(this: &SharedRef, ctx: &egui::Context, v: LibraryView) {
             LibraryView::Mine | LibraryView::Tags | LibraryView::Shared => {
                 crate::mylib_view::mark_stale();
             }
+            LibraryView::Ask => crate::ask_view::mark_stale(),
+            LibraryView::Watch => crate::watch_view::mark_stale(),
+            LibraryView::Glossary => crate::glossary_view::mark_stale(),
+            LibraryView::Groups => crate::discussion_view::mark_stale(),
             _ => {}
         }
     }
@@ -1199,6 +1233,9 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
                     LibraryView::Graph => {}
                     LibraryView::Mine => crate::mylib_view::mine_view(this, ui, &p, host),
                     LibraryView::Tags => crate::mylib_view::tags_view(this, ui, &p),
+                    LibraryView::Ask => crate::ask_view::page(this, ui, &p),
+                    LibraryView::Watch => crate::watch_view::page(this, ui, &p),
+                    LibraryView::Glossary => crate::glossary_view::page(ui, &p),
                     LibraryView::Import => {
                         crate::ai_import_view::page(this, ui, &p);
                         if crate::ai_import_view::take_open_graph() {

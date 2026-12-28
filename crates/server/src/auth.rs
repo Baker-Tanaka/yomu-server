@@ -520,6 +520,10 @@ async fn remove_user(pool: &SqlitePool, id: i64) -> sqlx::Result<bool> {
 /// ログインせずに使える API（`/api` より後ろのパス）
 fn is_public(path: &str) -> bool {
     let path = path.strip_prefix("/api").unwrap_or(path);
+    // 組版を保った翻訳から LLM への入口。動いている仕事の合言葉と、この Mac からの直接の要求かを layout_translate で確かめる
+    if path.starts_with("/jobs/llm/") {
+        return true;
+    }
     matches!(
         path,
         "/health" | "/auth/me" | "/auth/login" | "/auth/logout" | "/auth/setup"

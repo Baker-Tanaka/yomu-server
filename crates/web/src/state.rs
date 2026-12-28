@@ -80,6 +80,8 @@ const AUTO_EXPLAIN_KEY: &str = "paper-reader.auto-explain";
 pub enum Tab {
     #[default]
     Explain,
+    /// この論文の道具（要点・対訳・図表・請求項・質問・抄読会）
+    Paper,
     Search,
     History,
     Grammar,
@@ -353,6 +355,7 @@ pub fn show_tab(this: &SharedRef, tab: Tab) {
         Tab::Grammar => s.grammar_stale = true,
         // ほかの端末で積んだ分も出るように読み直す
         Tab::Search | Tab::Explain => s.read_later.stale = true,
+        Tab::Paper => {}
     }
 }
 

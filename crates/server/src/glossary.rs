@@ -57,6 +57,18 @@ pub async fn section_for(pool: &SqlitePool, user_id: i64, text: &str) -> String 
     prompt_section(&matches_in(&terms, text))
 }
 
+/// 自分に効く用語の全部（原語, 訳）。同じ原語は、先にある自分のものだけ。
+pub async fn all_for(pool: &SqlitePool, user_id: i64) -> sqlx::Result<Vec<(String, String)>> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for r in rows(pool, user_id).await? {
+        if seen.insert(r.3.to_lowercase()) {
+            out.push((r.3, r.4));
+        }
+    }
+    Ok(out)
+}
+
 /// 辞書の結果の上に出す、決まった訳。
 pub async fn exact(pool: &SqlitePool, user_id: i64, words: &[&str]) -> sqlx::Result<Vec<String>> {
     Ok(rows(pool, user_id)

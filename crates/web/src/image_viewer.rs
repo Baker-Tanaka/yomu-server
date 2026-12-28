@@ -82,6 +82,17 @@ pub fn init() -> Result<(), String> {
         }
         ev.prevent_default();
         open_image(&img.current_src(), &img.alt());
+        let caption = img
+            .closest("figure")
+            .ok()
+            .flatten()
+            .and_then(|f| f.query_selector("figcaption").ok().flatten())
+            .map(|c| {
+                crate::formula::element_text(&c)
+                    .unwrap_or_else(|| c.text_content().unwrap_or_default())
+            })
+            .unwrap_or_else(|| img.alt());
+        CAPTION.with(|c| *c.borrow_mut() = paper_reader_shared::normalize_whitespace(&caption));
     });
     paper
         .add_event_listener_with_callback("click", on_click.as_ref().unchecked_ref())
@@ -137,6 +148,7 @@ pub fn open_image(src: &str, alt: &str) {
 
 /// 描いたもの（PDF から切り出した画像）を開く。`size` は表示の大きさ（CSS の画素）。
 pub fn open_element(el: HtmlElement, size: (f32, f32)) {
+    CAPTION.with(|c| c.borrow_mut().clear());
     show(el, size);
     fit();
 }
@@ -353,6 +365,7 @@ const ROOT_HTML: &str = r#"
   <button type="button" data-viewer="fit" class="image-viewer-level" title="画面に合わせる">100%</button>
   <button type="button" data-viewer="in" title="拡大" aria-label="拡大">＋</button>
   <span class="image-viewer-hint">ホイール・ピンチで拡大、ドラッグで移動、ダブルクリックで切り替え</span>
+  <button type="button" data-viewer="explain" title="図の軸・比べ方・読み取れることを AI が説明します">読み解く</button>
   <button type="button" data-viewer="close" title="閉じる（Esc）" aria-label="閉じる">✕</button>
 </div>
 <div class="image-viewer-stage"></div>
@@ -440,6 +453,7 @@ fn on_button(ev: &Event) {
         Some("fit") => fit(),
         Some("close") => close(),
         Some("layout") => toggle_layout(),
+        Some("explain") => ask_explain(),
         _ => {
             // 全画面のときは、図の外（表示の地）を押したら閉じる。上に出しているときは閉じない（下の論文を読むため）。
             // 動かしたあとの離しは閉じない
@@ -449,6 +463,75 @@ fn on_button(ev: &Event) {
             }
         }
     }
+}
+
+// ───────────── 読み解く（図を画像にして右ペインに渡す） ─────────────
+
+/// 送る画像の長い辺（画素）と JPEG の質
+const EXPLAIN_MAX_PX: f64 = 1280.0;
+const EXPLAIN_QUALITY: f64 = 0.88;
+
+thread_local! {
+    static CAPTION: RefCell<String> = const { RefCell::new(String::new()) };
+    static EXPLAIN: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// 「読み解く」が押された図（JPEG の data URL と説明文）。取り出すと消える。
+pub fn take_explain() -> Vec<(String, String)> {
+    EXPLAIN.with(|e| std::mem::take(&mut *e.borrow_mut()))
+}
+
+fn ask_explain() {
+    let Some(content) = with(|v| v.content.clone()) else {
+        return;
+    };
+    match to_jpeg(&content) {
+        Ok(image) => {
+            let caption = CAPTION.with(|c| c.borrow().clone());
+            EXPLAIN.with(|e| *e.borrow_mut() = vec![(image, caption)]);
+            crate::app_chrome::repaint();
+        }
+        Err(e) => log::warn!("図を画像にできません: {e}"),
+    }
+}
+
+/// 表示中の図を、白地の JPEG にする（透明な図も読めるように）。
+fn to_jpeg(content: &HtmlElement) -> Result<String, String> {
+    let img = content.dyn_ref::<HtmlImageElement>();
+    let canvas = content.dyn_ref::<web_sys::HtmlCanvasElement>();
+    let (w, h) = match (img, canvas) {
+        (Some(i), _) => (f64::from(i.natural_width()), f64::from(i.natural_height())),
+        (_, Some(c)) => (f64::from(c.width()), f64::from(c.height())),
+        _ => return Err("図がありません".into()),
+    };
+    if w < 1.0 || h < 1.0 {
+        return Err("図の大きさが分かりません".into());
+    }
+    let scale = (EXPLAIN_MAX_PX / w.max(h)).min(1.0);
+    let (tw, th) = ((w * scale).round(), (h * scale).round());
+    let err = |_| "図を描けません".to_string();
+    let out: web_sys::HtmlCanvasElement = document()
+        .ok_or("document がありません")?
+        .create_element("canvas")
+        .map_err(err)?
+        .unchecked_into();
+    out.set_width(tw as u32);
+    out.set_height(th as u32);
+    let ctx: web_sys::CanvasRenderingContext2d = out
+        .get_context("2d")
+        .map_err(err)?
+        .ok_or("描く場所を作れません")?
+        .unchecked_into();
+    ctx.set_fill_style_str("#ffffff");
+    ctx.fill_rect(0.0, 0.0, tw, th);
+    match (img, canvas) {
+        (Some(i), _) => ctx.draw_image_with_html_image_element_and_dw_and_dh(i, 0.0, 0.0, tw, th),
+        (_, Some(c)) => ctx.draw_image_with_html_canvas_element_and_dw_and_dh(c, 0.0, 0.0, tw, th),
+        _ => Ok(()),
+    }
+    .map_err(err)?;
+    out.to_data_url_with_type_and_encoder_options("image/jpeg", &EXPLAIN_QUALITY.into())
+        .map_err(err)
 }
 
 fn on_key(ev: &Event) {

@@ -90,6 +90,34 @@ pub fn paper_label(paper_id: &str) -> String {
     }
 }
 
+/// 組版を保った翻訳の様子。
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum LayoutJobState {
+    #[default]
+    Running,
+    Done,
+    Failed,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LayoutJob {
+    pub title: String,
+    pub state: LayoutJobState,
+    /// LLM に問い合わせた回数（進んでいることを見せる）
+    pub calls: u32,
+    #[serde(default)]
+    pub message: String,
+}
+
+/// `GET /api/layout-translate` の応答。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LayoutStatus {
+    /// サーバーで使えるか（BABELDOC_BIN）
+    pub available: bool,
+    pub job: Option<LayoutJob>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

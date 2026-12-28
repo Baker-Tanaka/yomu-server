@@ -13,6 +13,10 @@ mod app;
 #[cfg(target_arch = "wasm32")]
 mod app_chrome;
 #[cfg(target_arch = "wasm32")]
+mod ask_view;
+#[cfg(target_arch = "wasm32")]
+mod assist_stream;
+#[cfg(target_arch = "wasm32")]
 mod audit_view;
 #[cfg(target_arch = "wasm32")]
 mod biblio_view;
@@ -27,11 +31,17 @@ mod commands;
 #[cfg(target_arch = "wasm32")]
 mod dashboard_view;
 #[cfg(target_arch = "wasm32")]
+mod discussion_view;
+#[cfg(target_arch = "wasm32")]
+mod doc_text;
+#[cfg(target_arch = "wasm32")]
 mod dom;
 #[cfg(target_arch = "wasm32")]
 mod feedback_fab;
 #[cfg(target_arch = "wasm32")]
 mod formula;
+mod glossary_view;
+#[cfg(target_arch = "wasm32")]
 mod governance_view;
 #[cfg(target_arch = "wasm32")]
 mod graph_page;
@@ -46,6 +56,8 @@ mod issue_qr_view;
 mod issue_view;
 #[cfg(target_arch = "wasm32")]
 mod keyboard;
+#[cfg(target_arch = "wasm32")]
+mod layout_view;
 #[cfg(target_arch = "wasm32")]
 mod library_view;
 #[cfg(target_arch = "wasm32")]
@@ -66,6 +78,8 @@ mod note_view;
 mod paper_graph_view;
 #[cfg(target_arch = "wasm32")]
 mod paper_qr;
+#[cfg(target_arch = "wasm32")]
+mod paper_tools;
 #[cfg(target_arch = "wasm32")]
 mod pdf_app;
 #[cfg(target_arch = "wasm32")]
@@ -119,6 +133,8 @@ mod trail_view;
 mod tree_bar;
 #[cfg(target_arch = "wasm32")]
 mod tree_png;
+#[cfg(target_arch = "wasm32")]
+mod watch_view;
 #[cfg(target_arch = "wasm32")]
 mod webmcp;
 #[cfg(target_arch = "wasm32")]

@@ -92,6 +92,15 @@ pub struct ChromeView {
     pub trail_count: usize,
 }
 
+/// 解説ペインを描き直させる（DOM のボタンから）。
+pub fn repaint() {
+    CTX.with(|c| {
+        if let Some(ctx) = c.borrow().as_ref() {
+            ctx.request_repaint();
+        }
+    });
+}
+
 thread_local! {
     static ACTIONS: RefCell<Vec<ChromeAction>> = const { RefCell::new(Vec::new()) };
     static LAST: RefCell<Option<ChromeView>> = const { RefCell::new(None) };

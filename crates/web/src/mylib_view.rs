@@ -93,6 +93,22 @@ pub fn mark_stale() {
     });
 }
 
+/// マイライブラリにあるか（読んでいなければ false）。
+pub fn contains(key: &str) -> bool {
+    with(|m| m.data.as_ref().is_some_and(|d| d.contains(key)))
+}
+
+/// 自分のタグの名前（多い順）。
+pub fn tag_names(ctx: &egui::Context) -> Vec<String> {
+    ensure_loaded(ctx);
+    with(|m| {
+        m.data
+            .as_ref()
+            .map(|d| d.tags.iter().map(|t| t.name.clone()).collect())
+            .unwrap_or_default()
+    })
+}
+
 /// マイライブラリの件数（読んでいなければ None）。
 pub fn count() -> Option<usize> {
     with(|m| m.data.as_ref().map(|d| d.items.len()))

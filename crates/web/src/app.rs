@@ -1589,6 +1589,7 @@ impl PaperReaderApp {
         let english = self.shared.borrow().features.english;
         let tabs: Vec<(Tab, &str)> = [
             (Tab::Explain, "解説"),
+            (Tab::Paper, "この論文"),
             (Tab::Search, search_label),
             (Tab::History, "履歴"),
             (Tab::Grammar, "文法項目"),
@@ -1619,6 +1620,7 @@ impl PaperReaderApp {
         let english = self.shared.borrow().features.english;
         let tabs: Vec<(Tab, &str)> = [
             (Tab::Explain, "解説"),
+            (Tab::Paper, "この論文"),
             (Tab::Search, search_label),
             (Tab::History, "履歴"),
             (Tab::Grammar, "文法項目"),
@@ -2158,6 +2160,10 @@ impl PaperReaderApp {
         }
 
         self.sync_recent_bar();
+        crate::paper_tools::tick(&self.shared, &ctx);
+        for (image, caption) in crate::image_viewer::take_explain() {
+            crate::paper_tools::explain_figure(&self.shared, &ctx, image, caption);
+        }
         let requested = self.shared.borrow_mut().requested_theme.take();
         if let Some(theme) = requested {
             self.theme = theme;
@@ -2323,6 +2329,7 @@ impl PaperReaderApp {
                         .show(ui, |ui| {
                             match tab {
                                 Tab::Explain => self.explain_tab(ui),
+                                Tab::Paper => crate::paper_tools::tab(&self.shared, ui, &p),
                                 Tab::Search => self.search_tab(ui),
                                 Tab::History => self.history_tab(ui),
                                 Tab::Grammar => self.grammar_tab(ui),
@@ -3041,6 +3048,7 @@ fn tab_salt(tab: Tab) -> &'static str {
     match tab {
         Tab::Explain => "explain_scroll",
         Tab::Search => "search_scroll",
+        Tab::Paper => "paper_scroll",
         Tab::History => "history_scroll",
         Tab::Grammar => "grammar_scroll",
         Tab::Words => "words_scroll",
@@ -3517,6 +3525,18 @@ fn dict_view(
                 .filter(|_| show_kana)
                 .and_then(|n| n.kana.as_deref().map(|k| (k, n.kana_source)));
             let headword = r.headword.as_deref().unwrap_or(&r.query);
+            // 用語集で決めた訳は、辞書より先に見せる
+            if !r.fixed.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    theme::chip(ui, "用語集", p.ok, p.ok.gamma_multiply(0.12));
+                    ui.label(
+                        RichText::new(r.fixed.join("、"))
+                            .size(crate::theme::title())
+                            .strong()
+                            .color(p.strong),
+                    );
+                });
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new(headword)

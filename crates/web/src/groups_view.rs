@@ -213,6 +213,9 @@ fn group_page(
     section(ui, p, "\u{E2E2} リンク集");
     links_section(this, ui, p, g.id);
 
+    section(ui, p, "\u{E17C} 抄読会");
+    crate::discussion_view::group_section(this, ui, p, g.id);
+
     section(ui, p, "\u{E23A} このグループに公開された論文");
     let shares: Vec<_> = this
         .borrow()

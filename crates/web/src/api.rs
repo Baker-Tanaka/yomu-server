@@ -4,6 +4,8 @@ mod biblio;
 mod governance;
 pub use biblio::*;
 pub use governance::*;
+mod tools;
+pub use tools::*;
 
 use paper_reader_shared::{
     ChatRequest, DictResponse, ErrorResponse, ExplainRequest, FeedbackDraft, FeedbackMeta,

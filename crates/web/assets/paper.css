@@ -1301,6 +1301,7 @@ body.chrome.ribbon-right #feedback-fab { right: calc(var(--ribbon-w) + 12px); }
 #app-ribbon > div { display: flex; flex-direction: column; gap: 6px; align-items: center; }
 #app-ribbon button { width: 34px; height: 34px; padding: 0; font-size: 17px; }
 /* 地の色だけだと淡くて分かりにくいので、枠とアイコンの色でも示す */
+#app-header button#chrome-translate[aria-pressed="true"] { background: var(--accent); color: var(--paper-bg); font-weight: 600; }
 #app-ribbon button[aria-pressed="true"] {
   background: var(--accent-soft);
   color: var(--accent);
@@ -1438,3 +1439,16 @@ body.chrome.ribbon-right #image-viewer.docked { left: 0; right: var(--ribbon-w);
 #qr-scan .qs-progress { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.2); overflow: hidden; }
 #qr-scan .qs-fill { height: 100%; width: 0; background: #4ade80; transition: width 0.2s; }
 #qr-scan .qs-status { margin: 8px 0 0; font-size: 14px; line-height: 1.5; }
+
+/* 本文に重ねる対訳の吹き出し（hover_translate.rs） */
+#hover-translate {
+  position: fixed; z-index: 40; box-sizing: border-box; max-height: 45vh; overflow: auto;
+  padding: 10px 14px; background: var(--paper-bg); color: var(--paper-fg);
+  border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 10px 30px var(--shadow);
+  font: 15px/1.75 system-ui, -apple-system, "Hiragino Sans", "Yu Gothic UI", sans-serif;
+}
+#hover-translate[hidden] { display: none; }
+#hover-translate p { margin: 0; }
+#hover-translate p + p { margin-top: 8px; }
+#hover-translate .ht-note { color: var(--muted); }
+#hover-translate .ht-error { color: var(--error); }

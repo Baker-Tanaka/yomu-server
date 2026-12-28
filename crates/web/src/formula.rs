@@ -72,6 +72,14 @@ fn remove_all(list: Vec<Element>) {
     }
 }
 
+/// `root` の中の、LaTeX が `tex` の数式。
+pub fn find_math(root: &Element, tex: &str) -> Option<Element> {
+    let want = tex.split_whitespace().collect::<String>();
+    elements(root.query_selector_all("math"))
+        .into_iter()
+        .find(|m| tex_of(m).is_some_and(|t| t.split_whitespace().collect::<String>() == want))
+}
+
 /// 数式を含む要素の文字列（数式は `$…$` の LaTeX）。数式が無ければ None。
 pub fn element_text(el: &Element) -> Option<String> {
     el.query_selector("math").ok().flatten()?;

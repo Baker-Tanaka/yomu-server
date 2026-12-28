@@ -473,11 +473,23 @@ const EXPLAIN_QUALITY: f64 = 0.88;
 
 thread_local! {
     static CAPTION: RefCell<String> = const { RefCell::new(String::new()) };
-    static EXPLAIN: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
+    static EXPLAIN: RefCell<Vec<Figure>> = const { RefCell::new(Vec::new()) };
 }
 
-/// 「読み解く」が押された図（JPEG の data URL と説明文）。取り出すと消える。
-pub fn take_explain() -> Vec<(String, String)> {
+/// 会話に付ける図。
+pub struct Figure {
+    /// 送る画像（JPEG の data URL）
+    pub image: String,
+    pub caption: String,
+    /// 画面に出す小さな画像
+    pub preview: eframe::egui::ColorImage,
+}
+
+/// 画面に出す画像の長い辺（画素）
+const PREVIEW_MAX_PX: f64 = 640.0;
+
+/// 「読み解く」が押された図。取り出すと消える。
+pub fn take_explain() -> Vec<Figure> {
     EXPLAIN.with(|e| std::mem::take(&mut *e.borrow_mut()))
 }
 
@@ -485,10 +497,10 @@ fn ask_explain() {
     let Some(content) = with(|v| v.content.clone()) else {
         return;
     };
-    match to_jpeg(&content) {
-        Ok(image) => {
-            let caption = CAPTION.with(|c| c.borrow().clone());
-            EXPLAIN.with(|e| *e.borrow_mut() = vec![(image, caption)]);
+    let caption = CAPTION.with(|c| c.borrow().clone());
+    match figure(&content, caption) {
+        Ok(f) => {
+            EXPLAIN.with(|e| *e.borrow_mut() = vec![f]);
             // 重ねた表示は右ペインの説明を隠すので閉じる（図は本文に見えている）
             close();
             crate::app_chrome::repaint();
@@ -497,8 +509,39 @@ fn ask_explain() {
     }
 }
 
-/// 表示中の図を、白地の JPEG にする（透明な図も読めるように）。
-fn to_jpeg(content: &HtmlElement) -> Result<String, String> {
+/// 読み込んだ図（<img> か <canvas>）から、送る画像と画面に出す画像を作る。
+pub fn figure(content: &HtmlElement, caption: String) -> Result<Figure, String> {
+    let (large, _) = raster(content, EXPLAIN_MAX_PX)?;
+    let image = large
+        .to_data_url_with_type_and_encoder_options("image/jpeg", &EXPLAIN_QUALITY.into())
+        .map_err(|_| "図を画像にできません")?;
+    let (small, ctx) = raster(content, PREVIEW_MAX_PX)?;
+    let (w, h) = (small.width(), small.height());
+    let pixels = ctx
+        .get_image_data(0.0, 0.0, f64::from(w), f64::from(h))
+        .map_err(|_| "図の画素を読めません")?
+        .data();
+    Ok(Figure {
+        image,
+        caption,
+        preview: eframe::egui::ColorImage::from_rgba_unmultiplied(
+            [w as usize, h as usize],
+            &pixels,
+        ),
+    })
+}
+
+/// 図を、白地の canvas に長い辺 `max` まで縮めて描く（透明な図も読めるように）。
+fn raster(
+    content: &HtmlElement,
+    max: f64,
+) -> Result<
+    (
+        web_sys::HtmlCanvasElement,
+        web_sys::CanvasRenderingContext2d,
+    ),
+    String,
+> {
     let img = content.dyn_ref::<HtmlImageElement>();
     let canvas = content.dyn_ref::<web_sys::HtmlCanvasElement>();
     let (w, h) = match (img, canvas) {
@@ -509,7 +552,7 @@ fn to_jpeg(content: &HtmlElement) -> Result<String, String> {
     if w < 1.0 || h < 1.0 {
         return Err("図の大きさが分かりません".into());
     }
-    let scale = (EXPLAIN_MAX_PX / w.max(h)).min(1.0);
+    let scale = (max / w.max(h)).min(1.0);
     let (tw, th) = ((w * scale).round(), (h * scale).round());
     let err = |_| "図を描けません".to_string();
     let out: web_sys::HtmlCanvasElement = document()
@@ -532,8 +575,7 @@ fn to_jpeg(content: &HtmlElement) -> Result<String, String> {
         _ => Ok(()),
     }
     .map_err(err)?;
-    out.to_data_url_with_type_and_encoder_options("image/jpeg", &EXPLAIN_QUALITY.into())
-        .map_err(err)
+    Ok((out, ctx))
 }
 
 fn on_key(ev: &Event) {

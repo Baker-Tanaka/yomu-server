@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
 use axum::response::sse::Event;
-use paper_reader_shared::passage::FigureRequest;
+use paper_reader_shared::passage::{FigureRequest, recent_turns};
 use paper_reader_shared::patent::ClaimRequest;
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -81,13 +81,18 @@ pub async fn post_figure(
     }
     let caption = clip(&req.caption, MAX_CAPTION_CHARS);
     let question = clip(&req.question, 500);
+    let history = recent_turns(&req.history);
+    // 画像は最初の問いに付ける。続きがあれば、今の質問は会話の後ろに置く
+    let first = history.first().map_or("", |m| m.content.as_str());
+    let follow_up = !history.is_empty() && !question.is_empty();
+    let asked = if history.is_empty() { &question } else { first };
     let mut text = if caption.is_empty() {
         "この図を説明してください。".to_string()
     } else {
         format!("図の説明文:\n\"\"\"\n{caption}\n\"\"\"\n\nこの図を説明してください。")
     };
-    if !question.is_empty() {
-        text.push_str(&format!("\n特に知りたいこと: {question}"));
+    if !asked.is_empty() {
+        text.push_str(&format!("\n特に知りたいこと: {asked}"));
     }
     text.push_str(&crate::glossary::section_for(&state.db, user.id, &caption).await);
     let cfg = &state.config;
@@ -102,6 +107,20 @@ pub async fn post_figure(
         { "type": "text", "text": text },
         { "type": "image_url", "image_url": { "url": req.image } },
     ]);
+    if let Some(messages) = llm["messages"].as_array_mut() {
+        messages.extend(
+            history
+                .iter()
+                .skip(1)
+                .map(|m| json!({ "role": m.role, "content": m.content })),
+        );
+        if follow_up {
+            messages.push(json!({
+                "role": "user",
+                "content": format!("続けて、この図について答えてください（見出しの形にしなくてよい）: {question}"),
+            }));
+        }
+    }
     // 図の数値は、ばらつかせずに読ませる
     llm["temperature"] = json!(0.0);
     Ok(run(state, llm))

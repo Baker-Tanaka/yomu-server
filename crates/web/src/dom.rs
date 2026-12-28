@@ -1402,6 +1402,44 @@ const BOOKMARK_LINE_CLASS: &str = "pr-bookmark-line";
 /// 付箋の書き出しの照合に使う文字数
 const SNIPPET_MATCH_CHARS: usize = 40;
 
+/// 本文の図（読み込み済みの画像）と、その説明文。
+pub fn figures() -> Vec<(HtmlElement, String)> {
+    let Some(list) = paper_element().and_then(|p| p.query_selector_all("figure img").ok()) else {
+        return Vec::new();
+    };
+    (0..list.length())
+        .filter_map(|i| list.item(i))
+        .filter_map(|n| n.dyn_into::<web_sys::HtmlImageElement>().ok())
+        .filter(|img| img.complete() && img.natural_width() >= 24)
+        .map(|img| {
+            let caption = img
+                .closest("figure")
+                .ok()
+                .flatten()
+                .and_then(|f| f.query_selector("figcaption").ok().flatten())
+                .map(|c| {
+                    crate::formula::element_text(&c)
+                        .unwrap_or_else(|| c.text_content().unwrap_or_default())
+                })
+                .unwrap_or_else(|| img.alt());
+            (img.into(), normalize_whitespace(&caption))
+        })
+        .collect()
+}
+
+/// `target` を含む本文の段落と、その番号（[`passages`] の `loc` と同じ）。
+pub fn block_at(target: &Element) -> Option<(u32, Element)> {
+    let paper = paper_element()?;
+    let el = target.closest(BLOCK_SELECTOR).ok().flatten()?;
+    if !paper.contains(Some(&el)) || el.query_selector(BLOCK_SELECTOR).ok().flatten().is_some() {
+        return None;
+    }
+    let i = blocks(&paper)
+        .iter()
+        .position(|b| b.is_same_node(Some(&el)))?;
+    Some((i as u32, el))
+}
+
 fn blocks(paper: &Element) -> Vec<Element> {
     let Ok(list) = paper.query_selector_all(BLOCK_SELECTOR) else {
         return Vec::new();

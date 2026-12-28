@@ -3,6 +3,7 @@
 //! 画面が、HTML の論文は段落の番号（付箋と同じ）、PDF はページの番号を付けて取り出し、サーバーに渡す。
 //! 答えには必ずこの場所を付け、押すと本文のその場所へ移れるようにする。
 
+use crate::{ChatMessage, ChatRole};
 use serde::{Deserialize, Serialize};
 
 /// 1 段落の長さの目安（これより短いものは次とつなぎ、長いものは文の切れ目で分ける）
@@ -256,6 +257,9 @@ pub struct AskRequest {
     /// このタグが付いたものだけに聞く
     #[serde(default)]
     pub tag: String,
+    /// これまでの会話（古い順）
+    #[serde(default)]
+    pub history: Vec<ChatMessage>,
 }
 
 /// 答えの根拠 1 つ（答えの中の [番号] と対応する）。
@@ -309,12 +313,79 @@ pub struct TranslateRequest {
 /// `POST /api/figure`（SSE）の body: 図・表の画像を読み解く。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FigureRequest {
+    /// この図についてのこれまでの会話（古い順）
+    #[serde(default)]
+    pub history: Vec<ChatMessage>,
     /// `data:image/png;base64,…` か `data:image/jpeg;base64,…`
     pub image: String,
     #[serde(default)]
     pub caption: String,
     #[serde(default)]
     pub question: String,
+}
+
+/// 続きの質問で送り返す往復の数と、1 件の長さ
+pub const MAX_HISTORY_TURNS: usize = 3;
+pub const MAX_HISTORY_CHARS: usize = 1_200;
+
+/// 会話のうち、LLM に送り返す分: 問いと答えがそろった新しい往復だけを、長さを切って。
+pub fn recent_turns(history: &[ChatMessage]) -> Vec<ChatMessage> {
+    let mut pairs: Vec<[&ChatMessage; 2]> = Vec::new();
+    for w in history.windows(2) {
+        if w[0].role == ChatRole::User && w[1].role == ChatRole::Assistant {
+            pairs.push([&w[0], &w[1]]);
+        }
+    }
+    let skip = pairs.len().saturating_sub(MAX_HISTORY_TURNS);
+    pairs
+        .into_iter()
+        .skip(skip)
+        .flatten()
+        .map(|m| ChatMessage {
+            role: m.role,
+            content: m.content.chars().take(MAX_HISTORY_CHARS).collect(),
+        })
+        .collect()
+}
+
+/// 訳を、文章と数式（`$…$`・`$$…$$`）に分ける。（数式か, 中身）
+pub fn math_segments(text: &str) -> Vec<(bool, String)> {
+    let mut out: Vec<(bool, String)> = Vec::new();
+    let mut plain = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('$') {
+        let mark = if rest[start..].starts_with("$$") {
+            "$$"
+        } else {
+            "$"
+        };
+        let body = &rest[start + mark.len()..];
+        let found = body.find(mark).filter(|&end| {
+            let inner = &body[..end];
+            !inner.is_empty()
+                && !inner.starts_with(char::is_whitespace)
+                && !inner.ends_with(char::is_whitespace)
+        });
+        match found {
+            Some(end) => {
+                plain.push_str(&rest[..start]);
+                if !plain.is_empty() {
+                    out.push((false, std::mem::take(&mut plain)));
+                }
+                out.push((true, body[..end].to_string()));
+                rest = &body[end + mark.len()..];
+            }
+            None => {
+                plain.push_str(&rest[..start + mark.len()]);
+                rest = body;
+            }
+        }
+    }
+    plain.push_str(rest);
+    if !plain.is_empty() {
+        out.push((false, plain));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -381,13 +452,22 @@ mod tests {
         let mut h = vec![m(ChatRole::Assistant, "先頭の半端")];
         for i in 0..5 {
             h.push(m(ChatRole::User, &format!("問{i}")));
-            h.push(m(ChatRole::Assistant, &format!("答{i}{}", "長".repeat(3000))));
+            h.push(m(
+                ChatRole::Assistant,
+                &format!("答{i}{}", "長".repeat(3000)),
+            ));
         }
         h.push(m(ChatRole::User, "答えの無い問い"));
         let got = recent_turns(&h);
         assert_eq!(got.len(), MAX_HISTORY_TURNS * 2);
-        assert_eq!((got[0].role, got[0].content.as_str()), (ChatRole::User, "問2"));
-        assert!(got.iter().all(|x| x.content.chars().count() <= MAX_HISTORY_CHARS));
+        assert_eq!(
+            (got[0].role, got[0].content.as_str()),
+            (ChatRole::User, "問2")
+        );
+        assert!(
+            got.iter()
+                .all(|x| x.content.chars().count() <= MAX_HISTORY_CHARS)
+        );
         assert!(recent_turns(&[]).is_empty());
     }
 
@@ -404,6 +484,9 @@ mod tests {
                 (false, " とする。$5 と書く".into()),
             ]
         );
-        assert_eq!(math_segments("数式なし"), vec![(false, "数式なし".to_string())]);
+        assert_eq!(
+            math_segments("数式なし"),
+            vec![(false, "数式なし".to_string())]
+        );
     }
 }

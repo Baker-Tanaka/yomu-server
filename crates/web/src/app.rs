@@ -416,7 +416,22 @@ impl PaperReaderApp {
                 let (icon, tip) = self.theme_toggle_label();
                 let feedback = self.feedback_enabled();
                 let mut cycle = false;
+                let html = self
+                    .shared
+                    .borrow()
+                    .paper_ref()
+                    .is_some_and(|(id, _)| paper_reader_shared::pdf::pdf_id_of(&id).is_none());
                 theme::more_menu(ui, |ui| {
+                    if html {
+                        let mut on = crate::hover_translate::is_on();
+                        if ui
+                            .checkbox(&mut on, "対訳（段落をタップすると訳）")
+                            .changed()
+                        {
+                            crate::hover_translate::toggle();
+                            ui.close();
+                        }
+                    }
                     if ui
                         .button(format!("{icon} 配色を切り替える"))
                         .on_hover_text(tip)
@@ -2170,8 +2185,9 @@ impl PaperReaderApp {
         self.sync_recent_bar();
         crate::paper_tools::tick(&self.shared, &ctx);
         crate::outbound::tick(&self.shared, &ctx);
-        for (image, caption) in crate::image_viewer::take_explain() {
-            crate::paper_tools::explain_figure(&self.shared, &ctx, image, caption);
+        crate::hover_translate::tick(&self.shared);
+        for figure in crate::image_viewer::take_explain() {
+            crate::paper_chat::explain_figure(&self.shared, &ctx, figure);
         }
         let requested = self.shared.borrow_mut().requested_theme.take();
         if let Some(theme) = requested {

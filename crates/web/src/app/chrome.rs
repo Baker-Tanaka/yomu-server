@@ -107,6 +107,7 @@ impl App {
             ChromeAction::Llm => state::refresh_health(&self.shared, ctx),
             ChromeAction::Back => state::trail_back(&self.shared, ctx),
             ChromeAction::Trail => self.toggle_header_menu(HeaderMenu::Trail),
+            ChromeAction::Translate => crate::hover_translate::toggle(),
         }
         ctx.request_repaint();
     }
@@ -149,6 +150,7 @@ impl App {
             title,
             model,
             bookmark_set: s.bookmark.is_some(),
+            translating: crate::hover_translate::is_on(),
             llm: llm_summary(&s.health),
             search_active: !library_open && s.tab == Tab::Search,
             library_active: library_open,

@@ -8,8 +8,10 @@ use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::Stream;
+use paper_reader_shared::passage::recent_turns;
 use paper_reader_shared::passage::{AskRequest, AskScope, AskSource, MAX_QUESTION_CHARS};
 use paper_reader_shared::sse_event;
+use paper_reader_shared::{ChatMessage, ChatRole};
 use tokio::sync::mpsc;
 
 use crate::AppState;
@@ -26,6 +28,30 @@ const EXCERPTS: usize = 8;
 const PER_DOC: usize = 3;
 const EXCERPT_CHARS: usize = 6_500;
 const MAX_TOKENS: u32 = 900;
+/// 本文を探す言葉。続きの質問でも探せるように、直前の問いを足す。
+fn search_text(question: &str, history: &[ChatMessage]) -> String {
+    match history.iter().rev().find(|m| m.role == ChatRole::User) {
+        Some(prev) => format!("{}\n{question}", prev.content),
+        None => question.to_string(),
+    }
+}
+
+/// これまでの会話を、指示と今の質問のあいだに入れる。
+pub(crate) fn push_history(body: &mut serde_json::Value, history: &[ChatMessage]) {
+    let Some(messages) = body["messages"].as_array_mut() else {
+        return;
+    };
+    let Some(last) = messages.pop() else {
+        return;
+    };
+    messages.extend(
+        history
+            .iter()
+            .map(|m| serde_json::json!({ "role": m.role, "content": m.content })),
+    );
+    messages.push(last);
+}
+
 /// これより似ていない段落は根拠にしない
 pub(crate) const MIN_SCORE: f32 = 0.25;
 
@@ -112,7 +138,8 @@ pub async fn post_ask(
             "ライブラリへの質問は使えません（.env の EMBED_MODEL が空です）".into(),
         ));
     }
-    let vector = passages::embed_query(&state, &req.question)
+    let history = recent_turns(&req.history);
+    let vector = passages::embed_query(&state, &search_text(&req.question, &history))
         .await
         .map_err(AppError::ServiceUnavailable)?;
     let per_doc = if req.key.is_empty() {
@@ -152,13 +179,14 @@ pub async fn post_ask(
         crate::glossary::section_for(&state.db, user.id, &format!("{}\n{excerpts}", req.question))
             .await;
     let cfg = &state.config;
-    let llm = chat_stream_body(
+    let mut llm = chat_stream_body(
         &cfg.llm_model,
         SYSTEM,
         &format!("抜粋:\n{excerpts}{terms}\n\n質問: {}", req.question),
         MAX_TOKENS,
         cfg.llm_disable_thinking,
     );
+    push_history(&mut llm, &history);
     let data = serde_json::to_string(&sources).map_err(|e| AppError::Internal(e.into()))?;
     let (tx, rx) = mpsc::channel::<Event>(64);
     tokio::spawn(async move {
@@ -167,6 +195,11 @@ pub async fn post_ask(
         }
     });
     Ok(respond(rx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
 
     #[test]
     fn earlier_turns_go_between_the_instructions_and_the_new_question() {
@@ -175,7 +208,10 @@ pub async fn post_ask(
             role,
             content: content.into(),
         };
-        let history = [m(ChatRole::User, "前の問い"), m(ChatRole::Assistant, "前の答え")];
+        let history = [
+            m(ChatRole::User, "前の問い"),
+            m(ChatRole::Assistant, "前の答え"),
+        ];
         let mut body = chat_stream_body("m", "指示", "今の問い", 10, false);
         push_history(&mut body, &history);
         let roles: Vec<&str> = body["messages"]

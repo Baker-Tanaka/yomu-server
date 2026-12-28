@@ -7,14 +7,12 @@ use std::cell::RefCell;
 
 use eframe::egui::{self, RichText};
 use paper_reader_shared::passage::{
-    CardEntry, CardField, CardRequest, FigureRequest, IndexState, TranslateRequest,
-    TranslatedPassage, loc_label,
+    CardEntry, CardField, CardRequest, IndexState, TranslateRequest, TranslatedPassage, loc_label,
 };
 use paper_reader_shared::patent::{Claim, ClaimRequest, element_label, parse_claims};
 
 use crate::assist_stream::Stream;
 use crate::state::SharedRef;
-use crate::text_field::TextField;
 use crate::theme::{self, Palette};
 
 /// マイライブラリの論文を、開いてから取り込むまでの時間（ミリ秒。すぐ閉じる論文は取り込まない）
@@ -25,7 +23,6 @@ pub enum Tool {
     #[default]
     Card,
     Translation,
-    Figure,
     Claims,
     Ask,
     Discuss,
@@ -49,12 +46,6 @@ struct State {
     claims: Option<Vec<Claim>>,
     claim_open: Option<u32>,
     claim: Stream,
-    figure: Stream,
-    figure_caption: String,
-    figure_question: String,
-    figure_image: String,
-    ask: Stream,
-    question: String,
 }
 
 thread_local! {
@@ -85,9 +76,8 @@ fn sync(key: &str) -> bool {
         if s.key == key {
             return false;
         }
-        for stream in [&s.claim, &s.figure, &s.ask] {
-            stream.clear();
-        }
+        s.claim.clear();
+        crate::paper_chat::reset();
         *s = State {
             tool: s.tool,
             key: key.to_string(),
@@ -156,22 +146,29 @@ pub fn tab(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             ui,
             "\u{E0F8}",
             "論文を開くと使えます",
-            "要点のまとめ・全文の対訳・図表と請求項の読み解き・質問・抄読会を、ここで使えます",
+            "要点のまとめ・請求項の読み解き・図や本文への質問・抄読会を、ここで使えます（対訳は見出しの「対訳」）",
             None,
         );
         return;
     };
     sync(&key);
     let mut tool = with(|s| s.tool);
+    // HTML の論文の対訳は、見出しの「対訳」で本文に重ねて出す（PDF は段落の位置が取れないので一覧）
+    let pdf = key.starts_with("pdf:");
+    if tool == Tool::Translation && !pdf {
+        tool = Tool::Card;
+    }
     ui.horizontal_wrapped(|ui| {
         for (t, label) in [
             (Tool::Card, "\u{E0F8} 要点"),
             (Tool::Translation, "\u{E4A2} 対訳"),
-            (Tool::Figure, "\u{E150} 図表"),
             (Tool::Claims, "\u{E750} 請求項"),
-            (Tool::Ask, "\u{E3E8} 質問"),
+            (Tool::Ask, "\u{E3E8} 質問・図"),
             (Tool::Discuss, "\u{E17C} 抄読会"),
-        ] {
+        ]
+        .into_iter()
+        .filter(|(t, _)| pdf || *t != Tool::Translation)
+        {
             ui.selectable_value(&mut tool, t, label);
         }
     });
@@ -189,9 +186,8 @@ pub fn tab(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     match tool {
         Tool::Card => card(this, ui, p, &key),
         Tool::Translation => translation(this, ui, p, &key),
-        Tool::Figure => figure(ui, p),
         Tool::Claims => claims(this, ui, p, &key),
-        Tool::Ask => ask(this, ui, p, &key),
+        Tool::Ask => crate::paper_chat::panel(this, ui, p, &key),
         Tool::Discuss => crate::discussion_view::panel(this, ui, p, &key),
     }
 }
@@ -498,84 +494,6 @@ fn layout_section(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, key: &str) {
     }
 }
 
-// ───────────── 図表 ─────────────
-
-/// 図の拡大表示の「読み解く」から: 画像と説明文を受け取って読み解く。
-pub fn explain_figure(this: &SharedRef, ctx: &egui::Context, image: String, caption: String) {
-    if let Some((key, _)) = crate::doc_text::current(this) {
-        sync(&key);
-    }
-    with(|s| {
-        s.tool = Tool::Figure;
-        s.figure_image = image;
-        s.figure_caption = caption;
-        s.figure_question.clear();
-    });
-    this.borrow_mut().tab = crate::state::Tab::Paper;
-    crate::dom::raise_sheet(crate::dom::Sheet::Half);
-    run_figure(ctx);
-}
-
-fn run_figure(ctx: &egui::Context) {
-    let (stream, req) = with(|s| {
-        (
-            s.figure.clone(),
-            FigureRequest {
-                image: s.figure_image.clone(),
-                caption: s.figure_caption.clone(),
-                question: s.figure_question.clone(),
-            },
-        )
-    });
-    match serde_json::to_value(&req) {
-        Ok(v) => stream.start(ctx, "/api/figure", v),
-        Err(e) => with(|s| s.error = Some(e.to_string())),
-    }
-}
-
-fn figure(ui: &mut egui::Ui, p: &Palette) {
-    caption(
-        ui,
-        p,
-        "本文の図を押して大きくし、上の「読み解く」を押すと、軸・比べ方・読み取れることを説明します。目盛りから読んだ値はおよそのものです",
-    );
-    let (stream, cap, mut q, has) = with(|s| {
-        (
-            s.figure.clone(),
-            s.figure_caption.clone(),
-            s.figure_question.clone(),
-            !s.figure_image.is_empty(),
-        )
-    });
-    if !has {
-        return;
-    }
-    if !cap.is_empty() {
-        ui.add_space(4.0);
-        caption(ui, p, &paper_reader_shared::note::note_preview(&cap, 160));
-    }
-    stream.show(ui, p, "figure_answer");
-    if stream.phase().running() {
-        return;
-    }
-    ui.add_space(6.0);
-    ui.horizontal_wrapped(|ui| {
-        let w = (ui.available_width() - 90.0).clamp(120.0, 420.0);
-        theme::add_text_edit(
-            ui,
-            TextField::singleline(&mut q)
-                .hint_text("特に知りたいこと（例: 青い線は何との比較？）")
-                .char_limit(200)
-                .desired_width(w),
-        );
-        if theme::secondary_button(ui, "聞き直す").clicked() {
-            with(|s| s.figure_question = q.clone());
-            run_figure(ui.ctx());
-        }
-    });
-    with(|s| s.figure_question = q);
-}
-
 // ───────────── 請求項 ─────────────
 
 fn claims(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, key: &str) {
@@ -688,22 +606,25 @@ fn claim_card(ui: &mut egui::Ui, p: &Palette, c: &Claim, all: &[Claim]) {
     }
 }
 
-// ───────────── 質問 ─────────────
+// ───────────── 質問（会話は paper_chat.rs） ─────────────
 
-fn ask(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, key: &str) {
-    caption(
-        ui,
-        p,
-        "この論文の中から根拠を探して答えます。持っている論文の全部に聞くときは、論文ライブラリの「質問する」を使います",
-    );
-    let (index, busy, mut q, stream) =
-        with(|s| (s.index.clone(), s.busy, s.question.clone(), s.ask.clone()));
+/// 「質問」を開く（図の拡大表示の「読み解く」から）。
+pub fn open_chat(this: &SharedRef) {
+    if let Some((key, _)) = crate::doc_text::current(this) {
+        sync(&key);
+    }
+    show(Tool::Ask);
+}
+
+/// 論文全体に質問できるか。まだなら、準備の操作や進み具合を出して false。
+pub fn ready_to_ask(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, key: &str) -> bool {
+    let (index, busy) = with(|s| (s.index.clone(), s.busy));
     let Some(index) = index else {
         if theme::primary_button(ui, "この論文を質問に使う", !busy).clicked() {
             let key = key.to_string();
             ensure_index(this, ui.ctx(), move |ctx| wait_embedding(ctx, key));
         }
-        return;
+        return false;
     };
     if index.embedded < index.passages {
         ui.horizontal(|ui| {
@@ -721,17 +642,7 @@ fn ask(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, key: &str) {
             wait_embedding(ui.ctx(), key.to_string());
         }
     }
-    let send =
-        crate::ask_view::question_box(ui, &mut q, index.embedded > 0 && !stream.phase().running());
-    with(|s| s.question = q.clone());
-    if send {
-        stream.start(
-            ui.ctx(),
-            "/api/ask",
-            serde_json::json!({ "question": q, "key": key }),
-        );
-    }
-    crate::ask_view::answer(this, ui, p, &stream, "ask_paper");
+    index.embedded > 0
 }
 
 /// 埋め込みがそろうまで、様子を見に行く。

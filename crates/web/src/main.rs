@@ -2,7 +2,6 @@
 
 #[cfg(target_arch = "wasm32")]
 mod a11y;
-#[cfg(target_arch = "wasm32")]
 mod account_view;
 #[cfg(target_arch = "wasm32")]
 mod agent_policy_view;
@@ -50,6 +49,8 @@ mod graph_page;
 #[cfg(target_arch = "wasm32")]
 mod groups_view;
 #[cfg(target_arch = "wasm32")]
+mod hover_translate;
+#[cfg(target_arch = "wasm32")]
 mod image_viewer;
 #[cfg(target_arch = "wasm32")]
 mod issue_list_view;
@@ -78,6 +79,7 @@ mod mylib_view;
 mod note_view;
 #[cfg(target_arch = "wasm32")]
 mod outbound;
+mod paper_chat;
 mod paper_graph_view;
 #[cfg(target_arch = "wasm32")]
 mod paper_qr;

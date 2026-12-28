@@ -41,6 +41,7 @@ pub enum ChromeAction {
     Llm,
     Back,
     Trail,
+    Translate,
 }
 
 impl ChromeAction {
@@ -60,6 +61,7 @@ impl ChromeAction {
             "llm" => Self::Llm,
             "back" => Self::Back,
             "trail" => Self::Trail,
+            "translate" => Self::Translate,
             _ => return None,
         })
     }
@@ -80,6 +82,8 @@ pub struct ChromeView {
     pub title: String,
     pub model: HeaderModel,
     pub bookmark_set: bool,
+    /// 本文に重ねる対訳がオンか
+    pub translating: bool,
     pub llm: (LlmLevel, String, String),
     pub search_active: bool,
     pub library_active: bool,
@@ -117,6 +121,7 @@ const HEADER_HTML: &str = r#"
     <button type="button" data-action="font-reset" id="chrome-font-level" title="論文の文字の大きさ（押すと既定に戻す）">100%</button>
     <button type="button" data-action="font-up" title="論文の文字を大きく" aria-label="論文の文字を大きく">A＋</button>
   </span>
+  <button type="button" data-action="translate" id="chrome-translate" hidden title="対訳: 本文の段落にカーソルを合わせると訳が出ます">対訳</button>
   <button type="button" data-action="trail" id="chrome-trail" hidden title="読み進めた道すじ" aria-label="読み進めた道すじ"><span class="ph" aria-hidden="true">&#xE39C;</span></button>
   <button type="button" data-action="bookmark" id="chrome-bookmark" hidden><span class="ph" aria-hidden="true">&#xE3E2;</span></button>
   <button type="button" data-action="share" id="chrome-share" hidden title="共有（リンクをコピー）" aria-label="共有（リンクをコピー）"><span class="ph" aria-hidden="true">&#xE2E2;</span></button>
@@ -259,6 +264,10 @@ pub fn sync(view: &ChromeView) {
         let _ = b
             .class_list()
             .toggle_with_force("chrome-on", view.bookmark_set);
+    }
+    if let Some(t) = by_id("chrome-translate") {
+        set_hidden(&t, !view.model.translate);
+        set_pressed("chrome-translate", view.translating);
     }
     if let Some(s) = by_id("chrome-share") {
         set_hidden(&s, !view.model.share);

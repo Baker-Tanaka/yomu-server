@@ -51,6 +51,8 @@ pub struct HeaderModel {
     pub font_size: bool,
     pub bookmark: bool,
     pub share: bool,
+    /// 本文に重ねる対訳のオン・オフ
+    pub translate: bool,
 }
 
 /// いまの画面からヘッダーに出すものを決める。論文に関わるものは、読む画面で論文を開いているときだけ。
@@ -61,6 +63,7 @@ pub fn header_model(library_open: bool, paper: Option<PaperKind>) -> HeaderModel
             // PDF の付箋はページとページの中の位置で貼る（#112）
             bookmark: true,
             share: true,
+            translate: kind == PaperKind::Html,
         },
         _ => HeaderModel::default(),
     }

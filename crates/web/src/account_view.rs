@@ -319,6 +319,8 @@ pub fn settings_section(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette) {
         }
         if theme::subtle_button(ui, "ログアウト").clicked() {
             wasm_bindgen_futures::spawn_local(async {
+                // 返事を待っている AI には、ページを読み直す前に「閉じた」と返す
+                crate::webmcp::close().await;
                 let _ = crate::api::logout().await;
                 reload_page();
             });

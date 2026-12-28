@@ -109,16 +109,25 @@ pub async fn read_sheaf(
         "papers": papers.iter().map(|p| json!({ "id": p.key, "title": p.title })).collect::<Vec<_>>(),
         "graphs": graphs(pool, user, &info, &hidden).await?,
         "columns": body.columns,
-        "column_examples": column_examples(&body.columns.is_empty()),
         "last_applied_at": d.history.iter().find(|h| h.undone_at == 0).map(|h| h.created_at),
         "new_candidates": candidates(pool, user.id, &info, &hidden).await?,
         "skipped_before": skipped(&d),
     });
+    if body.columns.is_empty() {
+        out["column_examples"] = column_examples();
+    }
     let titles: Vec<String> = papers.iter().map(|p| p.title.clone()).collect();
     let mut passed = format!("「{}」の問いと論文 {}", info.name, passed_titles(&titles));
     if scope >= AgentScope::Summaries {
-        out["conclusion"] = json!(body.conclusion);
-        out["open_points"] = json!(body.open_points);
+        if has_hidden {
+            // 空だと思って書き直さないように、渡していないことは伝える（理由は言わない）
+            out["conclusion_withheld"] = json!(
+                "Conclusion and open points are not provided for this Sheaf. They may not be empty."
+            );
+        } else {
+            out["conclusion"] = json!(body.conclusion);
+            out["open_points"] = json!(body.open_points);
+        }
         out["table"] = cells(&body.cells, scope);
         out["glossary"] = glossary(pool, user.id, &body.question, &titles).await?;
         passed.push_str(&format!("・結論・比較表 {} マス", body.cells.len()));
@@ -150,6 +159,20 @@ pub async fn read_sheaf(
                 .cloned()
                 .collect();
             c["table"] = cells(&own, scope);
+            c["skipped"] = s
+                .draft
+                .skipped
+                .iter()
+                .filter(|x| !hidden.contains(&x.id))
+                .map(|x| json!({ "id": x.id, "title": x.title, "reason": x.reason }))
+                .collect();
+            if let Some(l) = &s.draft.lineage {
+                let mut l = l.clone();
+                l.papers.retain(|n| !hidden.contains(&n.id));
+                l.links
+                    .retain(|x| !hidden.contains(&x.from) && !hidden.contains(&x.to));
+                c["lineage"] = json!(l);
+            }
             if !has_hidden {
                 c["conclusion"] = json!(s.draft.conclusion);
                 c["open_points"] = json!(s.draft.open_points);
@@ -185,11 +208,8 @@ async fn list_sheaves(pool: &SqlitePool, user: &CurrentUser) -> AppResult<AgentR
     })
 }
 
-/// 列がまだ無いときだけ、ひな形の名前を見せる。
-fn column_examples(empty: &bool) -> Value {
-    if !*empty {
-        return Value::Null;
-    }
+/// 列がまだ無いときに見せる、ひな形の名前。
+fn column_examples() -> Value {
     COLUMN_SETS
         .iter()
         .map(|(name, cols)| {
@@ -205,7 +225,8 @@ fn cells(cells: &[SheafCell], scope: AgentScope) -> Value {
         .map(|c| {
             let mut v = json!({
                 "paper_id": c.paper, "column": c.column, "value": c.value,
-                "confirmed_by_user": c.confirmed || !c.by_ai,
+                "confirmed_by_user": c.confirmed,
+                "written_by_user": !c.by_ai,
             });
             if scope >= AgentScope::Excerpts {
                 v["quote"] = json!(c.quote);
@@ -270,10 +291,13 @@ async fn candidates(
 
 fn skipped(d: &SheafDetail) -> Vec<Value> {
     use paper_reader_shared::agent::Decision;
+    let mut seen = HashSet::new();
     d.history
         .iter()
         .flat_map(|h| &h.items)
         .filter(|i| matches!(i.decision, Decision::SkippedByAi | Decision::SkippedByUser))
+        // 新しい順なので、同じ論文はいちばん新しい判断だけを残す
+        .filter(|i| seen.insert((i.key.clone(), i.title.clone())))
         .take(MAX_PAPERS)
         .map(|i| {
             let by = if i.decision == Decision::SkippedByUser {
@@ -322,12 +346,12 @@ pub async fn find_papers(
         Some(p) if !p.is_empty() => check_papers(pool, user.id, p).await?,
         _ => search(pool, user.id, &text(args, "query")).await?,
     };
+    let secret = hidden(pool, user.id).await?;
     if let (Some(inside), Some(list)) = (inside, reply.result.as_array_mut()) {
         for v in list {
             let key = v["id"].as_str().and_then(key_of).unwrap_or_default();
-            // 社外秘のものは「新しい」と返すので、入っているとも言わない
-            let known = v["status"] != "new";
-            v["in_sheaf"] = json!(known && inside.contains(&key));
+            // 社外秘のものは、入っているとも言わない
+            v["in_sheaf"] = json!(!secret.contains(&key) && inside.contains(&key));
         }
     }
     Ok(reply)
@@ -467,6 +491,15 @@ pub async fn read_paper(
             .map(|i| i.title)
             .unwrap_or_default()
     };
+    if !current
+        && title.is_empty()
+        && passages::of_doc(pool, user_id, &key).await?.is_empty()
+        && crate::paper_card::saved(pool, user_id, &key)
+            .await?
+            .is_empty()
+    {
+        return Ok(nothing());
+    }
     let mut out = json!({ "found": true, "id": key, "title": title, "reading_now": current });
     let mut passed = format!("「{}」", if title.is_empty() { &key } else { &title });
     let selection: String = text(&reading, "selection")

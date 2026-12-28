@@ -126,6 +126,15 @@ pub fn sync(this: &SharedRef, ctx: &eframe::egui::Context, logged_in: bool) {
     }
 }
 
+/// ツールを外して、待っている呼び出しに返事をする（ログアウトの前）。返事が渡るまで少し待つ。
+pub async fn close() {
+    if GLUE.with(|g| g.borrow().is_none()) {
+        return;
+    }
+    let _ = call("uninstall", &[]).await;
+    crate::doc_text::sleep(300).await;
+}
+
 /// webmcp.js から呼ばれる関数（ページがあるあいだ 1 度だけ作る）。
 fn hooks(this: &SharedRef, ctx: &eframe::egui::Context) -> JsValue {
     thread_local! {

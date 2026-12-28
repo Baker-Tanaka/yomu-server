@@ -172,6 +172,7 @@ pub async fn post_draft(
     let id = req.sheaf_id;
     let w = sheaf_draft::write(&state.db, &user, req).await?;
     let (now, _) = crate::sheaf_content::load_body(&state.db, id).await?;
+    let closed = hidden(&state.db, user.id).await?;
     let d = &w.state.draft;
     crate::audit::note(format!(
         "{who}（案 {}。論文 {}・表 {} マス）",
@@ -184,6 +185,7 @@ pub async fn post_draft(
         checks: (scope >= AgentScope::Excerpts).then(|| {
             d.cells
                 .iter()
+                .filter(|c| !closed.contains(&c.paper))
                 .map(|c| (c.paper.clone(), c.column.clone(), c.check))
                 .collect()
         }),

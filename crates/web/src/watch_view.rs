@@ -244,9 +244,16 @@ fn editor(ui: &mut egui::Ui, p: &Palette, mut f: Form, loading: bool) {
                     sheaf_id: f.sheaf_id,
                 };
                 let id = f.id;
+                // 新しく作るときはサーバーが探す。直したときは、ここで探しに行く
                 run(
                     &ctx,
-                    async move { crate::api::save_watch(id, &req).await },
+                    async move {
+                        let saved = crate::api::save_watch(id, &req).await?;
+                        match id {
+                            Some(id) => crate::api::check_watch(id).await,
+                            None => Ok(saved),
+                        }
+                    },
                     true,
                 );
             }

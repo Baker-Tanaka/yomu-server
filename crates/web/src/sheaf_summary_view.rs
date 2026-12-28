@@ -7,7 +7,7 @@ use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use paper_reader_shared::agent::Decision;
 use paper_reader_shared::sheaf::{SheafDetail, SheafInfo, SheafPaper, SheafUpdate};
 use paper_reader_shared::sheaf_body::{
-    MAX_CONCLUSION, MAX_OPEN_POINTS, MAX_QUESTION, SheafBody, report,
+    MAX_CONCLUSION, MAX_OPEN_POINTS, MAX_QUESTION, SheafBody, mark_confidential, report,
 };
 use paper_reader_shared::sheaf_prompt::{SheafTask, sheaf_prompt};
 
@@ -312,12 +312,18 @@ pub fn report_of(info: &SheafInfo, date: i64, b: &SheafBody, d: &SheafDetail) ->
         })
         .map(|i| (i.title.clone(), i.reason_text()))
         .collect();
+    let (papers, secret) = mark_confidential(&crate::sheaf_table_view::titles(info), &d.secret);
+    let mut notices: Vec<&str> = secret.as_deref().into_iter().collect();
+    if d.withheld {
+        notices.push("社外秘の論文を含むため、結論と未解決の点は出していません。");
+    }
     report(
         &info.name,
         &crate::app::format_time(date),
         b,
-        &crate::sheaf_table_view::titles(info),
+        &papers,
         &skipped,
+        &notices,
     )
 }
 

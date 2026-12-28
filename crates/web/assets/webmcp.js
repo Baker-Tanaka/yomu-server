@@ -272,7 +272,7 @@ export async function install(h) {
         method, credentials: "same-origin", headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined,
       });
       const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data && data.error ? data.error : `HTTP ${res.status}`);
+      if (!res.ok) throw Object.assign(new Error(data && data.error ? data.error : `HTTP ${res.status}`), { status: res.status });
       changed();
       return data;
     },

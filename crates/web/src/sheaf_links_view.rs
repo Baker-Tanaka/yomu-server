@@ -236,6 +236,12 @@ pub fn graphs(
             ui.add_space(4.0);
         }
         if !any {
+            // 共有された人は紐づけられない（系統図は、共有されたものだけが見える）
+            let empty = if sheaf.mine {
+                empty
+            } else {
+                "共有されているものはありません"
+            };
             ui.label(RichText::new(empty).size(theme::caption()).color(p.weak));
         }
     }

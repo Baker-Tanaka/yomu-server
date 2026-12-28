@@ -16,8 +16,8 @@ use crate::theme::{self, Palette};
 
 #[derive(Default)]
 struct State {
-    /// どの下書きの選び方か（Sheaf・番号）。変わったら選び直す
-    of: (i64, i64),
+    /// どの下書きと中身の選び方か（Sheaf・下書きの番号・中身の番号）。変わったら選び直す
+    of: (i64, i64, i64),
     /// 反映しない変更の印
     skip: HashSet<String>,
     request: String,
@@ -74,9 +74,9 @@ pub fn page(
     let all = changes(&d.body, &s.draft);
     let clash: HashSet<String> = conflicts(&d.body, &s.base, &s.draft).into_iter().collect();
     with(|st| {
-        if st.of != (d.id, d.seq) {
+        if st.of != (d.id, d.seq, d.rev) {
             // 新しい案では選び直す。利用者が直した所は、はじめは外しておく
-            st.of = (d.id, d.seq);
+            st.of = (d.id, d.seq, d.rev);
             st.skip = clash.clone();
         }
     });
@@ -416,6 +416,7 @@ fn apply(ctx: &egui::Context, d: &SheafDetail, skip: Vec<String>) {
     let req = DraftApply {
         skip: Some(skip),
         seq: d.seq,
+        rev: Some(d.rev),
     };
     let done = std::rc::Rc::new(RefCell::new(None));
     let slot = done.clone();

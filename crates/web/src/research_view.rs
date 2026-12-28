@@ -220,7 +220,10 @@ pub fn sheet(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, r: &Research, loa
             crate::lineage_view::open_chart(ui.ctx(), *id);
             crate::library_view::set_view(this, ui.ctx(), crate::library_view::LibraryView::Graph);
         }
-        let adopted = r.items.iter().any(|i| i.decision == Decision::Adopted) || r.lineage.is_some();
+        // Sheaf への反映は、結論や表だけでも戻せる
+        let adopted = r.sheaf_id > 0
+            || r.items.iter().any(|i| i.decision == Decision::Adopted)
+            || r.lineage.is_some();
         if r.undone_at == 0
             && adopted
             && theme::confirm_button(
@@ -228,7 +231,7 @@ pub fn sheet(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, r: &Research, loa
                 ("research_undo", r.id),
                 "取り込みを元に戻す",
                 "本当に元に戻す",
-                "この調査で増えた論文・タグ・メモ・系統図を消します。前からあったものと、あとで手を入れたものは残します。",
+                "この回で変わった結論・表と、増えた論文・タグ・メモ・系統図を元に戻します。前からあったものと、あとで手を入れたものは残します。",
                 !loading,
             )
         {

@@ -32,6 +32,8 @@ pub const PROMPT_HINT: &str = "探したい研究を文章で（例: 拡散モ�
 pub const PROMPT_HINT_SHORT: &str = "探したい研究を文章で（URL も可）";
 /// 内容の幅の上限（広い画面で行が長くなりすぎないように）
 const MAX_CONTENT_WIDTH: f32 = 880.0;
+/// 比較表は列が多いので広く使う
+const TABLE_WIDTH: f32 = 1400.0;
 
 /// ページの中の切り替え。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1254,7 +1256,12 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
             .id_salt(("library_scroll", view as u8))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let width = ui.available_width().min(MAX_CONTENT_WIDTH);
+                let limit = if view == LibraryView::Sheaves && crate::sheaf_view::showing_table() {
+                    TABLE_WIDTH
+                } else {
+                    MAX_CONTENT_WIDTH
+                };
+                let width = ui.available_width().min(limit);
                 ui.set_max_width(width);
                 match view {
                     LibraryView::Home => home_view(this, ui, &p, &mut actions),

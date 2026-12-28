@@ -16,7 +16,8 @@ const MAX_WAITING = 5;
 const ARM_MS = 700;
 const MAX_REQUEST_CHARS = 2000;
 /** 小さな表示を置いていないときの場所（左端・下端からの px） */
-const HOME = [60, 18];
+// 左下の帯と一覧の下の「設定」を隠さない位置
+const HOME = [264, 18];
 const MAX_STARS = 28;
 /** 図の点（x, y）と名前。library・sheaf などは agent_core.js の行き先 */
 const NODES = {
@@ -63,7 +64,8 @@ function button(cls, text, label, on) {
   const b = h("button", cls, text, { type: "button" });
   if (label) {
     b.title = label;
-    b.setAttribute("aria-label", label);
+    // 読み上げ・音声操作の名前は、見える文字を含める
+    b.setAttribute("aria-label", /[\p{L}]/u.test(text || "") ? `${text}: ${label}` : label);
   }
   b.addEventListener("click", on);
   return b;
@@ -542,6 +544,12 @@ export function review(spec, signal) {
         finish(await run());
       } catch (err) {
         say.textContent = err.message;
+        if (err.status === 409) {
+          // この確認の内容は古い。Sheaf の画面の新しい案で決めてもらう
+          apply.hidden = true;
+          say.textContent = `${err.message}。「中身を見る」で確かめてください`;
+          env.openSheaf(spec.sheaf);
+        }
       }
       sending = false;
       for (const b of buttons) b.disabled = false;

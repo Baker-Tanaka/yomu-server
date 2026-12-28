@@ -1181,6 +1181,8 @@ body.library-open #explain-pane {
 #feedback-fab:hover, #feedback-fab:focus-visible { opacity: 1; }
 #feedback-fab.dragging { opacity: 1; cursor: grabbing; box-shadow: 0 8px 24px var(--shadow); }
 #feedback-fab[hidden] { display: none; }
+/* 広い画面では、アイコンバーの「不具合・要望を書く」を使う（浮かぶボタンは文字に重なる） */
+@media (min-width: 801px) { body:has(#ribbon-feedback:not([hidden])) #feedback-fab { display: none; } }
 @media (max-width: 800px) {
   /* スマホは見出しの 💬 から開く（浮かぶボタンは解説のシートの中身に重なる。#75） */
   #feedback-fab { display: none; }

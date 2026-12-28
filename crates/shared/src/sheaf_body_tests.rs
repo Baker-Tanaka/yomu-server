@@ -93,7 +93,9 @@ fn changes_list_before_and_after() {
 
 #[test]
 fn what_the_user_touched_is_not_overwritten_by_default() {
-    let base = body();
+    let mut base = body();
+    // 前に AI の下書きを反映した結論
+    base.ai_written = vec!["conclusion".into()];
     // 確かめたマスと、下書きのあとに直した結論
     let mut now = base.clone();
     now.conclusion = "自分で直した".into();
@@ -316,7 +318,11 @@ fn numbers_written_with_different_units_match() {
         );
     }
     assert_eq!(
-        check_quote("450 万", "we use 4.6 million pairs", &["we use 4.6 million pairs"]),
+        check_quote(
+            "450 万",
+            "we use 4.6 million pairs",
+            &["we use 4.6 million pairs"]
+        ),
         QuoteCheck::NumbersDiffer
     );
 }

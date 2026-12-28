@@ -185,7 +185,14 @@ async fn merge(
     draft.conclusion = new.conclusion.or(draft.conclusion.take());
     draft.open_points = new.open_points.or(draft.open_points.take());
     draft.lineage = new.lineage.or(draft.lineage.take());
+    let (body, _) = load_body(pool, id).await?;
     for c in new.columns {
+        if body.columns.iter().any(|x| x.name == c.name) {
+            rejected.push(format!(
+                "列「{}」: もうあるので、そのまま使います（説明は変えません）",
+                c.name
+            ));
+        }
         draft.columns.retain(|x| x.name != c.name);
         draft.columns.push(c);
     }
@@ -260,7 +267,7 @@ async fn merge(
             cells.push(c);
         }
     }
-    check_cells(pool, user_id, &mut cells).await?;
+    check_cells(pool, user_id, &mut cells, &hidden).await?;
     draft.cells.extend(cells);
     Ok(())
 }
@@ -456,6 +463,12 @@ pub async fn apply_draft(
     }
     let draft = &state.draft;
     let (body, rev) = load_body(pool, id).await?;
+    if req.rev.is_some_and(|seen| seen != rev) {
+        return Err(AppError::Conflict(
+            "見ている間に Sheaf の中身が変わりました。読み直して、変わる所を確かめてください"
+                .into(),
+        ));
+    }
     let skip: HashSet<String> = match &req.skip {
         Some(s) => s.iter().cloned().collect(),
         None => conflicts(&body, &state.base, draft).into_iter().collect(),
@@ -608,16 +621,17 @@ pub async fn undo(
     };
     let (before, after) = (read(&before)?, read(&after)?);
     let linked: Vec<String> = serde_json::from_str(&linked).unwrap_or_default();
-    let mut out = research::undo(pool, user.id, research_id).await?;
     let (now, rev) = load_body(pool, id).await?;
     let (body, kept) = revert(&before, &after, &now);
+    // マスが残る論文は、Sheaf にもマイライブラリにも残す
+    let in_use: HashSet<String> = body.cells.iter().map(|c| c.paper.clone()).collect();
+    let (mut out, touched) = research::undo_keeping(pool, user.id, research_id, &in_use).await?;
     out.kept += kept as u32;
     let mut tx = pool.begin().await?;
     store_body(&mut tx, id, rev, &body).await?;
-    // マスが残っている論文は、Sheaf にも残す
     for key in linked
         .iter()
-        .filter(|k| !body.cells.iter().any(|c| &c.paper == *k))
+        .filter(|k| !in_use.contains(*k) && !touched.contains(k))
     {
         sqlx::query("DELETE FROM sheaf_papers WHERE sheaf_id = ? AND item_key = ?")
             .bind(id)

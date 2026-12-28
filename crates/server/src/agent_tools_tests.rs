@@ -266,19 +266,29 @@ async fn the_agent_is_told_what_was_left_out_and_what_it_wrote() {
             ..Default::default()
         },
     };
-    let w = crate::sheaf_draft::write(&pool, &user(1), req).await.unwrap();
+    let w = crate::sheaf_draft::write(&pool, &user(1), req)
+        .await
+        .unwrap();
     assert!(
         w.rejected.iter().any(|r| r.contains("値")),
         "すでにある列は、そう知らせる: {:?}",
         w.rejected
     );
-    let r = read_sheaf(&pool, &user(1), &json!({ "sheaf_id": id }), AgentScope::Summaries)
-        .await
-        .unwrap()
-        .result;
+    let r = read_sheaf(
+        &pool,
+        &user(1),
+        &json!({ "sheaf_id": id }),
+        AgentScope::Summaries,
+    )
+    .await
+    .unwrap()
+    .result;
     // 空ではなく「渡していない」と分かるようにする。理由（社外秘）は言わない
     assert!(r["conclusion_withheld"].is_string(), "{r}");
-    assert!(r.get("conclusion").is_none() && r.get("open_points").is_none(), "{r}");
+    assert!(
+        r.get("conclusion").is_none() && r.get("open_points").is_none(),
+        "{r}"
+    );
     assert!(!r.to_string().contains("Secret"), "{r}");
     assert!(r.get("column_examples").is_none(), "{r}");
     assert_eq!(r["draft"]["skipped"][0]["id"], "2301.00009", "{r}");
@@ -287,9 +297,15 @@ async fn the_agent_is_told_what_was_left_out_and_what_it_wrote() {
 #[tokio::test]
 async fn unknown_papers_are_reported_as_not_found() {
     let (pool, _) = setup().await;
-    let r = read_paper(&pool, 1, &json!({ "id": "2399.99999" }), AgentScope::Summaries, None)
-        .await
-        .unwrap()
-        .result;
+    let r = read_paper(
+        &pool,
+        1,
+        &json!({ "id": "2399.99999" }),
+        AgentScope::Summaries,
+        None,
+    )
+    .await
+    .unwrap()
+    .result;
     assert_eq!(r["found"], false, "{r}");
 }

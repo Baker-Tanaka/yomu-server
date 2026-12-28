@@ -3,7 +3,7 @@
 //! - 論文は 1 件ずつ取り込む（画面の「3/8」は本当の進み具合になる）
 //! - 元に戻すときは、その取り込みで新しく増えたものだけを消す。前からあった論文・あとで利用者が書き換えたものは残す
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -243,6 +243,16 @@ type AddedRow = (String, bool, bool, String, String);
 
 /// 取り込みを元に戻す（この調査で作った系統図も消す）。
 pub async fn undo(pool: &SqlitePool, user_id: i64, id: i64) -> AppResult<UndoResult> {
+    Ok(undo_keeping(pool, user_id, id, &HashSet::new()).await?.0)
+}
+
+/// [`undo`] と同じ。`keep` の論文は残す。手が入っていて残した論文の鍵も返す。
+pub async fn undo_keeping(
+    pool: &SqlitePool,
+    user_id: i64,
+    id: i64,
+    keep: &HashSet<String>,
+) -> AppResult<(UndoResult, Vec<String>)> {
     open_research(pool, user_id, id).await?;
     let mut tx = pool.begin().await?;
     // 同時に 2 回押されても、1 回だけ戻す
@@ -263,7 +273,12 @@ pub async fn undo(pool: &SqlitePool, user_id: i64, id: i64) -> AppResult<UndoRes
     .fetch_all(&mut *tx)
     .await?;
     let mut out = UndoResult::default();
+    let mut remained = Vec::new();
     for (key, added, origin, tags, note) in rows {
+        if keep.contains(&key) {
+            out.kept += 1;
+            continue;
+        }
         let added_tags: Vec<String> = serde_json::from_str(&tags).unwrap_or_default();
         let now_tags: Vec<String> =
             sqlx::query_scalar("SELECT tag FROM paper_tags WHERE user_id = ? AND item_key = ?")
@@ -282,6 +297,7 @@ pub async fn undo(pool: &SqlitePool, user_id: i64, id: i64) -> AppResult<UndoRes
         if added && touched {
             // 取り込んだあとで利用者が手を入れたものは、そのまま残す
             out.kept += 1;
+            remained.push(key);
             continue;
         }
         for t in &added_tags {
@@ -330,7 +346,7 @@ pub async fn undo(pool: &SqlitePool, user_id: i64, id: i64) -> AppResult<UndoRes
             Err(e) => return Err(e),
         }
     }
-    Ok(out)
+    Ok((out, remained))
 }
 
 #[derive(sqlx::FromRow)]

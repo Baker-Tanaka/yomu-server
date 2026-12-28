@@ -105,6 +105,8 @@ pub struct SheafBody {
     pub open_points: Vec<String>,
     pub columns: Vec<SheafColumn>,
     pub cells: Vec<SheafCell>,
+    /// AI の下書きを反映したままの欄（"question"・"conclusion"・"open_points"）。無い欄は利用者が書いたものとして守る
+    pub ai_written: Vec<String>,
 }
 
 impl SheafBody {
@@ -249,7 +251,8 @@ pub fn cell_change_id(paper: &str, column: &str) -> String {
 }
 
 pub use crate::sheaf_rules::{
-    apply, changes, check_quote, clean_body, conflicts, public_body, report, revert, table_csv,
+    apply, changes, check_quote, clean_body, conflicts, mark_confidential, public_body, report,
+    revert, table_csv,
 };
 
 #[cfg(test)]

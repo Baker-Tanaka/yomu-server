@@ -56,15 +56,17 @@ pub async fn store_body(
     Ok(())
 }
 
-/// マスの引用を、手元の本文と照らす。
+/// マスの引用を、手元の本文と照らす。`closed` の論文の本文は読まない（照合の結果から中身を探れないように）。
 pub async fn check_cells(
     pool: &SqlitePool,
     user_id: i64,
     cells: &mut [SheafCell],
+    closed: &HashSet<String>,
 ) -> sqlx::Result<()> {
     let mut texts: HashMap<String, Vec<String>> = HashMap::new();
     for c in cells {
-        if !c.quote.trim().is_empty() && !texts.contains_key(&c.paper) {
+        if !c.quote.trim().is_empty() && !closed.contains(&c.paper) && !texts.contains_key(&c.paper)
+        {
             let found = crate::passages::of_doc(pool, user_id, &c.paper).await?;
             texts.insert(c.paper.clone(), found.into_iter().map(|f| f.text).collect());
         }
@@ -91,7 +93,16 @@ pub async fn save_body(
     }
     let keys = crate::sheaves::paper_keys(pool, id).await?;
     body.cells.retain(|c| keys.contains(&c.paper));
-    check_cells(pool, user.id, &mut body.cells).await?;
+    check_cells(pool, user.id, &mut body.cells, &HashSet::new()).await?;
+    // だれが書いたかは画面の値を使わない。中身を変えた欄は、利用者のものになる
+    let (old, _) = load_body(pool, id).await?;
+    body.ai_written = old.ai_written.clone();
+    body.ai_written.retain(|field| match field.as_str() {
+        "question" => body.question == old.question,
+        "conclusion" => body.conclusion == old.conclusion,
+        "open_points" => body.open_points == old.open_points,
+        _ => false,
+    });
     let mut tx = pool.begin().await?;
     store_body(&mut tx, id, req.rev, &body).await?;
     tx.commit().await?;
@@ -114,11 +125,19 @@ pub async fn detail(pool: &SqlitePool, user: &CurrentUser, id: i64) -> AppResult
     let (draft, seq) = crate::sheaf_draft::load_draft(pool, user.id, id)
         .await?
         .map_or((None, 0), |(d, seq)| (Some(d), seq));
+    let closed = crate::agent::hidden(pool, user.id).await?;
+    let mut secret: Vec<String> = crate::sheaves::paper_keys(pool, id)
+        .await?
+        .into_iter()
+        .filter(|k| closed.contains(k))
+        .collect();
+    secret.sort();
     Ok(SheafDetail {
         id,
         body,
         rev,
         withheld: false,
+        secret,
         draft,
         seq,
         history: research::load(pool, user.id, Pick::Sheaf(id)).await?,

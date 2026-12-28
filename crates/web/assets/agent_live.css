@@ -174,7 +174,8 @@
   .al-main, .al-icon { min-height: 44px; }
   .al-headline { flex: 1; text-align: left; }
   .al-card, .al-confirm { width: auto; margin: 8px; max-height: calc(100dvh - 70px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
-  .al-mini > strong { display: none; }
+  /* 小さくした確認は、上の「戻る」を隠さないように下に置く */
+  .al-confirm:has(.al-mini) { position: fixed; left: 0; right: 0; bottom: env(safe-area-inset-bottom, 0px); }
   /* iPhone は 16px 未満の入力欄で画面を拡大する */
   #agent-live .al-why { font-size: 16px; min-height: 44px; }
   .al-drawer { top: 0; width: 100vw; padding-top: calc(12px + env(safe-area-inset-top, 0px)); }

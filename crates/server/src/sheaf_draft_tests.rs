@@ -209,9 +209,18 @@ async fn only_picked_changes_are_applied_and_user_edits_are_kept() {
         "古い画面からの上書きは断る"
     );
     // 選ばずに反映すると、ぶつかる所は残す
-    let r = apply_draft(&pool, &me, id, &DraftApply { skip: None, seq: 0 })
-        .await
-        .unwrap();
+    let r = apply_draft(
+        &pool,
+        &me,
+        id,
+        &DraftApply {
+            skip: None,
+            seq: 0,
+            rev: None,
+        },
+    )
+    .await
+    .unwrap();
     let (body, _) = load_body(&pool, id).await.unwrap();
     assert_eq!(body.conclusion, "自分の結論");
     assert_eq!(r.papers, 1);
@@ -227,6 +236,7 @@ async fn only_picked_changes_are_applied_and_user_edits_are_kept() {
     let skip = DraftApply {
         skip: Some(vec!["paper:2301.00003".into()]),
         seq: 0,
+        rev: None,
     };
     let r = apply_draft(&pool, &me, id, &skip).await.unwrap();
     let h = crate::research::get(&pool, 1, r.research_id).await.unwrap();
@@ -248,6 +258,7 @@ async fn a_draft_that_changed_meanwhile_is_not_applied() {
     let old = DraftApply {
         skip: Some(vec![]),
         seq: seen,
+        rev: None,
     };
     assert!(apply_draft(&pool, &me, id, &old).await.is_err());
 }
@@ -385,7 +396,10 @@ async fn a_conclusion_the_user_wrote_survives_the_default_apply() {
         rev: Some(d.rev),
     };
     apply_draft(&pool, &me, id, &keep).await.unwrap();
-    assert_eq!(load_body(&pool, id).await.unwrap().0.conclusion, "自分の結論");
+    assert_eq!(
+        load_body(&pool, id).await.unwrap().0.conclusion,
+        "自分の結論"
+    );
 }
 
 /// 社外秘の本文は、下書きの照合でも読まない（本文を探れないようにする）。
@@ -394,12 +408,21 @@ async fn confidential_text_is_never_used_to_check_a_quote() {
     let pool = pool().await;
     let me = user(1, false);
     let id = sheaf(&pool, true).await;
-    text(&pool, "2301.00002", "It has an ionic conductivity of 9.4 mS/cm.").await;
+    text(
+        &pool,
+        "2301.00002",
+        "It has an ionic conductivity of 9.4 mS/cm.",
+    )
+    .await;
     crate::secrecy::set(&pool, 1, "2301.00002", Some(Secrecy::Confidential))
         .await
         .unwrap();
     let mut p = put(id);
-    p.draft.cells = vec![cell("2301.00002", "9.4 mS/cm", "ionic conductivity of 9.4 mS/cm")];
+    p.draft.cells = vec![cell(
+        "2301.00002",
+        "9.4 mS/cm",
+        "ionic conductivity of 9.4 mS/cm",
+    )];
     let w = write(&pool, &me, p).await.unwrap();
     assert!(
         w.state

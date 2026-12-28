@@ -6,7 +6,7 @@ use eframe::egui::{self, RichText};
 use paper_reader_shared::sheaf::{SheafDetail, SheafInfo, SheafPaper};
 use paper_reader_shared::sheaf_body::{
     COLUMN_SETS, MAX_COLUMN_CHARS, MAX_COLUMNS, MAX_HINT_CHARS, MAX_QUOTE_CHARS, MAX_VALUE_CHARS,
-    QuoteCheck, SheafBody, SheafCell, SheafColumn, table_csv,
+    QuoteCheck, SheafBody, SheafCell, SheafColumn, mark_confidential, table_csv,
 };
 
 use crate::state::SharedRef;
@@ -15,6 +15,7 @@ use crate::theme::{self, Palette};
 
 /// 一度に出す行の数（多いと描くのが重い）
 const ROWS: usize = 40;
+const NARROW: f32 = 560.0;
 const CELL_WIDTH: f32 = 180.0;
 const TITLE_WIDTH: f32 = 220.0;
 /// マスに出す文字の数（全部は、押すと見られる）
@@ -113,7 +114,12 @@ pub fn page(
         })
         .collect();
     crate::list_search::count_label(ui, p, rows.len(), info.papers.len());
-    grid(ui, p, d, &rows[..rows.len().min(ROWS)]);
+    let shown = &rows[..rows.len().min(ROWS)];
+    if ui.available_width() < NARROW {
+        list(ui, p, d, shown);
+    } else {
+        grid(ui, p, d, shown);
+    }
     if rows.len() > ROWS {
         caption(
             ui,
@@ -162,6 +168,25 @@ fn grid(ui: &mut egui::Ui, p: &Palette, d: &SheafDetail, rows: &[&SheafPaper]) {
                     }
                 });
         });
+}
+
+/// 狭い画面: 横に送ると行が分からなくなるので、論文ごとに列を縦に並べる。
+fn list(ui: &mut egui::Ui, p: &Palette, d: &SheafDetail, rows: &[&SheafPaper]) {
+    let selected = with(|s| s.at.clone());
+    for x in rows {
+        theme::card(ui, |ui| {
+            ui.label(RichText::new(&x.title).strong().color(p.strong));
+            for c in &d.body.columns {
+                let cell = d.body.cell(&x.key, &c.name);
+                let on = selected
+                    .as_ref()
+                    .is_some_and(|(k, n)| *k == x.key && *n == c.name);
+                caption(ui, &c.name, p.weak);
+                cell_button(ui, p, x, c, cell, on);
+            }
+        });
+        ui.add_space(6.0);
+    }
 }
 
 /// 幅をそろえたマス。
@@ -292,7 +317,9 @@ fn editor(
             }
             close = theme::subtle_button(ui, "閉じる").clicked();
         });
-        caption(ui, "値を空にして保存すると、このマスを消します", p.weak);
+        if info.mine {
+            caption(ui, "値を空にして保存すると、このマスを消します", p.weak);
+        }
     });
     with(|s| {
         s.value = value;
@@ -384,6 +411,9 @@ fn columns_bar(ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, d: &SheafDetail
                             body.columns.retain(|x| x.name != c.name);
                             body.cells.retain(|x| x.column != c.name);
                             crate::sheaf_detail::save(&ctx, d, body, |_| {});
+                            with(|s| {
+                                s.at = s.at.take().filter(|(_, n)| *n != c.name);
+                            });
                             ui.close();
                         }
                     }
@@ -395,7 +425,7 @@ fn columns_bar(ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, d: &SheafDetail
                 .on_hover_text("Excel で開けます。値ごとに、確かさと引用も入ります")
                 .clicked()
         {
-            let papers = titles(info);
+            let (papers, _) = mark_confidential(&titles(info), &d.secret);
             let (ok, text) = crate::lineage_view::download_text(
                 &format!("{}.csv", crate::lineage_view::safe_file_name(&info.name)),
                 "text/csv",

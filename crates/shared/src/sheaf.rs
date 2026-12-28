@@ -164,6 +164,8 @@ pub struct SheafDetail {
     pub rev: i64,
     /// 社外秘の論文を含むので、結論などを出していない（共有された Sheaf だけ）
     pub withheld: bool,
+    /// 社外秘の論文の鍵（持ち主の応答だけ。書き出しに印を付ける）
+    pub secret: Vec<String>,
     pub draft: Option<DraftState>,
     /// 下書きの番号（反映するときに送り返す）
     pub seq: i64,
@@ -186,6 +188,9 @@ pub struct DraftApply {
     pub skip: Option<Vec<String>>,
     /// 見ていた下書きの番号（0 なら確かめない）
     pub seq: i64,
+    /// 見ていた中身の番号（None なら確かめない）
+    #[serde(default)]
+    pub rev: Option<i64>,
 }
 
 /// 反映した結果。

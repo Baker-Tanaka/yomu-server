@@ -780,7 +780,14 @@ impl PaperReaderApp {
             );
         }
         for &(kind, label, hint) in items {
-            if ui.button(label).on_hover_text(hint).clicked() {
+            // 社外秘の文書は、断られると分かっているリンクをコピーさせない
+            let allowed = matches!(kind, state::ShareKind::Source) || !crate::outbound::blocked();
+            if ui
+                .add_enabled(allowed, egui::Button::new(label))
+                .on_hover_text(hint)
+                .on_disabled_hover_text("区分が「社外秘」以上の文書は、リンクで共有できません")
+                .clicked()
+            {
                 state::copy_share_link(&self.shared, ui.ctx(), kind);
             }
         }

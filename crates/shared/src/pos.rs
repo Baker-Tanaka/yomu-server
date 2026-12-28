@@ -100,7 +100,20 @@ pub fn guess_pos(headword: &str, sense: &str) -> Option<PartOfSpeech> {
     if let Some((pos, weight)) = suffix_prior(headword) {
         votes.add(pos, weight);
     }
-    votes.best()
+    let best = votes.best();
+    // 「再発する」のように目的語の無い「〜する」は、形容詞の語尾の語なら形容詞の訳
+    if best == Some(Verb) && !has_object && !verb_mark && adjective_ending(headword) {
+        return Some(Adjective);
+    }
+    best
+}
+
+/// 形容詞にしか付かないと見てよい語尾。
+fn adjective_ending(headword: &str) -> bool {
+    let h = headword.trim().to_ascii_lowercase();
+    ["urrent", "itive", "ative", "ous", "able", "ible", "ular"]
+        .iter()
+        .any(|s| h.len() > s.len() + 2 && h.ends_with(s))
 }
 
 /// 訳の並びを、品詞ごとのまとまりに分ける（EJDict は品詞の順に訳を並べている）。
@@ -335,6 +348,15 @@ mod tests {
 
     fn pos(head: &str, sense: &str) -> Option<PartOfSpeech> {
         guess_pos(head, sense)
+    }
+
+    #[test]
+    fn adjective_endings_win_over_a_bare_suru_translation() {
+        assert_eq!(pos("recurrent", "再発する,周期的に起こる"), Some(Adjective));
+        assert_eq!(pos("repetitive", "繰り返しする"), Some(Adjective));
+        // 目的語のある訳と、形容詞の語尾でない語は、これまでどおり
+        assert_eq!(pos("represent", "…を表現する"), Some(Verb));
+        assert_eq!(pos("consent", "同意する,承諾する"), Some(Verb));
     }
 
     #[test]

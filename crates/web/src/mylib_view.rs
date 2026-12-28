@@ -455,13 +455,18 @@ fn tag_editor(ui: &mut egui::Ui, p: &Palette, key: &str) {
                     resp
                 })
                 .inner;
-            let mut add = |name: &str, tags: &mut Vec<String>| match normalize_tag(name) {
-                Ok(t) => {
-                    if !tags.iter().any(|x| x.to_lowercase() == t.to_lowercase()) {
-                        tags.push(t);
-                    }
+            // 入れられないタグは、理由を出して打った文字を残す
+            let add = |name: &str, tags: &mut Vec<String>| {
+                if let Ok(t) = normalize_tag(name)
+                    && !tags.iter().any(|x| x.to_lowercase() == t.to_lowercase())
+                {
+                    tags.push(t);
                 }
-                Err(e) => error = Some(e),
+            };
+            let rejected = |name: &str| {
+                (!name.trim().is_empty())
+                    .then(|| normalize_tag(name).err())
+                    .flatten()
             };
             // 「,」「、」で区切ったら、その前をタグにする（続けて入れられる）
             if input.contains([',', '、', '，']) {
@@ -474,14 +479,15 @@ fn tag_editor(ui: &mut egui::Ui, p: &Palette, key: &str) {
                     input = last.clone();
                 }
             }
-            if add_clicked && !input.trim().is_empty() {
+            error = rejected(&input);
+            if add_clicked && !input.trim().is_empty() && error.is_none() {
                 add(&input, &mut tags);
                 input.clear();
             }
             if crate::text_field::submitted(ui, &resp) {
                 if input.trim().is_empty() {
                     save = true;
-                } else {
+                } else if error.is_none() {
                     add(&input, &mut tags);
                     input.clear();
                     resp.request_focus();
@@ -505,7 +511,8 @@ fn tag_editor(ui: &mut egui::Ui, p: &Palette, key: &str) {
             }
             ui.horizontal(|ui| {
                 if theme::primary_button(ui, "保存", true).clicked() {
-                    if !input.trim().is_empty() {
+                    error = rejected(&input);
+                    if !input.trim().is_empty() && error.is_none() {
                         add(&input, &mut tags);
                         input.clear();
                     }

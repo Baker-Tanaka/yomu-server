@@ -27,9 +27,9 @@ const PER_DOC: usize = 3;
 const EXCERPT_CHARS: usize = 6_500;
 const MAX_TOKENS: u32 = 900;
 /// これより似ていない段落は根拠にしない
-const MIN_SCORE: f32 = 0.25;
+pub(crate) const MIN_SCORE: f32 = 0.25;
 
-const SYSTEM: &str = "\
+pub(crate) const SYSTEM: &str = "\
 あなたは研究者の質問に答える日本語の助手です。番号つきの抜粋（利用者が持っている論文・報告書の一部）だけを根拠に答えてください。
 - 日本語の Markdown で、短い段落か箇条書きで簡潔に答える。比べる質問なら表にしてよい。
 - 文ごとに、根拠の抜粋の番号を [1] のように付ける。番号の無い主張は書かない。

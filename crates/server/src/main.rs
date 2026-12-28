@@ -332,6 +332,20 @@ fn router(state: AppState, config: &Config) -> Router {
             "/jobs/llm/{token}/chat/completions",
             post(layout_translate::proxy),
         )
+        .route(
+            "/agent/settings",
+            get(agent::get_settings).put(agent::put_settings),
+        )
+        .route("/agent/policy", put(agent::put_policy))
+        .route("/agent/call", post(agent::post_call))
+        .route("/agent/lineage", post(agent::post_lineage))
+        .route(
+            "/agent/research",
+            get(research::get_list).post(research::post_start),
+        )
+        .route("/agent/research/{id}", delete(research::delete_one))
+        .route("/agent/research/{id}/paper", post(research::post_paper))
+        .route("/agent/research/{id}/undo", post(research::post_undo))
         .route("/ask", get(ask::get_scope).post(ask::post_ask))
         .route(
             "/translation",

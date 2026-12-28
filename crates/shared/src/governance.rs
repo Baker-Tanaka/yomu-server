@@ -192,6 +192,7 @@ pub const AUDIT_ACTIONS: &[(&str, &str)] = &[
     ("edit", "変更"),
     ("delete", "削除"),
     ("external", "社外のサービスの利用"),
+    ("agent", "AI エージェント"),
     ("admin", "管理者の操作"),
 ];
 
@@ -221,6 +222,10 @@ pub fn audit_action(method: &str, path: &str) -> Option<&'static str> {
         ("PUT", ["shares"]) => "share",
         ("DELETE", ["shares"]) => "unshare",
         ("PUT", ["secrecy"] | ["notes"]) => "edit",
+        ("POST", ["agent", ..]) => "agent",
+        ("PUT", ["agent", "settings"]) => "edit",
+        ("PUT", ["agent", "policy"]) => "admin",
+        ("DELETE", ["agent", "research", _]) => "delete",
         ("GET", ["export", ..]) => "export",
         ("GET", ["audit", "csv"]) => "export",
         ("POST", ["feedback"] | ["issues", "import"]) => "external",
@@ -363,6 +368,8 @@ mod tests {
         assert_eq!(audit_action("DELETE", "/pdfs/3"), Some("delete"));
         assert_eq!(audit_action("PUT", "/shares"), Some("share"));
         assert_eq!(audit_action("DELETE", "/groups/1/members"), Some("admin"));
+        assert_eq!(audit_action("POST", "/agent/call"), Some("agent"));
+        assert_eq!(audit_action("PUT", "/agent/policy"), Some("admin"));
         assert_eq!(audit_action("POST", "/explain"), None);
         assert_eq!(audit_action("GET", "/history"), None);
         assert_eq!(audit_action("GET", "/groups"), None);

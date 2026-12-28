@@ -358,6 +358,9 @@ const PERSONAL_TABLES: &[&str] = &[
     "paper_cards",
     "watches",
     "watch_items",
+    "agent_prefs",
+    "researches",
+    "research_items",
     "share_viewers",
 ];
 

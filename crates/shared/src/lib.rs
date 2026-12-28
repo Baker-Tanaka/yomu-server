@@ -51,6 +51,7 @@ pub mod request;
 pub mod share;
 pub mod sheaf;
 pub mod sheaf_body;
+mod sheaf_rules;
 mod slash;
 pub mod text_field;
 pub mod trail;

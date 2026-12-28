@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::*;
 
 fn cell(paper: &str, column: &str, value: &str) -> SheafCell {

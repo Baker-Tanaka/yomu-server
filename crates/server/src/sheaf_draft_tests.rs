@@ -1,0 +1,335 @@
+use super::*;
+use crate::groups::tests::{pool, user};
+use paper_reader_shared::agent::Decision;
+use paper_reader_shared::ai_import::ImportPaper;
+use paper_reader_shared::governance::Secrecy;
+use paper_reader_shared::sheaf::{SheafPaper, SheafPut, SheafUpdate};
+use paper_reader_shared::sheaf_body::{
+    DraftPaper, LineageNode, QuoteCheck, SheafCell, SheafColumn, SheafLineage,
+};
+
+async fn sheaf(pool: &SqlitePool, ai: bool) -> i64 {
+    let id = crate::sheaves::create(
+        pool,
+        1,
+        &SheafPut {
+            name: "電解質".into(),
+            note: String::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let req = SheafUpdate {
+        ai: Some(ai),
+        add_papers: vec![SheafPaper {
+            key: "2301.00001".into(),
+            title: "Old".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::sheaves::update(pool, &user(1, false), id, &req)
+        .await
+        .unwrap();
+    id
+}
+
+fn paper(id: &str) -> DraftPaper {
+    DraftPaper {
+        paper: ImportPaper {
+            id: id.into(),
+            title: format!("T {id}"),
+            tags: vec!["電池".into()],
+            note: "要点".into(),
+            ..Default::default()
+        },
+        reason: "新しい".into(),
+    }
+}
+
+fn cell(paper: &str, value: &str, quote: &str) -> SheafCell {
+    SheafCell {
+        paper: paper.into(),
+        column: "伝導度".into(),
+        value: value.into(),
+        quote: quote.into(),
+        // AI が勝手に「確認済み」にしても、効かない
+        confirmed: true,
+        check: QuoteCheck::Matched,
+        ..Default::default()
+    }
+}
+
+fn put(id: i64) -> AgentDraftPut {
+    AgentDraftPut {
+        sheaf_id: id,
+        finish: true,
+        draft: SheafDraft {
+            ai: "Claude".into(),
+            conclusion: Some("硫化物系が有望".into()),
+            columns: vec![SheafColumn {
+                name: "伝導度".into(),
+                hint: String::new(),
+            }],
+            cells: vec![
+                cell("2301.00001", "9.4 mS/cm", "ionic conductivity of 9.4 mS/cm"),
+                cell("2301.00002", "3 mS/cm", ""),
+                cell("2301.09999", "1", ""),
+            ],
+            papers: vec![paper("2301.00002v2"), paper("../etc")],
+            ..Default::default()
+        },
+    }
+}
+
+async fn text(pool: &SqlitePool, key: &str, text: &str) {
+    sqlx::query("INSERT INTO doc_passages (user_id, item_key, seq, loc, text) VALUES (1, ?, 0, 1, ?)")
+        .bind(key)
+        .bind(text)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn library(pool: &SqlitePool) -> usize {
+    crate::my_library::list_items(pool, 1).await.unwrap().len()
+}
+
+fn all() -> DraftApply {
+    DraftApply {
+        skip: Some(vec![]),
+        seq: 0,
+    }
+}
+
+#[tokio::test]
+async fn nothing_changes_until_the_draft_is_applied() {
+    let pool = pool().await;
+    let me = user(1, false);
+    let id = sheaf(&pool, true).await;
+    text(&pool, "2301.00001", "It has an ionic conductivity of 9.4 mS/cm.").await;
+    let w = write(&pool, &me, put(id)).await.unwrap();
+    // 読めない ID と、Sheaf に無い論文のマスは断り、理由を返す
+    assert_eq!(w.rejected.len(), 2, "{:?}", w.rejected);
+    let c = &w.state.draft.cells;
+    assert_eq!(c.len(), 2);
+    assert_eq!(c[0].check, QuoteCheck::Matched);
+    assert_eq!(c[1].check, QuoteCheck::NoQuote);
+    assert!(c.iter().all(|c| c.by_ai && !c.confirmed));
+    // 本物は変わっていない
+    let (body, rev) = load_body(&pool, id).await.unwrap();
+    assert_eq!((body, rev), (SheafBody::default(), 0));
+    assert_eq!(library(&pool).await, 0);
+
+    let r = apply_draft(&pool, &me, id, &all()).await.unwrap();
+    assert_eq!((r.papers, r.failed.len()), (1, 0));
+    let (body, rev) = load_body(&pool, id).await.unwrap();
+    assert_eq!((body.conclusion.as_str(), rev), ("硫化物系が有望", 1));
+    assert_eq!(body.cells.len(), 2);
+    assert_eq!(library(&pool).await, 1);
+    let info = crate::sheaves::list(&pool, &me).await.unwrap();
+    assert_eq!(info[0].papers.len(), 2);
+    assert!(load_draft(&pool, 1, id).await.unwrap().is_none());
+    assert!(apply_draft(&pool, &me, id, &all()).await.is_err());
+}
+
+#[tokio::test]
+async fn revisions_go_back_and_forth_before_applying() {
+    let pool = pool().await;
+    let me = user(1, false);
+    let id = sheaf(&pool, true).await;
+    write(&pool, &me, put(id)).await.unwrap();
+    revise(&pool, &me, id, "結論を短く").await.unwrap();
+    let s = load_draft(&pool, 1, id).await.unwrap().unwrap().0;
+    assert_eq!((s.request.as_str(), s.ready, s.revision), ("結論を短く", false, 1));
+    let mut second = put(id);
+    second.draft = SheafDraft {
+        ai: "Claude".into(),
+        conclusion: Some("短い結論".into()),
+        // 要らないと言われた論文は、見送りに入れると下書きから消える
+        skipped: vec![paper_reader_shared::agent::SkippedPaper {
+            id: "2301.00002".into(),
+            title: "T".into(),
+            reason: "範囲外".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let s = write(&pool, &me, second).await.unwrap().state;
+    assert_eq!((s.revision, s.history.len()), (2, 1));
+    assert!(s.draft.papers.is_empty());
+    assert_eq!(s.draft.cells.len(), 1, "見送った論文のマスも消える");
+    // 前の案に戻せる
+    restore(&pool, &me, id, 1).await.unwrap();
+    let s = load_draft(&pool, 1, id).await.unwrap().unwrap().0;
+    assert_eq!(s.draft.conclusion.as_deref(), Some("硫化物系が有望"));
+    assert!(s.ready);
+    discard(&pool, &me, id).await.unwrap();
+    assert!(load_draft(&pool, 1, id).await.unwrap().is_none());
+    assert_eq!(library(&pool).await, 0);
+}
+
+#[tokio::test]
+async fn only_picked_changes_are_applied_and_user_edits_are_kept() {
+    let pool = pool().await;
+    let me = user(1, false);
+    let id = sheaf(&pool, true).await;
+    write(&pool, &me, put(id)).await.unwrap();
+    // 下書きのあとに、利用者が結論を書いた
+    let mine = SheafBody {
+        conclusion: "自分の結論".into(),
+        ..Default::default()
+    };
+    save_body(&pool, &me, id, &SheafBodyPut { body: mine.clone(), rev: 0 })
+        .await
+        .unwrap();
+    assert!(
+        save_body(&pool, &me, id, &SheafBodyPut { body: mine, rev: 0 })
+            .await
+            .is_err(),
+        "古い画面からの上書きは断る"
+    );
+    // 選ばずに反映すると、ぶつかる所は残す
+    let r = apply_draft(&pool, &me, id, &DraftApply { skip: None, seq: 0 })
+        .await
+        .unwrap();
+    let (body, _) = load_body(&pool, id).await.unwrap();
+    assert_eq!(body.conclusion, "自分の結論");
+    assert_eq!(r.papers, 1);
+
+    // 外した論文は、自分の見送りとして残る
+    write(&pool, &me, {
+        let mut p = put(id);
+        p.draft.papers = vec![paper("2301.00003")];
+        p
+    })
+    .await
+    .unwrap();
+    let skip = DraftApply {
+        skip: Some(vec!["paper:2301.00003".into()]),
+        seq: 0,
+    };
+    let r = apply_draft(&pool, &me, id, &skip).await.unwrap();
+    let h = crate::research::get(&pool, 1, r.research_id).await.unwrap();
+    assert!(
+        h.items
+            .iter()
+            .any(|i| i.key == "2301.00003" && i.decision == Decision::SkippedByUser)
+    );
+}
+
+#[tokio::test]
+async fn a_draft_that_changed_meanwhile_is_not_applied() {
+    let pool = pool().await;
+    let me = user(1, false);
+    let id = sheaf(&pool, true).await;
+    write(&pool, &me, put(id)).await.unwrap();
+    let seen = load_draft(&pool, 1, id).await.unwrap().unwrap().1;
+    write(&pool, &me, put(id)).await.unwrap();
+    let old = DraftApply {
+        skip: Some(vec![]),
+        seq: seen,
+    };
+    assert!(apply_draft(&pool, &me, id, &old).await.is_err());
+}
+
+#[tokio::test]
+async fn undo_takes_back_one_round() {
+    let pool = pool().await;
+    let me = user(1, false);
+    let id = sheaf(&pool, true).await;
+    let mut p = put(id);
+    p.draft.lineage = Some(SheafLineage {
+        title: "系譜".into(),
+        papers: vec![
+            LineageNode {
+                id: "2301.00001".into(),
+                short: "A".into(),
+                ..Default::default()
+            },
+            LineageNode {
+                id: "2301.00002".into(),
+                short: "B".into(),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    });
+    let w = write(&pool, &me, p).await.unwrap();
+    assert!(w.state.draft.lineage.is_some(), "{:?}", w.rejected);
+    let r = apply_draft(&pool, &me, id, &all()).await.unwrap();
+    let info = crate::sheaves::list(&pool, &me).await.unwrap();
+    assert_eq!(info[0].items.len(), 1, "系統図も Sheaf に入る");
+    undo(&pool, &me, r.research_id).await.unwrap();
+    let (body, _) = load_body(&pool, id).await.unwrap();
+    assert_eq!(body, SheafBody::default());
+    let info = crate::sheaves::list(&pool, &me).await.unwrap();
+    assert_eq!((info[0].papers.len(), info[0].items.len()), (1, 0));
+    assert_eq!(library(&pool).await, 0);
+    assert!(undo(&pool, &me, r.research_id).await.is_err());
+}
+
+#[tokio::test]
+async fn ai_writes_only_where_the_user_allowed_it() {
+    let pool = pool().await;
+    let me = user(1, false);
+    let off = sheaf(&pool, false).await;
+    assert!(write(&pool, &me, put(off)).await.is_err());
+    let on = sheaf(&pool, true).await;
+    let other = user(2, false);
+    assert!(write(&pool, &other, put(on)).await.is_err());
+    write(&pool, &me, put(on)).await.unwrap();
+    assert!(apply_draft(&pool, &other, on, &all()).await.is_err());
+    assert!(revise(&pool, &other, on, "x").await.is_err());
+    assert!(discard(&pool, &other, on).await.is_err());
+    // 社外秘の論文のマスは、Sheaf に無い論文と同じ断り方をする
+    crate::secrecy::set(&pool, 1, "2301.00001", Some(Secrecy::Confidential))
+        .await
+        .unwrap();
+    let w = write(&pool, &me, put(on)).await.unwrap();
+    let why = |k: &str| {
+        w.rejected
+            .iter()
+            .find(|r| r.starts_with(k))
+            .map(|r| r.replace(k, ""))
+    };
+    assert!(why("2301.00001").is_some());
+    assert_eq!(why("2301.00001"), why("2301.09999"));
+}
+
+#[tokio::test]
+async fn shared_sheaves_are_read_only_and_hide_confidential_papers() {
+    let pool = pool().await;
+    let me = user(1, false);
+    let other = user(2, false);
+    let id = sheaf(&pool, true).await;
+    write(&pool, &me, put(id)).await.unwrap();
+    apply_draft(&pool, &me, id, &all()).await.unwrap();
+    assert!(detail(&pool, &other, id).await.is_err());
+    let share = SheafUpdate {
+        shared: Some(true),
+        ..Default::default()
+    };
+    crate::sheaves::update(&pool, &me, id, &share).await.unwrap();
+    write(&pool, &me, put(id)).await.unwrap();
+    let d = detail(&pool, &other, id).await.unwrap();
+    assert_eq!(d.body.conclusion, "硫化物系が有望");
+    // 下書きと履歴は、持ち主だけ
+    assert!(d.draft.is_none() && d.history.is_empty());
+    let list = crate::sheaves::list(&pool, &other).await.unwrap();
+    assert!(!list[0].mine && list[0].papers.len() == 2);
+    let put_body = SheafBodyPut {
+        body: SheafBody::default(),
+        rev: d.rev,
+    };
+    assert!(save_body(&pool, &other, id, &put_body).await.is_err());
+    crate::secrecy::set(&pool, 1, "2301.00001", Some(Secrecy::Secret))
+        .await
+        .unwrap();
+    let d = detail(&pool, &other, id).await.unwrap();
+    assert!(d.body.conclusion.is_empty() && d.withheld);
+    assert_eq!(d.body.cells.len(), 1);
+    let list = crate::sheaves::list(&pool, &other).await.unwrap();
+    assert_eq!(list[0].papers.len(), 1);
+    assert_eq!(detail(&pool, &me, id).await.unwrap().body.cells.len(), 2);
+}

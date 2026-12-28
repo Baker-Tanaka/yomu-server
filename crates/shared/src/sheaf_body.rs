@@ -5,8 +5,6 @@
 //! - 反映したあとも [`revert`] で 1 回分を戻せる。そのあと手を入れた所は残す
 //! - 引用は [`check_quote`] で原文と機械的に照らす（値の解釈が正しいことまでは保証しない）
 
-use std::collections::HashSet;
-
 use serde::{Deserialize, Serialize};
 
 use crate::agent::SkippedPaper;
@@ -24,8 +22,6 @@ pub const MAX_QUOTE_CHARS: usize = 600;
 pub const MAX_REQUEST_CHARS: usize = 2_000;
 /// 下書きに残す前の案の数
 pub const MAX_REVISIONS: usize = 10;
-/// 照らす引用の、いちばん短い長さ（文字と数だけで数える。短いとどこにでも当たるため）
-const MIN_QUOTE_LETTERS: usize = 10;
 
 /// 比較表の列。名前で見分ける。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,7 +89,7 @@ impl SheafCell {
         self.by_ai && !self.confirmed && self.check != QuoteCheck::Matched
     }
 
-    fn is(&self, paper: &str, column: &str) -> bool {
+    pub(crate) fn is(&self, paper: &str, column: &str) -> bool {
         self.paper == paper && self.column == column
     }
 }
@@ -235,20 +231,6 @@ pub struct DraftState {
     pub history: Vec<DraftRevision>,
 }
 
-impl DraftState {
-    /// AI が書く前に呼ぶ。直しの指示があれば、前の案を残して次の案にする。
-    pub fn begin_edit(&mut self, now: i64) {
-        let _ = now;
-        todo!()
-    }
-
-    /// 前の案に戻す（今の案も残す）。無ければ false。
-    pub fn restore(&mut self, revision: u32, now: i64) -> bool {
-        let _ = (revision, now);
-        todo!()
-    }
-}
-
 /// 下書きの中の 1 つの変更。`id` は反映するかを選ぶ印。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DraftChange {
@@ -266,70 +248,9 @@ pub fn cell_change_id(paper: &str, column: &str) -> String {
     format!("cell:{paper}|{column}")
 }
 
-/// 今の中身と違う所を並べる（論文・マス・系統図も）。
-pub fn changes(now: &SheafBody, draft: &SheafDraft) -> Vec<DraftChange> {
-    let _ = (now, draft);
-    todo!()
-}
-
-/// 利用者の手が入っている所を書き換える変更（はじめは反映しない側にする）。
-pub fn conflicts(now: &SheafBody, base: &SheafBody, draft: &SheafDraft) -> Vec<String> {
-    let _ = (now, base, draft);
-    todo!()
-}
-
-/// 下書きを反映した中身。`skip` は反映しない変更の印。`papers` は、反映したあとの Sheaf の論文の鍵。
-pub fn apply(
-    now: &SheafBody,
-    draft: &SheafDraft,
-    skip: &HashSet<String>,
-    papers: &HashSet<String>,
-) -> SheafBody {
-    let _ = (now, draft, skip, papers);
-    todo!()
-}
-
-/// 1 回分の反映を戻す。そのあと手を入れた所は残し、残した数を返す。
-pub fn revert(before: &SheafBody, after: &SheafBody, now: &SheafBody) -> (SheafBody, usize) {
-    let _ = (before, after, now);
-    todo!()
-}
-
-/// 引用が原文にあるか。空白・記号・大文字小文字・ハイフンの違いは見ない。`texts` は順に並んだ段落（無ければ空）。
-pub fn check_quote(value: &str, quote: &str, texts: &[&str]) -> QuoteCheck {
-    let _ = (value, quote, texts);
-    todo!()
-}
-
-/// 長さと数の上限・重なりを確かめて整える。だめなら理由。
-pub fn clean_body(b: &SheafBody) -> Result<SheafBody, String> {
-    let _ = b;
-    todo!()
-}
-
-/// ほかの人・AI に見せる中身。社外秘の論文が 1 つでもあれば、そのマスと、結論・未解決の点を除く。
-pub fn public_body(b: &SheafBody, hidden: &HashSet<String>, has_hidden: bool) -> SheafBody {
-    let _ = (b, hidden, has_hidden);
-    todo!()
-}
-
-/// 比較表の CSV（Excel で開ける。論文は `papers` の順）。
-pub fn table_csv(b: &SheafBody, papers: &[(String, String)]) -> String {
-    let _ = (b, papers);
-    todo!()
-}
-
-/// 報告（Markdown）。`papers` は（鍵, 題名）、`skipped` は（題名, 理由）。
-pub fn report(
-    name: &str,
-    date: &str,
-    b: &SheafBody,
-    papers: &[(String, String)],
-    skipped: &[(String, String)],
-) -> String {
-    let _ = (name, date, b, papers, skipped);
-    todo!()
-}
+pub use crate::sheaf_rules::{
+    apply, changes, check_quote, clean_body, conflicts, public_body, report, revert, table_csv,
+};
 
 #[cfg(test)]
 #[path = "sheaf_body_tests.rs"]

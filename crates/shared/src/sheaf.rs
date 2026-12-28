@@ -1,7 +1,7 @@
-//! Sheaf（#119）: 論文整理のまとまり。論文グラフのツリーと系統図を、いくつでも紐づけて 1 つの名前で管理する。
+//! Sheaf（#119）: 論文整理のまとまり。論文と、論文グラフのツリー・系統図を、いくつでも紐づけて 1 つの名前で管理する。
 //!
 //! - Sheaf は自分だけのもの。紐づけるだけなので、同じツリー・系統図を複数の Sheaf に入れてよく、
-//!   Sheaf を消してもツリー・系統図は消えない
+//!   Sheaf を消しても論文・ツリー・系統図は消えない
 //! - 紐づけられるのは、自分が見られるツリー（「マイツリー」を含む）と系統図（共有されたものを含む）
 //! - API: `GET`・`POST /api/sheaves`、`POST`・`DELETE /api/sheaves/{id}`
 
@@ -14,6 +14,10 @@ use crate::lineage::LineageInfo;
 pub const MAX_SHEAVES: usize = 100;
 /// 1 つの Sheaf に紐づけられる数
 pub const MAX_SHEAF_ITEMS: usize = 100;
+/// 1 つの Sheaf に紐づけられる論文の数
+pub const MAX_SHEAF_PAPERS: usize = 500;
+/// 一度に紐づける・外す論文の数
+pub const MAX_SHEAF_PAPERS_AT_ONCE: usize = 200;
 pub const MAX_SHEAF_NAME_CHARS: usize = 60;
 pub const MAX_SHEAF_NOTE_CHARS: usize = 500;
 
@@ -70,6 +74,19 @@ impl SheafEntry {
     }
 }
 
+/// 紐づけた論文・PDF・ネット記事。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SheafPaper {
+    /// 版なしの論文 ID・`pdf:<共有キー>`・ネット記事の鍵（タグと同じ）
+    pub key: String,
+    pub title: String,
+    pub authors: Vec<String>,
+    /// ネット記事の URL（論文なら空）
+    pub url: String,
+    pub added_at: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SheafInfo {
     pub id: i64,
@@ -78,7 +95,18 @@ pub struct SheafInfo {
     pub note: String,
     /// 紐づけた順。いま見られないもの（共有が止まったなど）は入らない
     pub items: Vec<SheafEntry>,
+    /// 後から紐づけた順。いま見られない PDF は入らない
+    #[serde(default)]
+    pub papers: Vec<SheafPaper>,
     pub updated_at: i64,
+}
+
+impl SheafInfo {
+    /// この論文が入っているか（版が付いていても同じ論文とみなす）。
+    pub fn has_paper(&self, key: &str) -> bool {
+        let key = crate::library::arxiv_base_id(key).unwrap_or(key);
+        self.papers.iter().any(|p| p.key == key)
+    }
 }
 
 /// `GET /api/sheaves` の応答（最後に変えた順。書き換えたあとも、これを返す）。
@@ -108,6 +136,12 @@ pub struct SheafUpdate {
     /// 紐づけを外すもの
     #[serde(default)]
     pub remove: Vec<SheafItem>,
+    /// 紐づける論文（マイライブラリにあれば、題名などはそちらを使う）
+    #[serde(default)]
+    pub add_papers: Vec<SheafPaper>,
+    /// 外す論文の鍵
+    #[serde(default)]
+    pub remove_papers: Vec<String>,
 }
 
 /// 名前を整える（空・長すぎ・制御文字は Err）。

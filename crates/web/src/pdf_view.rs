@@ -393,6 +393,7 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                         action = Some(Action::ToGraph(item.clone()));
                     }
                     crate::mylib_view::mine_button(ui, p, &key, &item.title, &[]);
+                    crate::sheaf_view::paper_menu(ui, &key, &item.title, &[]);
                     if theme::confirm_delete_button(
                         ui,
                         ("pdf_delete", item.id),
@@ -437,7 +438,7 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             with_list(|l| {
                 l.message = Some((
                     true,
-                    "論文グラフのツリーに加えています（「論文グラフ」で確かめられます）".into(),
+                    "論文グラフのツリーに加えています（「Sheaf」の「論文グラフと系統図」で確かめられます）".into(),
                 ))
             });
         }

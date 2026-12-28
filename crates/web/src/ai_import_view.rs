@@ -76,7 +76,7 @@ fn lineage_section(this: &crate::state::SharedRef, ui: &mut egui::Ui, p: &Palett
     theme::card(ui, |ui| {
         ui.checkbox(&mut on, "\u{E67C} 系統図（XML）も作らせる")
             .on_hover_text(
-                "下のプロンプトに系統図の XML の書き方を足し、論文の系譜を作らせます。取り込むと「\u{EB58} 論文グラフ」→「\u{E67C} 系統図」に入ります。外すと論文だけを調べさせます",
+                "下のプロンプトに系統図の XML の書き方を足し、論文の系譜を作らせます。取り込むと「Sheaf」の「論文グラフと系統図」に入ります。外すと論文だけを調べさせます",
             );
         if !on {
             return;

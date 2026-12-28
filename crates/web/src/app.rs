@@ -1564,6 +1564,7 @@ impl PaperReaderApp {
                 if taggable && open {
                     theme::card(ui, |ui| {
                         crate::mylib_view::tag_row(ui, &p, &key);
+                        crate::sheaf_view::paper_menu(ui, &key, &title, &[]);
                         if theme::subtle_button(ui, "\u{E0E6} 書誌・引用…")
                             .on_hover_text(
                                 "題名・著者・DOI などを見て直し、BibTeX・RIS に書き出します",

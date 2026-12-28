@@ -97,7 +97,7 @@ GET  /api/lineage / POST /api/lineage / GET・POST・DELETE /api/lineage/{id} / 
                                    持ち主のもので、ツリーと同じくグループを範囲にして共有できる（読むだけ）。生成 AI の取り込み（/api/import の lineage・ZIP の lineage.xml）でも作る。
                                    generate（#110）は論文グラフのツリーの論文からローカル LLM が系統・省略名・関係を JSON で答え、題名・年月（arXiv の ID）はツリーから決めて作る
 GET  /api/sheaves / POST /api/sheaves / POST・DELETE /api/sheaves/{id}
-                                 … Sheaf（#119）: 論文整理のまとまり。論文グラフのツリーと系統図を紐づける（自分だけのもの。同じものを複数の Sheaf に入れてよい）。
+                                 … Sheaf（#119）: 論文整理のまとまり。論文（マイライブラリと同じ鍵）と、論文グラフのツリー・系統図を紐づける。画面の論文グラフは Sheaf から開く（自分だけのもの。同じものを複数の Sheaf に入れてよい）。
                                    紐づけられるのは見られるものだけで、見られなくなったものは返さない。Sheaf を消してもツリー・系統図は残る
 GET  /api/library/trees / POST /api/library/trees / POST・DELETE /api/library/trees/{id} / POST /api/library/move
                                  … 論文グラフのツリー（#100）: 名前を付けて分ける。`GET /api/library?tree=` はそのツリーの論文（共有されたツリーは読むだけ）。

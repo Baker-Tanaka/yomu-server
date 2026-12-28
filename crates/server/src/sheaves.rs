@@ -1,15 +1,20 @@
-//! Sheaf（#119）: `/api/sheaves`。論文整理のまとまりに、論文グラフのツリーと系統図を紐づける。
+//! Sheaf（#119）: `/api/sheaves`。論文整理のまとまりに、論文と、論文グラフのツリー・系統図を紐づける。
 //!
 //! - 自分の Sheaf だけを読み書きする。紐づけるのは自分が見られるツリー・系統図だけ
 //! - 共有が止まって見られなくなったものは一覧に出さない（題名も返さない）。また見られるようになれば戻る
+//! - 論文は鍵と、紐づけたときの題名を持つ。マイライブラリから外しても残る。見られなくなった PDF は出さない
 //! - ツリー・系統図が消えたら、紐づけも消す（`forget`）
+
+use std::collections::HashMap;
 
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
+use paper_reader_shared::mylib::is_article_key;
 use paper_reader_shared::sheaf::{
-    MAX_SHEAF_ITEMS, MAX_SHEAVES, SheafEntry, SheafInfo, SheafItem, SheafKind, SheafPut,
-    SheafUpdate, SheavesResponse, linkable, normalize_name, normalize_note, resolve,
+    MAX_SHEAF_ITEMS, MAX_SHEAF_PAPERS, MAX_SHEAF_PAPERS_AT_ONCE, MAX_SHEAVES, SheafEntry,
+    SheafInfo, SheafItem, SheafKind, SheafPaper, SheafPut, SheafUpdate, SheavesResponse, linkable,
+    normalize_name, normalize_note, resolve,
 };
 use sqlx::SqlitePool;
 
@@ -18,6 +23,9 @@ use crate::auth::CurrentUser;
 use crate::clock::now_secs;
 use crate::error::json_body;
 use crate::error::{AppError, AppResult};
+use crate::read_later::{clean_authors, clean_text};
+
+const MAX_TITLE_CHARS: usize = 500;
 
 fn too_many_items() -> AppError {
     AppError::BadRequest(format!(
@@ -32,6 +40,45 @@ async fn visible_entries(pool: &SqlitePool, user: &CurrentUser) -> AppResult<Vec
     Ok(linkable(&trees, &charts))
 }
 
+/// 紐づける論文を確かめて、保存する形にする。題名・著者・URL は、マイライブラリにあればそちらを使う。
+async fn check_papers(
+    pool: &SqlitePool,
+    uid: i64,
+    papers: &[SheafPaper],
+) -> AppResult<Vec<SheafPaper>> {
+    if papers.is_empty() {
+        return Ok(Vec::new());
+    }
+    let library = crate::my_library::list_items(pool, uid).await?;
+    let mut out = Vec::with_capacity(papers.len());
+    for p in papers {
+        let key = crate::my_library::valid_tag_key(&p.key).map_err(AppError::BadRequest)?;
+        if !crate::passages::readable(pool, uid, &key).await? {
+            return Err(AppError::BadRequest(
+                "その PDF は自分の PDF に無いので、紐づけられません".into(),
+            ));
+        }
+        let known = library.iter().find(|i| i.paper_id == key);
+        if known.is_none() && is_article_key(&key) {
+            return Err(AppError::BadRequest(
+                "ネット記事は、先にマイライブラリに登録してください".into(),
+            ));
+        }
+        let title = clean_text(known.map_or(&p.title, |k| &k.title), MAX_TITLE_CHARS);
+        if title.is_empty() {
+            return Err(AppError::BadRequest("論文の題名がありません".into()));
+        }
+        out.push(SheafPaper {
+            key,
+            title,
+            authors: clean_authors(known.map_or(&p.authors, |k| &k.authors)),
+            url: known.map(|k| k.url.clone()).unwrap_or_default(),
+            added_at: 0,
+        });
+    }
+    Ok(out)
+}
+
 /// 自分の Sheaf か（ほかの人のものは、あることも知らせない）。
 async fn check_owner(conn: &mut sqlx::SqliteConnection, uid: i64, id: i64) -> AppResult<()> {
     let own: Option<i64> = sqlx::query_scalar("SELECT 1 FROM sheaves WHERE id = ? AND user_id = ?")
@@ -42,6 +89,8 @@ async fn check_owner(conn: &mut sqlx::SqliteConnection, uid: i64, id: i64) -> Ap
     own.map(|_| ())
         .ok_or_else(|| AppError::NotFound("その Sheaf はありません".into()))
 }
+
+type PaperRow = (i64, String, String, String, String, i64);
 
 /// 自分の Sheaf（最後に変えた順）。
 pub async fn list(pool: &SqlitePool, user: &CurrentUser) -> AppResult<Vec<SheafInfo>> {
@@ -61,6 +110,27 @@ pub async fn list(pool: &SqlitePool, user: &CurrentUser) -> AppResult<Vec<SheafI
     .fetch_all(pool)
     .await?;
     let visible = visible_entries(pool, user).await?;
+    // 期限が過ぎた・消した PDF は、題名も出さない
+    let papers: Vec<PaperRow> = sqlx::query_as(
+        "SELECT p.sheaf_id, p.item_key, p.title, p.authors, p.url, p.added_at FROM sheaf_papers p
+         WHERE p.user_id = ? AND (p.item_key NOT LIKE 'pdf:%' OR EXISTS (
+             SELECT 1 FROM pdf_docs d WHERE d.user_id = p.user_id AND 'pdf:' || d.sha256 = p.item_key
+               AND (d.expires_at IS NULL OR d.expires_at > unixepoch())))
+         ORDER BY p.id DESC",
+    )
+    .bind(user.id)
+    .fetch_all(pool)
+    .await?;
+    let mut by_sheaf: HashMap<i64, Vec<SheafPaper>> = HashMap::new();
+    for (sheaf, key, title, authors, url, added_at) in papers {
+        by_sheaf.entry(sheaf).or_default().push(SheafPaper {
+            key,
+            title,
+            authors: serde_json::from_str(&authors).unwrap_or_default(),
+            url,
+            added_at,
+        });
+    }
     Ok(rows
         .into_iter()
         .map(|(id, name, note, updated_at)| {
@@ -74,6 +144,7 @@ pub async fn list(pool: &SqlitePool, user: &CurrentUser) -> AppResult<Vec<SheafI
                 name,
                 note,
                 items: resolve(&items, &visible),
+                papers: by_sheaf.remove(&id).unwrap_or_default(),
                 updated_at,
             }
         })
@@ -120,6 +191,14 @@ pub async fn update(
     if req.add.len() > MAX_SHEAF_ITEMS || req.remove.len() > MAX_SHEAF_ITEMS {
         return Err(too_many_items());
     }
+    if req.add_papers.len() > MAX_SHEAF_PAPERS_AT_ONCE
+        || req.remove_papers.len() > MAX_SHEAF_PAPERS_AT_ONCE
+    {
+        return Err(AppError::BadRequest(format!(
+            "一度に変えられる論文は {MAX_SHEAF_PAPERS_AT_ONCE} 件までです"
+        )));
+    }
+    let papers = check_papers(pool, user.id, &req.add_papers).await?;
     if !req.add.is_empty() {
         let visible = visible_entries(pool, user).await?;
         if resolve(&req.add, &visible).len() != req.add.len() {
@@ -165,16 +244,49 @@ pub async fn update(
     if n as usize > MAX_SHEAF_ITEMS {
         return Err(too_many_items());
     }
+    for key in &req.remove_papers {
+        sqlx::query("DELETE FROM sheaf_papers WHERE sheaf_id = ? AND item_key = ?")
+            .bind(id)
+            .bind(key.trim())
+            .execute(&mut *tx)
+            .await?;
+    }
+    for p in &papers {
+        let authors = serde_json::to_string(&p.authors).unwrap_or_else(|_| "[]".into());
+        sqlx::query(
+            "INSERT OR IGNORE INTO sheaf_papers (sheaf_id, user_id, item_key, title, authors, url, added_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(user.id)
+        .bind(&p.key)
+        .bind(&p.title)
+        .bind(authors)
+        .bind(&p.url)
+        .bind(now_secs())
+        .execute(&mut *tx)
+        .await?;
+    }
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sheaf_papers WHERE sheaf_id = ?")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if n as usize > MAX_SHEAF_PAPERS {
+        return Err(AppError::BadRequest(format!(
+            "1 つの Sheaf に紐づけられる論文は {MAX_SHEAF_PAPERS} 件までです"
+        )));
+    }
     tx.commit().await?;
     Ok(())
 }
 
-/// 消す（自分の Sheaf だけ。紐づけたツリー・系統図は残る）。
+/// 消す（自分の Sheaf だけ。紐づけた論文・ツリー・系統図は残る）。
 pub async fn delete(pool: &SqlitePool, uid: i64, id: i64) -> AppResult<()> {
     let mut tx = pool.begin().await?;
     check_owner(&mut tx, uid, id).await?;
     for sql in [
         "DELETE FROM sheaf_items WHERE sheaf_id = ?",
+        "DELETE FROM sheaf_papers WHERE sheaf_id = ?",
         "DELETE FROM sheaves WHERE id = ?",
     ] {
         sqlx::query(sql).bind(id).execute(&mut *tx).await?;
@@ -329,6 +441,135 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(left, 0);
+    }
+
+    fn paper(key: &str, title: &str) -> SheafPaper {
+        SheafPaper {
+            key: key.into(),
+            title: title.into(),
+            ..Default::default()
+        }
+    }
+
+    fn add_papers(papers: &[SheafPaper]) -> SheafUpdate {
+        SheafUpdate {
+            add_papers: papers.to_vec(),
+            ..Default::default()
+        }
+    }
+
+    fn keys(s: &SheafInfo) -> Vec<&str> {
+        s.papers.iter().map(|p| p.key.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn papers_are_linked_to_several_sheaves_and_survive_the_library() {
+        let pool = pool().await;
+        let me = user(1, false);
+        let a = create(&pool, 1, &named("A")).await.unwrap();
+        let b = create(&pool, 1, &named("B")).await.unwrap();
+        crate::my_library::put_item(&pool, 1, "1706.03762", "Attention", &["V".into()], 10)
+            .await
+            .unwrap();
+        let two = [
+            paper("1706.03762", "ちがう題名"),
+            paper("1512.03385", "ResNet"),
+        ];
+        update(&pool, &me, a, &add_papers(&two)).await.unwrap();
+        // もう一度入れても増えない
+        update(&pool, &me, a, &add_papers(&two[..1])).await.unwrap();
+        update(&pool, &me, b, &add_papers(&two[..1])).await.unwrap();
+        let all = list(&pool, &me).await.unwrap();
+        let of = |id: i64| all.iter().find(|s| s.id == id).unwrap();
+        assert_eq!(keys(of(a)), ["1512.03385", "1706.03762"]);
+        // マイライブラリの題名・著者を使う
+        assert_eq!(of(b).papers[0].title, "Attention");
+        assert_eq!(of(b).papers[0].authors, ["V"]);
+        assert!(of(b).has_paper("1706.03762v5") && !of(b).has_paper("1512.03385"));
+        // マイライブラリから外しても、Sheaf には残る
+        crate::my_library::delete_item(&pool, 1, "1706.03762")
+            .await
+            .unwrap();
+        let req = SheafUpdate {
+            remove_papers: vec!["1512.03385".into()],
+            ..Default::default()
+        };
+        update(&pool, &me, a, &req).await.unwrap();
+        delete(&pool, 1, b).await.unwrap();
+        let all = list(&pool, &me).await.unwrap();
+        assert_eq!(keys(&all[0]), ["1706.03762"]);
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sheaf_papers")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 1);
+    }
+
+    #[tokio::test]
+    async fn only_readable_papers_are_linked_and_shown() {
+        let pool = pool().await;
+        let me = user(1, false);
+        let a = create(&pool, 1, &named("A")).await.unwrap();
+        let pdf = format!("pdf:{}", "a".repeat(64));
+        let web = paper_reader_shared::mylib::article_key("https://example.com/x");
+        // 持っていない PDF・登録していない記事・題名の無い論文・壊れた ID は入らず、一緒に頼んだものも入らない
+        for bad in [
+            paper(&pdf, "PDF"),
+            paper(&web, "記事"),
+            paper("1512.03385", " "),
+            paper("../etc", "x"),
+        ] {
+            let req = add_papers(&[paper("1706.03762", "ok"), bad]);
+            assert!(update(&pool, &me, a, &req).await.is_err());
+        }
+        assert!(list(&pool, &me).await.unwrap()[0].papers.is_empty());
+        // 記事は、マイライブラリの URL を使う（画面から来た URL は使わない）
+        crate::my_library::put_article(&pool, 1, &web, "記事", "https://example.com/x", 10)
+            .await
+            .unwrap();
+        let fake = SheafPaper {
+            url: "javascript:alert(1)".into(),
+            ..paper(&web, "記事")
+        };
+        update(&pool, &me, a, &add_papers(&[fake])).await.unwrap();
+        assert_eq!(
+            list(&pool, &me).await.unwrap()[0].papers[0].url,
+            "https://example.com/x"
+        );
+        // 期限が過ぎた PDF は、題名も出さない
+        sqlx::query(
+            "INSERT INTO sheaf_papers (sheaf_id, user_id, item_key, title, added_at) VALUES (?, 1, ?, 'ひみつ', 0)",
+        )
+        .bind(a)
+        .bind(&pdf)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(list(&pool, &me).await.unwrap()[0].papers.len(), 1);
+        // ほかの人の Sheaf には入れられない
+        let other = user(2, false);
+        let req = add_papers(&[paper("1706.03762", "x")]);
+        assert!(update(&pool, &other, a, &req).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_number_of_papers_is_capped() {
+        let pool = pool().await;
+        let me = user(1, false);
+        let a = create(&pool, 1, &named("A")).await.unwrap();
+        let many: Vec<SheafPaper> = (0..MAX_SHEAF_PAPERS + 1)
+            .map(|i| paper(&format!("2301.{i:05}"), "t"))
+            .collect();
+        assert!(update(&pool, &me, a, &add_papers(&many)).await.is_err());
+        for part in many[..MAX_SHEAF_PAPERS].chunks(MAX_SHEAF_PAPERS_AT_ONCE) {
+            update(&pool, &me, a, &add_papers(part)).await.unwrap();
+        }
+        let last = &many[MAX_SHEAF_PAPERS..];
+        assert!(update(&pool, &me, a, &add_papers(last)).await.is_err());
+        assert_eq!(
+            list(&pool, &me).await.unwrap()[0].papers.len(),
+            MAX_SHEAF_PAPERS
+        );
     }
 
     #[tokio::test]

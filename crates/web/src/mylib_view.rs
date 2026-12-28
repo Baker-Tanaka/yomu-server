@@ -1001,8 +1001,58 @@ fn all_tab(
     }
 }
 
+/// 文字で絞ったマイライブラリ（Sheaf に紐づける論文を選ぶ欄で使う。まだ読んでいなければ None）。
+pub fn search(ctx: &egui::Context, query: &str) -> Option<Vec<MyLibraryItem>> {
+    ensure_loaded(ctx);
+    with(|m| {
+        m.data.as_ref().map(|d| {
+            d.items
+                .iter()
+                .filter(|i| item_matches(d, i, query))
+                .cloned()
+                .collect()
+        })
+    })
+}
+
+/// 論文の文字での絞り込み（タグ・メモも見る。Sheaf の論文の一覧で使う）。
+pub fn matches_item(item: &MyLibraryItem, query: &str) -> bool {
+    with(|m| match &m.data {
+        Some(d) => item_matches(d, item, query),
+        None => item_matches(&MyLibraryResponse::default(), item, query),
+    })
+}
+
 /// マイライブラリの論文・記事 1 件のカード。
 fn item_card(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, item: &MyLibraryItem) {
+    paper_card(this, ui, p, item, "登録", |ui| {
+        if theme::confirm_button(
+            ui,
+            ("mylib_remove", item.paper_id.as_str()),
+            "マイライブラリから外す",
+            "本当に外す",
+            "付けたタグは残ります",
+            true,
+        ) {
+            let id = item.paper_id.clone();
+            send(
+                ui.ctx(),
+                async move { crate::api::delete_my_library(&id).await },
+            );
+            ui.close();
+        }
+    });
+}
+
+/// 論文・記事 1 件のカード（題名・著者・タグ・メモ・Sheaf・読む）。`verb` は日付の前の語、`menu` は「…」の中身。
+pub fn paper_card(
+    this: &SharedRef,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    item: &MyLibraryItem,
+    verb: &str,
+    menu: impl FnOnce(&mut egui::Ui),
+) {
     {
         theme::card(ui, |ui| {
             ui.add(
@@ -1016,7 +1066,7 @@ fn item_card(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, item: &MyLibraryI
             );
             let mut meta = crate::app::format_time(item.added_at);
             if !item.url.is_empty() {
-                meta = format!("\u{E288} {}・登録 {meta}", article_host(&item.url));
+                meta = format!("\u{E288} {}・{verb} {meta}", article_host(&item.url));
             } else if !item.authors.is_empty() {
                 let mut a = item
                     .authors
@@ -1028,7 +1078,7 @@ fn item_card(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, item: &MyLibraryI
                 if item.authors.len() > 3 {
                     a.push_str(" ほか");
                 }
-                meta = format!("{a}・登録 {meta}");
+                meta = format!("{a}・{verb} {meta}");
             }
             ui.label(
                 RichText::new(meta)
@@ -1047,23 +1097,8 @@ fn item_card(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, item: &MyLibraryI
                 if theme::primary_button(ui, label, true).clicked() {
                     open_item(this, ui.ctx(), item);
                 }
-                theme::more_menu(ui, |ui| {
-                    if theme::confirm_button(
-                        ui,
-                        ("mylib_remove", item.paper_id.as_str()),
-                        "マイライブラリから外す",
-                        "本当に外す",
-                        "付けたタグは残ります",
-                        true,
-                    ) {
-                        let id = item.paper_id.clone();
-                        send(
-                            ui.ctx(),
-                            async move { crate::api::delete_my_library(&id).await },
-                        );
-                        ui.close();
-                    }
-                });
+                crate::sheaf_view::paper_menu(ui, &item.paper_id, &item.title, &item.authors);
+                theme::more_menu(ui, menu);
             });
         });
     }

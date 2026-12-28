@@ -79,7 +79,7 @@ pub fn items(shared: &SharedRef, query: &str) -> Vec<Item<Command>> {
     all.push(item("移動", "後で読むを表示", Command::ShowReadLater));
     all.push(item(
         "移動",
-        "論文ライブラリを開く（探す・後で読む・PDF・共有・論文グラフ）",
+        "論文ライブラリを開く（探す・後で読む・PDF・共有・Sheaf）",
         Command::OpenLibrary,
     ));
     for (choice, label) in [

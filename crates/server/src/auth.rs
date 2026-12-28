@@ -348,6 +348,7 @@ const PERSONAL_TABLES: &[&str] = &[
     "paper_origins",
     "sheaves",
     "sheaf_items",
+    "sheaf_papers",
     "my_library",
     "paper_tags",
     "tag_notes",

@@ -45,9 +45,9 @@ pub enum LibraryView {
     Shared,
     /// マイライブラリ（#73）
     Mine,
-    /// 論文グラフ（#81。論文ツリーと引用グラフをまとめた）
+    /// 論文グラフ（#81。論文ツリーと引用グラフをまとめた）。サイドバーには出さず、Sheaf から開く
     Graph,
-    /// 論文グラフ・系統図のまとまり（#119）
+    /// 論文と論文グラフ・系統図のまとまり（#119）
     Sheaves,
     /// タグで探す（#73）
     Tags,
@@ -66,7 +66,8 @@ pub enum LibraryView {
 }
 
 impl LibraryView {
-    const ALL: [LibraryView; 16] = [
+    /// サイドバー・切り替えに並べるもの（論文グラフは Sheaf の中から開く）
+    const ALL: [LibraryView; 15] = [
         LibraryView::Home,
         LibraryView::Search,
         LibraryView::Ask,
@@ -80,7 +81,6 @@ impl LibraryView {
         LibraryView::Shared,
         LibraryView::Groups,
         LibraryView::Sheaves,
-        LibraryView::Graph,
         LibraryView::Tags,
         LibraryView::Glossary,
     ];
@@ -151,7 +151,7 @@ impl LibraryView {
                 "共有せずに自分だけの一覧に登録した論文。タグ（説明つき）を付けて整理し、タグで絞れます"
             }
             LibraryView::Sheaves => {
-                "論文整理のまとまり（Sheaf）。テーマごとに、論文グラフのツリーと系統図をいくつでも紐づけて管理します"
+                "論文整理のまとまり（Sheaf）。テーマごとに、論文と、論文グラフのツリー・系統図をいくつでも紐づけて管理します。論文グラフもここから開きます"
             }
             LibraryView::Ask => {
                 "持っている論文・PDF の全体に質問すると、根拠の文書と場所を付けて答えます"
@@ -174,6 +174,14 @@ impl LibraryView {
             LibraryView::Groups => {
                 "入っている共有グループ。グループを押すと、メンバー・リンク集と、そのグループに公開された論文・ツリー・系統図を見られます"
             }
+        }
+    }
+
+    /// サイドバー・切り替えで印を付ける項目（論文グラフは Sheaf の中）
+    fn nav(self) -> Self {
+        match self {
+            LibraryView::Graph => LibraryView::Sheaves,
+            v => v,
         }
     }
 
@@ -284,9 +292,15 @@ fn sidebar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, view: LibraryView) 
             group = v.group();
             theme::nav_heading(ui, group);
         }
-        if theme::nav_item(ui, v.icon(), v.label(), view_count(this, v), view == v)
-            .on_hover_text(v.description())
-            .clicked()
+        if theme::nav_item(
+            ui,
+            v.icon(),
+            v.label(),
+            view_count(this, v),
+            view.nav() == v,
+        )
+        .on_hover_text(v.description())
+        .clicked()
         {
             chosen = Some(v);
         }
@@ -373,7 +387,7 @@ fn mobile_nav(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, view: LibraryVie
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
             for v in in_group {
-                let selected = v == view;
+                let selected = v == view.nav();
                 let label = match view_count(this, v).filter(|&n| n > 0) {
                     Some(n) => format!("{} {} {n}", v.icon(), v.label()),
                     None => format!("{} {}", v.icon(), v.label()),
@@ -386,7 +400,7 @@ fn mobile_nav(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, view: LibraryVie
                     .stroke(egui::Stroke::new(1.0, p.card_stroke))
                     .corner_radius(egui::CornerRadius::same(16))
                     .min_size(egui::vec2(0.0, theme::min_touch()));
-                if ui.add(button).clicked() && !selected {
+                if ui.add(button).clicked() && v != view {
                     chosen = Some(v);
                 }
             }
@@ -1186,8 +1200,18 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
 
     let mut actions = Vec::new();
     if view == LibraryView::Graph {
-        // 論文グラフと系統図を切り替える
-        crate::lineage_view::mode_switch(ui);
+        // Sheaf に戻る・論文グラフと系統図を切り替える
+        ui.horizontal_wrapped(|ui| {
+            let back = crate::sheaf_view::current_name();
+            let label = format!("← {}", back.as_deref().unwrap_or("Sheaf"));
+            if theme::subtle_button(ui, &label)
+                .on_hover_text("Sheaf の画面に戻ります")
+                .clicked()
+            {
+                actions.push(Action::SetView(LibraryView::Sheaves));
+            }
+            crate::lineage_view::mode_switch(ui);
+        });
         ui.add_space(6.0);
     }
     if view == LibraryView::Graph && crate::lineage_view::is_active() {
@@ -1446,7 +1470,7 @@ fn home_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec
                 ),
                 (
                     "③",
-                    "集める: 「＋ 後で読む」で積み、論文グラフで論文どうしを整理",
+                    "集める: 「＋ 後で読む」で積み、「Sheaf」にテーマごとにまとめる",
                 ),
             ] {
                 ui.horizontal_wrapped(|ui| {
@@ -1795,7 +1819,7 @@ fn search_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
         theme::first_time_tip(
             ui,
             "library.search-help",
-            "見つけた論文は「読む」で開き、「＋ 後で読む」で積み、「論文グラフ」で論文どうしの親子・引用を見て整理できます。\
+            "見つけた論文は「読む」で開き、「＋ 後で読む」で積み、「Sheaf」にまとめたり、その中の論文グラフで親子・引用を見て整理できます。\
              「AI が上位を読む」を押すと、LLM が上位の論文の概要を読んで関連度と要点をまとめます。",
             guided,
         );

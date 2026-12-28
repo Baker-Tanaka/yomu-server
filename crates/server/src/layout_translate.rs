@@ -248,7 +248,12 @@ async fn run(
         .await
         .map_err(fail("出力の場所を作れません"))?;
     let glossary = write_glossary(state, user_id, &work.0).await?;
-    let base = format!("http://{}/api/jobs/llm/{token}", state.config.bind_addr);
+    // 0.0.0.0 などで待ち受けていても、BabelDOC からはこの Mac の中だけでつなぐ
+    let mut addr = state.config.bind_addr;
+    if addr.ip().is_unspecified() {
+        addr.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
+    }
+    let base = format!("http://{addr}/api/jobs/llm/{token}");
     let child = tokio::process::Command::new(bin)
         .args(args(
             &input,

@@ -93,7 +93,7 @@ pub fn section(ui: &mut egui::Ui, p: &Palette, pdf_id: i64) {
         };
         note(
             ui,
-            "図・数式・段組みをそのまま残し、原文と訳を並べた PDF を作って「PDF」に加えます。長い論文では数十分かかります",
+            "図・数式・段組みをそのまま残し、原文と訳を並べた PDF を作って「PDF」に加えます。1 ページに 2 分ほどかかります",
         );
         match &status.job {
             Some(j) if j.state == LayoutJobState::Running => {

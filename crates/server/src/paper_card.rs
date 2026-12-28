@@ -211,6 +211,9 @@ pub async fn get_card(
     query: Result<Query<KeyQuery>, QueryRejection>,
 ) -> AppResult<Json<CardResponse>> {
     let key = passages::key_of(query)?;
+    if !passages::readable(&state.db, user.id, &key).await? {
+        return Ok(Json(CardResponse::default()));
+    }
     let rows: Vec<String> =
         sqlx::query_scalar("SELECT json FROM paper_cards WHERE user_id = ? AND item_key = ?")
             .bind(user.id)
@@ -234,7 +237,7 @@ pub async fn post_card(
 ) -> AppResult<Json<CardEntry>> {
     let req = json_body(body)?;
     let key = valid_tag_key(&req.key).map_err(AppError::BadRequest)?;
-    if !req.regenerate {
+    if !req.regenerate && passages::readable(&state.db, user.id, &key).await? {
         let saved: Option<String> = sqlx::query_scalar(
             "SELECT json FROM paper_cards WHERE user_id = ? AND item_key = ? AND field = ?",
         )

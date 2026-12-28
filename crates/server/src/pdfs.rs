@@ -621,6 +621,18 @@ async fn remove(pool: &SqlitePool, uid: i64, id: i64) -> sqlx::Result<bool> {
             .execute(&mut *tx)
             .await?;
     }
+    // 取り込んだ本文・要点・訳も、中身と一緒に消す（タグ・メモ・書誌は残す）
+    for sql in [
+        "DELETE FROM doc_passages WHERE user_id = ? AND item_key = 'pdf:' || ?",
+        "DELETE FROM doc_titles WHERE user_id = ? AND item_key = 'pdf:' || ?",
+        "DELETE FROM paper_cards WHERE user_id = ? AND item_key = 'pdf:' || ?",
+    ] {
+        sqlx::query(sql)
+            .bind(uid)
+            .bind(&sha)
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query(
         "UPDATE shares SET revoked_at = ?, revoked_by = ?
          WHERE owner_id = ? AND kind = 'pdf' AND ref_id = ? AND revoked_at IS NULL",

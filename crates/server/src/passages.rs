@@ -279,6 +279,22 @@ pub async fn put_passages(
     Ok(Json(now))
 }
 
+/// 本文から作ったもの（要点など）を見せてよいか。PDF は、持っていて期限内のものだけ。
+pub async fn readable(pool: &SqlitePool, user_id: i64, key: &str) -> sqlx::Result<bool> {
+    let Some(sha) = key.strip_prefix("pdf:") else {
+        return Ok(true);
+    };
+    let ok: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM pdf_docs WHERE user_id = ? AND sha256 = ? AND (expires_at IS NULL OR expires_at > ?)",
+    )
+    .bind(user_id)
+    .bind(sha)
+    .bind(now_secs())
+    .fetch_optional(pool)
+    .await?;
+    Ok(ok.is_some())
+}
+
 /// 1 つの文書の段落（順番どおり）。
 pub async fn of_doc(pool: &SqlitePool, user_id: i64, key: &str) -> sqlx::Result<Vec<Found>> {
     let rows: Vec<(i64, i64, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -517,6 +533,8 @@ mod tests {
                 .is_empty()
         );
         assert!(of_doc(&pool, 1, &key).await.unwrap().is_empty());
+        assert!(!readable(&pool, 1, &key).await.unwrap());
+        assert!(readable(&pool, 1, "1706.03762").await.unwrap());
     }
 
     #[test]

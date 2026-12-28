@@ -22,8 +22,8 @@ use crate::my_library::valid_tag_key;
 const POLICY_KEY: &str = "share_policy";
 
 /// 効いている区分。
-pub async fn effective(
-    pool: &SqlitePool,
+pub async fn effective<'e>(
+    db: impl sqlx::SqliteExecutor<'e>,
     user_id: i64,
     key: &str,
 ) -> sqlx::Result<Option<Secrecy>> {
@@ -32,7 +32,7 @@ pub async fn effective(
     )
     .bind(key)
     .bind(user_id)
-    .fetch_one(pool)
+    .fetch_one(db)
     .await?;
     Ok(level.and_then(Secrecy::from_level))
 }
@@ -63,17 +63,21 @@ pub async fn list_for(pool: &SqlitePool, user_id: i64) -> sqlx::Result<Vec<(Stri
     Ok(out)
 }
 
-async fn state_of(pool: &SqlitePool, user_id: i64, key: &str) -> sqlx::Result<SecrecyState> {
+async fn state_of(
+    db: &mut sqlx::SqliteConnection,
+    user_id: i64,
+    key: &str,
+) -> sqlx::Result<SecrecyState> {
     let mine: Option<i64> =
         sqlx::query_scalar("SELECT level FROM paper_secrecy WHERE user_id = ? AND item_key = ?")
             .bind(user_id)
             .bind(key)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *db)
             .await?;
     Ok(SecrecyState {
         key: key.to_string(),
         mine: mine.and_then(Secrecy::from_level),
-        effective: effective(pool, user_id, key).await?,
+        effective: effective(&mut *db, user_id, key).await?,
         revoked: 0,
     })
 }
@@ -85,6 +89,7 @@ pub async fn set(
     key: &str,
     level: Option<Secrecy>,
 ) -> AppResult<SecrecyState> {
+    let mut tx = pool.begin().await?;
     match level {
         Some(l) => {
             sqlx::query(
@@ -95,18 +100,18 @@ pub async fn set(
             .bind(key)
             .bind(l.level())
             .bind(now_secs())
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
         }
         None => {
             sqlx::query("DELETE FROM paper_secrecy WHERE user_id = ? AND item_key = ?")
                 .bind(user_id)
                 .bind(key)
-                .execute(pool)
+                .execute(&mut *tx)
                 .await?;
         }
     }
-    let mut state = state_of(pool, user_id, key).await?;
+    let mut state = state_of(&mut tx, user_id, key).await?;
     let (kind, ref_id) = match key.strip_prefix("pdf:") {
         Some(sha) => ("pdf", sha),
         None => ("paper", key),
@@ -118,7 +123,7 @@ pub async fn set(
     .bind(user_id)
     .bind(kind)
     .bind(ref_id)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
     for (id, listed, scoped) in shares {
         if check_share(state.effective, listed, scoped).is_err() {
@@ -126,7 +131,7 @@ pub async fn set(
                 .bind(now_secs())
                 .bind(user_id)
                 .bind(id)
-                .execute(pool)
+                .execute(&mut *tx)
                 .await?;
             state.revoked += 1;
         }
@@ -137,10 +142,11 @@ pub async fn set(
         )
         .bind(user_id)
         .bind(key)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
     }
+    tx.commit().await?;
     Ok(state)
 }
 
@@ -152,7 +158,8 @@ pub async fn get_secrecy(
 ) -> AppResult<Json<SecrecyState>> {
     let Query(q) = query.map_err(|e| AppError::BadRequest(format!("クエリが不正です: {e}")))?;
     let key = valid_tag_key(&q.key).map_err(AppError::BadRequest)?;
-    Ok(Json(state_of(&state.db, user.id, &key).await?))
+    let mut conn = state.db.acquire().await?;
+    Ok(Json(state_of(&mut conn, user.id, &key).await?))
 }
 
 /// `PUT /api/secrecy`

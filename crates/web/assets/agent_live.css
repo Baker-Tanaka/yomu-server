@@ -84,7 +84,7 @@
 .al-tag { font-style: normal; font-size: 11px; color: var(--muted); border: 1px solid var(--rule); border-radius: 6px; padding: 0 5px; margin-left: 6px; white-space: nowrap; }
 
 .al-drawer { position: absolute; top: var(--chrome-h); right: 0; bottom: 0; width: min(440px, 100vw); box-sizing: border-box; padding: 12px 16px;
-  display: flex; flex-direction: column; gap: 10px; background: var(--paper-bg); border-left: 1px solid var(--rule); box-shadow: -12px 0 36px var(--shadow);
+  display: flex; flex-direction: column; gap: 10px; overflow-y: auto; background: var(--paper-bg); border-left: 1px solid var(--rule); box-shadow: -12px 0 36px var(--shadow);
   transform: translateX(102%); visibility: hidden; transition: transform .28s cubic-bezier(.2, .8, .2, 1), visibility 0s .28s; pointer-events: auto; }
 #agent-live[data-size="large"] .al-drawer { transform: none; visibility: visible; transition-delay: 0s; }
 .al-head, .al-foot { display: flex; align-items: center; gap: 8px; }
@@ -113,7 +113,7 @@
 .al-scope label { display: flex; gap: 5px; align-items: center; min-height: 28px; }
 .al-scope label:has(:disabled) { opacity: .5; }
 .al-note { flex-basis: 100%; margin: 0; font-size: 12px; color: var(--muted); }
-.al-log { flex: 1; overflow: auto; min-height: 80px; }
+.al-log { flex: 1 0 auto; overflow: auto; min-height: 80px; }
 .al-item { border-top: 1px solid var(--rule); }
 .al-item summary { display: flex; gap: 8px; align-items: center; padding: 7px 2px; cursor: pointer; list-style: none; }
 .al-item summary::-webkit-details-marker { display: none; }
@@ -127,6 +127,42 @@
 .al-steps .al-ok::before { content: "✓ "; color: var(--al-ok); }
 .al-steps .al-ng::before { content: "✕ "; }
 .al-empty { color: var(--muted); padding: 12px 0; }
+
+/* Sheaf の盤面（sheaf_board_view.js）。点線 = 下書き、実線 = 反映ずみ、赤 = 未確認 */
+.al-slot { flex: none; }
+.al-slot:empty { display: none; }
+.sb { position: relative; overflow: hidden; border: 1px solid var(--rule); border-radius: 12px; padding: 10px 12px; background: var(--paper-bg); }
+.al-card .sb { margin-bottom: 8px; }
+.sb-head { display: flex; align-items: baseline; gap: 8px; }
+.sb-head strong { color: var(--heading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-status { color: var(--muted); font-size: 12px; white-space: nowrap; margin-left: auto; }
+.sb-drafting .sb-status { color: var(--al-write); font-weight: 600; }
+.sb-rev { font-size: 11px; white-space: nowrap; padding: 0 6px; border-radius: 6px; background: var(--accent-soft); color: var(--heading); }
+.sb-parts { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.sb-tile { box-sizing: border-box; border: 1.5px solid var(--accent); border-radius: 6px; background: var(--accent-soft); color: var(--heading); }
+.sb-part { font-size: 11.5px; padding: 1px 8px; }
+.sb-row { display: flex; gap: 5px; align-items: center; height: 20px; }
+.sb-paper { flex: 0 1 44%; min-width: 0; height: 16px; font-size: 10.5px; line-height: 13px; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-cell { flex: 1 1 0; max-width: 34px; height: 13px; border-radius: 4px; background: var(--accent); }
+.sb-new, .sb-edit { border-style: dashed; border-color: var(--al-write); background: color-mix(in srgb, var(--al-write) 22%, transparent); }
+.sb-cell.sb-warn { border-color: var(--error); background: color-mix(in srgb, var(--error) 30%, transparent); }
+.sb-empty { border: 1.5px solid var(--rule); background: none; color: var(--muted); opacity: .55; }
+.sb-note { margin: 6px 0 0; font-size: 11px; color: var(--muted); }
+/* 増えた: 飛び出す。変わった: 裏返る。反映: 光って実線に落ち着く。消えた: 薄れて縮む */
+.sb-pop { animation: sb-pop .5s var(--d) cubic-bezier(.2, .9, .3, 1.5) backwards; }
+.sb-flip { animation: sb-flip .6s var(--d) ease-in-out backwards; }
+.sb-settle { animation: sb-settle .7s var(--d) ease-out backwards; }
+.sb-gone { animation: sb-gone .5s var(--d) ease-in forwards; }
+@keyframes sb-pop { from { transform: translateX(-26px) scale(.3); opacity: 0; } 60% { box-shadow: 0 0 10px var(--al-write); } }
+@keyframes sb-flip { 0% { transform: rotateX(0); } 45% { transform: rotateX(90deg); box-shadow: 0 0 10px var(--al-write); } 100% { transform: rotateX(0); } }
+@keyframes sb-settle { from { border-style: dashed; border-color: var(--al-write); background: color-mix(in srgb, var(--al-write) 22%, transparent); } 45% { transform: scale(1.18); box-shadow: 0 0 12px var(--al-ok); border-color: var(--al-ok); background: var(--al-ok); } }
+@keyframes sb-gone { to { transform: scale(.4); opacity: 0; } }
+/* 反映したとき、盤面を光が横切る */
+.sb-applied::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(100deg, transparent 35%, color-mix(in srgb, var(--al-ok) 32%, transparent) 50%, transparent 65%); animation: sb-sweep 1.3s ease-in-out both; }
+@keyframes sb-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+.al-pill.al-bump { animation: al-bump .5s ease-out; }
+.al-node.al-bump { animation: al-bump .5s ease-out; transform-box: fill-box; transform-origin: center; }
+@keyframes al-bump { 35% { transform: scale(1.08); } }
 
 /* スマホ: 上端の細い帯。詳細は全画面 */
 @media (max-width: 800px) {
@@ -144,5 +180,5 @@
   .al-drawer { top: 0; width: 100vw; padding-top: calc(12px + env(safe-area-inset-top, 0px)); }
 }
 @media (prefers-reduced-motion: reduce) {
-  #agent-live *, #agent-live *::before { animation: none !important; transition: none !important; }
+  #agent-live *, #agent-live *::before, #agent-live *::after { animation: none !important; transition: none !important; }
 }

@@ -22,6 +22,8 @@
 | ツールは 8 個まで・画面側だけで増やさない・頼む文が実在のツールだけを挙げる | `agent.rs`・`sheaf_prompt.rs`（shared） | 同上 | passed |
 | 返事をそのまま AI に伝える・返事が無いときに断られたと言わない | `scripts/js_tests/agent_core.test.mjs` | 8 件失敗 | 19 passed |
 
+| 盤面の動き: 増えた・書き換え・反映・消えたの見分け、捨てたものを反映に見せない、変わった行を優先 | `scripts/js_tests/sheaf_board.test.mjs`（8 件） | 読み込めない（部品が無い） | 8 passed |
+
 途中で見つけて直した前からの不具合: 系統を書かない論文があると、系統図を保存できない（`lineage_gen::to_xml`。ローカル LLM の生成でも起きる）。
 
 コマンド: `cargo test -p paper-reader-shared -p paper-reader-server`、`node --test scripts/js_tests/`

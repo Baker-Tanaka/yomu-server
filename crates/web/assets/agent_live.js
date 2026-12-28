@@ -4,6 +4,8 @@
 // - エージェントが渡した文字は信用しない。必ず textContent で入れる（innerHTML に入れない）
 // - 動くものが無いときは描画を止める。OS の「動きを減らす」では粒を流さない
 import { SCOPES, initial, placeDock, reduce, scopeLabel, scopeRank, view } from "/agent_core.js";
+import { boardOf } from "/sheaf_board.js";
+import { createBoard } from "/sheaf_board_view.js";
 
 const POS_KEY = "paper-reader.agent-live";
 const SVG = "http://www.w3.org/2000/svg";
@@ -36,6 +38,8 @@ let spot = null;
 let demoing = false;
 let ticker = 0;
 let demoTimers = [];
+/** 盤面を読みに行った回数（遅れて届いた古い応答を捨てる） */
+let boardAsk = 0;
 
 const phone = () => window.matchMedia("(max-width: 800px)").matches;
 const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -98,6 +102,7 @@ function build() {
   root.append(dock, drawer);
   document.body.append(root);
   el = { root, dock, pill, open, arc, who, headline, card, recent, actions, approval, drawer, flow: null, log: null };
+  el.board = createBoard();
   buildDrawer();
   drag(pill);
   restore();
@@ -169,7 +174,8 @@ function buildDrawer() {
     }),
     button("al-btn", "表示を消す", "この一覧だけを消します（操作の記録は残ります）", () => emit({ type: "clear" })),
   );
-  el.drawer.append(head, el.banner, svg, scope, h("h3", "al-h", "動きの記録（このタブだけ）"), el.log, foot);
+  el.boardSlot = h("div", "al-slot");
+  el.drawer.append(head, el.banner, svg, el.boardSlot, scope, h("h3", "al-h", "動きの記録（このタブだけ）"), el.log, foot);
 }
 
 // ───────────── 大きさ・位置 ─────────────
@@ -277,6 +283,10 @@ function render() {
   el.pause.title = paused ? "AI エージェントがまた使えるようにします" : "動いているものを止め、AI エージェントの呼び出しを断ります";
   // スマホの帯の分だけ、下の画面を下げる（「戻る」などを覆わない）
   document.body.classList.toggle("agent-strip", !el.root.hidden);
+  // 盤面は 1 つだけ。見えている所に置き、見えたときに、たまっていた変化を動かす
+  const home = size === "large" ? el.boardSlot : el.card;
+  if (el.board.root.parentElement !== home) home.prepend(el.board.root);
+  if (boardVisible()) el.board.play();
   if (size === "mid") renderCard();
   if (size === "large") renderLog();
   for (const [k, g] of Object.entries(el.flow.dots)) {
@@ -414,6 +424,32 @@ function star(dest) {
   const a = n * 2.399963;
   const r = 13 + Math.sqrt(n % MAX_STARS) * 4.2;
   el.flow.stars.append(s("circle", { cx: x + Math.cos(a) * r * 1.25, cy: y + Math.sin(a) * r * 0.8, r: 1.9, class: "al-star" }));
+}
+
+/** 盤面が見えているか（確認を出している間、カードは隠れている）。 */
+const boardVisible = () => size === "large" || (size === "mid" && !asking);
+
+/** Sheaf の本当の状態を読み、盤面に出す（利用者の画面だけに出す。AI には渡らない）。 */
+export async function refreshSheaf(id) {
+  if (!el || !id || demoing) return;
+  boardAsk += 1;
+  const ask = boardAsk;
+  try {
+    const got = await env.sheaf(id);
+    if (el && got && ask === boardAsk && !demoing) showBoard(boardOf(got.info, got.detail));
+  } catch (_) {
+    // 盤面は飾りなので、読めなくても作業は止めない
+  }
+}
+
+function showBoard(board) {
+  if (!el.board.update(board, boardVisible())) return;
+  // 小さい表示のままでも、Sheaf が変わったことが分かるように、輪と図の点を 1 度だけ弾ませる
+  for (const n of [el.pill, el.flow.dots.sheaf]) {
+    n.classList.remove("al-bump");
+    void n.getBoundingClientRect();
+    n.classList.add("al-bump");
+  }
 }
 
 /** 起きたことを受け取る。 */
@@ -561,6 +597,7 @@ export function review(spec, signal) {
 /** Sheaf の画面で決めた。返事を待っている確認があれば、それを AI に返す。 */
 export function decided(d) {
   for (const o of open.filter((x) => x.sheaf === d.sheaf)) o.finish(d);
+  if (d.why !== "later") refreshSheaf(d.sheaf);
 }
 
 // ───────────── 設定・つなぐ・外す ─────────────
@@ -636,6 +673,7 @@ function endDemo() {
   if (el) {
     el.banner.hidden = true;
     el.flow.stars.replaceChildren();
+    el.board.reset();
     render();
   }
 }
@@ -646,7 +684,9 @@ export function demo() {
   endDemo();
   demoing = true;
   state = initial();
+  el.board.reset();
   el.banner.hidden = false;
+  el.banner.textContent = "見本の動きです。何も送信・保存していません";
   setSize("large");
   const at = (ms, ev) => demoTimers.push(setTimeout(() => emit({ ...ev, demo: true, at: Date.now() }), ms));
   const begin = (ms, id, tool, label, detail) => at(ms, { type: "start", id, tool, label, ai: "見本の AI", detail });
@@ -659,5 +699,32 @@ export function demo() {
   begin(6_100, -4, "yomu_add_papers", "論文を下書きに入れる", "見つけた 5 件");
   for (let i = 1; i <= 5; i += 1) at(6_600 + i * 400, { type: "step", id: -4, done: i, total: 5, title: `見本の論文 ${i}`, ok: true });
   at(9_400, { type: "end", id: -4, ok: true, passed: "下書きに入れた結果（論文 5 件）" });
-  demoTimers.push(setTimeout(() => (el.banner.textContent = "見本はここまでです。何も送信・保存していません"), 10_200));
+  begin(9_900, -5, "yomu_update_sheaf", "下書きを書く", "比較表と結論");
+  at(11_200, { type: "end", id: -5, ok: true, passed: "下書きに書いた結果（表 12 マス）" });
+  begin(13_600, -6, "yomu_update_sheaf", "下書きを書く", "直しの依頼: 単位をそろえて");
+  at(14_800, { type: "end", id: -6, ok: true, outcome: "反映しました", passed: "返事: 反映しました" });
+  for (const [ms, board] of demoBoards()) demoTimers.push(setTimeout(() => showBoard(board), ms));
+  demoTimers.push(setTimeout(() => (el.banner.textContent = "見本はここまでです。何も送信・保存していません"), 17_800));
+}
+
+/** 見本の盤面: 前からあるもの → 論文が入る → 表と結論 → 直した案 → 反映。 */
+function demoBoards() {
+  const papers = (from, to) => Array.from({ length: to - from }, (_, i) => ({ key: `m${from + i}`, title: `見本の論文 ${from + i}` }));
+  const columns = ["材料", "伝導度", "条件"].map((name) => ({ name, hint: "" }));
+  const cells = (unit) =>
+    papers(1, 5).flatMap((p, i) => columns.map((c) => ({ paper: p.key, column: c.name, value: `${c.name} ${i}${c.name === "伝導度" ? unit : ""}`, by_ai: true, confirmed: false, check: i === 3 && c.name === "条件" ? "no_text" : "matched" })));
+  const old = papers(6, 9);
+  const empty = { question: "室温で伝導度がいちばん高い材料は？", conclusion: "", open_points: [], columns: [], cells: [] };
+  const added = papers(1, 6).map((p) => ({ paper: { id: p.key, title: p.title } }));
+  const info = (list, items = []) => ({ id: -1, name: "固体電解質の動向", papers: list, items });
+  const draft = (revision, more, flags = {}) => ({ revision, request: "", ready: false, draft: { columns: [], cells: [], papers: added, ...more }, ...flags });
+  const written = { columns, conclusion: "硫化物系が有望", open_points: ["量産の条件"], lineage: { title: "系譜" } };
+  const done = { ...empty, ...written, cells: cells(" mS/cm") };
+  return [
+    [1_300, boardOf(info(old), { body: empty, draft: null })],
+    [7_200, boardOf(info(old), { body: empty, draft: draft(1, {}) })],
+    [11_200, boardOf(info(old), { body: empty, draft: draft(1, { ...written, cells: cells("") }, { ready: true }) })],
+    [13_600, boardOf(info(old), { body: empty, draft: draft(2, { ...written, cells: cells(" mS/cm") }, { ready: true }) })],
+    [15_600, boardOf(info([...papers(1, 6), ...old], [{ kind: "lineage", title: "系譜" }]), { body: done, draft: null })],
+  ];
 }

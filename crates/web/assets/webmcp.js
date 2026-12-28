@@ -92,6 +92,7 @@ async function writeDraft(args, draft, finish) {
   if (!sheaf_id) throw new Error("sheaf_id がありません。yomu_read_sheaf で調べてください");
   const r = await api("POST", "/api/agent/draft", { sheaf_id, finish, draft: { ...draft, ai: str(args.ai), summary: str(args.summary) } });
   changed();
+  live.refreshSheaf(sheaf_id);
   return r;
 }
 
@@ -156,6 +157,7 @@ function updateSheaf(args) {
     const choice = await live.review({ ai, sheaf: int(args.sheaf_id), draft: r, summary: str(args.summary) }, pending.signal);
     live.emit({ type: "approved", id, count: 1 });
     if (choice.why === "applied" || choice.why === "discarded") changed();
+    live.refreshSheaf(int(args.sheaf_id));
     const d = decision(choice.why, choice);
     return { value: { ...saved, ...d }, passed: `返事: ${d.label}`, outcome: d.label, cancelled: choice.why !== "applied" && choice.why !== "revise" };
   });
@@ -175,7 +177,11 @@ function tools() {
     {
       name: "yomu_read_sheaf", annotations: read, inputSchema: obj({ sheaf_id: { ...SHEAF, description: "Omit to list the Sheaves open to you." } }),
       description: "A Sheaf is one research theme: question, conclusion, open points, comparison table, papers, graphs. Returns also last_applied_at, new_candidates, skipped_before, fixed Japanese terms (glossary), and draft.revision_request (what the user wants changed). Call this first.",
-      execute: ask("yomu_read_sheaf", "Sheaf を読む"),
+      execute: (args = {}) => {
+        // 読んだ Sheaf を、利用者の画面の盤面にも出す
+        live.refreshSheaf(int(args.sheaf_id));
+        return ask("yomu_read_sheaf", "Sheaf を読む")(args);
+      },
     },
     {
       name: "yomu_find_papers", annotations: read,
@@ -252,6 +258,13 @@ export async function install(h) {
     settings,
     save: (prefs) => api("PUT", "/api/agent/settings", prefs),
     stop: () => stopAll("paused"),
+    // 盤面に出す本当の状態（AI には返さない）
+    sheaf: async (id) => {
+      const get = (path) => fetch(path, { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null));
+      const [all, detail] = await Promise.all([get("/api/sheaves"), get(`/api/sheaves/${id}`)]);
+      const info = all && all.sheaves.find((s) => s.id === id && s.mine);
+      return info && detail ? { info, detail } : null;
+    },
     openSheaf: (id) => hooks.openSheaf && hooks.openSheaf(id || 0),
     // 画面からの操作。AI を止めたとき（pending）に巻き込まれないよう、別に送る
     act: async (method, path, body) => {

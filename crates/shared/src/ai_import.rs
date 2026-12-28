@@ -235,21 +235,6 @@ pub enum LineageAsk {
     },
 }
 
-/// WebMCP（ブラウザーの AI エージェント）に見せるツールの名前と説明（#111。assets/webmcp.js と同じ名前）。
-pub const WEBMCP_TOOLS: &[(&str, &str)] = &[
-    ("yomu_search_my_library", "マイライブラリの論文を語で探す"),
-    ("yomu_list_trees", "論文グラフのツリーの一覧"),
-    ("yomu_get_tree", "論文グラフのツリーの論文（ID・題名・親）"),
-    ("yomu_lineage_spec", "系統図の XML の書き方とひな形"),
-    (
-        "yomu_import_papers",
-        "調べた論文をマイライブラリに取り込む（利用者が確かめてから）",
-    ),
-    (
-        "yomu_create_lineage",
-        "系統図の XML から系統図を作る（利用者が確かめてから）",
-    ),
-];
 /// 論文を取り込むツールの名前
 pub const WEBMCP_IMPORT_TOOL: &str = "yomu_import_papers";
 /// 系統図を作るツールの名前
@@ -329,10 +314,11 @@ pub fn webmcp_prompt(purpose: &str, lineage: &LineageAsk) -> String {
         "次のテーマについて関係する論文を調べ、見つけた論文を、開いている Yomu（論文リーダー）のタブのツール {WEBMCP_IMPORT_TOOL} で登録してください。\n\n\
          テーマ: {purpose}\n\n\
          登録のしかた:\n\
-         1. すでにある論文は yomu_search_my_library で確かめ、重ねて調べない\n\
-         2. 論文ごとに arXiv の ID・題名・著者・短いタグ（10 個まで）・選んだ理由と要点のメモ（日本語、Markdown 可）をまとめる。実在を確かめられない論文は入れない\n\
-         3. {WEBMCP_IMPORT_TOOL} に ai（あなたの名前）・purpose（テーマのまま）・papers（{MAX_IMPORT_PAPERS} 件まで）を渡す。利用者が確かめてから取り込まれる\n\
-         4. 返ってきた結果で、取り込めなかった論文と理由を報告する"
+         1. 候補がそろったら yomu_check_papers で、持っている論文・前に見送った論文を確かめ、重ねて勧めない\n\
+         2. 論文ごとに arXiv の ID・題名・著者・短いタグ（10 個まで）・選んだ理由（reason、1 文）・要点のメモ（note、日本語、Markdown 可）をまとめる。実在を確かめられない論文は入れない\n\
+         3. {WEBMCP_IMPORT_TOOL} に ai（あなたの名前）・purpose（テーマのまま）・summary（調査全体のまとめ）・papers（{MAX_IMPORT_PAPERS} 件まで）・skipped（見送った論文と理由）を渡す。\
+         取り込む論文は利用者が選ぶので、返ってくるまで待つ\n\
+         4. 返ってきた結果で、取り込めなかった論文・利用者が選ばなかった論文を報告する"
     );
     let how = format!(
         "{WEBMCP_LINEAGE_TOOL} に XML を渡す（書き方は yomu_lineage_spec でも読める。ツリーの論文は yomu_list_trees・yomu_get_tree で読める）。"
@@ -508,28 +494,17 @@ mod tests {
     fn the_webmcp_prompt_names_the_tools_and_needs_no_token() {
         let w = webmcp_prompt("材料の調査", &LineageAsk::Off);
         assert!(w.contains("材料の調査"));
-        for (name, _) in WEBMCP_TOOLS {
-            assert!(
-                w.contains(name) || !name.starts_with("yomu_import"),
-                "{name}"
-            );
+        assert!(w.contains("yomu_check_papers") && w.contains("skipped"));
+        for word in w.split(|c: char| !c.is_ascii_lowercase() && c != '_') {
+            if word.starts_with("yomu_") {
+                assert!(crate::agent::agent_tool(word).is_some(), "{word}");
+            }
         }
         assert!(w.contains(WEBMCP_IMPORT_TOOL));
         assert!(!w.contains(WEBMCP_LINEAGE_TOOL));
         assert!(!w.contains("Bearer") && !w.contains("トークン"));
         let on = webmcp_prompt("材料の調査", &LineageAsk::Researched);
         assert!(on.contains(WEBMCP_LINEAGE_TOOL) && on.contains("<lineage"));
-    }
-
-    #[test]
-    fn the_browser_bridge_registers_every_tool_named_here() {
-        let js = include_str!("../../web/assets/webmcp.js");
-        for (name, _) in WEBMCP_TOOLS {
-            assert!(
-                js.contains(&format!("\"{name}\"")),
-                "webmcp.js に {name} が無い"
-            );
-        }
     }
 
     #[test]

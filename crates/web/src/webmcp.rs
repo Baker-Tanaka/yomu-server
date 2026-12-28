@@ -12,6 +12,8 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
+use crate::state::SharedRef;
+
 const GLUE_URL: &str = "/webmcp.js";
 /// ツールが書き込んだあとに webmcp.js が window に送る合図
 const CHANGED_EVENT: &str = "yomu-webmcp-changed";
@@ -23,6 +25,8 @@ pub enum Status {
     Unknown,
     /// ブラウザーが WebMCP を持たない
     Unsupported,
+    /// 管理者が使えないようにしている
+    Disabled,
     /// 登録中
     Installing,
     /// 登録した（ツールの数）
@@ -42,6 +46,7 @@ pub fn refresh_views(ctx: &eframe::egui::Context) {
     crate::mylib_view::mark_stale();
     crate::pdf_view::mark_list_stale();
     crate::lineage_view::refresh_list(ctx);
+    crate::research_view::mark_stale();
     ctx.request_repaint();
 }
 
@@ -87,7 +92,7 @@ pub fn supported() -> bool {
 }
 
 /// 毎フレーム呼ぶ（ログインの状態が変わったときだけ動く）。
-pub fn sync(ctx: &eframe::egui::Context, logged_in: bool) {
+pub fn sync(this: &SharedRef, ctx: &eframe::egui::Context, logged_in: bool) {
     if INSTALLED_FOR.with(Cell::get) == Some(logged_in) {
         return;
     }
@@ -97,14 +102,15 @@ pub fn sync(ctx: &eframe::egui::Context, logged_in: bool) {
         set(Status::Unsupported);
         return;
     }
-    let ctx = ctx.clone();
+    let (this, ctx) = (this.clone(), ctx.clone());
     if logged_in {
         set(Status::Installing);
         wasm_bindgen_futures::spawn_local(async move {
-            let spec = JsValue::from_str(paper_reader_shared::lineage::SPEC);
-            let template = JsValue::from_str(paper_reader_shared::lineage::TEMPLATE_XML);
-            match call("install", &[spec, template]).await {
-                Ok(n) => set(Status::Installed(n.as_f64().unwrap_or(0.0) as u32)),
+            match call("install", &[hooks(&this, &ctx)]).await {
+                Ok(n) => set(match n.as_f64().unwrap_or(0.0) as u32 {
+                    0 => Status::Disabled,
+                    n => Status::Installed(n),
+                }),
                 Err(e) => set(Status::Failed(e)),
             }
             ctx.request_repaint();
@@ -116,6 +122,76 @@ pub fn sync(ctx: &eframe::egui::Context, logged_in: bool) {
             ctx.request_repaint();
         });
     }
+}
+
+/// webmcp.js から呼ばれる関数（ページがあるあいだ 1 度だけ作る）。
+fn hooks(this: &SharedRef, ctx: &eframe::egui::Context) -> JsValue {
+    thread_local! {
+        static HOOKS: RefCell<Option<JsValue>> = const { RefCell::new(None) };
+    }
+    if let Some(h) = HOOKS.with(|h| h.borrow().clone()) {
+        return h;
+    }
+    let out = js_sys::Object::new();
+    let put = |name: &str, f: JsValue| {
+        let _ = Reflect::set(&out, &JsValue::from_str(name), &f);
+    };
+    // 読んでいる論文と、選んでいる文（渡してよいかはサーバーが決める）
+    let reading = {
+        let this = this.clone();
+        Closure::<dyn Fn() -> String>::new(move || {
+            let Some((key, title)) = crate::doc_text::current(&this) else {
+                return "{}".into();
+            };
+            let selection = crate::pdf_app::selected_quote()
+                .map(|(_, t)| t)
+                .or_else(|| this.borrow().selection.as_ref().map(|s| s.text.clone()))
+                .unwrap_or_default();
+            serde_json::json!({ "key": key, "title": title, "selection": selection }).to_string()
+        })
+    };
+    // 抄読会の下書き。論文を開いていなければ false
+    let draft = {
+        let (this, ctx) = (this.clone(), ctx.clone());
+        Closure::<dyn Fn(String) -> bool>::new(move |text: String| {
+            if crate::doc_text::current(&this).is_none() {
+                return false;
+            }
+            crate::discussion_view::add_draft(&text);
+            crate::paper_tools::show(crate::paper_tools::Tool::Discuss);
+            this.borrow_mut().tab = crate::state::Tab::Paper;
+            ctx.request_repaint();
+            true
+        })
+    };
+    let open = {
+        let (this, ctx) = (this.clone(), ctx.clone());
+        Closure::<dyn Fn()>::new(move || {
+            crate::library_view::open(&this, &ctx);
+            crate::library_view::set_view(&this, &ctx, crate::library_view::LibraryView::Research);
+        })
+    };
+    put("reading", reading.into_js_value());
+    put("draft", draft.into_js_value());
+    put("openResearch", open.into_js_value());
+    let out: JsValue = out.into();
+    HOOKS.with(|h| *h.borrow_mut() = Some(out.clone()));
+    out
+}
+
+/// 動きの見本を見せる（WebMCP に対応していないブラウザーでも見られる。何も送らない）。
+pub fn demo(this: &SharedRef, ctx: &eframe::egui::Context) {
+    let mounted = matches!(status(), Status::Installed(_) | Status::Disabled);
+    let (this, ctx) = (this.clone(), ctx.clone());
+    wasm_bindgen_futures::spawn_local(async move {
+        if !mounted && let Err(e) = call("install", &[hooks(&this, &ctx)]).await {
+            crate::state::toast(&this, &ctx, format!("見本を出せません: {e}"), true);
+            return;
+        }
+        if let Err(e) = call("demo", &[]).await {
+            crate::state::toast(&this, &ctx, format!("見本を出せません: {e}"), true);
+        }
+    });
 }
 
 async fn call(name: &str, args: &[JsValue]) -> Result<JsValue, String> {

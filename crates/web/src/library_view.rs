@@ -61,15 +61,18 @@ pub enum LibraryView {
     Watch,
     /// 用語集
     Glossary,
+    /// AI エージェントの調査の記録
+    Research,
 }
 
 impl LibraryView {
-    const ALL: [LibraryView; 15] = [
+    const ALL: [LibraryView; 16] = [
         LibraryView::Home,
         LibraryView::Search,
         LibraryView::Ask,
         LibraryView::Watch,
         LibraryView::Import,
+        LibraryView::Research,
         LibraryView::Mine,
         LibraryView::Later,
         LibraryView::Visited,
@@ -99,6 +102,7 @@ impl LibraryView {
             LibraryView::Ask => "\u{E3E8}",
             LibraryView::Watch => "\u{E0CE}",
             LibraryView::Glossary => "\u{E8F2}",
+            LibraryView::Research => "\u{E198}",
         }
     }
 
@@ -119,6 +123,7 @@ impl LibraryView {
             LibraryView::Ask => "質問する",
             LibraryView::Watch => "新着のお知らせ",
             LibraryView::Glossary => "用語集",
+            LibraryView::Research => "調査の記録",
         }
     }
 
@@ -154,6 +159,9 @@ impl LibraryView {
             LibraryView::Watch => {
                 "追いかけたいテーマの新しい論文を、毎週月曜の朝に arXiv から探して知らせます"
             }
+            LibraryView::Research => {
+                "AI エージェントに頼んだ調査ごとに、採った論文と見送った論文を理由つきで残します。取り込みを元に戻すこともできます"
+            }
             LibraryView::Glossary => {
                 "決まった訳語。和訳・解説・要点・対訳で、一般の訳より優先して使います"
             }
@@ -173,9 +181,11 @@ impl LibraryView {
     fn group(self) -> &'static str {
         match self {
             LibraryView::Home => "",
-            LibraryView::Search | LibraryView::Import | LibraryView::Ask | LibraryView::Watch => {
-                "探す"
-            }
+            LibraryView::Search
+            | LibraryView::Import
+            | LibraryView::Ask
+            | LibraryView::Watch
+            | LibraryView::Research => "探す",
             LibraryView::Mine | LibraryView::Later | LibraryView::Visited | LibraryView::Pdf => {
                 "マイ論文"
             }
@@ -242,6 +252,7 @@ fn view_count(this: &SharedRef, v: LibraryView) -> Option<usize> {
         LibraryView::Groups => crate::groups_view::count(),
         LibraryView::Sheaves => crate::sheaf_view::count(),
         LibraryView::Watch => crate::watch_view::unseen(),
+        LibraryView::Research => crate::research_view::count(),
         _ => None,
     }
 }
@@ -300,6 +311,7 @@ pub fn set_view(this: &SharedRef, ctx: &egui::Context, v: LibraryView) {
             LibraryView::Ask => crate::ask_view::mark_stale(),
             LibraryView::Watch => crate::watch_view::mark_stale(),
             LibraryView::Glossary => crate::glossary_view::mark_stale(),
+            LibraryView::Research => crate::research_view::mark_stale(),
             LibraryView::Groups => crate::discussion_view::mark_stale(),
             _ => {}
         }
@@ -1236,6 +1248,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
                     LibraryView::Ask => crate::ask_view::page(this, ui, &p),
                     LibraryView::Watch => crate::watch_view::page(this, ui, &p),
                     LibraryView::Glossary => crate::glossary_view::page(ui, &p),
+                    LibraryView::Research => crate::research_view::page(this, ui, &p),
                     LibraryView::Import => {
                         crate::ai_import_view::page(this, ui, &p);
                         if crate::ai_import_view::take_open_graph() {

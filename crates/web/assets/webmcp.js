@@ -1,16 +1,19 @@
 // WebMCP（ブラウザーの AI エージェント向けのツール。#111）。
 // ブラウザーが document.modelContext（古い版は navigator.modelContext）を持つときだけ、webmcp.rs が import() して install() を呼ぶ。
-// - ツールはこのタブのログイン（Cookie）で同じオリジンの API を呼ぶ。トークンは使わない・渡さない
-// - 書き込む（取り込む・系統図を作る）ツールは、実行の前に利用者に確かめる（confirm）。断られたら何もしない
-// - 名前は shared の ai_import::WEBMCP_TOOLS と同じ（テストで確かめる）
+// - ツールはこのタブのログイン（Cookie）で /api/agent/* を呼ぶ。渡してよい範囲・一時停止・情報の区分はサーバーが確かめる
+// - 書き込むツールは、画面の中の確認（agent_live.js）で利用者が選んでから動く。ページは止めない
+// - 名前は shared の agent::AGENT_TOOLS と同じ（テストで確かめる）
+import * as live from "/agent_live.js";
 
-const MAX_ITEMS = 50;
+let hooks = {};
+let nextId = 1;
+let pending = new AbortController();
 
 function context() {
   return document.modelContext || navigator.modelContext || null;
 }
 
-function text(value) {
+function reply(value) {
   return { content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }] };
 }
 
@@ -18,176 +21,275 @@ async function api(method, path, body) {
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
+    signal: pending.signal,
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const raw = await res.text();
-  let data = null;
+  let data = raw;
   try {
     data = raw ? JSON.parse(raw) : null;
   } catch (_) {
-    data = raw;
+    // JSON でなければ文字のまま
   }
-  if (!res.ok) {
-    const msg = data && data.error ? data.error : `HTTP ${res.status}`;
-    throw new Error(msg);
-  }
+  if (!res.ok) throw new Error(data && data.error ? data.error : `HTTP ${res.status}`);
   return data;
 }
 
-function matches(fields, query) {
-  const terms = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
-  const hay = fields.map((f) => String(f || "").toLowerCase());
-  return terms.every((t) => hay.some((h) => h.includes(t)));
+const str = (v) => (typeof v === "string" ? v : v === undefined || v === null ? "" : String(v));
+const list = (v) => (Array.isArray(v) ? v : []);
+
+/** 動きを画面に出しながら run() を実行する。run は { value, passed, ... } を返す。 */
+async function track(tool, label, args, run) {
+  const id = nextId++;
+  const ai = str(args && args.ai);
+  live.emit({ type: "start", id, tool, label, ai, detail: str(args && (args.query || args.question || args.purpose)), at: Date.now() });
+  try {
+    const out = await run(id, ai);
+    live.emit({
+      type: "end", id, ok: true, at: Date.now(), cancelled: out.cancelled, passed: out.passed, undo: out.undo,
+      result: typeof out.value === "string" ? out.value : JSON.stringify(out.value, null, 2),
+    });
+    return reply(out.value);
+  } catch (e) {
+    const message = e && e.name === "AbortError" ? "利用者が止めました" : e && e.message ? e.message : String(e);
+    live.emit({ type: "end", id, ok: false, error: message, at: Date.now() });
+    throw new Error(message);
+  }
 }
 
-/// 区分が社外秘・極秘のものの鍵。AI エージェントは社外のサービスのことがあるので、題名も渡さない。
-/// 区分を読めなければ例外になり、ツールは何も返さない。
-function withheld(lib) {
-  return new Set((lib.secrecy || []).filter(([, level]) => level === "confidential" || level === "secret").map(([key]) => key));
+/** サーバーが答えを作るツール。 */
+const ask = (tool, label, extra) => (args = {}) =>
+  track(tool, label, args, async (_, ai) => {
+    const more = extra ? extra(args) : args;
+    const r = await api("POST", "/api/agent/call", { tool, args: more, ai });
+    return { value: r.result, passed: r.passed };
+  });
+
+/** 書き込みの前に、止めていないかを確かめる（確認を出してから断らないように）。 */
+async function checkOpen() {
+  const s = await api("GET", "/api/agent/settings");
+  if (!s.policy.enabled) throw new Error("このサーバーでは、AI エージェントとの連携を使えません");
+  if (s.prefs.paused) throw new Error("利用者が AI エージェントを一時停止しています");
 }
 
-function tools(spec, template) {
+function changed() {
+  window.dispatchEvent(new CustomEvent("yomu-webmcp-changed"));
+}
+
+const baseId = (id) => str(id).trim().replace(/^https?:\/\/(www\.)?arxiv\.org\/(abs|pdf|html)\//i, "").replace(/\.pdf$/i, "").replace(/v\d+$/, "");
+
+async function importPapers(id, ai, args) {
+  await checkOpen();
+  const papers = list(args.papers);
+  const xml = str(args.lineage).trim();
+  if (!papers.length && !xml) throw new Error("papers が空です");
+  if (papers.length > 100) throw new Error("papers は 1 回に 100 件までです");
+  const owned = new Set(list((await api("GET", "/api/my-library")).items).map((i) => i.paper_id));
+  live.emit({ type: "approval", id, count: papers.length });
+  const choice = await live.approve(
+    {
+      kind: "import", ai, purpose: str(args.purpose), lineage: lineageTitle(xml), skipped: list(args.skipped).length,
+      items: papers.map((p) => ({
+        id: str(p.id), title: str(p.title) || str(p.id), reason: str(p.reason) || str(p.note), owned: owned.has(baseId(p.id)),
+      })),
+    },
+    pending.signal,
+  );
+  if (!choice.ok) {
+    return { cancelled: true, passed: "取りやめたことだけを伝えました", value: { imported: 0, cancelled: true, message: "利用者が取り込みを断りました" } };
+  }
+  const picked = papers.filter((_, i) => choice.picked.has(i));
+  const left = papers.filter((_, i) => !choice.picked.has(i));
+  live.emit({ type: "approved", id, count: picked.length });
+  const note = (p, by_user) => ({ id: str(p.id), title: str(p.title), reason: by_user ? "" : str(p.reason), by_user });
+  const research = await api("POST", "/api/agent/research", {
+    ai, purpose: str(args.purpose), summary: str(args.summary),
+    skipped: [...left.map((p) => note(p, true)), ...list(args.skipped).map((p) => note(p, false))],
+  });
+  const total = picked.length + (xml && choice.lineage ? 1 : 0);
+  const items = [];
+  let imported = 0;
+  let lineage = null;
+  try {
+    for (const p of picked) {
+      let r;
+      try {
+        r = await api("POST", `/api/agent/research/${research.id}/paper`, {
+          paper: { id: str(p.id), title: str(p.title), authors: list(p.authors).map(str), tags: list(p.tags).map(str), note: str(p.note), pdf: "" },
+          reason: str(p.reason) || str(p.note),
+        });
+      } catch (e) {
+        if (e.name === "AbortError") throw e;
+        r = { ok: false, title: str(p.title), message: e.message };
+      }
+      items.push(r);
+      if (r.ok) imported += 1;
+      live.emit({ type: "step", id, done: items.length, total, title: r.title || str(p.id), ok: r.ok, message: r.ok ? "" : r.message });
+    }
+    if (xml && choice.lineage) {
+      try {
+        const made = await api("POST", "/api/agent/lineage", { xml, ai, research_id: research.id });
+        lineage = { ok: true, title: made.title };
+      } catch (e) {
+        if (e.name === "AbortError") throw e;
+        lineage = { ok: false, message: e.message };
+      }
+      live.emit({ type: "step", id, done: total, total, title: "系統図", ok: lineage.ok, message: lineage.message });
+    }
+  } catch (e) {
+    if (e.name !== "AbortError") throw e;
+    // 途中で止めた: そこまでの分は取り込んである
+  }
+  changed();
+  const stopped = items.length < picked.length;
+  return {
+    undo: imported || (lineage && lineage.ok) ? research.id : 0,
+    passed: `${imported} 件を取り込んだ結果${stopped ? "（途中で止めました）" : ""}`,
+    value: { imported, items, lineage, stopped, not_selected_by_user: left.map((p) => ({ id: str(p.id), title: str(p.title) })) },
+  };
+}
+
+/** 系統図の XML の題名（読めなければ「系統図」。無ければ空）。中身はサーバーが確かめる。 */
+function lineageTitle(xml) {
+  if (!xml) return "";
+  const root = new DOMParser().parseFromString(xml, "application/xml").documentElement;
+  return (root && root.getAttribute && root.getAttribute("title")) || "系統図";
+}
+
+async function createLineage(id, ai, args) {
+  await checkOpen();
+  const xml = str(args.xml).trim();
+  if (!xml) throw new Error("xml が空です");
+  live.emit({ type: "approval", id, count: 1 });
+  const choice = await live.approve({ kind: "lineage", ai, purpose: "", lineage: lineageTitle(xml), items: [], skipped: 0 }, pending.signal);
+  if (!choice.ok) return { cancelled: true, passed: "取りやめたことだけを伝えました", value: { cancelled: true, message: "利用者が断りました" } };
+  live.emit({ type: "approved", id, count: 1 });
+  const made = await api("POST", "/api/agent/lineage", { xml, ai });
+  live.emit({ type: "step", id, done: 1, total: 1, title: made.title, ok: true });
+  changed();
+  return { passed: `系統図「${made.title}」を作った結果`, value: made };
+}
+
+async function draftComment(_, ai, args) {
+  const r = await api("POST", "/api/agent/call", { tool: "yomu_draft_comment", args: { body: str(args.body) }, ai });
+  if (!hooks.draft || !hooks.draft(str(args.body).trim())) throw new Error("利用者が論文を開いていないので、下書きを入れられません");
+  return { value: r.result, passed: r.passed };
+}
+
+const AI = { type: "string", description: "Your name (e.g. Claude). Shown to the user." };
+const obj = (properties, required = []) => ({ type: "object", properties: { ...properties, ai: AI }, required });
+const S = (description) => ({ type: "string", description });
+const PAPER = {
+  id: S("arXiv id or URL"), title: S("Title as published"), authors: { type: "array", items: { type: "string" } },
+  tags: { type: "array", items: { type: "string" }, description: "Up to 10 short labels." },
+  note: S("Japanese Markdown: key points."), reason: S("One Japanese sentence: why this paper was chosen. Shown when the user approves."),
+};
+
+function tools() {
+  const read = { readOnlyHint: true };
+  const write = { readOnlyHint: false };
   return [
     {
-      name: "yomu_search_my_library",
-      description: "Search the user's Yomu library (My Library) by words in title, authors, tags or id. Returns up to 50 papers.",
-      inputSchema: {
-        type: "object",
-        properties: { query: { type: "string", description: "Space separated words. Empty returns the newest papers." } },
-      },
-      annotations: { readOnlyHint: true },
-      execute: async ({ query } = {}) => {
-        const lib = await api("GET", "/api/my-library");
-        const tags = new Map((lib.item_tags || []).map(([k, t]) => [k, t]));
-        const hidden = withheld(lib);
-        const items = (lib.items || [])
-          .filter((i) => !hidden.has(i.paper_id))
-          .filter((i) => matches([i.title, (i.authors || []).join(" "), (tags.get(i.paper_id) || []).join(" "), i.paper_id], query))
-          .slice(0, MAX_ITEMS)
-          .map((i) => ({ id: i.paper_id, title: i.title, authors: i.authors, tags: tags.get(i.paper_id) || [] }));
-        return text(items);
-      },
+      name: "yomu_search_my_library", annotations: read, inputSchema: obj({ query: S("Space separated words. Empty returns the newest papers.") }),
+      description: "Search the user's Yomu library by words in title, authors, tags or id. Returns up to 50 papers.",
+      execute: ask("yomu_search_my_library", "論文を探す"),
     },
     {
-      name: "yomu_list_trees",
-      description: "List the paper-graph trees (projects) the user can see in Yomu. tree id 0 is the user's default tree.",
-      inputSchema: { type: "object", properties: {} },
-      annotations: { readOnlyHint: true },
-      execute: async () => {
-        const r = await api("GET", "/api/library/trees");
-        return text((r.trees || []).map((t) => ({ id: t.id, name: t.name, owner: t.owner, mine: t.mine, papers: t.count })));
-      },
+      name: "yomu_check_papers", annotations: read,
+      inputSchema: obj({ papers: { type: "array", items: { type: "object", properties: { id: PAPER.id, title: PAPER.title } } } }, ["papers"]),
+      description: "Check up to 100 candidate papers: 'owned', 'skipped_before' (with the reason) or 'new'. Call this before recommending papers.",
+      execute: ask("yomu_check_papers", "持っているか確かめる"),
     },
     {
-      name: "yomu_get_tree",
-      description: "Get the papers (arXiv id, title, parent) saved in one paper-graph tree of Yomu.",
-      inputSchema: {
-        type: "object",
-        properties: { tree_id: { type: "integer", description: "Tree id from yomu_list_trees (0 = default tree)." } },
-        required: ["tree_id"],
-      },
-      annotations: { readOnlyHint: true },
-      execute: async ({ tree_id }) => {
-        const id = Number.isInteger(tree_id) ? tree_id : 0;
-        const r = await api("GET", `/api/library?tree=${encodeURIComponent(id)}`);
-        const hidden = withheld(await api("GET", "/api/my-library"));
-        return text(
-          (r.nodes || [])
-            .filter((n) => !hidden.has(n.paper_id))
-            .map((n) => ({ id: n.paper_id, title: n.title, parent: hidden.has(n.parent_id) ? null : n.parent_id || null })),
-        );
-      },
+      name: "yomu_list_trees", annotations: read, inputSchema: obj({}),
+      description: "List the paper-graph trees (projects) the user can see. Tree id 0 is the user's default tree.",
+      execute: ask("yomu_list_trees", "ツリーの一覧"),
     },
     {
-      name: "yomu_lineage_spec",
-      description: "How to write a Yomu lineage chart (系統図) in XML, with a template.",
-      inputSchema: { type: "object", properties: {} },
-      annotations: { readOnlyHint: true },
-      execute: async () => text(`${spec}\n\nTemplate:\n${template}`),
+      name: "yomu_get_tree", annotations: read, inputSchema: obj({ tree_id: { type: "integer", description: "Tree id (0 = default tree)." } }, ["tree_id"]),
+      description: "Get the papers (id, title, parent) saved in one paper-graph tree.",
+      execute: ask("yomu_get_tree", "ツリーを読む"),
     },
     {
-      name: "yomu_import_papers",
-      description:
-        "Import researched papers into the user's Yomu library with tags and notes. The user confirms before anything is saved. " +
-        "papers[].id is an arXiv id; tags are short labels; note is Japanese Markdown explaining why the paper was chosen.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          ai: { type: "string", description: "Name of the AI agent (e.g. Claude)." },
-          purpose: { type: "string", description: "What the research was about." },
-          papers: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                id: { type: "string" },
-                title: { type: "string" },
-                authors: { type: "array", items: { type: "string" } },
-                tags: { type: "array", items: { type: "string" } },
-                note: { type: "string" },
-              },
-              required: ["id", "title"],
-            },
-          },
-          lineage: { type: "string", description: "Optional lineage chart XML (see yomu_lineage_spec)." },
+      name: "yomu_current_reading", annotations: read, inputSchema: obj({}),
+      description: "The paper the user is reading now, and the text they selected (if the user allows excerpts). Use it for requests like 'find follow-ups to this method'.",
+      execute: ask("yomu_current_reading", "読んでいる論文", () => (hooks.reading ? JSON.parse(hooks.reading()) : {})),
+    },
+    {
+      name: "yomu_ask_library", annotations: read, inputSchema: obj({ question: S("One question, in Japanese or English."), tag: S("Only papers with this tag.") }, ["question"]),
+      description: "Ask a question over the user's own papers and reports. A local model answers with sources. Takes about 10-30 seconds.",
+      execute: ask("yomu_ask_library", "ライブラリに質問"),
+    },
+    {
+      name: "yomu_get_card", annotations: read, inputSchema: obj({ id: S("Paper id from another tool.") }, ["id"]),
+      description: "Read the key-point card (goal, method, result, limit) of one paper, if the user has made one. Use it for comparison tables.",
+      execute: ask("yomu_get_card", "要点を読む"),
+    },
+    {
+      name: "yomu_get_glossary", annotations: read, inputSchema: obj({ query: S("Filter words. Empty returns all.") }),
+      description: "The fixed Japanese translations of technical terms in the user's organization. Use them when writing Japanese.",
+      execute: ask("yomu_get_glossary", "用語集を読む"),
+    },
+    {
+      name: "yomu_lineage_spec", annotations: read, inputSchema: obj({}),
+      description: "How to write a lineage chart (系統図) in XML, with a template.",
+      execute: ask("yomu_lineage_spec", "系統図の書き方"),
+    },
+    {
+      name: "yomu_import_papers", annotations: write,
+      inputSchema: obj(
+        {
+          purpose: S("What the research was about."), summary: S("Japanese Markdown: findings of the whole research. Kept in the research record."),
+          papers: { type: "array", items: { type: "object", properties: PAPER, required: ["id", "title"] } },
+          skipped: { type: "array", description: "Candidates you decided not to recommend, with reasons.", items: { type: "object", properties: { id: PAPER.id, title: PAPER.title, reason: S("Why it was not chosen (Japanese).") } } },
+          lineage: S("Optional lineage chart XML (see yomu_lineage_spec)."),
         },
-        required: ["ai", "purpose", "papers"],
-      },
-      annotations: { readOnlyHint: false },
-      execute: async ({ ai, purpose, papers, lineage } = {}) => {
-        const list = Array.isArray(papers) ? papers : [];
-        const ok = window.confirm(
-          `AI（${ai || "不明"}）が「${purpose || ""}」の論文 ${list.length} 件${lineage ? "と系統図" : ""}を、あなたのマイライブラリに取り込もうとしています。取り込みますか？`,
-        );
-        if (!ok) return text({ imported: 0, cancelled: true, message: "利用者が取り込みを断りました" });
-        const r = await api("POST", "/api/import", {
-          ai: String(ai || ""),
-          purpose: String(purpose || ""),
-          papers: list.map((p) => ({
-            id: String(p.id || ""),
-            title: String(p.title || ""),
-            authors: Array.isArray(p.authors) ? p.authors.map(String) : [],
-            tags: Array.isArray(p.tags) ? p.tags.map(String) : [],
-            note: String(p.note || ""),
-            pdf: "",
-          })),
-          lineage: lineage ? String(lineage) : "",
-        });
-        window.dispatchEvent(new CustomEvent("yomu-webmcp-changed"));
-        return text(r);
-      },
+        ["ai", "purpose", "papers"],
+      ),
+      description: "Propose researched papers for the user's library. The user picks which ones to keep, so the call can take minutes. The result tells which were not selected. Creates a research record.",
+      execute: (args = {}) => track("yomu_import_papers", "論文を取り込む", args, (id, ai) => importPapers(id, ai, args)),
     },
     {
-      name: "yomu_create_lineage",
-      description: "Create a lineage chart (系統図) in Yomu's paper graph from XML (see yomu_lineage_spec). The user confirms first.",
-      inputSchema: {
-        type: "object",
-        properties: { xml: { type: "string", description: "The lineage chart XML." } },
-        required: ["xml"],
-      },
-      annotations: { readOnlyHint: false },
-      execute: async ({ xml } = {}) => {
-        const ok = window.confirm("AI が論文グラフに系統図を作ろうとしています。作りますか？");
-        if (!ok) return text({ cancelled: true, message: "利用者が断りました" });
-        const r = await api("POST", "/api/lineage", { xml: String(xml || "") });
-        window.dispatchEvent(new CustomEvent("yomu-webmcp-changed"));
-        return text(r);
-      },
+      name: "yomu_create_lineage", annotations: write, inputSchema: obj({ xml: S("The lineage chart XML.") }, ["xml"]),
+      description: "Create a lineage chart (系統図) from XML (see yomu_lineage_spec). The user confirms first.",
+      execute: (args = {}) => track("yomu_create_lineage", "系統図を作る", args, (id, ai) => createLineage(id, ai, args)),
+    },
+    {
+      name: "yomu_draft_comment", annotations: write, inputSchema: obj({ body: S("The comment in Japanese (up to 2000 characters).") }, ["body"]),
+      description: "Put a draft into the reading-group comment box of the paper the user is reading. It is not posted; the user edits and sends it.",
+      execute: (args = {}) => track("yomu_draft_comment", "コメントの下書き", args, (id, ai) => draftComment(id, ai, args)),
     },
   ];
 }
 
 let controller = null;
 
-/// ツールを登録する。登録した数を返す（WebMCP が無ければ 0）。もう一度呼ぶと前の登録を外して登録し直す。
-export async function install(spec, template) {
-  const mc = context();
-  if (!mc || typeof mc.registerTool !== "function") return 0;
+/// ツールを登録する。登録した数を返す（WebMCP が無い・管理者が切っていれば 0）。もう一度呼ぶと前の登録を外して登録し直す。
+/// `h`: { reading(): 読んでいる論文の JSON, draft(文): 下書きを入れたら true, openResearch() }
+export async function install(h) {
+  hooks = h || {};
   uninstall();
+  const settings = await api("GET", "/api/agent/settings");
+  live.mount({
+    settings,
+    save: (prefs) => api("PUT", "/api/agent/settings", prefs),
+    undo: async (id) => {
+      const r = await api("POST", `/api/agent/research/${id}/undo`);
+      changed();
+      return r;
+    },
+    stop: () => {
+      pending.abort();
+      pending = new AbortController();
+    },
+    openResearch: () => hooks.openResearch && hooks.openResearch(),
+  });
+  const mc = context();
+  if (!settings.policy.enabled || !mc || typeof mc.registerTool !== "function") return 0;
   controller = new AbortController();
   let count = 0;
-  for (const tool of tools(spec, template)) {
+  for (const tool of tools()) {
     try {
       // 新しい版は Promise を返し、signal で外せる。古い版は同期で、unregisterTool で外す
       await mc.registerTool(tool, { signal: controller.signal });
@@ -199,15 +301,23 @@ export async function install(spec, template) {
   return count;
 }
 
-/// 登録を外す（ログアウトしたとき）。
+/// 動きの見本を見せる（何も送らない・保存しない）。
+export function demo() {
+  live.demo();
+}
+
+/// 登録を外す（ログアウトしたとき）。動いているものも止める。
 export function uninstall() {
+  pending.abort();
+  pending = new AbortController();
+  live.unmount();
   const mc = context();
   if (controller) {
     controller.abort();
     controller = null;
   }
   if (mc && typeof mc.unregisterTool === "function") {
-    for (const t of tools("", "")) {
+    for (const t of tools()) {
       try {
         mc.unregisterTool(t.name);
       } catch (_) {

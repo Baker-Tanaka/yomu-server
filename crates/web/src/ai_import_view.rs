@@ -11,8 +11,7 @@ use std::cell::RefCell;
 
 use eframe::egui::{self, RichText};
 use paper_reader_shared::ai_import::{
-    ImportResult, LineageAsk, MAX_AI_NAME_CHARS, MAX_PURPOSE_CHARS, WEBMCP_TOOLS, import_prompt,
-    webmcp_prompt,
+    ImportResult, LineageAsk, MAX_AI_NAME_CHARS, MAX_PURPOSE_CHARS, import_prompt, webmcp_prompt,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -58,7 +57,7 @@ pub fn page(this: &crate::state::SharedRef, ui: &mut egui::Ui, p: &Palette) {
     ui.add_space(8.0);
     file_section(ui, p, &ctx, &ask);
     ui.add_space(12.0);
-    webmcp_section(ui, p, &ctx, &ask);
+    webmcp_section(this, ui, p, &ctx, &ask);
 }
 
 /// 系統図も作らせるか（#109）。レ点と、対象（調べた論文だけか、論文グラフのツリーの論文も入れるか）、書き方。
@@ -419,7 +418,13 @@ fn pick_file(ctx: &egui::Context) -> Result<(), String> {
 
 // ───────────── ブラウザーの AI エージェントと連携（WebMCP。#111） ─────────────
 
-fn webmcp_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, ask: &LineageAsk) {
+fn webmcp_section(
+    this: &crate::state::SharedRef,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    ctx: &egui::Context,
+    ask: &LineageAsk,
+) {
     use crate::webmcp::Status;
     theme::card(ui, |ui| {
         theme::section_title(
@@ -429,7 +434,7 @@ fn webmcp_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, ask: &Lin
         ui.label(
             RichText::new(
                 "WebMCP に対応したブラウザーでこの画面を開いていると、ブラウザーの AI エージェントが下のツールで論文を調べて取り込めます。\
-                 ツールはこのタブのログインのまま動き、トークンは要りません。取り込む・系統図を作る前には、ブラウザーで確かめの画面が出ます",
+                 動いているあいだは画面の隅に進み具合が出て、⤢ で詳しく見られます。取り込む論文は、あなたが選びます",
             )
             .size(crate::theme::caption())
             .color(p.weak),
@@ -440,6 +445,10 @@ fn webmcp_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, ask: &Lin
             Status::Unsupported => (
                 "このブラウザーは WebMCP に対応していません（対応したブラウザーで開くと使えます）"
                     .to_string(),
+                p.weak,
+            ),
+            Status::Disabled => (
+                "管理者が、このサーバーでは使えないようにしています".to_string(),
                 p.weak,
             ),
             Status::Failed(e) => (format!("ツールを登録できませんでした: {e}"), p.error),
@@ -454,20 +463,30 @@ fn webmcp_section(ui: &mut egui::Ui, p: &Palette, ctx: &egui::Context, ask: &Lin
                     .color(color),
             );
         }
+        if theme::secondary_button(ui, "動きの見本を見る")
+            .on_hover_text("何も送信・保存しません")
+            .clicked()
+        {
+            crate::webmcp::demo(this, ctx);
+        }
         ui.add_space(4.0);
-        for (name, description) in WEBMCP_TOOLS {
+        for t in paper_reader_shared::agent::AGENT_TOOLS {
             ui.horizontal_wrapped(|ui| {
                 ui.label(
-                    RichText::new(*name)
+                    RichText::new(t.name)
                         .monospace()
                         .size(crate::theme::caption())
                         .color(p.text),
                 );
                 ui.label(
-                    RichText::new(*description)
+                    RichText::new(t.description)
                         .size(crate::theme::caption())
                         .color(p.weak),
                 );
+                if t.needs > paper_reader_shared::agent::AgentScope::Titles {
+                    theme::chip(ui, t.needs.label(), p.accent, p.accent_soft)
+                        .on_hover_text("この範囲を渡してよいと決めたときだけ使えます");
+                }
             });
         }
         ui.add_space(8.0);

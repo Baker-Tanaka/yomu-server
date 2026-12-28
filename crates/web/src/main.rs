@@ -5,6 +5,8 @@ mod a11y;
 #[cfg(target_arch = "wasm32")]
 mod account_view;
 #[cfg(target_arch = "wasm32")]
+mod agent_policy_view;
+#[cfg(target_arch = "wasm32")]
 mod ai_import_view;
 #[cfg(target_arch = "wasm32")]
 mod api;
@@ -110,6 +112,8 @@ mod qr_scan;
 mod recent;
 #[cfg(target_arch = "wasm32")]
 mod recent_bar;
+#[cfg(target_arch = "wasm32")]
+mod research_view;
 #[cfg(target_arch = "wasm32")]
 mod search_input;
 #[cfg(target_arch = "wasm32")]

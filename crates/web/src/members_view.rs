@@ -30,6 +30,7 @@ enum Sel {
     Audit,
     Backup,
     Policy,
+    Agent,
     Member(i64),
     AddMember,
     Group(i64),
@@ -207,6 +208,9 @@ fn nav(acct: &AccountRef, ui: &mut egui::Ui, p: &Palette, admin: bool, groups: &
         if item(ui, p, sel == Sel::Policy, "\u{E2E2} 共有の決まり") {
             chosen = Some(Sel::Policy);
         }
+        if item(ui, p, sel == Sel::Agent, "\u{E6A2} AI エージェント") {
+            chosen = Some(Sel::Agent);
+        }
         if item(ui, p, sel == Sel::Backup, "\u{E248} バックアップ") {
             chosen = Some(Sel::Backup);
         }
@@ -301,6 +305,7 @@ fn detail(
                 });
             }
         }
+        Sel::Agent if me.admin => crate::agent_policy_view::show(ui, p),
         Sel::Backup if me.admin => backup_page(ui, p, &ctx),
         Sel::Member(id) if me.admin => member_detail(acct, ui, p, me.id, id, groups),
         Sel::AddMember if me.admin => {

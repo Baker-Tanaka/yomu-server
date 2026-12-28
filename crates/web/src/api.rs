@@ -1,6 +1,8 @@
 //! サーバー API の呼び出し（fetch）。
 
+mod agent;
 mod biblio;
+pub use agent::*;
 mod governance;
 pub use biblio::*;
 pub use governance::*;

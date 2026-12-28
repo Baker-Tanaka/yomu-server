@@ -36,6 +36,17 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     STATE.with(|s| f(&mut s.borrow_mut()))
 }
 
+/// AI エージェントが書いた下書きを、書きかけの文のあとに足す（送るのは利用者）。
+pub fn add_draft(text: &str) {
+    with(|s| {
+        if !s.draft.trim().is_empty() {
+            s.draft.push_str("\n\n");
+        }
+        s.draft.push_str(text);
+        s.draft = s.draft.chars().take(MAX_COMMENT_CHARS).collect();
+    });
+}
+
 fn apply(group: i64, key: &str, r: Result<Vec<Comment>, String>, clear: bool) {
     with(|s| {
         // 待っている間に、ほかのグループ・論文に切り替えたら捨てる

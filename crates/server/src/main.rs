@@ -350,6 +350,7 @@ fn router(state: AppState, config: &Config) -> Router {
             "/translation",
             get(translation::get_translation).post(translation::post_translate),
         )
+        .route("/translation/block", post(translation::post_block))
         .route(
             "/figure",
             post(assist::post_figure).layer(axum::extract::DefaultBodyLimit::max(

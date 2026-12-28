@@ -122,6 +122,8 @@ GET・POST /api/card / GET・POST /api/ask / GET・POST /api/translation / POST 
 GET /api/layout-translate / POST /api/pdfs/{id}/layout-translate
                                  … 組版を保った対訳 PDF（BABELDOC_BIN があるときだけ。BabelDOC を別のプロセスで動かす。同時に 1 つ）。
                                    BabelDOC からの LLM への問い合わせは /api/jobs/llm/{合言葉}/… を通し、LLM の枠を守る（この Mac からだけ）
+POST /api/translation/block     … 見出しの「対訳」がオンのとき、指した段落（HTML の論文）の文章を訳す（4,000 文字まで。同じ文・モデル・用語の訳は block_translations から返す）。
+                                   図と論文への質問（/api/figure・/api/ask）は history（直近 3 往復まで）で続けて聞ける。会話は保存しない
 GET・POST /api/glossary / POST /api/glossary/import / DELETE /api/glossary/{id}
                                  … 用語集（自分だけか、グループ）。文章に出てくる用語だけを和訳・解説・要点・対訳のプロンプトに添え、解説キャッシュのキーに含める
 GET・POST /api/groups/{id}/comments / DELETE /api/groups/{id}/comments/{comment_id} / GET /api/groups/{id}/discussions

@@ -6,8 +6,11 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Query, State};
-use paper_reader_shared::passage::{TranslateRequest, TranslatedPassage, TranslationResponse};
+use paper_reader_shared::passage::{
+    BlockRequest, BlockTranslation, TranslateRequest, TranslatedPassage, TranslationResponse,
+};
 use sha2::{Digest, Sha256};
+use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::CurrentUser;
@@ -115,6 +118,67 @@ pub async fn post_translate(
     Ok(Json(out(translation)))
 }
 
+/// 1 段落として受け取る文章の上限
+const MAX_BLOCK_CHARS: usize = 4_000;
+
+fn check_block(text: &str) -> Result<String, String> {
+    let text = paper_reader_shared::normalize_whitespace(text);
+    match text.chars().count() {
+        0 => Err("訳す文章がありません".into()),
+        n if n > MAX_BLOCK_CHARS => Err(format!(
+            "この段落は長すぎます（{n} 文字。上限 {MAX_BLOCK_CHARS} 文字）。文を選んで解説してください"
+        )),
+        _ => Ok(text),
+    }
+}
+
+/// 訳し直しが要るかの印（[`translation_key`]）と文章から作る、保存の鍵。
+fn block_key(mark: &str, text: &str) -> String {
+    let mut h = Sha256::new();
+    for p in [mark, text] {
+        h.update((p.len() as u64).to_le_bytes());
+        h.update(p.as_bytes());
+    }
+    crate::auth::hex(&h.finalize())
+}
+
+async fn cached_block(pool: &SqlitePool, key: &str) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT translation FROM block_translations WHERE key = ?")
+        .bind(key)
+        .fetch_optional(pool)
+        .await
+}
+
+async fn store_block(pool: &SqlitePool, key: &str, translation: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT OR REPLACE INTO block_translations (key, translation, created_at) VALUES (?, ?, ?)",
+    )
+    .bind(key)
+    .bind(translation)
+    .bind(crate::clock::now_secs())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// `POST /api/translation/block` — 画面で指した段落を訳す（訳してあればそれを返す）。
+pub async fn post_block(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    body: Result<Json<BlockRequest>, JsonRejection>,
+) -> AppResult<Json<BlockTranslation>> {
+    let text = check_block(&json_body(body)?.text).map_err(AppError::BadRequest)?;
+    let terms = crate::glossary::section_for(&state.db, user.id, &text).await;
+    let key = block_key(&translation_key(&state.config.llm_model, &terms), &text);
+    if let Some(translation) = cached_block(&state.db, &key).await? {
+        return Ok(Json(BlockTranslation { translation }));
+    }
+    let translation =
+        translate(&state, &format!("訳す英文:\n\"\"\"\n{text}\n\"\"\"{terms}")).await?;
+    store_block(&state.db, &key, &translation).await?;
+    Ok(Json(BlockTranslation { translation }))
+}
+
 async fn translate(state: &AppState, user_msg: &str) -> AppResult<String> {
     let permit = tokio::time::timeout(LLM_WAIT, state.llm_gate.clone().acquire_owned()).await;
     let Ok(Ok(_permit)) = permit else {
@@ -177,5 +241,28 @@ mod tests {
         assert_eq!(a, translation_key("m", ""));
         assert_ne!(a, translation_key("m2", ""));
         assert_ne!(a, translation_key("m", "- cell → セル"));
+    }
+
+    #[tokio::test]
+    async fn a_hovered_paragraph_is_translated_once_and_reused() {
+        let pool = crate::test_db::with_users(&[(1, "a", false)]).await;
+        let key = block_key("mark", "We propose a model.");
+        assert_ne!(key, block_key("mark2", "We propose a model."));
+        assert_ne!(key, block_key("mark", "We propose a model!"));
+        assert_eq!(cached_block(&pool, &key).await.unwrap(), None);
+        store_block(&pool, &key, "モデルを提案する。")
+            .await
+            .unwrap();
+        assert_eq!(
+            cached_block(&pool, &key).await.unwrap().as_deref(),
+            Some("モデルを提案する。")
+        );
+    }
+
+    #[test]
+    fn only_a_reasonable_paragraph_is_accepted() {
+        assert!(check_block("  ").is_err());
+        assert!(check_block(&"a".repeat(MAX_BLOCK_CHARS + 1)).is_err());
+        assert_eq!(check_block(" Hello\n world ").unwrap(), "Hello world");
     }
 }

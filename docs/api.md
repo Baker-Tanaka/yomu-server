@@ -398,3 +398,8 @@
 - `POST …/draft/revise` body: `{ request }`、`POST …/draft/restore` body: `{ revision }`、`DELETE …/draft`
 - `POST /api/sheaves/<id>` に `ai`・`shared`・`groups` も渡せる。お知らせ（`/api/watches`）の `sheaf_id` で Sheaf に結びつける
 
+
+## 本文に重ねる対訳と、続けて聞く質問
+
+- `POST /api/translation/block` … body: `{ text }`（4,000 文字まで）。`{ translation }` を返す。同じ文・モデル・用語なら、保存した訳を返して LLM を呼ばない
+- `POST /api/ask`・`POST /api/figure` … `history: [{ role, content }]` で、これまでの会話を送れる。サーバーは、問いと答えがそろった直近 3 往復だけを、1 件 1,200 文字まで使う

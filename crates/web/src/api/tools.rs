@@ -7,6 +7,7 @@ use paper_reader_shared::passage::{
     AskScope, CardEntry, CardRequest, CardResponse, IndexState, PassagesPut, TranslateRequest,
     TranslatedPassage, TranslationResponse,
 };
+use paper_reader_shared::passage::{BlockRequest, BlockTranslation};
 use paper_reader_shared::pdf::LayoutStatus;
 use paper_reader_shared::watch::{WatchPut, WatchesResponse};
 use web_sys::AbortSignal;
@@ -35,6 +36,13 @@ pub async fn make_card(req: &CardRequest) -> Result<CardEntry, String> {
 
 pub async fn fetch_translation(key: &str) -> Result<TranslationResponse, String> {
     get_json(&format!("/api/translation?key={}", enc(key))).await
+}
+
+pub async fn translate_block(text: &str) -> Result<BlockTranslation, String> {
+    let req = BlockRequest {
+        text: text.to_string(),
+    };
+    post_json("/api/translation/block", Some(&req)).await
 }
 
 pub async fn translate_passage(req: &TranslateRequest) -> Result<TranslatedPassage, String> {

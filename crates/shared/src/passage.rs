@@ -303,6 +303,17 @@ pub struct TranslationResponse {
     pub items: Vec<TranslatedPassage>,
 }
 
+/// `POST /api/translation/block` の body: 画面で指した段落の文章を訳す。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BlockRequest {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BlockTranslation {
+    pub translation: String,
+}
+
 /// `POST /api/translation` の body: 1 段落を訳す。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TranslateRequest {

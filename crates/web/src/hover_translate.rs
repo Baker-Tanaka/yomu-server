@@ -1,12 +1,12 @@
 //! 本文に重ねる対訳: オンの間、論文（HTML）の段落にカーソルを合わせる（スマホはタップ）と、訳を吹き出しで出す。
 //!
 //! - 訳すのは指した段落だけ（LLM は 1 件ずつ）。訳した分はサーバーに残るので、次はすぐ出る
-//! - 本文の取り込み（段落の番号を付けて渡す）は、オンにして最初に段落を指したときに行う
 //! - 訳は LLM が書いた文字なので、textContent に入れる。数式は本文の <math> を写す
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
-use paper_reader_shared::passage::{TranslateRequest, TranslatedPassage, math_segments};
+use paper_reader_shared::passage::math_segments;
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::Closure;
 use web_sys::{Document, Element, Event, HtmlElement};
@@ -25,10 +25,8 @@ const MAX_WIDTH: f64 = 640.0;
 struct State {
     /// いま訳を出せる論文（HTML を読んでいるときだけ）
     key: Option<String>,
-    this: Option<SharedRef>,
-    /// 取り込んだ段落と訳（まだ取り込んでいなければ None）
-    items: Option<Vec<TranslatedPassage>>,
-    loading: bool,
+    /// 段落の番号 → 訳
+    done: HashMap<u32, String>,
     translating: bool,
     error: Option<String>,
     /// 吹き出しを出している段落
@@ -86,7 +84,6 @@ pub fn tick(this: &SharedRef) {
         }
         *s = State {
             key,
-            this: Some(this.clone()),
             ..Default::default()
         };
         true
@@ -190,78 +187,29 @@ fn show(loc: u32, el: Element) {
         s.error = None;
     });
     render();
-    load_then_translate();
+    translate_shown();
 }
 
-fn load_then_translate() {
-    let start = STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        if s.items.is_some() {
-            return None;
-        }
-        if s.loading {
-            return Some(None);
-        }
-        let (key, this) = (s.key.clone()?, s.this.clone()?);
-        s.loading = true;
-        Some(Some((key, this)))
-    });
-    match start {
-        None => translate_shown(),
-        Some(None) => {}
-        Some(Some((key, this))) => {
-            render();
-            wasm_bindgen_futures::spawn_local(async move {
-                let title = crate::doc_text::current(&this)
-                    .map(|c| c.1)
-                    .unwrap_or_default();
-                let r = match crate::doc_text::index(&this, &key, &title).await {
-                    Ok(_) => crate::api::fetch_translation(&key).await,
-                    Err(e) => Err(e),
-                };
-                STATE.with(|s| {
-                    let mut s = s.borrow_mut();
-                    if s.key.as_ref() != Some(&key) {
-                        return;
-                    }
-                    s.loading = false;
-                    match r {
-                        Ok(r) => s.items = Some(r.items),
-                        Err(e) => s.error = Some(e),
-                    }
-                });
-                render();
-                translate_shown();
-            });
-        }
-    }
-}
-
-/// 指している段落の、まだ訳していない分を 1 つずつ訳す。指す先が変われば、次はそちら。
+/// 指している段落を訳す。訳すあいだに指す先が変われば、次はそちら。
 fn translate_shown() {
     let next = STATE.with(|s| {
         let mut s = s.borrow_mut();
         if s.translating || s.error.is_some() {
             return None;
         }
-        let loc = s.at.as_ref()?.0;
-        let seq = s
-            .items
-            .as_ref()?
-            .iter()
-            .find(|x| x.loc == loc && x.translation.is_empty())?
-            .seq;
+        let (loc, el) = s.at.as_ref()?;
+        if s.done.contains_key(loc) {
+            return None;
+        }
+        let loc = *loc;
+        let text = crate::formula::element_text(el).or_else(|| el.text_content())?;
         let key = s.key.clone()?;
         s.translating = true;
-        Some((key, seq))
+        Some((key, loc, text))
     });
-    let Some((key, seq)) = next else { return };
+    let Some((key, loc, text)) = next else { return };
     wasm_bindgen_futures::spawn_local(async move {
-        let r = crate::api::translate_passage(&TranslateRequest {
-            key: key.clone(),
-            seq,
-        })
-        .await;
+        let r = crate::api::translate_block(&text).await;
         STATE.with(|s| {
             let mut s = s.borrow_mut();
             if s.key.as_ref() != Some(&key) {
@@ -270,13 +218,7 @@ fn translate_shown() {
             s.translating = false;
             match r {
                 Ok(t) => {
-                    if let Some(x) = s
-                        .items
-                        .as_mut()
-                        .and_then(|v| v.iter_mut().find(|x| x.seq == seq))
-                    {
-                        *x = t;
-                    }
+                    s.done.insert(loc, t.translation);
                 }
                 Err(e) => s.error = Some(e),
             }
@@ -311,36 +253,24 @@ fn render() {
             return;
         };
         popup.set_text_content(None);
-        let line = |class: &str| {
-            let p = doc.create_element("p").ok()?;
-            p.set_class_name(class);
-            popup.append_child(&p).ok()?;
-            Some(p)
+        let Ok(line) = doc.create_element("p") else {
+            return;
         };
-        let note = |text: &str, class: &str| {
-            if let Some(p) = line(class) {
-                p.set_text_content(Some(text));
+        match (&s.error, s.done.get(loc)) {
+            (Some(e), _) => {
+                line.set_class_name("ht-error");
+                line.set_text_content(Some(e));
             }
-        };
-        if let Some(e) = &s.error {
-            note(e, "ht-error");
-        } else if let Some(items) = &s.items {
-            let mine: Vec<&TranslatedPassage> = items.iter().filter(|x| x.loc == *loc).collect();
-            if mine.is_empty() {
-                note("この段落は対訳の対象ではありません", "ht-note");
+            (None, Some(t)) => {
+                line.set_class_name("ht-text");
+                fill(&doc, &line, block, t);
             }
-            for x in mine {
-                if x.translation.is_empty() {
-                    note("訳しています…", "ht-note");
-                    break;
-                }
-                if let Some(p) = line("ht-text") {
-                    fill(&doc, &p, block, &x.translation);
-                }
+            (None, None) => {
+                line.set_class_name("ht-note");
+                line.set_text_content(Some("訳しています…"));
             }
-        } else {
-            note("本文を取り込んでいます…", "ht-note");
         }
+        let _ = popup.append_child(&line);
         popup.set_hidden(false);
         place(&popup, block);
     });
@@ -372,6 +302,12 @@ fn place(popup: &HtmlElement, block: &Element) {
     };
     let (vw, vh) = (size(window.inner_width()), size(window.inner_height()));
     let r = block.get_bounding_client_rect();
+    // 本文の枠より下（スマホの下の操作列など）には重ねない
+    let vh = block
+        .closest("#paper")
+        .ok()
+        .flatten()
+        .map_or(vh, |p| p.get_bounding_client_rect().bottom().min(vh));
     let width = r.width().clamp(260.0, MAX_WIDTH).min(vw - 16.0);
     let left = r.left().clamp(8.0, (vw - width - 8.0).max(8.0));
     let style = popup.style();

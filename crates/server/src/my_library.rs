@@ -430,7 +430,11 @@ pub async fn list_tags(
 ) -> sqlx::Result<(Vec<TagInfo>, Vec<(String, Vec<String>)>)> {
     use std::collections::HashMap;
     let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT item_key, tag FROM paper_tags WHERE user_id = ? ORDER BY item_key, created_at, tag",
+        // 外したネット記事は開き直せないので、そのタグは出さない
+        "SELECT item_key, tag FROM paper_tags t WHERE user_id = ?1
+           AND (item_key NOT LIKE 'web:%' OR EXISTS
+                (SELECT 1 FROM my_library m WHERE m.user_id = ?1 AND m.paper_id = t.item_key))
+         ORDER BY item_key, created_at, tag",
     )
     .bind(user_id)
     .fetch_all(pool)
@@ -725,9 +729,17 @@ mod tests {
         let url = "https://example.com/news/2";
         let key = article_key(url);
         assert!(put_article(&pool, 1, &key, "N", url, 10).await.unwrap());
-        assert!(put_item(&pool, 1, "1111.00001", "P", &[], 10).await.unwrap());
+        assert!(
+            put_item(&pool, 1, "1111.00001", "P", &[], 10)
+                .await
+                .unwrap()
+        );
         assert!(set_tags(&pool, 1, &key, &s(&["記事"]), 10).await.unwrap());
-        assert!(set_tags(&pool, 1, "1111.00001", &s(&["論文"]), 10).await.unwrap());
+        assert!(
+            set_tags(&pool, 1, "1111.00001", &s(&["論文"]), 10)
+                .await
+                .unwrap()
+        );
         delete_items(&pool, 1, &[key.clone(), "1111.00001".to_string()])
             .await
             .unwrap();

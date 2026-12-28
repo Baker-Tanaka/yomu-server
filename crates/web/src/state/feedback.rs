@@ -189,6 +189,7 @@ fn feedback_context(s: &Shared) -> FeedbackContext {
         Tab::Words => "単語帳",
     };
     FeedbackContext {
+        doc_key: s.item_key(),
         paper_id,
         paper_title,
         selection: s.selection.as_ref().map(|sel| sel.text.clone()),

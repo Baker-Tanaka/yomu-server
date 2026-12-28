@@ -77,6 +77,7 @@ mod mylib_view;
 #[cfg(target_arch = "wasm32")]
 mod note_view;
 #[cfg(target_arch = "wasm32")]
+mod outbound;
 mod paper_graph_view;
 #[cfg(target_arch = "wasm32")]
 mod paper_qr;

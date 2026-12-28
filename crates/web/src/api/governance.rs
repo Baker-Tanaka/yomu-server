@@ -34,6 +34,14 @@ pub async fn put_audit_settings(s: &AuditSettings) -> Result<AuditSettings, Stri
     send_json("PUT", "/api/audit", s).await
 }
 
+pub async fn fetch_secrecy(key: &str) -> Result<SecrecyState, String> {
+    get_json(&format!(
+        "/api/secrecy?key={}",
+        String::from(js_sys::encode_uri_component(key))
+    ))
+    .await
+}
+
 pub async fn put_secrecy(key: &str, level: Option<Secrecy>) -> Result<SecrecyState, String> {
     let req = SecrecyPut {
         key: key.to_string(),

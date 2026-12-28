@@ -1044,6 +1044,9 @@ pub fn is_arxiv_id(s: &str) -> bool {
 /// フィードバックに添える、アプリの状態（「状況を添付する」をオンにしたときだけIssue の本文に載る）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FeedbackContext {
+    /// 表示中の文書の鍵（社外秘なら、論文と選択した文を添付しない）
+    #[serde(default)]
+    pub doc_key: Option<String>,
     #[serde(default)]
     pub paper_id: Option<String>,
     #[serde(default)]
@@ -1094,6 +1097,9 @@ pub struct FeedbackPreview {
     /// 整えたときの、書いたままの文章で組み立てた本文（元に戻す用。整えていなければ空）
     #[serde(default)]
     pub original_saved_body: String,
+    /// 社外秘の文書なので、論文と選択した文を添付しなかった
+    #[serde(default)]
+    pub withheld: bool,
 }
 
 /// `POST /api/feedback` の body（プレビューを確認・修正したもの）。送り先に Issue を作る。

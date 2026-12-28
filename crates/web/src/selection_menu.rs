@@ -149,7 +149,9 @@ fn open(text: &str, formula: bool) {
     set_copy_label(&menu, "コピー");
     for action in ["speak", "search"] {
         if let Ok(Some(button)) = menu.query_selector(&format!("[{ACTION_ATTR}=\"{action}\"]")) {
-            let _ = button.toggle_attribute_with_force("hidden", formula);
+            // 社外秘の文書の文は、外の検索に送らない
+            let closed = action == "search" && crate::outbound::blocked();
+            let _ = button.toggle_attribute_with_force("hidden", formula || closed);
         }
     }
     let lens = PDF_RECT.get().is_some() && crate::touch_select::is_touch_device();

@@ -2162,6 +2162,7 @@ impl PaperReaderApp {
 
         self.sync_recent_bar();
         crate::paper_tools::tick(&self.shared, &ctx);
+        crate::outbound::tick(&self.shared, &ctx);
         for (image, caption) in crate::image_viewer::take_explain() {
             crate::paper_tools::explain_figure(&self.shared, &ctx, image, caption);
         }
@@ -2821,6 +2822,13 @@ impl PaperReaderApp {
                     .margin(Margin::symmetric(8, 6)),
             );
             ui.add_space(6.0);
+            if preview.withheld {
+                ui.label(
+                    RichText::new("社外秘の文書なので、論文の題名と選択した文は添付していません")
+                        .size(crate::theme::caption())
+                        .color(p.error),
+                );
+            }
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("ラベル")

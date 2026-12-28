@@ -488,11 +488,12 @@ fn validate_text(title: &str, body: &str) -> AppResult<()> {
 /// LLM でラベルとタイトルを付け、保存する本文を組み立てて返す（まだ保存しない）。
 pub async fn post_preview(
     State(state): State<AppState>,
-    _user: CurrentUser,
+    user: CurrentUser,
     body: Result<Json<FeedbackDraft>, JsonRejection>,
 ) -> AppResult<Json<FeedbackPreview>> {
     let draft = json_body(body)?;
     validate_text(&draft.title, &draft.body)?;
+    let (context, withheld) = outbound_context(&state.db, user.id, &draft.context).await?;
 
     let labeling = label_with_llm(&state, &draft.title, &draft.body, draft.rewrite).await;
     let title = choose_title(
@@ -508,12 +509,13 @@ pub async fn post_preview(
         compose_body(
             body,
             draft.include_context,
-            &draft.context,
+            &context,
             &state.config.llm_model,
         )
     };
     let body = rewritten.unwrap_or(draft.body.trim()).to_string();
     Ok(Json(FeedbackPreview {
+        withheld: withheld && draft.include_context,
         title,
         labels: labels_for(labeling.as_ref()),
         saved_body: compose(&body),
@@ -526,6 +528,29 @@ pub async fn post_preview(
         },
         body,
     }))
+}
+
+/// 社外に出してよい状況だけにする。社外秘の文書なら、論文と選択した文を外す（外したら true）。
+pub async fn outbound_context(
+    pool: &sqlx::SqlitePool,
+    user_id: i64,
+    ctx: &FeedbackContext,
+) -> sqlx::Result<(FeedbackContext, bool)> {
+    let paper = ctx.paper_id.as_deref().map(crate::arxiv::base_id);
+    for key in ctx.doc_key.as_deref().into_iter().chain(paper) {
+        let level = crate::secrecy::effective(pool, user_id, key).await?;
+        if paper_reader_shared::governance::check_outbound(level).is_err() {
+            let out = FeedbackContext {
+                doc_key: None,
+                paper_id: None,
+                paper_title: None,
+                selection: None,
+                ..ctx.clone()
+            };
+            return Ok((out, true));
+        }
+    }
+    Ok((ctx.clone(), false))
 }
 
 /// LLM（同時 1 件の枠を使う）でラベルを付ける。使えなければ None。
@@ -766,6 +791,7 @@ mod tests {
     #[test]
     fn body_with_and_without_context() {
         let ctx = FeedbackContext {
+            doc_key: None,
             paper_id: Some("1706.03762".into()),
             paper_title: Some("Attention Is All You Need".into()),
             selection: Some("We propose ```x``` model".into()),
@@ -815,7 +841,9 @@ mod tests {
             tab: "解説".into(),
             ..Default::default()
         };
-        let kept = outbound_context(&pool, 1, &ctx("1706.03762")).await.unwrap();
+        let kept = outbound_context(&pool, 1, &ctx("1706.03762"))
+            .await
+            .unwrap();
         assert_eq!(kept.0, ctx("1706.03762"));
         assert!(!kept.1);
         for key in ["1706.03762".to_string(), format!("pdf:{}", "a".repeat(64))] {
@@ -829,7 +857,10 @@ mod tests {
             .unwrap();
             let (out, withheld) = outbound_context(&pool, 1, &ctx(&key)).await.unwrap();
             assert!(withheld);
-            assert_eq!((out.paper_id, out.paper_title, out.selection), (None, None, None));
+            assert_eq!(
+                (out.paper_id, out.paper_title, out.selection),
+                (None, None, None)
+            );
             assert_eq!(out.tab, "解説");
         }
     }

@@ -77,6 +77,7 @@ fn set(ctx: &egui::Context, key: &str, level: Option<Secrecy>) {
     let (ctx, key) = (ctx.clone(), key.to_string());
     wasm_bindgen_futures::spawn_local(async move {
         let r = crate::api::put_secrecy(&key, level).await;
+        crate::outbound::invalidate();
         let message = match r {
             Err(e) => Some((false, e)),
             Ok(s) if s.revoked > 0 => Some((

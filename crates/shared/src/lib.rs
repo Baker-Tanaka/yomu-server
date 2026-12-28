@@ -50,6 +50,7 @@ pub mod reading;
 pub mod request;
 pub mod share;
 pub mod sheaf;
+pub mod sheaf_body;
 mod slash;
 pub mod text_field;
 pub mod trail;

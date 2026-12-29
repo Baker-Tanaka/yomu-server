@@ -222,8 +222,9 @@ pub fn audit_action(method: &str, path: &str) -> Option<&'static str> {
         ("PUT", ["shares"]) => "share",
         ("DELETE", ["shares"]) => "unshare",
         ("PUT", ["secrecy"] | ["notes"]) => "edit",
-        ("POST", ["agent", ..]) => "agent",
+        ("POST", ["agent", ..] | ["sheaves", _, "runs"]) => "agent",
         ("PUT", ["agent", "settings"]) => "edit",
+        ("PUT" | "DELETE", ["agent", "copilot"]) => "edit",
         ("PUT", ["agent", "policy"]) => "admin",
         ("DELETE", ["agent", "research", _]) => "delete",
         ("GET", ["export", ..]) => "export",
@@ -369,6 +370,11 @@ mod tests {
         assert_eq!(audit_action("PUT", "/shares"), Some("share"));
         assert_eq!(audit_action("DELETE", "/groups/1/members"), Some("admin"));
         assert_eq!(audit_action("POST", "/agent/call"), Some("agent"));
+        // Copilot に任せると社外に送るので、必ず残す
+        assert_eq!(audit_action("POST", "/sheaves/3/runs"), Some("agent"));
+        assert_eq!(audit_action("PUT", "/agent/copilot"), Some("edit"));
+        assert_eq!(audit_action("DELETE", "/agent/copilot"), Some("edit"));
+        assert_eq!(audit_action("GET", "/sheaves/3/runs"), None);
         assert_eq!(audit_action("PUT", "/agent/policy"), Some("admin"));
         assert_eq!(audit_action("POST", "/explain"), None);
         assert_eq!(audit_action("GET", "/history"), None);

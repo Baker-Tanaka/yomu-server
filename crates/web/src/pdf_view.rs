@@ -345,64 +345,76 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
                             .small()
                             .color(p.weak),
                     );
-                    if theme::subtle_button(ui, "開く").clicked() {
+                    if published.contains_key(item.share_key.as_str()) {
+                        theme::chip(ui, "\u{E4D6} 公開中", p.ok, p.ok.gamma_multiply(0.15))
+                            .on_hover_text("論文ライブラリの「共有」に並んでいます");
+                    }
+                });
+                let key = paper_reader_shared::mylib::pdf_tag_key(&item.share_key);
+                ui.horizontal_wrapped(|ui| {
+                    if theme::primary_button(ui, "読む", true).clicked() {
                         action = Some(Action::Open(item.clone()));
                     }
-                    if theme::subtle_button(ui, "題名を変える").clicked() {
-                        l.renaming = Some((item.id, item.title.clone()));
-                    }
-                    match published.get(item.share_key.as_str()) {
-                        Some(&share_id) => {
-                            theme::chip(ui, "\u{E4D6} 公開中", p.ok, p.ok.gamma_multiply(0.15))
-                                .on_hover_text("論文ライブラリの「共有された論文」に並んでいます");
-                            if ui
-                                .small_button("公開を取り消す")
-                                .on_hover_text(
-                                    "一覧から外し、新しく開けないようにします（すでに開いた人の手元の PDF は消えません）",
-                                )
-                                .clicked()
-                            {
-                                action = Some(Action::Unpublish(share_id));
-                            }
-                        }
-                        None => {
-                            if ui
-                                .small_button("\u{E4D6} 公開する…")
-                                .on_hover_text(
-                                    "「共有された論文」に、あなたの名前で並べます。全員か、選んだ共有グループだけに公開できます。あとで取り消せます",
-                                )
-                                .clicked()
-                            {
-                                action = Some(Action::Publish(item.clone()));
-                            }
-                        }
-                    }
-                    let key = paper_reader_shared::mylib::pdf_tag_key(&item.share_key);
-                    if ui
-                        .small_button("書誌…")
-                        .on_hover_text("題名・著者・DOI や、報告書・特許の番号を付けます")
-                        .clicked()
-                    {
-                        crate::biblio_view::open(ui.ctx(), &key);
-                    }
-                    if ui
-                        .small_button("\u{EB58} 論文グラフに追加")
-                        .on_hover_text("いま選んでいるツリーのいちばん上に入れます")
-                        .clicked()
-                    {
-                        action = Some(Action::ToGraph(item.clone()));
-                    }
-                    crate::mylib_view::mine_button(ui, p, &key, &item.title, &[]);
                     crate::sheaf_view::paper_menu(ui, &key, &item.title, &[]);
-                    if theme::confirm_delete_button(
-                        ui,
-                        ("pdf_delete", item.id),
-                        "削除",
-                        "この PDF を削除します。付箋と見た論文の記録も消え、公開・リンクの共有は取り消されます（すでに開いた人の手元の PDF は消えません）。元に戻せません。",
-                        true,
-                    ) {
-                        action = Some(Action::Delete(item.id));
-                    }
+                    theme::more_menu(ui, |ui| {
+                        crate::mylib_view::mine_button(ui, p, &key, &item.title, &[]);
+                        if ui.button("題名を変える").clicked() {
+                            l.renaming = Some((item.id, item.title.clone()));
+                            ui.close();
+                        }
+                        if ui
+                            .button("書誌…")
+                            .on_hover_text("題名・著者・DOI や、報告書・特許の番号を付けます")
+                            .clicked()
+                        {
+                            crate::biblio_view::open(ui.ctx(), &key);
+                            ui.close();
+                        }
+                        match published.get(item.share_key.as_str()) {
+                            Some(&share_id) => {
+                                if ui
+                                    .button("公開を取り消す")
+                                    .on_hover_text(
+                                        "一覧から外し、新しく開けないようにします（すでに開いた人の手元の PDF は消えません）",
+                                    )
+                                    .clicked()
+                                {
+                                    action = Some(Action::Unpublish(share_id));
+                                    ui.close();
+                                }
+                            }
+                            None => {
+                                if ui
+                                    .button("\u{E4D6} 公開する…")
+                                    .on_hover_text(
+                                        "「共有された論文」に、あなたの名前で並べます。全員か、選んだ共有グループだけに公開できます。あとで取り消せます",
+                                    )
+                                    .clicked()
+                                {
+                                    action = Some(Action::Publish(item.clone()));
+                                    ui.close();
+                                }
+                            }
+                        }
+                        if ui
+                            .button("論文グラフに追加")
+                            .on_hover_text("いま選んでいるツリーのいちばん上に入れます")
+                            .clicked()
+                        {
+                            action = Some(Action::ToGraph(item.clone()));
+                            ui.close();
+                        }
+                        if theme::confirm_delete_button(
+                            ui,
+                            ("pdf_delete", item.id),
+                            "削除",
+                            "この PDF を削除します。付箋と見た論文の記録も消え、公開・リンクの共有は取り消されます（すでに開いた人の手元の PDF は消えません）。元に戻せません。",
+                            true,
+                        ) {
+                            action = Some(Action::Delete(item.id));
+                            ui.close();
+                        }
+                    });
                 });
             });
             ui.add_space(4.0);

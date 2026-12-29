@@ -12,9 +12,9 @@ use paper_reader_shared::{
     APP_VERSION, ChatRole, DictEntry, DictResponse, ExplainStyle, ExplainTag, FeedbackLabel,
     FeedbackMeta, GIT_HASH, GrammarTagInfo, GrammarTagsResponse, HistoryEntry,
     MAX_CHAT_QUESTION_CHARS, MAX_FEEDBACK_BODY_CHARS, MAX_FEEDBACK_TITLE_CHARS, Mode,
-    ReadLaterItem, SLASH_READING_HEADING, TagGuide, WordSource, build_version_label,
-    normalize_math_delimiters, paper_url_from_input, parse_slash_reading, plain_arrows, pos_groups,
-    pos_summary, readable_math, tex_to_text, version_label, without_section,
+    SLASH_READING_HEADING, TagGuide, WordSource, build_version_label, normalize_math_delimiters,
+    paper_url_from_input, parse_slash_reading, plain_arrows, pos_groups, pos_summary,
+    readable_math, tex_to_text, version_label, without_section,
 };
 
 use crate::dom;
@@ -28,8 +28,7 @@ use crate::search_input::Field;
 use crate::slash_view;
 use crate::state::{
     self, DictAiPhase, DictStatus, ExplainPhase, FeedbackStage, GrammarOrder, GrammarStatus,
-    HealthStatus, HistoryScope, HistoryStatus, PaperStatus, PapersStatus, SearchView, Shared,
-    SharedRef, Tab,
+    HealthStatus, HistoryScope, HistoryStatus, PaperStatus, Shared, SharedRef, Tab,
 };
 use crate::theme::{self, MarkButton as _, Palette};
 use paper_reader_shared::chrome::overlay_insets;
@@ -61,8 +60,6 @@ const FORMULA_CHAT_SUGGESTIONS: [&str; 3] = [
     "具体的な数値の例で説明して",
     "この式がなぜ必要なのか教えて",
 ];
-/// 論文を開く前の画面に出す「後で読む」の件数
-const READ_LATER_PREVIEW: usize = 3;
 
 pub struct PaperReaderApp {
     /// ログインして最初の画面（論文ライブラリ）を出したか
@@ -1578,11 +1575,12 @@ impl PaperReaderApp {
                         ui.hyperlink_to(RichText::new("原文 ↗").size(crate::theme::body()), url);
                     }
                     if theme::quiet_button(ui, "別の論文を開く")
-                        .on_hover_text("「論文」タブに切り替えて、URL・ID の欄を出します")
+                        .on_hover_text(
+                            "論文ライブラリの「論文を探す」を開きます（URL・ID も入れられます）",
+                        )
                         .clicked()
                     {
-                        self.shared.borrow_mut().tab = Tab::Search;
-                        self.focus_input = true;
+                        crate::library_view::open_search(&self.shared, ui.ctx());
                     }
                 });
                 if taggable && open {
@@ -1610,12 +1608,10 @@ impl PaperReaderApp {
 
     fn tabs(&mut self, ui: &mut egui::Ui) {
         let mut tab = self.shared.borrow().tab;
-        let search_label = "論文";
         let english = self.shared.borrow().features.english;
         let tabs: Vec<(Tab, &str)> = [
             (Tab::Explain, "解説"),
             (Tab::Paper, "この論文"),
-            (Tab::Search, search_label),
             (Tab::History, "履歴"),
             (Tab::Grammar, "文法項目"),
             (Tab::Words, "単語帳"),
@@ -1641,12 +1637,10 @@ impl PaperReaderApp {
     fn bottom_tabs(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui.ctx());
         let current = self.shared.borrow().tab;
-        let search_label = "論文";
         let english = self.shared.borrow().features.english;
         let tabs: Vec<(Tab, &str)> = [
             (Tab::Explain, "解説"),
             (Tab::Paper, "この論文"),
-            (Tab::Search, search_label),
             (Tab::History, "履歴"),
             (Tab::Grammar, "文法項目"),
             (Tab::Words, "単語帳"),
@@ -1753,56 +1747,7 @@ impl PaperReaderApp {
         }
     }
 
-    // ───────────── 論文タブ（URL・ID で開く・後で読む・PDF。#87 でキーワード検索は論文ライブラリへ） ─────────────
-
-    fn search_tab(&mut self, ui: &mut egui::Ui) {
-        let p = theme::palette(ui.ctx());
-        let ctx = ui.ctx().clone();
-        self.refresh_read_later_if_stale(&ctx);
-
-        let (view, later_count) = {
-            let s = self.shared.borrow();
-            (s.search_view, s.read_later.items.len())
-        };
-        let later_label = if later_count > 0 {
-            format!("後で読む {later_count}")
-        } else {
-            "後で読む".to_string()
-        };
-        crate::paper_qr::received_card(&self.shared, ui, &p);
-        if theme::subtle_button(ui, "\u{E10E} QR で論文を開く")
-            .on_hover_text(
-                "別の Yomu の共有（\u{E2E2}）の「\u{E1E0} QR で見せる」で出した QR を、カメラで続けて読みます。論文と、送った人のタグ・メモを受け取れます",
-            )
-            .clicked()
-        {
-            crate::qr_scan::start_paper(&ctx);
-        }
-        ui.add_space(6.0);
-        let mut new_view = view;
-        if theme::segmented(
-            ui,
-            &mut new_view,
-            &[
-                (SearchView::Later, later_label.as_str()),
-                (SearchView::Pdf, "\u{E23A} PDF"),
-            ],
-        ) {
-            let mut s = self.shared.borrow_mut();
-            s.search_view = new_view;
-            s.read_later.stale = true;
-        }
-        ui.add_space(8.0);
-        if new_view == SearchView::Pdf {
-            crate::pdf_view::list_ui(&self.shared, ui, &p);
-            return;
-        }
-        if let Some(e) = self.shared.borrow().read_later.error.clone() {
-            notice(ui, &p, &e);
-            ui.add_space(6.0);
-        }
-        self.read_later_list(ui, &p, None);
-    }
+    // ───────────── 後で読む（論文ライブラリに出す） ─────────────
 
     fn refresh_read_later_if_stale(&self, ctx: &egui::Context) {
         let stale = self.shared.borrow().read_later.stale;
@@ -1811,14 +1756,11 @@ impl PaperReaderApp {
         }
     }
 
-    /// 後で読む論文の一覧（後から積んだ順）。`limit` があれば先頭のその件数だけ出す。
-    fn read_later_list(&mut self, ui: &mut egui::Ui, p: &Palette, limit: Option<usize>) {
+    /// 後で読む論文の一覧（後から積んだ順）。
+    fn read_later_list(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let ctx = ui.ctx().clone();
         let later = self.shared.borrow().read_later.clone();
-        if limit.is_some() {
-            theme::section_title(ui, &format!("後で読む（{} 件）", later.items.len()));
-            ui.add_space(4.0);
-        } else if let Some(e) = &later.load_error {
+        if let Some(e) = &later.load_error {
             notice(ui, p, &format!("後で読む: {e}"));
             if theme::subtle_button(ui, "再試行").clicked() {
                 self.shared.borrow_mut().read_later.stale = true;
@@ -1842,14 +1784,8 @@ impl PaperReaderApp {
             return;
         }
 
-        // 文字で探す（#99。ホームの上の数件の表示では出さない）
-        let query = if limit.is_none() {
-            let q = crate::list_search::field(ui, p, "later", "題名・著者で探す");
-            ui.add_space(4.0);
-            q
-        } else {
-            String::new()
-        };
+        let query = crate::list_search::field(ui, p, "later", "題名・著者で探す");
+        ui.add_space(4.0);
         let matching: Vec<_> = later
             .items
             .iter()
@@ -1858,116 +1794,38 @@ impl PaperReaderApp {
                 paper_reader_shared::listing::matches_query(&[&i.title, &authors, &i.id], &query)
             })
             .collect();
-        if limit.is_none() {
-            crate::list_search::count_label(ui, p, matching.len(), later.items.len());
-            if matching.is_empty() {
-                ui.label(
-                    RichText::new("条件に合う論文はありません")
-                        .size(crate::theme::body())
-                        .color(p.weak),
-                );
-            }
+        crate::list_search::count_label(ui, p, matching.len(), later.items.len());
+        if matching.is_empty() {
+            ui.label(
+                RichText::new("条件に合う論文はありません")
+                    .size(crate::theme::body())
+                    .color(p.weak),
+            );
         }
-        let current = self.shared.borrow().paper_ref().map(|(id, _)| id);
-        let mut action = None;
-        for item in matching.into_iter().take(limit.unwrap_or(usize::MAX)) {
-            // 表示中の論文の ID には版が付くことがある
-            let is_open = current
-                .as_deref()
-                .is_some_and(|c| is_same_paper(c, &item.id));
-            if let Some(a) = read_later_row(ui, p, item, is_open) {
-                action = Some((a, item.id.clone()));
-            }
+        let mut remove = None;
+        for item in matching {
+            let row = paper_reader_shared::mylib::MyLibraryItem {
+                paper_id: item.id.clone(),
+                title: item.title.clone(),
+                authors: item.authors.clone(),
+                added_at: item.added_at,
+                ..Default::default()
+            };
+            crate::mylib_view::paper_card(&self.shared, ui, p, &row, "追加", |ui| {
+                crate::mylib_view::mine_button(ui, p, &item.id, &item.title, &item.authors);
+                if ui.button("後で読むから外す").clicked() {
+                    remove = Some(item.id.clone());
+                    ui.close();
+                }
+            });
             ui.add_space(6.0);
         }
-        match action {
-            Some((ReadLaterAction::Open, id)) => {
-                state::open_by_id(&self.shared, &ctx, &id);
-            }
-            Some((ReadLaterAction::Remove, id)) => {
-                state::remove_read_later(&self.shared, &ctx, id);
-            }
-            None => {}
+        if let Some(id) = remove {
+            state::remove_read_later(&self.shared, &ctx, id);
         }
     }
 
     // ───────────── 履歴タブ ─────────────
-
-    /// 見た論文の一覧（最後に開いた順）。`limit` があればその件数だけ出す（使用量や管理の操作は出さない）。
-    fn recent_papers(&mut self, ui: &mut egui::Ui, p: &Palette, limit: Option<usize>) {
-        let ctx = ui.ctx().clone();
-        if self.shared.borrow().papers_stale {
-            state::refresh_papers(&self.shared, &ctx);
-        }
-        let status = self.shared.borrow().papers.clone();
-        let resp = match status {
-            PapersStatus::NotLoaded | PapersStatus::Loading => {
-                if limit.is_none() {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(RichText::new("見た論文を読み込み中…").color(p.weak));
-                    });
-                }
-                return;
-            }
-            PapersStatus::Error(e) => {
-                if limit.is_none() {
-                    notice(ui, p, &format!("見た論文: {e}"));
-                }
-                return;
-            }
-            PapersStatus::Loaded(r) => r,
-        };
-        if resp.papers.is_empty() {
-            if limit.is_none() {
-                ui.label(
-                    RichText::new(
-                        "まだ論文を開いていません。開いた論文はここに残り、次からはここから開けます。",
-                    )
-                    .color(p.weak),
-                );
-            }
-            return;
-        }
-
-        if limit.is_some() {
-            theme::section_title(ui, "最近見た論文");
-        } else {
-            let c = &resp.cache;
-            ui.label(
-                RichText::new(format!(
-                    "{} 本 · Mac に保存: 本文 {} 本（{}）・図 {} 枚（{}）。保存した本文と図は自動では削除しません",
-                    resp.papers.len(),
-                    c.papers,
-                    format_bytes(c.html_bytes),
-                    c.assets,
-                    format_bytes(c.asset_bytes)
-                ))
-                .size(crate::theme::caption())
-                .color(p.weak),
-            );
-        }
-        ui.add_space(4.0);
-
-        let current = self.shared.borrow().paper_ref().map(|(id, _)| id);
-        let mut action = None;
-        for paper in resp.papers.iter().take(limit.unwrap_or(usize::MAX)) {
-            let is_open = current.as_deref() == Some(paper.id.as_str());
-            if let Some(a) = paper_row(ui, p, paper, is_open, limit.is_none()) {
-                action = Some(a);
-            }
-            ui.add_space(6.0);
-        }
-        match action {
-            Some(PaperAction::Open(id)) => {
-                state::open_by_id(&self.shared, &ctx, &id);
-            }
-            Some(PaperAction::Remove { id, purge }) => {
-                state::delete_recent_paper(&self.shared, &ctx, id, purge);
-            }
-            None => {}
-        }
-    }
 
     fn history_tab(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui.ctx());
@@ -1986,7 +1844,6 @@ impl PaperReaderApp {
                 ui,
                 &mut new_scope,
                 &[
-                    (HistoryScope::Papers, "見た論文"),
                     (HistoryScope::ThisPaper, "この論文"),
                     (HistoryScope::AllPapers, "すべて"),
                 ],
@@ -1995,7 +1852,6 @@ impl PaperReaderApp {
                 if theme::subtle_button(ui, "↻ 更新").clicked() {
                     let mut s = self.shared.borrow_mut();
                     s.history_stale = true;
-                    s.papers_stale = true;
                 }
             });
         });
@@ -2005,11 +1861,6 @@ impl PaperReaderApp {
             s.history_stale = true;
         }
         ui.add_space(8.0);
-        if new_scope == HistoryScope::Papers {
-            self.recent_papers(ui, &p, None);
-            return;
-        }
-
         let status = self.shared.borrow().history.clone();
         let entries = match status {
             HistoryStatus::NotLoaded | HistoryStatus::Loading => {
@@ -2203,15 +2054,6 @@ impl PaperReaderApp {
         crate::account_view::watch_auth_lost(&self.account);
         // ブラウザーの AI エージェント向けのツール（WebMCP。#111）: ログインしているあいだだけ登録する
         crate::webmcp::sync(&self.shared, &ctx, self.account.borrow().logged_in());
-        // どの画面にも出す報告のボタン（機能が有効で、ログインしていて、報告・Issue 実装の画面を開いていないとき）
-        let feedback_on = self.feedback_enabled();
-        // スマホは見出しの 💬 から開く（浮かぶボタンは解説のシートの中身に重なるので出さない）
-        crate::feedback_fab::sync_fab(&ctx, feedback_on && !feedback_open && !mobile);
-        if feedback_on && crate::feedback_fab::take_tap() {
-            // 設定などを開いていたら閉じてから報告の画面を開く
-            self.close_settings(false);
-            state::request_feedback(&self.shared, &ctx);
-        }
         if !self.account.borrow().logged_in() {
             self.close_settings(false);
             if mobile && dom::sheet() != dom::Sheet::Full {
@@ -2283,10 +2125,9 @@ impl PaperReaderApp {
                     Margin::symmetric(16, 14)
                 }))
                 .show(ui, |ui| {
-                    let (tab, has_paper, selected) = {
+                    let (has_paper, selected) = {
                         let s = self.shared.borrow();
                         (
-                            s.tab,
                             s.paper_ref().is_some(),
                             s.selection.as_ref().map(|sel| sel.mode),
                         )
@@ -2322,8 +2163,8 @@ impl PaperReaderApp {
                             .show(ui, |ui| self.bottom_tabs(ui));
                         ui.add_space(4.0);
                     }
-                    // 論文を読んでいる間は入力欄を隠す（読むモード）。「検索」タブで出す（検索モード）
-                    if show_input_bar(has_paper, tab) {
+                    // 論文を読んでいる間は入力欄を隠す（別の論文は、論文ライブラリの「論文を探す」から開く）
+                    if !has_paper {
                         self.input_bar(ui);
                     }
                     self.paper_card(ui);
@@ -2331,7 +2172,7 @@ impl PaperReaderApp {
                         ui.add_space(12.0);
                         self.tabs(ui);
                         ui.add_space(10.0);
-                    } else if show_input_bar(has_paper, tab) {
+                    } else if !has_paper {
                         ui.add_space(8.0);
                     }
                     let (tab, chatting) = {
@@ -2357,7 +2198,6 @@ impl PaperReaderApp {
                             match tab {
                                 Tab::Explain => self.explain_tab(ui),
                                 Tab::Paper => crate::paper_tools::tab(&self.shared, ui, &p),
-                                Tab::Search => self.search_tab(ui),
                                 Tab::History => self.history_tab(ui),
                                 Tab::Grammar => self.grammar_tab(ui),
                                 Tab::Words => crate::words_view::words_tab(&self.shared, ui),
@@ -2383,11 +2223,11 @@ impl PaperReaderApp {
         crate::paper_qr::show(&ctx, &p);
         crate::publish_dialog::show(&self.shared, &ctx, &p);
         crate::biblio_view::show(&ctx, &p);
-        // QR で読んだ論文: 論文の QR（#96）は「論文」タブのカードに、論文のリンクの QR はそのまま開く
+        // QR で読んだ論文: 論文の QR（#96）は「論文を探す」のカードに、論文のリンクの QR はそのまま開く
         match crate::qr_scan::take_paper() {
             Some(crate::qr_scan::ScannedPaper::Packet(packet)) => {
                 crate::paper_qr::receive(packet);
-                state::show_tab(&self.shared, Tab::Search);
+                crate::library_view::open_search(&self.shared, &ctx);
             }
             Some(crate::qr_scan::ScannedPaper::Link(target)) => {
                 state::open_share_target(&self.shared, &ctx, target);
@@ -2442,7 +2282,7 @@ impl crate::library_view::PageHost for LibraryHost<'_> {
             notice(ui, &p, &e);
             ui.add_space(6.0);
         }
-        self.app.read_later_list(ui, &p, None);
+        self.app.read_later_list(ui, &p);
     }
 
     fn is_admin(&self) -> bool {
@@ -3072,16 +2912,9 @@ fn cannot_issue_reason(meta: Option<&FeedbackMeta>) -> String {
     }
 }
 
-/// 論文の URL・検索の入力欄を出すか。論文を開く前と「検索」タブでだけ出し、
-/// 論文を読んでいる間（ほかのタブ）は隠して本文と解説に場所を使う。
-fn show_input_bar(has_paper: bool, tab: Tab) -> bool {
-    !has_paper || tab == Tab::Search
-}
-
 fn tab_salt(tab: Tab) -> &'static str {
     match tab {
         Tab::Explain => "explain_scroll",
-        Tab::Search => "search_scroll",
         Tab::Paper => "paper_scroll",
         Tab::History => "history_scroll",
         Tab::Grammar => "grammar_scroll",
@@ -3358,80 +3191,6 @@ fn context_view(ui: &mut egui::Ui, p: &Palette, sel: &dom::SelectionInfo) {
                 .color(p.text),
         );
     });
-}
-
-enum ReadLaterAction {
-    Open,
-    Remove,
-}
-
-/// `current`（版が付くことがある）が、版なしの ID `base` の論文か。
-fn is_same_paper(current: &str, base: &str) -> bool {
-    current.strip_prefix(base).is_some_and(|rest| {
-        rest.is_empty()
-            || rest
-                .strip_prefix('v')
-                .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
-    })
-}
-
-/// 後で読む論文 1 件。タイトルか「開く」で開く。
-fn read_later_row(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    item: &ReadLaterItem,
-    is_open: bool,
-) -> Option<ReadLaterAction> {
-    let mut action = None;
-    theme::card(ui, |ui| {
-        let title = ui
-            .add(
-                egui::Label::new(
-                    RichText::new(&item.title)
-                        .size(crate::theme::body())
-                        .strong()
-                        .color(p.strong),
-                )
-                .sense(egui::Sense::click()),
-            )
-            .mark_button()
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if title.clicked() && !is_open {
-            action = Some(ReadLaterAction::Open);
-        }
-        ui.label(
-            RichText::new(authors_line(&item.authors))
-                .size(crate::theme::caption())
-                .color(p.text),
-        );
-        ui.label(
-            RichText::new(format!(
-                "arXiv:{} · {} に追加",
-                item.id,
-                format_time(item.added_at)
-            ))
-            .size(crate::theme::caption())
-            .color(p.weak),
-        );
-        ui.horizontal(|ui| {
-            if is_open {
-                theme::chip(ui, "表示中", p.ok, p.ok.gamma_multiply(0.15));
-            } else if theme::primary_button(ui, "開く", true).clicked() {
-                action = Some(ReadLaterAction::Open);
-            }
-            // #82: 後で読む論文をマイライブラリに登録する
-            crate::mylib_view::mine_button(ui, p, &item.id, &item.title, &item.authors);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::subtle_button(ui, "外す")
-                    .on_hover_text("後で読むから外します")
-                    .clicked()
-                {
-                    action = Some(ReadLaterAction::Remove);
-                }
-            });
-        });
-    });
-    action
 }
 
 /// "A, B, C ほか 5 名"
@@ -4049,139 +3808,6 @@ fn grammar_tag_row(ui: &mut egui::Ui, p: &Palette, tag: &GrammarTagInfo, with_ca
         .id_salt(("grammar-more", &tag.id))
         .show(ui, |ui| guide_body(ui, p, &tag.guide));
     });
-}
-
-enum PaperAction {
-    Open(String),
-    Remove { id: String, purge: bool },
-}
-
-/// 見た論文 1 件。タイトルか「開く」で開く。`manage` なら一覧から外す操作も出す。
-fn paper_row(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    paper: &paper_reader_shared::RecentPaper,
-    is_open: bool,
-    manage: bool,
-) -> Option<PaperAction> {
-    let mut action = None;
-    theme::card(ui, |ui| {
-        let title = ui
-            .add(
-                egui::Label::new(
-                    RichText::new(&paper.title)
-                        .size(crate::theme::body())
-                        .strong()
-                        .color(p.strong),
-                )
-                .sense(egui::Sense::click()),
-            )
-            .mark_button()
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if title.clicked() && !is_open {
-            action = Some(PaperAction::Open(paper.id.clone()));
-        }
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new(paper_reader_shared::pdf::paper_label(&paper.id))
-                    .size(crate::theme::caption())
-                    .color(p.weak),
-            );
-            ui.label(
-                RichText::new(format!(
-                    "{} · {} 回",
-                    format_time(paper.last_opened_at),
-                    paper.open_count
-                ))
-                .size(crate::theme::caption())
-                .color(p.weak),
-            );
-            if paper.word_count > 0 {
-                theme::chip(
-                    ui,
-                    &format!("単語 {}", paper.word_count),
-                    p.word,
-                    p.word_soft,
-                );
-            }
-            if paper.sentence_count > 0 {
-                theme::chip(
-                    ui,
-                    &format!("英文 {}", paper.sentence_count),
-                    p.sentence,
-                    p.sentence_soft,
-                );
-            }
-        });
-        // 状態（付箋・保存済み）は操作の行とは分け、狭い画面でも右にはみ出さないようにする
-        if paper.bookmarked || paper.cached {
-            ui.horizontal_wrapped(|ui| {
-                if paper.bookmarked {
-                    ui.label(
-                        RichText::new("\u{E3E2} 付箋あり")
-                            .size(crate::theme::caption())
-                            .color(theme::BOOKMARK),
-                    )
-                    .on_hover_text("開くと付箋の位置から表示します");
-                }
-                if paper.cached {
-                    ui.label(
-                        RichText::new("\u{E182} Mac に保存済み")
-                            .size(crate::theme::caption())
-                            .color(p.ok),
-                    )
-                    .on_hover_text("arXiv にアクセスせずに開けます（図は一度表示したものを保存）");
-                }
-            });
-        }
-        ui.horizontal_wrapped(|ui| {
-            if is_open {
-                theme::chip(ui, "表示中", p.ok, p.ok.gamma_multiply(0.15));
-            } else if theme::primary_button(ui, "開く", true).clicked() {
-                action = Some(PaperAction::Open(paper.id.clone()));
-            }
-            // #82: 見た論文をマイライブラリに登録する（この画面で開ける論文だけ）
-            if manage
-                && paper_reader_shared::is_openable_paper_id(
-                    paper_reader_shared::library::arxiv_base_id(&paper.id).unwrap_or(&paper.id),
-                )
-            {
-                crate::mylib_view::mine_button(ui, p, &paper.id, &paper.title, &[]);
-            }
-            if manage {
-                {
-                    theme::more_menu(ui, |ui| {
-                        if ui.button("一覧から外す").clicked() {
-                            action = Some(PaperAction::Remove {
-                                id: paper.id.clone(),
-                                purge: false,
-                            });
-                            ui.close();
-                        }
-                        if theme::confirm_delete_button(
-                            ui,
-                            ("purge", &paper.id),
-                            "一覧から外して、保存した本文と図も削除",
-                            "保存した本文と図を削除します（ほかの人の分も消え、次に開くとき取り直します）。",
-                            true,
-                        ) {
-                            action = Some(PaperAction::Remove {
-                                id: paper.id.clone(),
-                                purge: true,
-                            });
-                            ui.close();
-                        }
-                        ui.label(
-                            RichText::new("調べた単語・英文の履歴は残ります")
-                                .size(crate::theme::caption())
-                                .color(p.weak),
-                        );
-                    });
-                }
-            }
-        });
-    });
-    action
 }
 
 /// 1234567 → "1.2 MB"

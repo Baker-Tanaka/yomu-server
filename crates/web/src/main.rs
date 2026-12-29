@@ -40,7 +40,6 @@ mod doc_text;
 #[cfg(target_arch = "wasm32")]
 mod dom;
 #[cfg(target_arch = "wasm32")]
-mod feedback_fab;
 #[cfg(target_arch = "wasm32")]
 mod formula;
 mod glossary_view;

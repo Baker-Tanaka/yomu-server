@@ -68,7 +68,7 @@ pub enum LibraryView {
 }
 
 impl LibraryView {
-    /// サイドバー・切り替えに並べるもの。論文グラフ・前の版の調査の記録・全部の文書への質問は Sheaf の中から、
+    /// スマホの切り替えに並べるもの（PC のサイドバーは [`Self::nav`] でまとめる）。論文グラフ・前の版の調査の記録・全部の文書への質問は Sheaf の中から、
     /// LLM 連携は右上から開く
     const ALL: [LibraryView; 11] = [
         LibraryView::Home,
@@ -83,6 +83,37 @@ impl LibraryView {
         LibraryView::Groups,
         LibraryView::Glossary,
     ];
+
+    /// 同じ項目の中で切り替えて見るもの（PC は見出しの下の切り替え、スマホは上の切り替えに並ぶ）
+    fn siblings(self) -> &'static [LibraryView] {
+        match self.nav() {
+            LibraryView::Mine => &[
+                LibraryView::Mine,
+                LibraryView::Later,
+                LibraryView::Visited,
+                LibraryView::Pdf,
+            ],
+            LibraryView::Shared => &[LibraryView::Shared, LibraryView::Groups],
+            _ => &[],
+        }
+    }
+
+    /// サイドバーでの名前（中に切り替えがあるものは、まとめた名前）
+    fn nav_label(self) -> &'static str {
+        match self {
+            LibraryView::Mine => "手元の論文",
+            LibraryView::Shared => "共有",
+            v => v.label(),
+        }
+    }
+
+    /// 初めて来たときに説明を出すか（名前を見れば分かる画面には出さない）
+    fn needs_tip(self) -> bool {
+        matches!(
+            self,
+            LibraryView::Sheaves | LibraryView::Graph | LibraryView::Glossary | LibraryView::Search
+        )
+    }
 
     fn icon(self) -> &'static str {
         match self {
@@ -131,8 +162,8 @@ impl LibraryView {
         match self {
             LibraryView::Home => "探す・続きを読む・共有された論文を見る、の入口です",
             LibraryView::Search => {
-                "探したい研究を文章で書くと、AI が英語の検索キーワードを作って探します（日本語で書けます）。\
-                 arXiv の URL・ID ならその論文を出します"
+                "探したい研究を日本語の文章で書くと、AI が英語の検索キーワードを作って探します。arXiv の URL・ID ならその論文を出します。\
+                 「AI が上位を読む」を押すと、上位の論文の概要を読んで関連度と要点をまとめます"
             }
             LibraryView::Later => "あとで読むために積んだ論文（後から積んだものが上）",
             LibraryView::Visited => "これまでに開いた論文（最後に開いた順）",
@@ -180,12 +211,15 @@ impl LibraryView {
     fn nav(self) -> Self {
         match self {
             LibraryView::Graph | LibraryView::Research | LibraryView::Ask => LibraryView::Sheaves,
-            LibraryView::Tags => LibraryView::Mine,
+            LibraryView::Tags | LibraryView::Later | LibraryView::Visited | LibraryView::Pdf => {
+                LibraryView::Mine
+            }
+            LibraryView::Groups => LibraryView::Shared,
             v => v,
         }
     }
 
-    /// サイドバー・スマホの切り替えの群（見出し）
+    /// スマホの切り替えの群
     fn group(self) -> &'static str {
         match self {
             LibraryView::Home | LibraryView::Watch | LibraryView::Connect => "",
@@ -241,7 +275,9 @@ fn reading_label(this: &SharedRef) -> String {
 }
 
 /// PC のサイドバーの幅
-const NAV_WIDTH: f32 = 196.0;
+const NAV_WIDTH: f32 = 176.0;
+/// サイドバーの線と本文のあいだ
+const GUTTER: f32 = 24.0;
 
 /// 項目の件数（無ければ None）。
 fn view_count(this: &SharedRef, v: LibraryView) -> Option<usize> {
@@ -263,36 +299,26 @@ fn view_count(this: &SharedRef, v: LibraryView) -> Option<usize> {
 }
 
 /// PC の左のサイドバー（論文の置き場所を、作業の流れの群ごとに並べる）。
-fn sidebar(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, view: LibraryView) {
+fn sidebar(this: &SharedRef, ui: &mut egui::Ui, view: LibraryView) {
     let ctx = ui.ctx().clone();
     ui.spacing_mut().item_spacing.y = 2.0;
-    ui.label(
-        RichText::new("\u{E758} 論文ライブラリ")
-            .size(crate::theme::title())
-            .strong()
-            .color(p.strong),
-    );
-    // 一番上は「読んでいる論文」（別のボタンにせず、メニューの 1 行にする）
-    let reading = reading_label(this);
-    ui.add_space(4.0);
-    theme::nav_heading(ui, "読む");
-    if theme::nav_item(ui, "\u{E0E6}", &reading, None, false)
-        .on_hover_text("論文を読む画面に戻ります（Esc）")
-        .clicked()
-    {
-        close(this, &ctx);
+    // 論文を読んでいる途中なら、一番上からその論文に戻れる
+    if this.borrow().paper_ref().is_some() {
+        let reading = reading_label(this);
+        if theme::nav_item(ui, "\u{E0E6}", &reading, None, false)
+            .on_hover_text("読んでいる論文に戻ります（Esc）")
+            .clicked()
+        {
+            close(this, &ctx);
+        }
+        ui.add_space(10.0);
     }
     let mut chosen = None;
-    let mut group = "";
-    for v in LibraryView::ALL {
-        if v.group() != group {
-            group = v.group();
-            theme::nav_heading(ui, group);
-        }
+    for v in LibraryView::ALL.into_iter().filter(|v| v.nav() == *v) {
         if theme::nav_item(
             ui,
             v.icon(),
-            v.label(),
+            v.nav_label(),
             view_count(this, v),
             view.nav() == v,
         )
@@ -342,6 +368,39 @@ pub fn set_view(this: &SharedRef, ctx: &egui::Context, v: LibraryView) {
         crate::lineage_view::refresh_list(ctx);
     }
     ctx.request_repaint();
+}
+
+/// 見出しの右の切り替え（「手元の論文」「共有」の中）。
+fn family_tabs(this: &SharedRef, ui: &mut egui::Ui, view: LibraryView) {
+    let family = view.siblings();
+    if family.is_empty() {
+        return;
+    }
+    let labels: Vec<(LibraryView, String)> = family
+        .iter()
+        .map(|v| {
+            let label = match view_count(this, *v).filter(|n| *n > 0) {
+                Some(n) => format!("{} {n}", v.label()),
+                None => v.label().to_string(),
+            };
+            (*v, label)
+        })
+        .collect();
+    let options: Vec<(LibraryView, &str)> = labels.iter().map(|(v, l)| (*v, l.as_str())).collect();
+    let mut picked = view;
+    ui.add_space(8.0);
+    if theme::segmented(ui, &mut picked, &options) {
+        set_view(this, ui.ctx(), picked);
+    }
+}
+
+fn tip(ui: &mut egui::Ui, key: &str, view: LibraryView, guided: bool) {
+    if guided || view.needs_tip() {
+        ui.scope(|ui| {
+            ui.set_max_width(ui.available_width().min(MAX_CONTENT_WIDTH));
+            theme::first_time_tip(ui, key, view.description(), guided);
+        });
+    }
 }
 
 /// スマホの切り替え（折り返して全部見せる。横にはみ出さない）。
@@ -579,6 +638,13 @@ pub fn refresh(this: &SharedRef, ctx: &egui::Context) {
 }
 
 /// ライブラリを論文グラフで開き、`id` の論文を出して選び、引用を広げる。
+/// 「論文を探す」を開いて、すぐ書けるようにする。
+pub fn open_search(this: &SharedRef, ctx: &egui::Context) {
+    open(this, ctx);
+    set_view(this, ctx, LibraryView::Search);
+    this.borrow_mut().library.focus_input = !dom::is_mobile();
+}
+
 /// 「LLM 連携」を開く（右上のボタン）。
 pub fn open_connect(this: &SharedRef, ctx: &egui::Context) {
     open(this, ctx);
@@ -1152,8 +1218,15 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
                 egui::ScrollArea::vertical()
                     .id_salt("library_nav_scroll")
                     .auto_shrink([false, false])
-                    .show(ui, |ui| sidebar(this, ui, &p, view));
+                    .show(ui, |ui| sidebar(this, ui, view));
             });
+        // 本文が区切り線にくっつかないように空ける
+        egui::Panel::left("library-gutter")
+            .resizable(false)
+            .exact_size(GUTTER)
+            .show_separator_line(false)
+            .frame(egui::Frame::NONE)
+            .show(ui, |_| {});
     }
     let view = this.borrow().library.view;
     // 見出し（現在地）と 1 行の説明。スマホは上の切り替えで今の場所が分かるので、見出しは出さず説明だけにする
@@ -1163,25 +1236,21 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
     if mobile {
         // 論文グラフの説明はグラフの下に出す（上に置くとグラフが低くなる。#116）
         if !compact && view != LibraryView::Graph {
-            theme::first_time_tip(ui, &tip_key, view.description(), guided);
+            tip(ui, &tip_key, view, guided);
         }
     } else {
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new("論文ライブラリ ›")
-                    .size(crate::theme::body())
-                    .color(p.weak),
-            );
-            ui.label(
-                RichText::new(format!("{} {}", view.icon(), view.label()))
+                RichText::new(format!("{} {}", view.icon(), view.nav().nav_label()))
                     .size(crate::theme::heading())
                     .strong()
                     .color(p.strong),
             );
+            family_tabs(this, ui, view);
         });
-        ui.add_space(8.0);
-        theme::first_time_tip(ui, &tip_key, view.description(), guided);
+        ui.add_space(10.0);
+        tip(ui, &tip_key, view, guided);
     }
     let (error, notice) = {
         let s = this.borrow();
@@ -1823,14 +1892,16 @@ fn search_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
         ui.add_space(6.0);
     }
     if l.prompt.is_empty() {
-        let guided = s.features.guided;
-        theme::first_time_tip(
-            ui,
-            "library.search-help",
-            "見つけた論文は「読む」で開き、「＋ 後で読む」で積み、「Sheaf」にまとめたり、その中の論文グラフで親子・引用を見て整理できます。\
-             「AI が上位を読む」を押すと、LLM が上位の論文の概要を読んで関連度と要点をまとめます。",
-            guided,
-        );
+        drop(s);
+        crate::paper_qr::received_card(this, ui, p);
+        if theme::subtle_button(ui, "\u{E10E} QR で論文を受け取る")
+            .on_hover_text(
+                "別の Yomu の「共有」→「QR で見せる」の QR を、カメラで続けて読みます。論文と、送った人のタグ・メモを受け取れます",
+            )
+            .clicked()
+        {
+            crate::qr_scan::start_paper(ui.ctx());
+        }
         return;
     }
     if l.making_queries {
@@ -2659,18 +2730,13 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
         crate::cleanup_view::page(this, ui, p, &[]);
         return;
     }
-    if theme::subtle_button(ui, "\u{E186} あまり読んでいない論文を整理…")
+    if theme::subtle_button(ui, "整理…")
         .on_hover_text("直近で開いた回数の少ない論文を一覧にして、まとめて外します")
         .clicked()
     {
         crate::cleanup_view::open(&ctx, crate::cleanup_view::Target::Visited);
     }
     let s = this.borrow();
-    ui.label(
-        RichText::new("開いたことのある論文です。「論文グラフに追加」で、ほかの論文の下などに入れて整理できます。")
-            .size(crate::theme::caption())
-            .color(p.weak),
-    );
     ui.add_space(6.0);
     let papers = match &s.papers {
         PapersStatus::Loaded(r) => &r.papers,
@@ -2686,75 +2752,78 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
     let l = &s.library;
     let tree_ids: HashSet<&str> = l.nodes.iter().map(|n| n.paper_id.as_str()).collect();
     let mut shown = 0;
+    let mut remove = None;
     for paper in papers {
         // PDF はツリーに入れられないので「📄 PDF」で扱う
         let Some(base) = openable_base_id(&paper.id) else {
             continue;
         };
         shown += 1;
-        theme::card(ui, |ui| {
-            let title = ui
-                .add(
-                    egui::Label::new(
-                        RichText::new(&paper.title)
-                            .size(crate::theme::body())
-                            .strong()
-                            .color(p.strong),
-                    )
-                    .sense(egui::Sense::click()),
+        let row = paper_reader_shared::mylib::MyLibraryItem {
+            paper_id: base.to_string(),
+            title: paper.title.clone(),
+            added_at: paper.last_opened_at,
+            ..Default::default()
+        };
+        crate::mylib_view::paper_card(this, ui, p, &row, "開いた日", |ui| {
+            crate::mylib_view::mine_button(ui, p, base, &paper.title, &[]);
+            if ui
+                .button("\u{E4D6} 公開する…")
+                .on_hover_text(
+                    "「共有された論文」に並べます。全員か、選んだ共有グループだけに公開できます",
                 )
-                .mark_button()
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            if title.clicked() {
-                actions.push(Action::Open(base.to_string()));
+                .clicked()
+            {
+                actions.push(Action::Publish(SharePut {
+                    kind: PublishKind::Paper,
+                    ref_id: base.to_string(),
+                    title: paper.title.clone(),
+                    authors: Vec::new(),
+                    note: String::new(),
+                    listed: true,
+                    groups: vec![],
+                    days: None,
+                    meta_only: false,
+                }));
+                ui.close();
             }
-            ui.label(
-                RichText::new(format!(
-                    "{}:{base}・{}",
-                    paper_reader_shared::paper_source_name(base),
-                    crate::app::format_time(paper.last_opened_at)
-                ))
-                .size(crate::theme::caption())
-                .color(p.text),
-            );
-            ui.horizontal_wrapped(|ui| {
-                if theme::primary_button(ui, "読む", true).clicked() {
-                    actions.push(Action::Open(base.to_string()));
+            if tree_ids.contains(base) {
+                ui.label(
+                    RichText::new("論文グラフにあります")
+                        .size(crate::theme::caption())
+                        .color(p.weak),
+                );
+            } else if let Some(parent) =
+                add_menu(ui, "論文グラフに追加 ▸", &l.nodes, &HashSet::new())
+            {
+                actions.push(Action::AddToTree(LibraryPut {
+                    paper_id: base.to_string(),
+                    parent_id: parent,
+                    title: paper.title.clone(),
+                    authors: Vec::new(),
+                    summary: String::new(),
+                    tree_id: 0,
+                }));
+            }
+            ui.separator();
+            for (label, hint, purge) in [
+                (
+                    "見た論文から外す",
+                    "一覧から外します。保存した本文と図は残ります",
+                    false,
+                ),
+                (
+                    "外して、保存した本文と図も消す",
+                    "次に開くときは、サイトから取り直します（図と本文は全員で共有しています）",
+                    true,
+                ),
+            ] {
+                let offer = paper.cached || !purge;
+                if offer && ui.button(label).on_hover_text(hint).clicked() {
+                    remove = Some((paper.id.clone(), purge));
+                    ui.close();
                 }
-                // #82: 見た論文をマイライブラリに登録する
-                crate::mylib_view::mine_button(ui, p, base, &paper.title, &[]);
-                if ui
-                    .button("\u{E4D6} 公開する…")
-                    .on_hover_text("「共有された論文」に並べます。全員か、選んだ共有グループだけに公開できます")
-                    .clicked()
-                {
-                    actions.push(Action::Publish(SharePut {
-                        kind: PublishKind::Paper,
-                        ref_id: base.to_string(),
-                        title: paper.title.clone(),
-                        authors: Vec::new(),
-                        note: String::new(),
-                        listed: true,
-                        groups: vec![],
-                        days: None,
-                        meta_only: false,
-                    }));
-                }
-                if tree_ids.contains(base) {
-                    theme::chip(ui, "論文グラフにあり", p.ok, p.ok.gamma_multiply(0.15));
-                } else if let Some(parent) =
-                    add_menu(ui, "＋ 論文グラフに追加 ▾", &l.nodes, &HashSet::new())
-                {
-                    actions.push(Action::AddToTree(LibraryPut {
-                        paper_id: base.to_string(),
-                        parent_id: parent,
-                        title: paper.title.clone(),
-                        authors: Vec::new(),
-                        summary: String::new(),
-                        tree_id: 0,
-                    }));
-                }
-            });
+            }
         });
         ui.add_space(6.0);
     }
@@ -2763,6 +2832,24 @@ fn visited_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut 
             RichText::new("まだ論文を開いていません（PDF は「\u{E23A} PDF」にあります）。")
                 .color(p.text),
         );
+    }
+    if let PapersStatus::Loaded(r) = &s.papers {
+        let c = &r.cache;
+        ui.label(
+            RichText::new(format!(
+                "この Mac に保存: 本文 {} 本（{}）・図 {} 枚（{}）",
+                c.papers,
+                crate::app::format_bytes(c.html_bytes),
+                c.assets,
+                crate::app::format_bytes(c.asset_bytes)
+            ))
+            .size(crate::theme::caption())
+            .color(p.weak),
+        );
+    }
+    drop(s);
+    if let Some((id, purge)) = remove {
+        state::delete_recent_paper(this, &ctx, id, purge);
     }
 }
 

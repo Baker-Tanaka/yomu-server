@@ -31,14 +31,12 @@ impl PaperReaderApp {
             }
             empty_explain(ui, &p, has_paper, self.is_mobile(), &features);
             if !has_paper {
-                // 論文を開く前は、後で読む論文と最近見た論文からすぐ開けるようにする
-                self.refresh_read_later_if_stale(ui.ctx());
-                if !self.shared.borrow().read_later.items.is_empty() {
-                    ui.add_space(10.0);
-                    self.read_later_list(ui, &p, Some(READ_LATER_PREVIEW));
-                }
                 ui.add_space(10.0);
-                self.recent_papers(ui, &p, Some(5));
+                ui.vertical_centered(|ui| {
+                    if theme::secondary_button(ui, "論文ライブラリを開く").clicked() {
+                        crate::library_view::open(&self.shared, ui.ctx());
+                    }
+                });
             }
             return;
         };

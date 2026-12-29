@@ -15,10 +15,8 @@ pub type HistoryStatus = Load<Vec<HistoryEntry>>;
 /// 履歴タブで表示する範囲。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum HistoryScope {
-    /// 見た論文の一覧
-    #[default]
-    Papers,
     /// 表示中の論文の単語・英文
+    #[default]
     ThisPaper,
     /// すべての論文の単語・英文
     AllPapers,
@@ -69,10 +67,6 @@ pub fn refresh_history(this: &SharedRef, ctx: &egui::Context) {
         let seq = s.history_seq.issue();
         let paper = match s.history_scope {
             // 見た論文の一覧は refresh_papers で読む
-            HistoryScope::Papers => {
-                s.papers_stale = true;
-                return;
-            }
             HistoryScope::ThisPaper => match s.paper_ref() {
                 Some((id, _)) => Some(id),
                 None => {

@@ -65,7 +65,6 @@ pub fn items(shared: &SharedRef, query: &str) -> Vec<Item<Command>> {
     for (tab, label) in [
         (Tab::Explain, "解説を表示"),
         (Tab::Paper, "この論文の要点・対訳・質問を表示"),
-        (Tab::Search, "検索を表示"),
         (Tab::History, "履歴を表示"),
         (Tab::Grammar, "文法項目を表示"),
         (Tab::Words, "単語帳を表示"),

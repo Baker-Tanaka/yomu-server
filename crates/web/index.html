@@ -28,8 +28,6 @@
   <!-- 実験モード（端末の LLM）の橋渡し。dist にコピーするだけで、実験モードをオンにしたときに wasm から import() する -->
   <link data-trunk rel="copy-file" href="assets/local_llm.js" />
   <link data-trunk rel="copy-file" href="assets/local_llm_worker.js" />
-  <!-- 不具合・要望のスクリーンショットと浮かぶボタン。機能が有効なときだけ wasm から import() する -->
-  <link data-trunk rel="copy-file" href="assets/feedback_fab.js" />
   <!-- ブラウザーの AI エージェント向けのツール（WebMCP。#111）。ブラウザーが WebMCP を持つときだけ wasm から import() する -->
   <link data-trunk rel="copy-file" href="assets/webmcp.js" />
   <!-- AI エージェントの動きの表示。webmcp.js が使うときだけ読み込む -->
@@ -72,8 +70,5 @@
       <canvas id="egui_canvas" role="application" aria-label="解説・論文ライブラリ"></canvas>
     </aside>
   </div>
-  <!-- どの画面からも不具合・要望を書けるボタン（feedback_fab.rs が出し入れする。ドラッグで動かせる） -->
-  <button id="feedback-fab" type="button" hidden aria-label="不具合・要望を書く（Issue にします）"
-          title="不具合・要望を書く（Issue にします。ドラッグで動かせます）">💬</button>
 </body>
 </html>

@@ -27,7 +27,6 @@ const ACTION_ATTR: &str = "data-action";
 /// 枠のボタン。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChromeAction {
-    Search,
     Library,
     Palette,
     Feedback,
@@ -47,7 +46,6 @@ pub enum ChromeAction {
 impl ChromeAction {
     fn parse(s: &str) -> Option<Self> {
         Some(match s {
-            "search" => Self::Search,
             "library" => Self::Library,
             "palette" => Self::Palette,
             "feedback" => Self::Feedback,
@@ -85,7 +83,6 @@ pub struct ChromeView {
     /// 本文に重ねる対訳がオンか
     pub translating: bool,
     pub llm: (LlmLevel, String, String),
-    pub search_active: bool,
     pub library_active: bool,
     pub palette: bool,
     pub feedback: bool,
@@ -131,7 +128,6 @@ const HEADER_HTML: &str = r#"
 
 const RIBBON_HTML: &str = r#"
 <div class="chrome-ribbon-top">
-  <button type="button" data-action="search" id="ribbon-search" title="論文を開く（URL・arXiv ID。キーワードは論文ライブラリで探します）・後で読む・PDF" aria-label="論文を開く"><span class="ph" aria-hidden="true">&#xE0E6;</span></button>
   <button type="button" data-action="library" id="ribbon-library" title="論文ライブラリ（探す・後で読む・Sheaf）" aria-label="論文ライブラリ"><span class="ph" aria-hidden="true">&#xE758;</span></button>
   <button type="button" data-action="palette" id="ribbon-palette" title="コマンドパレット（⌘K / Ctrl+K）: 操作・節・論文を文字で絞り込んで実行" aria-label="コマンドパレット"><span class="ph" aria-hidden="true">&#xE2D8;</span></button>
   <button type="button" data-action="feedback" id="ribbon-feedback" hidden title="不具合・要望を書く（自分のアカウントで Issue にします）" aria-label="不具合・要望を書く"><span class="ph" aria-hidden="true">&#xE16C;</span></button>
@@ -300,7 +296,6 @@ pub fn sync(view: &ChromeView) {
         }
         llm.set_title(&format!("{detail}\n押すと、つながりの確認と設定を開きます"));
     }
-    set_pressed("ribbon-search", view.search_active);
     set_pressed("ribbon-library", view.library_active);
     if let Some(p) = by_id("ribbon-palette") {
         set_hidden(&p, !view.palette);

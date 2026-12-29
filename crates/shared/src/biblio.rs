@@ -129,24 +129,6 @@ fn is_doi(s: &str) -> bool {
             .all(|c| c.is_ascii_graphic() && !matches!(c, '<' | '>' | '"' | '\\' | '`' | '{' | '}'))
 }
 
-/// 文章（PDF の 1 ページ目など）から最初の DOI を探す。
-pub fn find_doi(text: &str) -> Option<String> {
-    for (i, _) in text.match_indices("10.") {
-        // 「110.1」のような数の途中は見ない
-        if text[..i].ends_with(|c: char| c.is_ascii_digit() || c == '.') {
-            continue;
-        }
-        let end = text[i..]
-            .find(|c: char| c.is_whitespace() || !c.is_ascii())
-            .map_or(text.len(), |n| i + n);
-        let word = text[i..end].trim_end_matches(['.', ',', ';', ')', ']', ':']);
-        if let Some(d) = clean_doi(word) {
-            return Some(d);
-        }
-    }
-    None
-}
-
 /// `GET /api/doi?doi=`
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DoiQuery {
@@ -561,10 +543,6 @@ mod tests {
         ] {
             assert_eq!(clean_doi(s), None, "{s}");
         }
-        assert_eq!(
-            find_doi("Vol. 110.1/3, https://doi.org/10.14888/jjfpss.55.6_258. All").as_deref(),
-            Some("10.14888/jjfpss.55.6_258")
-        );
     }
 
     #[test]

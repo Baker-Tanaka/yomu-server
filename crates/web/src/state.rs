@@ -44,9 +44,7 @@ pub use paper::{
     PaperStatus, on_cite_action, open_by_id, open_paper, open_pdf, search, submit_input,
     trail_back, trail_jump,
 };
-pub use read_later::{
-    ReadLater, SearchView, add_read_later, refresh_read_later, remove_read_later,
-};
+pub use read_later::{ReadLater, add_read_later, refresh_read_later, remove_read_later};
 pub use selection::{
     DictAiPhase, DictStatus, clear_selection, fetch_dict_ai, look_up_word, on_paste, on_select,
     show_history_entry,
@@ -80,7 +78,6 @@ pub enum Tab {
     Explain,
     /// この論文の道具（要点・対訳・図表・請求項・質問・抄読会）
     Paper,
-    Search,
     History,
     Grammar,
     Words,
@@ -143,7 +140,6 @@ pub struct Shared {
     history_seq: RequestSeq,
     pub papers: PapersStatus,
     pub read_later: ReadLater,
-    pub search_view: SearchView,
     /// コマンドパレットで選んだ配色（次の描画で画面に反映する）
     pub requested_theme: Option<dom::ThemeChoice>,
     /// 表示中の論文の付箋
@@ -352,7 +348,7 @@ pub fn show_tab(this: &SharedRef, tab: Tab) {
         Tab::History => s.history_stale = true,
         Tab::Grammar => s.grammar_stale = true,
         // ほかの端末で積んだ分も出るように読み直す
-        Tab::Search | Tab::Explain => s.read_later.stale = true,
+        Tab::Explain => s.read_later.stale = true,
         Tab::Paper => {}
     }
 }

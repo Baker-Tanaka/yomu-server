@@ -1049,31 +1049,6 @@ pub const TEMPLATE_XML: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
 </lineage>
 "##;
 
-/// 論文の一覧から系統図の XML を作らせるプロンプト（論文グラフのツリーから。生成 AI に貼る）。
-pub fn prompt_for_papers(topic: &str, papers: &[(String, String)]) -> String {
-    let list = papers
-        .iter()
-        .map(|(id, title)| {
-            if id.is_empty() {
-                format!("- {title}")
-            } else {
-                format!("- {title}（{id}）")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let topic = if topic.trim().is_empty() {
-        "次の論文"
-    } else {
-        topic.trim()
-    };
-    format!(
-        "「{topic}」について、次の論文（と、系譜をつなぐのに要る主な先行研究）の系統図を XML で作ってください。\n\
-         各モデルの年・系統・印（テーマに合う言葉を決める）・後継関係を、論文の本文と著者の所属から調べ、分からない関係は inferred にするか書かないでください。\n\
-         出力は XML だけにしてください。\n\n{list}\n\n{SPEC}\n\nひな形:\n{TEMPLATE_XML}"
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1379,21 +1354,5 @@ mod tests {
         assert_eq!(LinkKind::parse("inferred"), Some(LinkKind::Inferred));
         assert_eq!(LinkKind::parse("reuse"), Some(LinkKind::Reuse));
         assert_eq!(LinkKind::parse("?"), None);
-    }
-
-    #[test]
-    fn the_prompt_carries_the_spec_and_the_papers() {
-        let p = prompt_for_papers(
-            "視覚ナビ",
-            &[
-                ("2306.14846".into(), "ViNT".into()),
-                (String::new(), "X".into()),
-            ],
-        );
-        assert!(p.contains("「視覚ナビ」"));
-        assert!(p.contains("- ViNT（2306.14846）"));
-        assert!(p.contains("- X\n"));
-        assert!(p.contains("<lineage"));
-        assert!(p.contains("<marks>"));
     }
 }

@@ -5,16 +5,6 @@ use paper_reader_shared::ReadLaterItem;
 
 use super::SharedRef;
 
-/// 「論文」タブ（もとの検索タブ）の中の切り替え。キーワードの検索は論文ライブラリだけにした（#87）。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum SearchView {
-    /// 後で読む論文
-    #[default]
-    Later,
-    /// アップロードした PDF
-    Pdf,
-}
-
 /// 後で読む論文。保存の正はサーバーで、操作は先に画面へ反映してから読み直して合わせる。
 #[derive(Debug, Clone, Default)]
 pub struct ReadLater {

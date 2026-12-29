@@ -28,23 +28,9 @@ const ITEM_TAGS_FOLDED: usize = 4;
 /// 読み込みに失敗したら、この時間（ミリ秒）は読み直さない（毎フレーム要求を出し続けないように）
 const RETRY_MS: f64 = 10_000.0;
 
-/// マイライブラリのタブ（#105）。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum MineTab {
-    /// 登録したすべての論文・記事
-    #[default]
-    All,
-    /// 入っている共有グループに公開された論文（グループで絞る）
-    Groups,
-    /// 生成 AI から取り込んだ論文（取り込みのまとまりで絞る）
-    Ai,
-}
-
 #[derive(Default)]
 struct MyLib {
     /// 見ているタブ（#105）と、タブの中の絞り込み（グループ・取り込みのまとまり）
-    tab: MineTab,
-    group_pick: Option<i64>,
     batch_pick: Option<(String, String)>,
     data: Option<MyLibraryResponse>,
     loading: bool,
@@ -734,7 +720,7 @@ fn status(ui: &mut egui::Ui, p: &Palette) -> Option<MyLibraryResponse> {
     data
 }
 
-/// 「⭐ マイライブラリ」: タブ（すべて・共有グループ・AI から取り込み。#105）で分けて見る。
+/// 「⭐ マイライブラリ」: タグ・AI の取り込みで絞る。
 pub fn mine_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, host: &mut dyn PageHost) {
     ensure_loaded(ui.ctx());
     let Some(data) = status(ui, p) else {
@@ -744,200 +730,33 @@ pub fn mine_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, host: &mut dy
         cleanup_view::page(this, ui, p, &data.items);
         return;
     }
-    let mut tab = with(|m| m.tab);
-    theme::segmented(
-        ui,
-        &mut tab,
-        &[
-            (MineTab::All, "すべて"),
-            (MineTab::Groups, "\u{E68E} 共有グループ"),
-            (MineTab::Ai, "\u{E6A2} AI から取り込み"),
-        ],
-    );
-    with(|m| m.tab = tab);
-    ui.add_space(8.0);
-    match tab {
-        MineTab::All => all_tab(this, ui, p, &data, host),
-        MineTab::Groups => groups_tab(this, ui, p),
-        MineTab::Ai => ai_tab(this, ui, p, &data),
-    }
+    all_tab(this, ui, p, &data, host);
 }
 
-/// 絞り込みのチップ（押した方を選ぶ）。
-fn pick_chip(ui: &mut egui::Ui, p: &Palette, label: &str, on: bool) -> bool {
-    toggle_chip(ui, p, label, on).clicked()
-}
-
-/// 「✨ AI から取り込み」: 取り込んだ論文を、取り込みのまとまり（AI・調べもの）で絞る。
-fn ai_tab(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, data: &MyLibraryResponse) {
-    use paper_reader_shared::listing::{in_batch, origin_batches};
-    let batches = origin_batches(&data.origins);
-    if batches.is_empty() {
-        ui.label(
-            RichText::new("生成 AI から取り込んだ論文はまだありません。Sheaf の下書きを反映するか、右上の「LLM 連携」からファイルで取り込むと、ここに出ます。")
-                .color(p.text),
-        );
-        return;
+/// AI の取り込み（だれが・何を調べたか）で絞る。取り込んだものが無ければ出さない。
+fn batch_filter(ui: &mut egui::Ui, data: &MyLibraryResponse) -> Option<(String, String)> {
+    let batches = paper_reader_shared::listing::origin_batches(&data.origins);
+    let mut pick = with(|m| m.batch_pick.clone())
+        .filter(|(a, b)| batches.iter().any(|x| &x.ai == a && &x.purpose == b));
+    if !batches.is_empty() {
+        let label = pick
+            .as_ref()
+            .map_or("AI の取り込みで絞る".to_string(), |(a, b)| {
+                format!("{a}・{b}")
+            });
+        egui::ComboBox::from_id_salt("mine_batch")
+            .selected_text(paper_reader_shared::note::note_preview(&label, 30))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut pick, None, "すべて");
+                for b in &batches {
+                    let value = Some((b.ai.clone(), b.purpose.clone()));
+                    let text = format!("{} {}", b.label(), b.count);
+                    ui.selectable_value(&mut pick, value, text);
+                }
+            });
     }
-    let mut pick = with(|m| m.batch_pick.clone());
-    if pick
-        .as_ref()
-        .is_some_and(|(a, b)| !batches.iter().any(|x| &x.ai == a && &x.purpose == b))
-    {
-        pick = None;
-    }
-    ui.horizontal_wrapped(|ui| {
-        ui.label(
-            RichText::new("取り込み:")
-                .size(crate::theme::caption())
-                .color(p.weak),
-        );
-        if pick_chip(ui, p, "すべて", pick.is_none()) {
-            pick = None;
-        }
-        for b in &batches {
-            let on = pick
-                .as_ref()
-                .is_some_and(|(a, pu)| *a == b.ai && *pu == b.purpose);
-            if pick_chip(ui, p, &format!("\u{E6A2} {} {}", b.label(), b.count), on) {
-                pick = Some((b.ai.clone(), b.purpose.clone()));
-            }
-        }
-    });
     with(|m| m.batch_pick = pick.clone());
-    let query = crate::list_search::field(ui, p, "mine_ai", "題名・著者・タグ・メモで探す");
-    let wanted = pick.as_ref().map(|(a, b)| (a.as_str(), b.as_str()));
-    let all: Vec<&MyLibraryItem> = data
-        .items
-        .iter()
-        .filter(|i| in_batch(&origins_of(data, &i.paper_id), wanted))
-        .collect();
-    let items: Vec<&MyLibraryItem> = all
-        .iter()
-        .copied()
-        .filter(|i| item_matches(data, i, &query))
-        .collect();
-    crate::list_search::count_label(ui, p, items.len(), all.len());
-    for item in items {
-        item_card(this, ui, p, item);
-        ui.add_space(6.0);
-    }
-}
-
-/// 「👪 共有グループ」: 入っている共有グループに公開された論文を、グループで絞る。
-fn groups_tab(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
-    use paper_reader_shared::listing::{in_group, matches_query};
-    use paper_reader_shared::publish::PublishKind;
-    crate::members_view::ensure_groups(ui.ctx());
-    let groups = crate::members_view::cached_groups();
-    if groups.is_empty() {
-        ui.label(
-            RichText::new("入っている共有グループはありません。グループに入ると、グループに公開された論文がここに並びます。")
-                .color(p.text),
-        );
-        return;
-    }
-    let mut pick = with(|m| m.group_pick).filter(|g| groups.iter().any(|x| x.id == *g));
-    ui.horizontal_wrapped(|ui| {
-        ui.label(
-            RichText::new("グループ:")
-                .size(crate::theme::caption())
-                .color(p.weak),
-        );
-        if pick_chip(ui, p, "すべてのグループ", pick.is_none()) {
-            pick = None;
-        }
-        for g in &groups {
-            if pick_chip(ui, p, &format!("\u{E68E} {}", g.name), pick == Some(g.id)) {
-                pick = Some(g.id);
-            }
-        }
-    });
-    with(|m| m.group_pick = pick);
-    if let Some(g) = pick
-        && theme::subtle_button(ui, "\u{E68E} このグループの画面（リンク集など）").clicked()
-    {
-        crate::groups_view::open_group(this, ui.ctx(), g);
-    }
-    let query = crate::list_search::field(
-        ui,
-        p,
-        "mine_groups",
-        "題名・著者・公開した人・ひとことで探す",
-    );
-    let all: Vec<_> = this
-        .borrow()
-        .library
-        .shares
-        .iter()
-        .filter(|e| e.listed && in_group(&e.group_ids, pick))
-        .cloned()
-        .collect();
-    let entries: Vec<_> = all
-        .iter()
-        .filter(|e| {
-            let authors = e.authors.join(" ");
-            let groups = e.groups.join(" ");
-            matches_query(
-                &[&e.title, &authors, &e.owner, &e.note, &e.ref_id, &groups],
-                &query,
-            )
-        })
-        .collect();
-    crate::list_search::count_label(ui, p, entries.len(), all.len());
-    if all.is_empty() {
-        ui.label(
-            RichText::new(
-                "まだありません。論文の「\u{E4D6} 公開する…」で範囲にグループを選ぶと、ここに並びます",
-            )
-            .size(crate::theme::caption())
-            .color(p.weak),
-        );
-    }
-    for e in entries {
-        theme::card(ui, |ui| {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(&e.title)
-                        .size(crate::theme::body())
-                        .strong()
-                        .color(p.strong),
-                )
-                .wrap(),
-            );
-            let mut meta = format!("{}・{}", e.owner, crate::app::format_time(e.created_at));
-            if !e.note.is_empty() {
-                meta = format!("{meta}・{}", e.note);
-            }
-            ui.label(
-                RichText::new(meta)
-                    .size(crate::theme::caption())
-                    .color(p.weak),
-            );
-            ui.horizontal_wrapped(|ui| {
-                for g in &e.groups {
-                    theme::chip(ui, &format!("\u{E68E} {g}"), p.accent, p.accent_soft);
-                }
-            });
-            let key = share_key(e);
-            tag_row(ui, p, &key);
-            ui.horizontal_wrapped(|ui| {
-                let can_open = crate::library_view::can_open_shared(e);
-                if theme::primary_button(ui, "読む", can_open).clicked() {
-                    match e.kind {
-                        PublishKind::Pdf => {
-                            crate::library_view::open_shared_pdf(this, ui.ctx(), e.ref_id.clone());
-                        }
-                        _ => state::open_by_id(this, ui.ctx(), &e.ref_id),
-                    }
-                }
-                if e.kind == PublishKind::Paper {
-                    mine_button(ui, p, &e.ref_id, &e.title, &e.authors);
-                }
-            });
-        });
-        ui.add_space(6.0);
-    }
+    pick
 }
 
 /// 文字での絞り込み（題名・著者・タグ・ID・URL・メモ）。
@@ -951,7 +770,7 @@ fn item_matches(data: &MyLibraryResponse, i: &MyLibraryItem, query: &str) -> boo
     )
 }
 
-/// 「すべて」: 登録した論文（タグで絞れる）。
+/// 登録した論文（文字・タグ・取り込みで絞れる）。
 fn all_tab(
     this: &SharedRef,
     ui: &mut egui::Ui,
@@ -977,8 +796,10 @@ fn all_tab(
     let query = crate::list_search::field(ui, p, "mine", "題名・著者・タグ・メモで探す");
     ui.add_space(2.0);
     // 一覧に足す・受け渡す・減らす操作は、1 行にまとめる
+    let mut batch = None;
     ui.horizontal_wrapped(|ui| {
         article_button(ui);
+        batch = batch_filter(ui, &data);
         let one_tag = with(|m| (m.filter.len() == 1).then(|| m.filter[0].clone()));
         crate::biblio_view::exchange_menu(ui, p, one_tag.as_deref());
         if theme::subtle_button(ui, "タグの説明")
@@ -1005,6 +826,13 @@ fn all_tab(
         .items
         .iter()
         .filter(|i| has_all_tags(&tags_of(&data, &i.paper_id), &filter))
+        .filter(|i| {
+            let wanted = batch
+                .as_ref()
+                .map(|(a, b): &(String, String)| (a.as_str(), b.as_str()));
+            wanted.is_none()
+                || paper_reader_shared::listing::in_batch(&origins_of(&data, &i.paper_id), wanted)
+        })
         .filter(|i| item_matches(&data, i, &query))
         .collect();
     crate::list_search::count_label(ui, p, items.len(), data.items.len());

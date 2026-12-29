@@ -264,54 +264,6 @@ pub fn element_label(i: usize) -> String {
     }
 }
 
-/// 特許・公開の番号（例: `US10123456B2`・`JP2020123456A`・`WO2020/123456`・`特開2020-123456`）を
-/// Google Patents の番号にそろえる。番号でなければ None。
-pub fn patent_number(input: &str) -> Option<String> {
-    let s = half_width(input.trim());
-    let digits = |t: &str| -> String { t.chars().filter(char::is_ascii_digit).collect() };
-    for (prefix, kind) in [
-        ("特開", "A"),
-        ("特表", "A"),
-        ("特許第", "B2"),
-        ("特許", "B2"),
-    ] {
-        if let Some(rest) = s.strip_prefix(prefix) {
-            let rest = rest.trim().trim_end_matches('号');
-            let ok = rest
-                .chars()
-                .all(|c| c.is_ascii_digit() || matches!(c, '-' | ' '));
-            let d = digits(rest);
-            return (ok && (6..=11).contains(&d.len())).then(|| format!("JP{d}{kind}"));
-        }
-    }
-    let up: String = s
-        .to_ascii_uppercase()
-        .chars()
-        .filter(|c| !matches!(c, ' ' | '-' | '/' | ','))
-        .collect();
-    let country = up.get(..2)?;
-    if ![
-        "US", "JP", "WO", "EP", "CN", "KR", "DE", "GB", "FR", "TW", "CA",
-    ]
-    .contains(&country)
-    {
-        return None;
-    }
-    let rest = &up[2..];
-    let n = rest.chars().take_while(char::is_ascii_digit).count();
-    let kind = &rest[n..];
-    let ok = (6..=13).contains(&n)
-        && kind.len() <= 2
-        && (kind.is_empty() || kind.starts_with(|c: char| c.is_ascii_uppercase()))
-        && kind.chars().skip(1).all(|c| c.is_ascii_digit());
-    ok.then_some(up)
-}
-
-/// 番号のページ（Google Patents）。
-pub fn patent_url(number: &str) -> String {
-    format!("https://patents.google.com/patent/{number}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,26 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn recognizes_patent_numbers() {
-        for (s, want) in [
-            ("US 10,123,456 B2", "US10123456B2"),
-            ("特開２０２０-１２３４５６", "JP2020123456A"),
-            ("特許第6123456号", "JP6123456B2"),
-            ("WO2020/123456", "WO2020123456"),
-            ("JP2020-123456A", "JP2020123456A"),
-        ] {
-            assert_eq!(patent_number(s).as_deref(), Some(want), "{s}");
-        }
-        for s in [
-            "1706.03762",
-            "US economy",
-            "全固体電池",
-            "JP",
-            "10.1038/nature14539",
-            "EPIC123456",
-        ] {
-            assert_eq!(patent_number(s), None, "{s}");
-        }
+    fn elements_are_labelled_like_columns() {
         assert_eq!(
             (element_label(0), element_label(27)),
             ("A".into(), "AB".into())

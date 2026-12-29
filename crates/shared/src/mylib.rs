@@ -23,7 +23,7 @@ pub const MAX_TAGGED_ITEMS: usize = 5_000;
 pub const MAX_TAG_NOTES: usize = 1_000;
 
 /// マイライブラリの 1 件。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MyLibraryItem {
     /// 論文は版なしの ID、ネット記事（#79）は [`article_key`]
     pub paper_id: String,

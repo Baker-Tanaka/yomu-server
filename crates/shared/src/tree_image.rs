@@ -3,27 +3,7 @@
 
 use std::collections::HashSet;
 
-use crate::library::{LibraryNode, descendants, tree_order};
-
-/// 画像の 1 行（1 論文）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Line {
-    /// 字下げの段
-    pub depth: usize,
-    /// 行頭の印（○ ● ↳ 📎 など。論文ツリーは空）
-    pub mark: &'static str,
-    /// 題名（長すぎるものは切って … を付ける）
-    pub title: String,
-    /// 下に小さく出す補足（arXiv ID など）
-    pub note: String,
-    /// 選んだ論文・いま読んでいる論文（強調する）
-    pub strong: bool,
-    /// 選んだ論文の枝の外（薄くする）
-    pub dimmed: bool,
-}
-
-/// 画像の 1 行の題名の上限（文字数）
-pub const TITLE_CHARS: usize = 60;
+use crate::library::{LibraryNode, descendants};
 
 /// `id` の枝（自分・祖先・子孫）。選んだ論文以外を薄くするときに、薄くしない論文の集まり。
 pub fn branch_of(nodes: &[LibraryNode], id: &str) -> HashSet<String> {
@@ -41,27 +21,6 @@ pub fn branch_of(nodes: &[LibraryNode], id: &str) -> HashSet<String> {
         cur = parent;
     }
     out
-}
-
-/// 論文ツリーの行。`focus` があれば、その枝の外の論文を薄くする。
-pub fn library_lines(nodes: &[LibraryNode], focus: Option<&str>) -> Vec<Line> {
-    // ツリーに無い論文を選んでいた（外した後など）なら、選んでいないのと同じ
-    let focus = focus.filter(|f| nodes.iter().any(|n| n.paper_id == *f));
-    let branch = focus.map(|f| branch_of(nodes, f));
-    tree_order(nodes)
-        .into_iter()
-        .map(|(i, depth)| {
-            let n = &nodes[i];
-            Line {
-                depth,
-                mark: "",
-                title: clip_title(&n.title, TITLE_CHARS),
-                note: format!("arXiv:{}", n.paper_id),
-                strong: focus == Some(n.paper_id.as_str()),
-                dimmed: branch.as_ref().is_some_and(|b| !b.contains(&n.paper_id)),
-            }
-        })
-        .collect()
 }
 
 /// 題名を `max` 文字までにする（前後の空白を除き、超えたら … を付ける）。
@@ -124,48 +83,6 @@ mod tests {
     fn branch_of_unknown_id_is_just_itself() {
         let b = branch_of(&sample(), "zz");
         assert_eq!(b.len(), 1);
-    }
-
-    #[test]
-    fn library_lines_without_focus_dims_nothing() {
-        let lines = library_lines(&sample(), None);
-        let order: Vec<(&str, usize)> = lines.iter().map(|l| (l.note.as_str(), l.depth)).collect();
-        assert_eq!(
-            order,
-            vec![
-                ("arXiv:a", 0),
-                ("arXiv:b", 1),
-                ("arXiv:c", 2),
-                ("arXiv:e", 1),
-                ("arXiv:d", 0)
-            ]
-        );
-        assert!(lines.iter().all(|l| !l.dimmed && !l.strong));
-        assert_eq!(lines[0].title, "Title a");
-    }
-
-    #[test]
-    fn library_lines_with_focus_dims_outside_the_branch() {
-        let lines = library_lines(&sample(), Some("b"));
-        let dimmed: Vec<&str> = lines
-            .iter()
-            .filter(|l| l.dimmed)
-            .map(|l| l.note.as_str())
-            .collect();
-        assert_eq!(dimmed, vec!["arXiv:e", "arXiv:d"]);
-        let strong: Vec<&str> = lines
-            .iter()
-            .filter(|l| l.strong)
-            .map(|l| l.note.as_str())
-            .collect();
-        assert_eq!(strong, vec!["arXiv:b"]);
-    }
-
-    #[test]
-    fn library_lines_with_stale_focus_dims_nothing() {
-        // 選んでいた論文をツリーから外した後
-        let lines = library_lines(&sample(), Some("gone"));
-        assert!(lines.iter().all(|l| !l.dimmed && !l.strong));
     }
 
     #[test]

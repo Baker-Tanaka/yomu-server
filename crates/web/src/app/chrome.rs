@@ -6,7 +6,7 @@ use paper_reader_shared::chrome::{PaperKind, header_model};
 
 use super::{HealthStatus, PaperReaderApp as App};
 use crate::app_chrome::{self, ChromeAction, ChromeView, LlmLevel};
-use crate::state::{self, Tab};
+use crate::state;
 use crate::theme;
 
 /// ヘッダーから開いたメニュー。
@@ -71,13 +71,6 @@ impl App {
     fn chrome_action(&mut self, ctx: &egui::Context, action: ChromeAction) {
         let library_open = self.shared.borrow().library.open;
         match action {
-            ChromeAction::Search => {
-                if library_open {
-                    crate::library_view::close(&self.shared, ctx);
-                }
-                state::show_tab(&self.shared, Tab::Search);
-                self.focus_input = true;
-            }
             ChromeAction::Library => {
                 if library_open {
                     crate::library_view::close(&self.shared, ctx);
@@ -155,7 +148,6 @@ impl App {
             bookmark_set: s.bookmark.is_some(),
             translating: crate::hover_translate::is_on(),
             llm: llm_summary(&s.health),
-            search_active: !library_open && s.tab == Tab::Search,
             library_active: library_open,
             palette: self.open_palette.is_some(),
             feedback: matches!(&s.health, HealthStatus::Ok(h) if h.feedback),

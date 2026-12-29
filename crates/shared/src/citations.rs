@@ -416,14 +416,6 @@ impl ForceLayout {
         }
     }
 
-    /// 原点からいちばん遠い点までの距離。
-    pub fn extent(&self) -> f32 {
-        self.pos
-            .iter()
-            .map(|&(x, y)| (x * x + y * y).sqrt())
-            .fold(0.0_f32, f32::max)
-    }
-
     /// 1 回動かす。止まっていれば何もしない。
     pub fn step(&mut self) {
         if self.settled() {
@@ -725,8 +717,6 @@ mod tests {
         assert!(dist(f.pos[2], f.pos[1]) > 1.0);
         f.reheat(0.5);
         assert!(!f.settled());
-        let empty = ForceLayout::new(Vec::new(), &[]);
-        assert_eq!(empty.extent(), 0.0);
     }
 
     #[test]

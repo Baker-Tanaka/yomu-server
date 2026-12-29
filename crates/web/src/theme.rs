@@ -213,6 +213,8 @@ pub fn set_mobile(ctx: &egui::Context, mobile: bool) {
             sp.icon_width_inner = 9.0;
         }
         sp.interact_size.y = design::min_touch(mobile);
+        // 説明の吹き出しが、スマホの画面からはみ出さない幅
+        sp.tooltip_width = if mobile { 300.0 } else { 420.0 };
         apply_text_styles(style, mobile);
     });
 }

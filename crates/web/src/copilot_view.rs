@@ -133,12 +133,10 @@ pub fn register(ui: &mut egui::Ui, p: &Palette) {
 
 /// Sheaf の「AI に頼む」に出すボタン（登録していなければ出さない）。
 pub fn button(ui: &mut egui::Ui, info: &SheafInfo, d: &SheafDetail, ready: bool) {
-    if !account(ui.ctx()).registered {
+    if !ready || !account(ui.ctx()).registered {
         return;
     }
-    if ui
-        .add_enabled_ui(ready, |ui| theme::secondary_button(ui, "Copilot に任せる…"))
-        .inner
+    if theme::secondary_button(ui, "Copilot に任せる…")
         .on_hover_text("新しい論文も arXiv から探します。送る前に、送る内容を確かめます")
         .clicked()
     {

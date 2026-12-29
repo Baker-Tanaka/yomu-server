@@ -226,7 +226,7 @@ impl LibraryView {
             LibraryView::Sheaves
             | LibraryView::Research
             | LibraryView::Graph
-            | LibraryView::Ask => "テーマ",
+            | LibraryView::Ask => "Sheaf",
             LibraryView::Search
             | LibraryView::Mine
             | LibraryView::Tags
@@ -593,6 +593,10 @@ pub fn open(this: &SharedRef, ctx: &egui::Context) {
 }
 
 pub fn close(this: &SharedRef, ctx: &egui::Context) {
+    // LLM 連携はライブラリの外から開く画面。次に「論文ライブラリ」を開いたときは、ホームから始める
+    if this.borrow().library.view == LibraryView::Connect {
+        this.borrow_mut().library.view = LibraryView::Home;
+    }
     this.borrow_mut().library.open = false;
     dom::set_library_open(false);
     ctx.request_repaint();
@@ -1189,18 +1193,23 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
             }
             ui.add_space(6.0);
             ui.label(
-                RichText::new("\u{E758} 論文ライブラリ")
-                    // 「戻る」と 💬 の間の 1 行に収める
-                    .size(theme::with_text_scale_up_to(1.0, theme::title))
-                    .strong()
-                    .color(p.strong),
+                RichText::new(if view == LibraryView::Connect {
+                    format!("{} {}", view.icon(), view.label())
+                } else {
+                    "\u{E758} 論文ライブラリ".into()
+                })
+                // 「戻る」と 💬 の間の 1 行に収める
+                .size(theme::with_text_scale_up_to(1.0, theme::title))
+                .strong()
+                .color(p.strong),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 host.feedback_button(ui);
             });
         });
         ui.add_space(6.0);
-        if !compact {
+        // LLM 連携は切り替えのどこにも入らない（読む画面の上から直接開く）
+        if !compact && view != LibraryView::Connect {
             mobile_nav(this, ui, &p, view);
             ui.add_space(6.0);
         }

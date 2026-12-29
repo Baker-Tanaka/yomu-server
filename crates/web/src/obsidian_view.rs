@@ -58,11 +58,10 @@ pub fn buttons(ui: &mut egui::Ui, info: &SheafInfo, d: &SheafDetail) {
     } else {
         "このブラウザーは保管庫に直接書けないので、ZIP で保存します。保管庫のフォルダに展開してください"
     };
-    let clicked = ui
-        .add_enabled_ui(!busy, |ui| theme::subtle_button(ui, "Obsidian に書き出す"))
-        .inner
+    let clicked = theme::subtle_button(ui, "Obsidian に書き出す")
         .on_hover_text(hint)
-        .clicked();
+        .clicked()
+        && !busy;
     let again = direct
         && with(|s| s.done.as_ref().is_some_and(|x| x.0 == info.id))
         && theme::quiet_button(ui, "別の保管庫に").clicked();

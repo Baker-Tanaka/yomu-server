@@ -18,6 +18,8 @@ use crate::webmcp::Status;
 const FLAG_URL: &str = "chrome://flags/#enable-webmcp-testing";
 /// 名前の列の幅
 const NAME_WIDTH: f32 = 190.0;
+/// これより狭ければ、縦に積む
+const NARROW: f32 = 520.0;
 
 /// 一覧の行。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,7 +110,7 @@ fn row(
     action: Option<&str>,
 ) -> bool {
     let mut clicked = false;
-    let narrow = ui.available_width() < 520.0;
+    let narrow = ui.available_width() < NARROW;
     ui.add_space(12.0);
     ui.horizontal(|ui| {
         let text = |ui: &mut egui::Ui| {
@@ -255,21 +257,20 @@ fn boundary(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         return;
     }
     let mut prefs = s.prefs;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        say(ui, p, "外の AI に見せるのは、任せた Sheaf の");
+    let choose = |ui: &mut egui::Ui, scope: &mut AgentScope| {
         egui::ComboBox::from_id_salt("agent_scope")
-            .selected_text(prefs.scope.label())
+            .selected_text(scope.label())
             .show_ui(ui, |ui| {
                 for v in AgentScope::ALL {
                     if v <= s.policy.max_scope {
-                        ui.selectable_value(&mut prefs.scope, v, v.label())
+                        ui.selectable_value(scope, v, v.label())
                             .on_hover_text(v.hint());
                     }
                 }
             });
-        say(ui, p, "です。社外秘の論文は、いつも見せません。");
-        let label = if prefs.paused {
+    };
+    let pause = |ui: &mut egui::Ui, paused: &mut bool| {
+        let label = if *paused {
             "再開する"
         } else {
             "いったん止める"
@@ -278,9 +279,29 @@ fn boundary(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
             .on_hover_text("止めているあいだは、外の AI からの呼び出しをすべて断ります")
             .clicked()
         {
-            prefs.paused = !prefs.paused;
+            *paused = !*paused;
         }
-    });
+    };
+    if ui.available_width() < NARROW {
+        // 狭い画面では、文の途中に選択を挟むと行がそろわない
+        say(
+            ui,
+            p,
+            "任せた Sheaf のうち、外の AI に見せるもの。社外秘の論文は、いつも見せません。",
+        );
+        ui.horizontal(|ui| {
+            choose(ui, &mut prefs.scope);
+            pause(ui, &mut prefs.paused);
+        });
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            say(ui, p, "外の AI に見せるのは、任せた Sheaf の");
+            choose(ui, &mut prefs.scope);
+            say(ui, p, "です。社外秘の論文は、いつも見せません。");
+            pause(ui, &mut prefs.paused);
+        });
+    }
     if prefs.paused {
         ui.label(
             RichText::new("いまは止めています")

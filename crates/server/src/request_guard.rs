@@ -16,8 +16,9 @@ use crate::AppState;
 /// `SERVER_HOSTNAMES` の既定（Mac 上と tailscale serve の `*.ts.net`）
 pub const DEFAULT_SERVER_HOSTNAMES: &str = "localhost,127.0.0.1,[::1],*.ts.net";
 
-/// 付ける CSP。script-src は wasm（画面と PDF の描画の Worker）・WebLLM の確認が要るので、今は絞らない
-const CSP: &str = "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'";
+/// 付ける CSP。スクリプトと通信の先を、このサーバーだけにする（画面は外へ直接つながない。もし XSS があっても、
+/// 外のスクリプトを読み込めず、読んだものを外へ送りにくい）。wasm・起動のインラインのスクリプト・WebLLM のために inline と eval は残す
+const CSP: &str = "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; connect-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'";
 
 /// `SERVER_HOSTNAMES` を読む（カンマ区切り。`*.example.com` はそのサブドメイン、`*` はすべて）。
 pub fn parse_hostnames(s: &str) -> Vec<String> {

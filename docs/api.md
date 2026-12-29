@@ -27,7 +27,7 @@
 
 - `GET /api/auth/me` → `{ user: { id, name, admin } | null, setup_required }`（`setup_required` は利用者が 1 人もいないとき true）
 - `POST /api/auth/login` body: `{ name, password }` → `/api/auth/me` と同じ形と Cookie。違えば 401。
-  同じ利用者名で 5 回続けて失敗すると 1 分間はログインできない（401）。照合（PBKDF2）の前に失敗 1 回分を数え、成功したら消すので、
+  同じ送信元から同じ利用者名で 5 回続けて失敗すると 1 分間はログインできない（401）。照合（PBKDF2）の前に失敗 1 回分を数え、成功したら消すので、
   並列に大量に送っても照合まで進むのは 5 件まで。失敗を覚える利用者名は 1 万件までで、いっぱいのあいだは新しい名前のログインを 503 で断る
   （古い記録を追い出すと、狙った名前の記録も消せてしまうため）
 - `POST /api/auth/logout` → セッションを消し、Cookie を消す
@@ -53,7 +53,7 @@
 
 - `GET /api/pdfs` → `{ items: [{ id, title, filename, size, created_at, last_opened_at, share_key }], used_bytes, store_max_bytes, file_max_bytes }`（最近開いた順、500 件まで。`used_bytes` は全員の中身の合計で、同じファイルは 1 回だけ数える。`share_key` は中身の SHA-256 の 16 進 64 桁）
 - `POST /api/pdfs?name=<ファイル名>` 本文に PDF の中身をそのまま（`Content-Type: application/pdf`）→ 保存した 1 件
-  - 先頭 1KB に `%PDF-` が無ければ 400。1 つ `PDF_MAX_MB`（既定 50）まで、全員の合計 `PDF_STORE_MAX_MB`（既定 2048）まで（超えたら 400）
+  - 先頭 1KB に `%PDF-` が無ければ 400。1 つ `PDF_MAX_MB`（既定 50）まで、全員の合計 `PDF_STORE_MAX_MB`（既定 2048）まで。利用者が 2 人以上なら 1 人はその半分まで（超えたら 400）
   - 同じ人が同じファイル（sha256 が同じ）を上げたら、前のものを返す。ほかの人が同じファイルを持っていれば中身は増やさない（上限にも数えない）。題名はファイル名から拡張子を除いたもの
 - `GET /api/pdfs/<id>/file` → PDF の中身（`Content-Security-Policy: sandbox`、`nosniff`。開いた時刻を記録する）
 - `POST /api/pdfs/<id>` body: `{ title }` → 題名を変えた 1 件（200 文字まで）
@@ -166,7 +166,7 @@
   - 開いた論文の記録（paper_visits）。同じ論文の版違い（`2509.19480` と `2509.19480v1`）は 1 件にまとめる
   - `recent_opens` は直近 7・30・90 日に開いた回数（日本時間の日ごとに数える。#118）。`?all=true` なら古いものまで 5,000 件（ふだんは 300 件）
 - `POST /api/papers/delete` body: `{ ids: [論文 ID], purge? }` → `{ deleted }`（選んだ論文をまとめて外す。1,000 件まで。1 つでも失敗したら何も外さない。中身は下の DELETE と同じ。#118）
-- `DELETE /api/papers?id=<論文 ID>&purge=<true|false>` → 204（版違いも含めて外す。付箋も消す。purge なら本文と図のキャッシュも消す。単語・英文の履歴は残す）
+- `DELETE /api/papers?id=<論文 ID>&purge=<true|false>` → 204（版違いも含めて外す。付箋も消す。purge なら、ほかに見ている人がいないときだけ本文と図のキャッシュも消す。単語・英文の履歴は残す）
 - `GET /api/read-later` → `{ items: [{ id, title, authors, added_at }] }`（後で読む論文。後から積んだ順）
 - `PUT /api/read-later` body: `{ paper_id, title, authors }` → 204（一番上に積む。すでにあれば積み直す。版なしの論文 ID（arXiv・bioRxiv・medRxiv・ChemRxiv）で `read_later` に保存し、上限 200 件を超える追加は 400）
 - `DELETE /api/read-later?paper_id=<論文 ID>` → 204（後で読むから外す）

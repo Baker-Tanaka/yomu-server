@@ -182,7 +182,8 @@ def session(base: str, accounts: dict, name: str) -> Client:
 
 # ───────────── 認可の表 ─────────────
 
-# アクセスの種類: public（ログイン不要）/ login（ログインした誰でも）/ admin（管理者だけ）/ disabled（機能が無効で 404）。
+# アクセスの種類: public（ログイン不要）/ login（ログインした誰でも）/ admin（管理者だけ）/ disabled（機能が無効で 404）/
+# scoped（ログインが要り、範囲の外の人は 403 か 404）/ local（ログインの代わりに合言葉を確かめる。知らなければ 404）。
 # main.rs のルートはすべてここに載せる（載っていない・ここにしか無いルートがあれば失敗にする）
 EXPECT: dict[tuple[str, str], str] = {
     ("GET", "/health"): "public",
@@ -255,6 +256,111 @@ EXPECT: dict[tuple[str, str], str] = {
     ("GET", "/issue-accounts"): "login",
     ("PUT", "/issue-accounts"): "login",
     ("DELETE", "/issue-accounts"): "login",
+    ("POST", "/papers/delete"): "login",
+    ("POST", "/my-library/delete"): "login",
+    ("GET", "/notes"): "login",
+    ("PUT", "/notes"): "login",
+    ("POST", "/import"): "login",
+    ("GET", "/dashboard"): "admin",
+    ("GET", "/audit"): "admin",
+    ("PUT", "/audit"): "admin",
+    ("GET", "/audit/csv"): "admin",
+    ("GET", "/secrecy"): "login",
+    ("PUT", "/secrecy"): "login",
+    ("GET", "/glossary"): "login",
+    ("POST", "/glossary"): "login",
+    ("POST", "/glossary/import"): "login",
+    ("DELETE", "/glossary/{id}"): "login",
+    ("GET", "/passages"): "login",
+    ("PUT", "/passages"): "login",
+    ("GET", "/card"): "login",
+    ("POST", "/card"): "login",
+    ("GET", "/groups/{id}/comments"): "scoped",
+    ("POST", "/groups/{id}/comments"): "scoped",
+    ("DELETE", "/groups/{id}/comments/{comment_id}"): "scoped",
+    ("GET", "/groups/{id}/discussions"): "scoped",
+    ("GET", "/watches"): "login",
+    ("POST", "/watches"): "login",
+    ("POST", "/watches/seen"): "login",
+    ("PUT", "/watches/{id}"): "login",
+    ("DELETE", "/watches/{id}"): "login",
+    ("PUT", "/watches/{id}/mute"): "login",
+    ("POST", "/watches/{id}/check"): "login",
+    ("GET", "/layout-translate"): "login",
+    ("POST", "/pdfs/{id}/layout-translate"): "login",
+    ("POST", "/jobs/llm/{token}/chat/completions"): "local",
+    ("GET", "/agent/settings"): "login",
+    ("PUT", "/agent/settings"): "login",
+    ("PUT", "/agent/policy"): "admin",
+    ("POST", "/agent/call"): "login",
+    ("POST", "/agent/draft"): "login",
+    ("GET", "/agent/research"): "login",
+    ("DELETE", "/agent/research/{id}"): "login",
+    ("POST", "/agent/research/{id}/undo"): "login",
+    ("GET", "/ask"): "login",
+    ("POST", "/ask"): "login",
+    ("GET", "/translation"): "login",
+    ("POST", "/translation"): "login",
+    ("POST", "/translation/block"): "login",
+    ("POST", "/figure"): "login",
+    ("POST", "/claim"): "login",
+    ("GET", "/biblio"): "login",
+    ("PUT", "/biblio"): "login",
+    ("GET", "/export/references"): "login",
+    ("POST", "/import/references"): "login",
+    ("GET", "/doi"): "login",
+    ("POST", "/doi/import"): "login",
+    ("PUT", "/share-policy"): "admin",
+    ("PUT", "/groups/{id}/policy"): "scoped",
+    ("GET", "/backup"): "admin",
+    ("PUT", "/backup"): "admin",
+    ("POST", "/backup/run"): "admin",
+    ("GET", "/groups"): "login",
+    ("POST", "/groups"): "admin",
+    ("POST", "/groups/{id}"): "scoped",
+    ("DELETE", "/groups/{id}"): "admin",
+    ("PUT", "/groups/{id}/members"): "scoped",
+    ("DELETE", "/groups/{id}/members"): "scoped",
+    ("GET", "/groups/{id}/links"): "scoped",
+    ("POST", "/groups/{id}/links"): "scoped",
+    ("DELETE", "/groups/{id}/links/{link_id}"): "scoped",
+    ("GET", "/members"): "scoped",
+    ("GET", "/lineage"): "login",
+    ("POST", "/lineage"): "login",
+    ("POST", "/lineage/generate"): "login",
+    ("GET", "/lineage/{id}"): "login",
+    ("POST", "/lineage/{id}"): "login",
+    ("DELETE", "/lineage/{id}"): "login",
+    ("GET", "/library/trees"): "login",
+    ("POST", "/library/trees"): "login",
+    ("POST", "/library/trees/{id}"): "login",
+    ("DELETE", "/library/trees/{id}"): "login",
+    ("GET", "/sheaves"): "login",
+    ("POST", "/sheaves"): "login",
+    ("GET", "/sheaves/{id}"): "login",
+    ("POST", "/sheaves/{id}"): "login",
+    ("DELETE", "/sheaves/{id}"): "login",
+    ("PUT", "/sheaves/{id}/body"): "login",
+    ("GET", "/sheaves/{id}/chat"): "login",
+    ("POST", "/sheaves/{id}/chat"): "login",
+    ("DELETE", "/sheaves/{id}/chat"): "login",
+    ("GET", "/sheaves/{id}/runs"): "login",
+    ("POST", "/sheaves/{id}/runs"): "login",
+    ("GET", "/agent/seen"): "login",
+    ("GET", "/agent/copilot"): "login",
+    ("PUT", "/agent/copilot"): "login",
+    ("DELETE", "/agent/copilot"): "login",
+    ("POST", "/sheaves/{id}/runs/{run}/stop"): "login",
+    ("GET", "/paper/body"): "login",
+    ("DELETE", "/sheaves/{id}/draft"): "login",
+    ("POST", "/sheaves/{id}/draft/apply"): "login",
+    ("POST", "/sheaves/{id}/draft/revise"): "login",
+    ("POST", "/sheaves/{id}/draft/restore"): "login",
+    ("POST", "/library/move"): "login",
+    ("POST", "/pdfs/{id}/open"): "login",
+    ("POST", "/issues/import"): "login",
+    ("GET", "/stored-issues"): "login",
+    ("DELETE", "/stored-issues"): "login",
 }
 
 # 叩くときの中身（無ければ空）。危険な操作（ログアウトなど）はここで無害にする
@@ -347,7 +453,7 @@ def access_of(route: tuple[str, str]) -> str:
 
 def call(c: Client, method: str, path: str, sample: dict) -> Resp:
     p = path
-    for key in ("id", "key"):
+    for key in ("id", "key", "comment_id", "link_id", "run", "token"):
         p = p.replace("{" + key + "}", str(sample.get(key, "999999")))
     url = "/api" + p
     if sample.get("query"):
@@ -391,6 +497,10 @@ def run_authz(base: str, accounts: dict) -> None:
                 ok = r.status == 409  # 利用者がいれば作れない
             check("authz", f"{label} 未ログイン → 通る（{r.status}）", ok, f"HTTP {r.status} {r.text[:120]}")
             continue
+        if kind == "local":
+            r = call(anon, method, path, sample)
+            check("authz", f"{label} 合言葉なし → 404", r.status == 404, f"HTTP {r.status}")
+            continue
         r = call(anon, method, path, sample)
         check("authz", f"{label} 未ログイン → 401", r.status == 401 and "ログインしてください" in r.text,
               f"HTTP {r.status}")
@@ -402,12 +512,16 @@ def run_authz(base: str, accounts: dict) -> None:
                                     {"name": "tmp" + secrets.token_hex(3), "password": "password-" + secrets.token_hex(4)}).json()
                 sample["id"] = str((tmp or {}).get("id", 999999))
             r = call(user, method, path, sample)
-            check("authz", f"{label} 一般 → 403", r.status == 403 and "管理者" in r.text, f"HTTP {r.status} {r.text[:120]}")
+            check("authz", f"{label} 一般 → 403", r.status == 403 and "アドミンだけ" in r.text, f"HTTP {r.status} {r.text[:120]}")
             r = call(admin, method, path, sample)
             check("authz", f"{label} 管理者 → 通る（{r.status}）", reached(r),
                   f"HTTP {r.status} {r.text[:120]}")
         elif kind == "unknown":
             continue  # 上の「表に載っている」で失敗にしてある
+        elif kind == "scoped":
+            r = call(user, method, path, sample)
+            check("authz", f"{label} メンバーでない人 → 断る（{r.status}）", r.status in (400, 403, 404),
+                  f"HTTP {r.status} {r.text[:120]}")
         elif kind == "disabled":
             for who, c in (("一般", user), ("管理者", admin)):
                 r = call(c, method, path, sample)
@@ -464,6 +578,46 @@ def run_isolation(base: str, accounts: dict) -> None:
         r = bob.request("DELETE", f"/api/history/{hid}")
         check("isolation", "履歴: bob は alice の id で消せない", has_mark(alice.request("GET", "/api/history")),
               f"bob の DELETE は HTTP {r.status}")
+
+    # Sheaf（問い・下書き・質問・AI の作業）
+    made = alice.request("POST", "/api/sheaves", {"name": MARK}).json() or {}
+    sid = next((x["id"] for x in made.get("sheaves", []) if x.get("name") == MARK), None)
+    check("isolation", "Sheaf: alice が作れる", sid is not None, str(made)[:160])
+    if sid is not None:
+        check("isolation", "Sheaf: bob の一覧に出ない", not has_mark(bob.request("GET", "/api/sheaves")))
+        body = {"rev": 0, "body": {"question": "x", "conclusion": "", "open_points": [], "columns": [], "cells": []}}
+        for method, path, b in [
+            ("GET", "", None), ("POST", "", {"name": "stolen"}), ("DELETE", "", None), ("PUT", "/body", body),
+            ("GET", "/chat", None), ("POST", "/chat", {"question": "x"}), ("POST", "/runs", {}),
+            ("POST", "/runs", {"engine": "copilot", "consent": True}), ("POST", "/runs/1/stop", None),
+            ("POST", "/draft/apply", {"seq": 0}), ("POST", "/draft/revise", {"request": "x"}),
+            ("POST", "/draft/restore", {"revision": 1}), ("DELETE", "/draft", None),
+        ]:
+            r = bob.request(method, f"/api/sheaves/{sid}{path}", b)
+            check("isolation", f"Sheaf: bob は {method} {path or '/'} で触れない（{r.status}）",
+                  r.status in (400, 403, 404) and not has_mark(r), f"HTTP {r.status} {r.text[:120]}")
+        r = bob.request("GET", f"/api/sheaves/{sid}/runs")
+        check("isolation", "Sheaf: bob に alice の作業は見えない", (r.json() or {}).get("runs", []) == [], r.text[:120])
+        for tool in ("yomu_read_sheaf", "yomu_find_papers", "yomu_ask"):
+            for given in (sid, str(sid)):
+                r = bob.request("POST", "/api/agent/call",
+                                {"tool": tool, "ai": "x", "args": {"sheaf_id": given, "question": "x", "query": "x"}})
+                check("isolation", f"AI エージェント: bob の {tool} は alice の Sheaf（{type(given).__name__}）を読めない",
+                      not has_mark(r) and r.status != 200, f"HTTP {r.status} {r.text[:120]}")
+        check("isolation", "Sheaf: alice のものは残る", has_mark(alice.request("GET", "/api/sheaves")))
+
+    # 論文グラフのツリー・メモ・新着・用語集
+    made = alice.request("POST", "/api/library/trees", {"name": MARK, "groups": []})
+    check("isolation", "ツリー: bob の一覧に出ない", not has_mark(bob.request("GET", "/api/library/trees")), made.text[:120])
+    alice.request("PUT", "/api/notes", {"key": "2401.00014", "body": MARK, "shared": False})
+    check("isolation", "メモ: alice には見える", has_mark(alice.request("GET", "/api/notes?key=2401.00014")))
+    check("isolation", "メモ: 共有していないものは bob に見えない", not has_mark(bob.request("GET", "/api/notes?key=2401.00014")))
+    alice.request("POST", "/api/watches", {"name": MARK, "queries": ["x"]})
+    check("isolation", "新着: alice には見える", has_mark(alice.request("GET", "/api/watches")))
+    check("isolation", "新着: bob に見えない", not has_mark(bob.request("GET", "/api/watches")))
+    r = alice.request("PUT", "/api/agent/copilot", {"token": "github_pat_" + MARK})
+    check("isolation", "Copilot: トークンを返さない", not has_mark(r) and not has_mark(alice.request("GET", "/api/agent/copilot")),
+          r.text[:120])
 
     # 知識（RAG）
     r = alice.request("POST", "/api/knowledge", {"mode": "sentence", "text": f"{MARK} knowledge",

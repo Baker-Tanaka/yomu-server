@@ -655,6 +655,8 @@ mod tests {
     fn pdf_magic() {
         assert!(is_pdf(b"%PDF-1.7\n..."));
         assert!(is_pdf(b"\xef\xbb\xbf%PDF-1.4"));
+        // HTML・SVG の後ろに印だけ付けたもの
+        assert!(!is_pdf(b"<html><script>x</script>%PDF-1.7"));
         assert!(!is_pdf(b"<html>"));
         assert!(!is_pdf(b""));
         let mut late = vec![b' '; 2000];
@@ -989,5 +991,18 @@ mod tests {
             .unwrap();
         assert_eq!(data, vec![1, 2, 3]);
         assert!(get_item(&pool, 2, 3).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn one_user_cannot_use_up_the_whole_store() {
+        let pool = crate::test_db::with_users(&[(1, "a", false), (2, "b", false)]).await;
+        // 上限は全体で 25 バイト。1 人では半分（12 バイト）まで
+        put(&pool, 1, b"%PDF-aaaaa", false).await.unwrap();
+        assert!(put(&pool, 1, b"%PDF-bbbbb", false).await.is_err());
+        put(&pool, 2, b"%PDF-ccccc", false).await.unwrap();
+        // 1 人で使っているサーバーでは、全体の上限まで使える
+        let alone = crate::test_db::with_users(&[(1, "a", true)]).await;
+        put(&alone, 1, b"%PDF-aaaaa", false).await.unwrap();
+        put(&alone, 1, b"%PDF-bbbbb", false).await.unwrap();
     }
 }

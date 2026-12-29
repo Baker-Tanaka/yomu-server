@@ -895,15 +895,20 @@ mod tests {
 
     #[test]
     fn investigation_key_depends_on_every_part() {
-        let base = investigation_key("m", "1", "s", "t");
-        assert_eq!(base, investigation_key("m", "1", "s", "t"));
+        // 題名もプロンプトに入るので、題名だけを変えた答えを、ほかの人に出さない
+        assert_ne!(
+            investigation_key("m", "1", "T", "s", "t"),
+            investigation_key("m", "1", "指示", "s", "t")
+        );
+        let base = investigation_key("m", "1", "T", "s", "t");
+        assert_eq!(base, investigation_key("m", "1", "T", "s", "t"));
         for other in [
-            investigation_key("m2", "1", "s", "t"),
-            investigation_key("m", "2", "s", "t"),
-            investigation_key("m", "1", "s2", "t"),
-            investigation_key("m", "1", "s", "t2"),
+            investigation_key("m2", "1", "T", "s", "t"),
+            investigation_key("m", "2", "T", "s", "t"),
+            investigation_key("m", "1", "T", "s2", "t"),
+            investigation_key("m", "1", "T", "s", "t2"),
             // 区切りがあるので、つなぎ方を変えても同じにならない
-            investigation_key("m", "1", "st", ""),
+            investigation_key("m", "1", "T", "st", ""),
         ] {
             assert_ne!(base, other);
         }

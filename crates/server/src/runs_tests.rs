@@ -148,3 +148,26 @@ fn a_draft_is_shown_as_what_was_really_kept() {
     assert_eq!(s.phase, RunPhase::Review);
     assert_eq!(s.conclusion, "結論");
 }
+
+#[tokio::test]
+async fn two_requests_at_once_start_only_one_run() {
+    let pool = pool().await;
+    let id = sheaf(&pool, 1).await;
+    let first = begin_inside(&pool, 1, id, LOCAL_AI, 1_000).await.unwrap();
+    assert!(first.is_some());
+    assert!(
+        begin_inside(&pool, 1, id, COPILOT_AI, 1_001)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    note(&pool, first.unwrap(), 2_000, RunEvent::Ready)
+        .await
+        .unwrap();
+    assert!(
+        begin_inside(&pool, 1, id, COPILOT_AI, 3_000)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}

@@ -529,4 +529,14 @@ mod tests {
     fn the_tool_list_stays_small() {
         assert!(AGENT_TOOLS.len() <= MAX_AGENT_TOOLS);
     }
+
+    #[test]
+    fn an_outside_ai_cannot_use_the_name_of_an_inside_one() {
+        use crate::agent_run::{COPILOT_AI, LOCAL_AI};
+        for name in [LOCAL_AI, COPILOT_AI, " この Mac  の AI "] {
+            let n = outside_name(name);
+            assert!(n != LOCAL_AI && n != COPILOT_AI, "{n}");
+        }
+        assert_eq!(outside_name("Claude"), "Claude");
+    }
 }

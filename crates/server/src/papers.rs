@@ -479,4 +479,30 @@ mod tests {
         let many = vec!["2401.1".to_string(); paper_reader_shared::cleanup::MAX_DELETE_PAPERS + 1];
         assert!(check_delete_ids(&many).is_err());
     }
+
+    #[tokio::test]
+    async fn purge_keeps_what_someone_else_still_reads() {
+        let pool = test_pool().await;
+        let cached = |pool: SqlitePool| async move {
+            let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM paper_assets")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            n
+        };
+        sqlx::query("INSERT INTO paper_assets (url, paper_id, content_type, data, fetched_at) VALUES ('u', '2401.00001', 'image/png', x'00', 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        // 見ていない人は消せず、あるかどうかも分からない
+        assert!(!db::delete_visit(&pool, 3, "2401.00001", true).await.unwrap());
+        assert_eq!(cached(pool.clone()).await, 1);
+        open_at(&pool, 1, "2401.00001", NOW).await;
+        open_at(&pool, 2, "2401.00001v2", NOW).await;
+        assert!(db::delete_visit(&pool, 1, "2401.00001", true).await.unwrap());
+        assert_eq!(cached(pool.clone()).await, 1);
+        // 最後の 1 人が外したら消える
+        assert!(db::delete_visit(&pool, 2, "2401.00001", true).await.unwrap());
+        assert_eq!(cached(pool.clone()).await, 0);
+    }
 }

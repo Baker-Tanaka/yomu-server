@@ -725,4 +725,20 @@ mod tests {
         let (_, total) = list(&pool, 1, "%", WordSort::Count, 0).await.unwrap();
         assert_eq!(total, 0, "% はワイルドカードにしない");
     }
+
+    #[tokio::test]
+    async fn one_users_lookups_do_not_push_out_anothers() {
+        let pool = pool().await;
+        record_lookup(&pool, 1, "alpha", 100).await.unwrap();
+        for _ in 0..5 {
+            record_lookup(&pool, 2, "beta", 100).await.unwrap();
+        }
+        trim_lookups(&pool, 2, 3).await.unwrap();
+        let count = |uid: i64| {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM word_lookups WHERE user_id = ?")
+                .bind(uid)
+                .fetch_one(&pool)
+        };
+        assert_eq!((count(1).await.unwrap(), count(2).await.unwrap()), (1, 3));
+    }
 }

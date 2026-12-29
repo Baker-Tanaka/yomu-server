@@ -378,4 +378,43 @@ mod tests {
     fn extract_none_without_body() {
         assert!(extract_article("<html><body><p>no article</p></body></html>", &base()).is_none());
     }
+
+    /// `id: "…"` の形で、画面のコードが使う id を集める。
+    fn ids_in(text: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for mark in [" id=\"", "by_id(\"", " id=\\\""] {
+            for part in text.split(mark).skip(1) {
+                let id: String = part
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                    .collect();
+                out.push(id);
+            }
+        }
+        for line in text.lines().filter(|l| l.contains("ID: &str = \"")) {
+            out.extend(line.split('"').nth(1).map(str::to_string));
+        }
+        out.retain(|i| !i.is_empty());
+        out
+    }
+
+    #[test]
+    fn a_paper_cannot_take_any_id_the_app_uses() {
+        let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web");
+        let mut text = std::fs::read_to_string(web.join("index.html")).unwrap();
+        for f in std::fs::read_dir(web.join("src")).unwrap() {
+            let path = f.unwrap().path();
+            if path.extension().is_some_and(|e| e == "rs") {
+                text.push_str(&std::fs::read_to_string(path).unwrap());
+            }
+        }
+        let ids = ids_in(&text);
+        assert!(ids.len() > 30, "{ids:?}");
+        for id in ids {
+            let html = sanitize(&format!("<p id=\"{id}\">x</p>"), &base());
+            assert!(!html.contains("id="), "{id} を論文が使える（RESERVED_IDS に足す）");
+        }
+        // 論文の中のリンク先は残す
+        assert!(sanitize("<p id=\"S1.E1\">x</p>", &base()).contains("S1.E1"));
+    }
 }

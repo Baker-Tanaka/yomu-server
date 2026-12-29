@@ -1029,20 +1029,22 @@ mod tests {
         assert!(!is_public("/auth/password"));
     }
 
+    const SRC: &str = "";
+
     #[test]
     fn lockout_after_failures() {
         let g = LoginGuard::default();
         for _ in 0..MAX_FAILURES {
-            assert_eq!(g.begin("a"), Ok(()));
+            assert_eq!(g.begin("a", SRC), Ok(()));
         }
-        assert_eq!(g.begin("a"), Err(LoginBlocked::Locked));
-        assert_eq!(g.begin("b"), Ok(()));
-        g.succeed("a");
-        assert_eq!(g.begin("a"), Ok(()));
+        assert_eq!(g.begin("a", SRC), Err(LoginBlocked::Locked));
+        assert_eq!(g.begin("b", SRC), Ok(()));
+        g.succeed("a", SRC);
+        assert_eq!(g.begin("a", SRC), Ok(()));
         // 成功すると先に数えた分も消える
-        g.succeed("b");
+        g.succeed("b", SRC);
         for _ in 0..MAX_FAILURES {
-            assert_eq!(g.begin("b"), Ok(()));
+            assert_eq!(g.begin("b", SRC), Ok(()));
         }
     }
 
@@ -1056,7 +1058,7 @@ mod tests {
                 let (g, barrier) = (g.clone(), barrier.clone());
                 std::thread::spawn(move || {
                     barrier.wait();
-                    g.begin("victim").is_ok()
+                    g.begin("victim", SRC).is_ok()
                 })
             })
             .collect();
@@ -1069,18 +1071,68 @@ mod tests {
     }
 
     #[test]
-    fn tracked_names_are_capped() {
+    fn someone_elses_failures_do_not_lock_the_owner_out() {
         let g = LoginGuard::default();
-        for i in 0..MAX_TRACKED_NAMES {
-            assert_eq!(g.begin(&format!("u{i}")), Ok(()));
+        for _ in 0..50 {
+            let _ = g.begin("alice", "mallory@example.com");
         }
-        assert_eq!(g.tracked(), MAX_TRACKED_NAMES);
-        // 新しい名前は受け付けず、覚えている名前は今までどおり数える（古い記録を追い出さない）
-        assert_eq!(g.begin("new"), Err(LoginBlocked::Busy));
-        assert_eq!(g.begin("u0"), Ok(()));
-        assert_eq!(g.tracked(), MAX_TRACKED_NAMES);
-        g.succeed("u1");
-        assert_eq!(g.begin("new"), Ok(()));
+        assert_eq!(
+            g.begin("alice", "mallory@example.com"),
+            Err(LoginBlocked::Locked)
+        );
+        // 本人は、別の送信元からいつもどおり入れる
+        assert_eq!(g.begin("alice", "alice@example.com"), Ok(()));
+    }
+
+    #[test]
+    fn one_source_cannot_fill_the_memory_with_names() {
+        let g = LoginGuard::default();
+        let passed = (0..1_000)
+            .filter(|i| g.begin(&format!("u{i}"), "mallory").is_ok())
+            .count();
+        assert_eq!(passed, MAX_FAILURES_PER_SOURCE as usize);
+        // ほかの人のログインは止まらない
+        assert_eq!(g.begin("alice", "alice"), Ok(()));
+        // 自分のアカウントに入り直しても、数え直しにはならない
+        g.succeed("u0", "mallory");
+        assert_eq!(g.begin("x", "mallory"), Ok(()));
+        assert_eq!(g.begin("y", "mallory"), Err(LoginBlocked::Locked));
+    }
+
+    #[test]
+    fn many_sources_cannot_guess_one_password_quickly() {
+        let g = LoginGuard::default();
+        let passed = (0..1_000)
+            .filter(|i| g.begin("alice", &format!("s{i}")).is_ok())
+            .count();
+        assert_eq!(passed, MAX_FAILURES_PER_NAME as usize);
+    }
+
+    #[test]
+    fn huge_names_are_refused_before_they_are_remembered() {
+        assert!(login_key("Alice ").is_ok_and(|k| k == "alice"));
+        assert!(login_key(&"x".repeat(2_000)).is_err());
+        assert!(login_key("").is_err());
+    }
+
+    #[test]
+    fn the_source_comes_from_what_tailscale_adds() {
+        let mut h = HeaderMap::new();
+        assert_eq!(login_source(&h), "");
+        h.insert("x-forwarded-for", HeaderValue::from_static("6.6.6.6, 100.64.0.3"));
+        // 前のほうは端末が書ける。最後の 1 つだけが、すぐ前の中継の書いたもの
+        assert_eq!(login_source(&h), "100.64.0.3");
+        h.insert("tailscale-user-login", HeaderValue::from_static("a@example.com"));
+        assert_eq!(login_source(&h), "a@example.com");
+    }
+
+    #[tokio::test]
+    async fn the_last_admin_cannot_be_removed_even_at_the_same_time() {
+        let pool = crate::test_db::with_users(&[(1, "a", true), (2, "b", true)]).await;
+        assert!(set_admin(&pool, 1, false).await.unwrap());
+        assert!(!set_admin(&pool, 2, false).await.unwrap());
+        assert_eq!(admin_count(&pool).await.unwrap(), 1);
+        assert!(set_admin(&pool, 1, true).await.unwrap());
     }
 
     #[tokio::test]

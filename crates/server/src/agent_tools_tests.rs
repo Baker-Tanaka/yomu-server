@@ -361,3 +361,32 @@ async fn what_the_local_ai_wrote_from_a_confidential_paper_stays_inside() {
     assert_eq!(reply.unverified, 1);
     assert_eq!(reply.checks.unwrap().len(), 1);
 }
+
+#[test]
+fn a_sheaf_number_means_the_same_everywhere() {
+    assert_eq!(sheaf_id(&json!({ "sheaf_id": 7 })), 7);
+    // 文字で送られても、確かめを飛ばさない
+    assert_eq!(sheaf_id(&json!({ "sheaf_id": "7" })), 7);
+    assert_eq!(sheaf_id(&json!({ "sheaf_id": "x" })), 0);
+}
+
+#[test]
+fn a_skipped_paper_that_became_confidential_is_not_mentioned() {
+    use paper_reader_shared::agent::{Decision, Research, ResearchItem};
+    let item = |key: &str| ResearchItem {
+        key: key.into(),
+        title: format!("title of {key}"),
+        decision: Decision::SkippedByUser,
+        ..Default::default()
+    };
+    let d = SheafDetail {
+        history: vec![Research {
+            items: vec![item("2301.00001"), item("2301.00002")],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let hidden = HashSet::from(["2301.00002".to_string()]);
+    let text = json!(skipped(&d, &hidden)).to_string();
+    assert!(text.contains("2301.00001") && !text.contains("2301.00002"), "{text}");
+}

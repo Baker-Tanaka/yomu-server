@@ -819,4 +819,15 @@ mod tests {
         assert!(pdf_grant(&pool, &key, 2).await.unwrap().is_some());
         assert!(pdf_grant(&pool, &key, 3).await.unwrap().is_none());
     }
+
+    #[tokio::test]
+    async fn a_shared_paper_shows_its_real_title() {
+        let pool = pool().await;
+        sqlx::query("INSERT INTO paper_cache (id, title, source_url, html, fetched_at) VALUES ('1706.03762v5', 'Real Title', 'u', '', 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        publish(&pool, 1, &paper("1706.03762")).await.unwrap();
+        assert_eq!(list(&pool, 2).await.unwrap()[0].title, "Real Title");
+    }
 }

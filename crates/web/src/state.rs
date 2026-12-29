@@ -39,9 +39,7 @@ pub use history::{
     HistoryScope, HistoryStatus, PapersStatus, delete_history_entry, delete_recent_paper,
     refresh_history, refresh_papers,
 };
-pub use knowledge::{
-    Knowledge, KnowledgeAddPhase, add_knowledge, delete_knowledge, refresh_knowledge,
-};
+pub use knowledge::{Knowledge, delete_knowledge, refresh_knowledge};
 pub use paper::{
     PaperStatus, on_cite_action, open_by_id, open_paper, open_pdf, search, submit_input,
     trail_back, trail_jump,

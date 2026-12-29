@@ -338,7 +338,8 @@
   - `POST /api/lineage/{id}` body: `{ xml?, shared?, groups? }`（持ち主だけ。204）、`DELETE /api/lineage/{id}`（持ち主だけ。204）
   - 共有は読むだけ。範囲はツリーと同じ（`groups` が空なら全員。入っているグループだけ選べる。グループを消すと、そのグループだけに共有した系統図は自分だけに戻る）
   - XML は 512 KB・要素などは 10 万個まで。DTD（`<!DOCTYPE>`）は読まない（外部の実体・実体の膨張は起きない）。モデル 600・関係 3,000・系統 60 まで。
-    書き方は `crates/shared/src/lineage.rs` の `SPEC` と `TEMPLATE_XML`（画面の「📋 XML を貼り付けて作る・書き方」にも出す）
+    書き方は `crates/shared/src/lineage.rs` の `SPEC` と `TEMPLATE_XML`（「LLM 連携」のファイルでの取り込みにも出す）。印は `<marks><mark id name color shape/></marks>` と論文の `mark`、線の言葉は `<links direct inferred reuse>`、系統の色は `<lane color>`。前の版の `evidence` は読み飛ばす
+  - `POST /api/lineage/<id>` body の `chart`（画面で直した中身）は、確かめてから XML に書き直す（#129）
 - 生成 AI からの取り込み（#97）に系統図を足した: `ImportManifest` の `lineage`（XML の文字列）か、ZIP の `lineage.xml`（manifest に無いときだけ使う）。
   応答の `lineage: { ok, id, title, message }`（XML が無ければ無い）。XML の誤りや数の上限では論文の取り込みは止めず、`ok: false` と理由を返す
 
@@ -346,9 +347,9 @@
 
 - `POST /api/lineage/generate` body: `{ tree_id }` → `{ id, title }`（#110）。論文グラフのツリー（見てよいものだけ。空なら 400、見られなければ 404）の論文を、
   `p1`・`p2`… の記号で LLM に渡し（60 本まで・題名 160 字・概要 240 字に切る）、系統・省略名・概要・関係だけを JSON の構造化出力で答えさせる。
-  題名・arXiv の ID・年月（ID の YYMM から）はツリーの論文から決め、実機の確かめは「未確認」。LLM が関係を返さなければ、ツリーの親子を推定の関係にする。
+  題名・arXiv の ID・年月（ID の YYMM から）はツリーの論文から決め、印は付けない。LLM が関係を返さなければ、ツリーの親子を推定の関係にする。
   答えを XML にして、ふつうの系統図と同じ確かめをしてから保存する（読めない答えは 503 で保存しない）。LLM の枠は解説と共通（待ちが長ければ 503）
-- WebMCP（#111）: ブラウザーが `document.modelContext`（古い版は `navigator.modelContext`）を持ち、ログインしているときだけ、画面が `/webmcp.js` を読み込んで
+- WebMCP（#111）: ブラウザーが WebMCP（`window.toolManager`・`document.modelContext`・`navigator.modelContext` のどれか。違いは `webmcp_host.js` が吸収する）を持ち、ログインしているときだけ、画面が `/webmcp.js` を読み込んで
   ツールを登録する（ログアウトで外す）。ツールはこのタブのログイン（Cookie）で `/api/agent/*` を呼ぶ。6 個のツールは usage.md、入口は下の「AI エージェント（WebMCP）」。
 
 ## 操作の記録・情報の区分・共有の決まり
@@ -380,7 +381,8 @@
 
 - `GET・POST /api/glossary`、`POST /api/glossary/import` body: `{ group_id, text }`、`DELETE /api/glossary/<id>`
 - `GET・POST /api/groups/<id>/comments`、`DELETE /api/groups/<id>/comments/<コメント>`、`GET /api/groups/<id>/discussions`（メンバーだけ）
-- `GET・POST /api/watches`、`PUT・DELETE /api/watches/<id>`、`POST /api/watches/<id>/check`、`POST /api/watches/seen`。Webhook の URL は返さない（`teams` だけ）
+- `GET・POST /api/watches`、`PUT・DELETE /api/watches/<id>`、`POST /api/watches/<id>/check`、`POST /api/watches/seen`。Webhook の URL は返さない（`teams` だけ）。
+  body の `shared`・`groups` で届け先（`groups` が空なら全員）。届いたものは `mine: false` で返り、Sheaf・Teams・失敗の理由は入らない。`PUT /api/watches/<id>/mute` body: `{ muted }` で自分だけ止める（#128）
 
 ## AI エージェント（WebMCP）
 
@@ -395,6 +397,9 @@
 - `GET /api/sheaves/<id>` → `{ id, body: { question, conclusion, open_points, columns, cells }, rev, withheld, draft, seq, history }`（共有された Sheaf では下書き・履歴は無く、社外秘に関わる所を除く）
 - `PUT /api/sheaves/<id>/body` body: `{ body, rev }`（`rev` が古ければ 409。引用の照合はサーバーでやり直す）
 - `POST /api/sheaves/<id>/draft/apply` body: `{ skip?: [変更の印], seq }`（`skip` を省くと、利用者の手が入っている所を残す。下書きが変わっていれば 409）
+- `GET /api/sheaves/<id>/chat` → `{ turns: [{ id, question, answer, sources, created_at }], docs: [{ key, title, state }] }`（`state` は `missing`・`preparing`・`ready`。#126）、
+  `POST` body: `{ question }`（SSE: sources / queued / started / token / done / error。その Sheaf の論文だけから探し、答え終わったら残す）、`DELETE`（自分の会話を消す）
+- `GET /api/paper/body?id=` → 質問に使う本文（見た論文には残さない。HTML の全文が無ければ 404）
 - `POST …/draft/revise` body: `{ request }`、`POST …/draft/restore` body: `{ revision }`、`DELETE …/draft`
 - `POST /api/sheaves/<id>` に `ai`・`shared`・`groups` も渡せる。お知らせ（`/api/watches`）の `sheaf_id` で Sheaf に結びつける
 

@@ -183,7 +183,7 @@ fn readiness(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, docs: &[ChatDoc])
     }
     ui.horizontal_wrapped(|ui| {
         if reading.is_some() || count(DocState::Preparing) > 0 {
-            ui.spinner();
+            ui.add(egui::Spinner::new().size(theme::body()));
         }
         caption(ui, p, &text);
     });

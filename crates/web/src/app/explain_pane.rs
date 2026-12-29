@@ -506,10 +506,6 @@ impl PaperReaderApp {
                 }
             }
 
-            if phase == ExplainPhase::Done && !markdown.is_empty() {
-                self.knowledge_add_row(ui, p);
-            }
-
             ui.add_space(4.0);
             ui.separator();
             let mut slash = show_slash;
@@ -557,42 +553,6 @@ impl PaperReaderApp {
                 .color(p.weak),
         )
         .on_hover_text("登録した知識のうち、この対象に近いものを AI に添えました（\u{E272} の「知識」で確認・削除できます）");
-    }
-
-    /// 「📚 知識に登録」と、その結果。
-    pub(super) fn knowledge_add_row(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        let phase = self.shared.borrow().explain.knowledge_add.clone();
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| match &phase {
-            state::KnowledgeAddPhase::Idle | state::KnowledgeAddPhase::Error(_) => {
-                if theme::subtle_button(ui, "\u{E758} 知識に登録")
-                    .on_hover_text(
-                        "この解説から AI が用語と要点を整理して保存し、あとの解説・質問で近い内容のときに参考にします",
-                    )
-                    .clicked()
-                {
-                    state::add_knowledge(&self.shared, ui.ctx());
-                }
-                if let state::KnowledgeAddPhase::Error(e) = &phase {
-                    ui.label(RichText::new(e).size(crate::theme::caption()).color(p.error));
-                }
-            }
-            state::KnowledgeAddPhase::Adding => {
-                ui.spinner();
-                ui.label(
-                    RichText::new("AI が知識を整理しています…")
-                        .size(crate::theme::caption())
-                        .color(p.weak),
-                );
-            }
-            state::KnowledgeAddPhase::Added(term) => {
-                ui.label(
-                    RichText::new(format!("\u{E758} 「{term}」を知識に登録しました"))
-                        .size(crate::theme::caption())
-                        .color(p.ok),
-                );
-            }
-        });
     }
 
     /// 設定画面の、登録した知識の一覧。
@@ -647,7 +607,7 @@ impl PaperReaderApp {
                 if list.items.is_empty() {
                     ui.label(
                         RichText::new(
-                            "まだありません。解説の下の「\u{E758} 知識に登録」で、AI が用語と要点を整理して保存します",
+                            "登録した知識はありません。論文をもとに聞くときは、Sheaf の「質問」を使います",
                         )
                         .size(crate::theme::caption())
                         .color(p.weak),

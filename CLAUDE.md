@@ -80,7 +80,7 @@ POST /api/import                … 生成 AI が調べた論文の取り込み�
                                    タグ（足す）・メモ（無いときだけ）と、経緯（paper_origins。タグとは別で消えない）を付ける。ログインしているときだけ（#111 で連携トークンはやめた）。
                                    ブラウザーの AI エージェントは WebMCP（#111。下の /api/agent/*）で取り込む
 GET・PUT /api/agent/settings / PUT /api/agent/policy / POST /api/agent/call / POST /api/agent/draft …
-                                 … ブラウザーの AI エージェント（WebMCP。crates/web/assets/webmcp.js が document.modelContext にツールを登録）の入口。ツールは shared の agent::AGENT_TOOLS の 6 個
+                                 … ブラウザーの AI エージェント（WebMCP。crates/web/assets/webmcp.js がツールを登録。仕様の版の違いは webmcp_host.js。標準の MCP サーバーは作らない）の入口。ツールは shared の agent::AGENT_TOOLS の 6 個
                                    （上限 MAX_AGENT_TOOLS = 8。増やす前に、今あるツールの項目で足す）。渡す範囲（既定は題名だけ）・一時停止・管理者の上限・社外秘の除外はサーバーで確かめ、渡したものの説明を操作の記録に残す。
                                    AI が書くのは「AI に任せる」をオンにした Sheaf の下書き（sheaf_drafts）だけで、反映・直しの依頼・破棄は利用者が決める（仕上げの呼び出しは agent_live.js で返事を待つ）。
                                    エージェントから来た文字は信用しない（textContent で入れる）。状態の計算は agent_core.js（テストは scripts/js_tests/）
@@ -100,6 +100,7 @@ GET  /api/sheaves / POST /api/sheaves / POST・DELETE /api/sheaves/{id}
                                  … Sheaf（#119）: 論文整理のまとまり。論文（マイライブラリと同じ鍵）と、論文グラフのツリー・系統図を紐づける。画面の論文グラフは Sheaf から開く（自分だけのもの。同じものを複数の Sheaf に入れてよい）。
                                    中身（問い・結論・比較表。shared の sheaf_body）は PUT …/{id}/body、AI の下書きは …/{id}/draft/apply・revise・restore。下書きの決まり（反映・差し戻し・引用の照合）は shared の sheaf_rules。
                                    反映は 1 回分ずつ researches に前後の中身を残して戻せる。共有（読むだけ）と AI には、社外秘の論文と、それがあるときの結論を出さない
+                                   質問（#126）は …/{id}/chat（SSE）: その Sheaf の論文だけを根拠に答え、会話は聞いた本人のものとして sheaf_chats に残す（ほかの質問・チャットは保存しない）
                                    紐づけられるのは見られるものだけで、見られなくなったものは返さない。Sheaf を消してもツリー・系統図は残る
 GET  /api/library/trees / POST /api/library/trees / POST・DELETE /api/library/trees/{id} / POST /api/library/move
                                  … 論文グラフのツリー（#100）: 名前を付けて分ける。`GET /api/library?tree=` はそのツリーの論文（共有されたツリーは読むだけ）。
@@ -129,7 +130,7 @@ GET・POST /api/glossary / POST /api/glossary/import / DELETE /api/glossary/{id}
 GET・POST /api/groups/{id}/comments / DELETE /api/groups/{id}/comments/{comment_id} / GET /api/groups/{id}/discussions
                                  … 抄読会（グループのメンバーだけ。Webアプリのアドミンも、入っていなければ読めない）
 GET・POST /api/watches / PUT・DELETE /api/watches/{id} / POST /api/watches/{id}/check / POST /api/watches/seen
-                                 … 新着のお知らせ（毎週月曜 7 時に arXiv を探す）。Teams の Webhook の URL は ISSUE_TOKEN_KEY で暗号化して置く
+                                 … 新着のお知らせ（毎週月曜 7 時に arXiv を探す）。届け先は自分・Sheaf・選んだグループ・全体（#128。PUT …/{id}/mute で受け取る側が止める）。Teams の Webhook の URL は ISSUE_TOKEN_KEY で暗号化して置く
 GET  /api/dashboard             … Webアプリのアドミンのダッシュボード（#83。Webアプリのアドミンだけ）: 利用者ごとのアクセス数（ログイン中の API の要求をためて user_access に日ごとに足す）と DB の使用量
 PUT  /api/bookmark              … 論文に付箋（どこまで読んだか）を貼る。body: { paper_id, block, offset, snippet }。版なしの ID で 1 論文 1 枚
 DELETE /api/bookmark?paper_id=  … 付箋をはがす（付箋は /api/paper の応答にも含める）

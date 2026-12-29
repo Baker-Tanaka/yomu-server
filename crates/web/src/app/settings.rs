@@ -70,6 +70,14 @@ impl App {
     /// このサーバーで出すカテゴリ（不具合・要望はサーバーで有効なときだけ）。
     fn settings_pages(&self) -> Vec<SettingsPage> {
         let feedback = matches!(&self.shared.borrow().health, HealthStatus::Ok(h) if h.feedback);
+        // 知識は新しく登録しない（Sheaf の「質問」に代わった）。前に登録したものがある人にだけ、消す場所を残す
+        let known = {
+            let s = self.shared.borrow();
+            s.knowledge
+                .list
+                .as_ref()
+                .is_some_and(|l| !l.items.is_empty())
+        };
         [
             SettingsPage::Account,
             SettingsPage::Display,
@@ -82,10 +90,18 @@ impl App {
         ]
         .into_iter()
         .filter(|p| *p != SettingsPage::Issue || feedback)
+        .filter(|p| *p != SettingsPage::Knowledge || known)
         .collect()
     }
 
     pub(super) fn settings_body(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let unread = {
+            let k = &self.shared.borrow().knowledge;
+            k.list.is_none() && !k.loading && k.error.is_none()
+        };
+        if unread {
+            crate::state::refresh_knowledge(&self.shared, ui.ctx());
+        }
         let pages = self.settings_pages();
         if self.is_mobile() {
             self.settings_mobile(ui, p, &pages);

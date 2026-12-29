@@ -179,12 +179,6 @@ pub async fn fetch_knowledge() -> Result<paper_reader_shared::KnowledgeListRespo
     get_json("/api/knowledge").await
 }
 
-pub async fn add_knowledge(
-    req: &paper_reader_shared::KnowledgeAdd,
-) -> Result<paper_reader_shared::KnowledgeItem, String> {
-    post_json("/api/knowledge", Some(req)).await
-}
-
 pub async fn fetch_ranking() -> Result<paper_reader_shared::RankingResponse, String> {
     get_json("/api/ranking").await
 }

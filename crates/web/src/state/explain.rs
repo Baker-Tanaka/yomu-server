@@ -8,7 +8,7 @@ use paper_reader_shared::{
 use web_sys::AbortController;
 
 use super::history::record_history;
-use super::{Chat, FEATURES_OFF_MESSAGE, KnowledgeAddPhase, SharedRef, refresh_health};
+use super::{Chat, FEATURES_OFF_MESSAGE, SharedRef, refresh_health};
 use crate::dom::{self, SelectionInfo};
 
 /// 解説の進み具合。
@@ -52,8 +52,6 @@ pub struct Explain {
     pub highlight_found: bool,
     /// 解説に添えた知識（knowledge イベント）
     pub knowledge: Vec<KnowledgeRef>,
-    /// この解説を知識に登録する操作の状態
-    pub knowledge_add: KnowledgeAddPhase,
     pub chat: Chat,
     /// 解説ごとに増える番号。中止した解説から遅れて届いたイベントを捨てる
     pub(super) seq: u64,
@@ -79,7 +77,6 @@ impl Explain {
         self.from_cache = false;
         self.clear_tags();
         self.knowledge.clear();
-        self.knowledge_add = KnowledgeAddPhase::Idle;
         self.chat.reset();
     }
 
@@ -112,7 +109,6 @@ pub(super) fn begin_explain(this: &SharedRef, ctx: &egui::Context, regenerate: b
         s.explain.from_cache = false;
         s.explain.clear_tags();
         s.explain.knowledge.clear();
-        s.explain.knowledge_add = KnowledgeAddPhase::Idle;
         s.explain.chat.reset();
         s.explain.target = Some((sel.mode, sel.text.clone()));
 

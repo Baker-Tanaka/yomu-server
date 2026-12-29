@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+async-trait = "0.1"
+# Copilot（#127）。本体は組み込まず、COPILOT_BIN の別プロセスと話す部分だけを使う
+copilot-sdk = { version = "2.0.16", default-features = false }
 paper-reader-shared.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -454,6 +454,12 @@ fn router(state: AppState, config: &Config) -> Router {
             "/sheaves/{id}/runs",
             get(runs::get_runs).post(agent_local::post_run),
         )
+        .route(
+            "/agent/copilot",
+            get(agent_copilot::get_account)
+                .put(agent_copilot::put_account)
+                .delete(agent_copilot::delete_account),
+        )
         .route("/sheaves/{id}/runs/{run}/stop", post(runs::post_stop))
         .route("/paper/body", get(paper::get_body))
         .route("/sheaves/{id}/draft", delete(sheaf_draft::delete_draft))

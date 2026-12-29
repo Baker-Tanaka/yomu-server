@@ -124,28 +124,36 @@ pub async fn post_call(
     user: CurrentUser,
     body: Result<Json<AgentCall>, JsonRejection>,
 ) -> AppResult<Json<AgentReply>> {
-    let call = json_body(body)?;
+    Ok(Json(call_tool(&state, &user, &json_body(body)?).await?))
+}
+
+/// 読む道具と質問の本体（WebMCP と Copilot で同じ）。
+pub(crate) async fn call_tool(
+    state: &AppState,
+    user: &CurrentUser,
+    call: &AgentCall,
+) -> AppResult<AgentReply> {
     let label = paper_reader_shared::agent::agent_tool(&call.tool)
         .map_or("知らないツール", |t| t.label);
     let who = format!("{} / {label}", agent_name(&call.ai));
     // 断った・失敗したときも、何をしようとしたかを残す
     crate::audit::note(&who);
-    let scope = require(&state, user.id, &call.tool).await?.scope();
+    let scope = require(state, user.id, &call.tool).await?.scope();
     let (pool, args) = (&state.db, &call.args);
     let reply = match call.tool.as_str() {
-        "yomu_read_sheaf" => agent_tools::read_sheaf(pool, &user, args, scope).await?,
-        "yomu_find_papers" => agent_tools::find_papers(pool, &user, args).await?,
+        "yomu_read_sheaf" => agent_tools::read_sheaf(pool, user, args, scope).await?,
+        "yomu_find_papers" => agent_tools::find_papers(pool, user, args).await?,
         "yomu_read_paper" => {
             let query = agent_tools::text(args, "query");
             // 本文を渡せるときだけ、近い段落を探す（埋め込みが使えなければ、要点だけを返す）
             let vector = if scope >= AgentScope::Excerpts && !query.is_empty() {
-                passages::embed_query(&state, &query).await.ok()
+                passages::embed_query(state, &query).await.ok()
             } else {
                 None
             };
             agent_tools::read_paper(pool, user.id, args, scope, vector.as_deref()).await?
         }
-        "yomu_ask" => agent_tools::ask(&state, &user, args, scope).await?,
+        "yomu_ask" => agent_tools::ask(state, user, args, scope).await?,
         _ => {
             return Err(AppError::BadRequest(
                 "このツールは別の入口で使います".into(),
@@ -153,8 +161,8 @@ pub async fn post_call(
         }
     };
     crate::audit::note(format!("{who} → {}", reply.passed));
-    log_call(&state, user.id, &call).await;
-    Ok(Json(reply))
+    log_call(state, user.id, call).await;
+    Ok(reply)
 }
 
 /// 読むツールの動きを、作業台の記録に入れる（どの Sheaf の作業か分かるときだけ）。
@@ -193,21 +201,29 @@ pub async fn post_draft(
     user: CurrentUser,
     body: Result<Json<AgentDraftPut>, JsonRejection>,
 ) -> AppResult<Json<AgentDraftReply>> {
-    let req = json_body(body)?;
+    Ok(Json(write_draft(&state, &user, json_body(body)?).await?))
+}
+
+/// 下書きに書く道具の本体（WebMCP と Copilot で同じ）。
+pub(crate) async fn write_draft(
+    state: &AppState,
+    user: &CurrentUser,
+    req: AgentDraftPut,
+) -> AppResult<AgentDraftReply> {
     let who = format!(
         "{} / Sheaf {} の下書き",
         agent_name(&req.draft.ai),
         req.sheaf_id
     );
     crate::audit::note(&who);
-    let scope = require(&state, user.id, UPDATE_SHEAF_TOOL).await?.scope();
+    let scope = require(state, user.id, UPDATE_SHEAF_TOOL).await?.scope();
     let id = req.sheaf_id;
     let (sent, finish) = (req.draft.clone(), req.finish);
-    let w = sheaf_draft::write(&state.db, &user, req).await?;
+    let w = sheaf_draft::write(&state.db, user, req).await?;
     match runs::current(&state.db, user.id, id, &agent_name(&sent.ai), now_ms()).await {
         Ok(run) => {
             for e in runs::draft_events(&sent, &w.state.draft, finish) {
-                runs::log(&state, run, e).await;
+                runs::log(state, run, e).await;
             }
         }
         Err(e) => tracing::warn!(error = %e, "failed to log the agent run"),
@@ -218,7 +234,7 @@ pub async fn post_draft(
         w.state.draft.papers.len(),
         w.state.draft.cells.len()
     ));
-    Ok(Json(draft_reply(&state.db, &user, id, w, scope).await?))
+    draft_reply(&state.db, user, id, w, scope).await
 }
 
 /// 外の AI への返事。この Mac の AI が社外秘の論文から書いたマスは、数にも入れない。

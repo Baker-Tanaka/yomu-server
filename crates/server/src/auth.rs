@@ -352,6 +352,7 @@ const PERSONAL_TABLES: &[&str] = &[
     "sheaf_drafts",
     "sheaf_chats",
     "agent_runs",
+    "copilot_accounts",
     "my_library",
     "paper_tags",
     "tag_notes",

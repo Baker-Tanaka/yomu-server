@@ -56,6 +56,10 @@ pub enum RunEvent {
     Plan {
         columns: Vec<String>,
     },
+    /// 新しい論文を探している
+    Searching {
+        query: String,
+    },
     Paper {
         key: String,
         title: String,
@@ -103,6 +107,7 @@ impl RunEvent {
             Self::Plan { columns } => Self::Plan {
                 columns: columns.iter().take(20).map(|c| clip(c)).collect(),
             },
+            Self::Searching { query } => Self::Searching { query: clip(query) },
             Self::Paper { key, title } => Self::Paper {
                 key: clip(key),
                 title: clip(title),
@@ -139,7 +144,7 @@ impl RunEvent {
     fn phase(&self) -> Option<RunPhase> {
         Some(match self {
             Self::Plan { .. } => RunPhase::Plan,
-            Self::Paper { .. } | Self::Skip { .. } => RunPhase::Search,
+            Self::Searching { .. } | Self::Paper { .. } | Self::Skip { .. } => RunPhase::Search,
             Self::Reading { .. } => RunPhase::Read,
             Self::Cell { .. } => RunPhase::Compare,
             Self::Conclusion { .. } => RunPhase::Write,
@@ -182,6 +187,40 @@ impl AgentRun {
             });
         }
     }
+}
+
+/// だれに頼むか。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Engine {
+    /// この Mac の LLM（文書は外に出ない）
+    #[default]
+    Local,
+    /// 本人の GitHub Copilot（任せた内容が GitHub に送られる）
+    Copilot,
+}
+
+/// `POST /api/sheaves/{id}/runs` の body。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RunStart {
+    pub engine: Engine,
+    pub task: crate::sheaf_prompt::SheafTask,
+    /// 外に送る内容を見て、承認した（Copilot では要る）
+    pub consent: bool,
+}
+
+/// `GET /api/agent/copilot`: このサーバーで使えるか・自分のものを登録したか。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopilotAccount {
+    pub available: bool,
+    pub registered: bool,
+}
+
+/// `PUT /api/agent/copilot` の body。
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct CopilotToken {
+    pub token: String,
 }
 
 /// `GET /api/sheaves/{id}/runs`（新しい順）
@@ -284,6 +323,9 @@ impl Stage {
                     self.column(c);
                 }
                 self.now = "問いから、比べる項目を決めました".into();
+            }
+            RunEvent::Searching { query } => {
+                self.now = format!("「{query}」で論文を探しています");
             }
             RunEvent::Paper { key, title } => {
                 let i = self.paper(key, title, at);

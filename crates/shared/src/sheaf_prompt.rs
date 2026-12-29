@@ -1,7 +1,8 @@
 //! ブラウザーの AI エージェント（WebMCP）に渡す、Sheaf の作業を頼む文。画面の「AI に頼む」でコピーする。
 
 /// 頼む作業。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum SheafTask {
     /// 問いに沿って、ひととおり調べる
     #[default]

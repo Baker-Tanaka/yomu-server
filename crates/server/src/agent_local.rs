@@ -8,8 +8,9 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use axum::Json;
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
-use paper_reader_shared::agent_run::{RunEvent, RunsResponse};
+use paper_reader_shared::agent_run::{Engine, RunEvent, RunStart, RunsResponse};
 use paper_reader_shared::sheaf::AgentDraftPut;
 use paper_reader_shared::sheaf_body::{
     MAX_CONCLUSION, SheafBody, SheafCell, SheafColumn, SheafDraft, apply,
@@ -22,8 +23,8 @@ use serde_json::{Value, json};
 use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::clock::now_ms;
-use crate::error::{AppError, AppResult};
-use crate::runs::{self, LOCAL_AI};
+use crate::error::{AppError, AppResult, json_body};
+use crate::runs::{self, COPILOT_AI, LOCAL_AI};
 use crate::{passages, sheaf_draft};
 
 /// 1 回に読む論文の数
@@ -380,12 +381,31 @@ impl Work {
     }
 }
 
-/// `POST /api/sheaves/{id}/runs` — この Mac の AI に頼む。
+/// `POST /api/sheaves/{id}/runs` — この Mac の AI か、Copilot に頼む。
 pub async fn post_run(
     State(state): State<AppState>,
     user: CurrentUser,
     Path(id): Path<i64>,
+    body: Result<Json<RunStart>, JsonRejection>,
 ) -> AppResult<Json<RunsResponse>> {
+    let req = json_body(body)?;
+    let before = runs::list(&state.db, user.id, id).await?;
+    let mut here = before
+        .iter()
+        .filter(|r| r.ai == LOCAL_AI || r.ai == COPILOT_AI);
+    if here.any(|r| !r.ended()) {
+        return Err(AppError::BadRequest("もう動いています".into()));
+    }
+    match req.engine {
+        Engine::Local => start(&state, &user, id).await?,
+        Engine::Copilot => crate::agent_copilot::start(&state, &user, id, &req).await?,
+    };
+    Ok(Json(RunsResponse {
+        runs: runs::list(&state.db, user.id, id).await?,
+    }))
+}
+
+async fn start(state: &AppState, user: &CurrentUser, id: i64) -> AppResult<i64> {
     {
         let mut conn = state.db.acquire().await?;
         crate::sheaves::check_owner(&mut conn, user.id, id).await?;
@@ -401,11 +421,7 @@ pub async fn post_run(
             "このサーバーでは使えません（.env の EMBED_MODEL が空です）".into(),
         ));
     }
-    let before = runs::list(&state.db, user.id, id).await?;
-    if before.iter().any(|r| r.ai == LOCAL_AI && !r.ended()) {
-        return Err(AppError::BadRequest("もう動いています".into()));
-    }
-    let chat = crate::sheaf_chat::load(&state.db, &user, id).await?;
+    let chat = crate::sheaf_chat::load(&state.db, user, id).await?;
     let papers: Vec<(String, String)> = chat
         .docs
         .into_iter()
@@ -437,9 +453,7 @@ pub async fn post_run(
         }
     });
     state.running.add(run, task.abort_handle());
-    Ok(Json(RunsResponse {
-        runs: runs::list(&state.db, user.id, id).await?,
-    }))
+    Ok(run)
 }
 
 #[cfg(test)]

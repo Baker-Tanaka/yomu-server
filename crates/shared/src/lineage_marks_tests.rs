@@ -40,7 +40,10 @@ fn colors_are_six_hex_digits_only() {
 #[test]
 fn a_chart_keeps_the_words_and_colors_the_user_chose() {
     let c = validate(chart(
-        vec![mark("mass", " 量産ずみ ", "#AA3355"), mark("lab", "試作", "")],
+        vec![
+            mark("mass", " 量産ずみ ", "#AA3355"),
+            mark("lab", "試作", ""),
+        ],
         vec![paper("a", "mass"), paper("b", "lab"), paper("c", "")],
     ))
     .unwrap();
@@ -66,7 +69,10 @@ fn marks_from_the_old_evidence_words_are_carried_over() {
     assert_eq!(c.papers[2].mark, "");
     // 宣言していない印も、その言葉のまま足す
     let c = validate(chart(vec![], vec![paper("a", "量産")])).unwrap();
-    assert_eq!((c.marks[0].id.as_str(), c.marks[0].name.as_str()), ("量産", "量産"));
+    assert_eq!(
+        (c.marks[0].id.as_str(), c.marks[0].name.as_str()),
+        ("量産", "量産")
+    );
 }
 
 #[test]
@@ -99,7 +105,10 @@ fn removing_a_mark_leaves_the_papers() {
     .unwrap();
     let c = without_mark(&c, "a");
     assert_eq!(c.marks.len(), 1);
-    assert_eq!((c.papers[0].mark.as_str(), c.papers[1].mark.as_str()), ("", "b"));
+    assert_eq!(
+        (c.papers[0].mark.as_str(), c.papers[1].mark.as_str()),
+        ("", "b")
+    );
     // 新しい印の ID は、前のものと重ならない
     let id = new_mark_id(&c);
     assert!(c.marks.iter().all(|m| m.id != id) && !id.is_empty());
@@ -108,7 +117,10 @@ fn removing_a_mark_leaves_the_papers() {
 #[test]
 fn everything_chosen_survives_writing_and_the_svg_shows_it() {
     use crate::lineage::*;
-    let mut c = chart(vec![mark("mass", "量産 <1>", "#aa3355")], vec![paper("a", "mass")]);
+    let mut c = chart(
+        vec![mark("mass", "量産 <1>", "#aa3355")],
+        vec![paper("a", "mass")],
+    );
     c.marks[0].shape = MarkShape::Square;
     c.lanes = vec![Lane {
         id: "l".into(),

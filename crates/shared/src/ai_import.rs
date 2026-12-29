@@ -259,7 +259,7 @@ fn lineage_section(ask: &LineageAsk, how: &str) -> String {
     };
     format!(
         "\n\n系統図も作る: {target}の系統図を下の書き方の XML で作り、{how}\n\
-         年・系統・実機での確かめ・後継関係は論文の本文と著者の所属から調べ、分からない関係は inferred にするか書かない。\n\n{spec}\n\nひな形:\n{template}",
+         年・系統・印・後継関係は論文の本文と著者の所属から調べ、分からない関係は inferred にするか書かない。\n\n{spec}\n\nひな形:\n{template}",
         spec = crate::lineage::SPEC,
         template = crate::lineage::TEMPLATE_XML,
     )

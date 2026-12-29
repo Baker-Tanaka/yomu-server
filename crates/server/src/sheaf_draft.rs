@@ -391,7 +391,7 @@ async fn lineage_xml(
     Ok(chart_from_generated(topic, &papers, answer)
         .map(|mut c| {
             c.description = format!(
-                "{} が作りました（年月は arXiv の ID から。実機での確かめは未確認）",
+                "{} が作りました（年月は arXiv の ID から。印は付けていません）",
                 draft.ai
             );
             to_xml(&c)

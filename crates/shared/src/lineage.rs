@@ -8,6 +8,11 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::lineage_marks::{
+    LinkNames, MAX_MARK_CHARS, MAX_MARKS, Mark, MarkShape, hex, lane_color, link_name, mark_of,
+    parse_color,
+};
+
 /// XML の大きさの上限（バイト）
 pub const MAX_LINEAGE_XML_BYTES: usize = 512 * 1024;
 /// 1 つの系統図のモデルの数の上限
@@ -36,41 +41,6 @@ const MAX_ERRORS: usize = 20;
 pub const DEFAULT_LANE: &str = "その他";
 /// 年が無いモデルの列の見出し
 pub const UNKNOWN_YEAR_LABEL: &str = "年不明";
-
-/// 実機での確かめ（図のノードの右上の印）。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Evidence {
-    /// 実機で動作確認
-    Real,
-    /// シミュレーション・オフラインのみ
-    Sim,
-    /// 未確認
-    #[default]
-    Unknown,
-}
-
-impl Evidence {
-    pub const ALL: [Evidence; 3] = [Evidence::Real, Evidence::Sim, Evidence::Unknown];
-
-    /// XML の値を読む（空は未確認）。知らない値は None。
-    pub fn parse(s: &str) -> Option<Self> {
-        match s.trim().to_lowercase().as_str() {
-            "real" | "実機" => Some(Self::Real),
-            "sim" | "simulation" | "offline" | "シミュ" => Some(Self::Sim),
-            "" | "unknown" | "未確認" => Some(Self::Unknown),
-            _ => None,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Real => "実機で動作確認",
-            Self::Sim => "シミュ・オフラインのみ",
-            Self::Unknown => "未確認",
-        }
-    }
-}
 
 /// 関係の種類（線の描き方）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -112,6 +82,9 @@ impl LinkKind {
 pub struct Lane {
     pub id: String,
     pub name: String,
+    /// 枠の色（`#rrggbb`。空なら順に割り当てる）
+    #[serde(default)]
+    pub color: String,
 }
 
 /// 系統図のモデル（論文）1 つ。
@@ -128,8 +101,9 @@ pub struct LineagePaper {
     pub year: Option<u16>,
     #[serde(default)]
     pub month: Option<u8>,
+    /// 印の ID（空なら印なし）
     #[serde(default)]
-    pub evidence: Evidence,
+    pub mark: String,
     /// arXiv の ID（あればこのアプリで開ける）
     #[serde(default)]
     pub arxiv: String,
@@ -162,6 +136,12 @@ pub struct LineageChart {
     pub lanes: Vec<Lane>,
     pub papers: Vec<LineagePaper>,
     pub links: Vec<LineageLink>,
+    /// この図で使う印（言葉・色・形は図ごとに決める）
+    #[serde(default)]
+    pub marks: Vec<Mark>,
+    /// 線の言葉（空なら既定）
+    #[serde(default)]
+    pub link_names: LinkNames,
 }
 
 /// 系統図の一覧の 1 件（`GET /api/lineage`）。
@@ -202,6 +182,9 @@ pub struct LineageDetail {
 pub struct LineagePut {
     #[serde(default)]
     pub xml: Option<String>,
+    /// 画面で直した中身（印の言葉・色など。XML はサーバーが作り直す）
+    #[serde(default)]
+    pub chart: Option<LineageChart>,
     #[serde(default)]
     pub shared: Option<bool>,
     #[serde(default)]
@@ -267,7 +250,8 @@ pub fn validate(chart: LineageChart) -> Result<LineageChart, Vec<String>> {
     for l in chart.lanes {
         let id = l.id.trim().to_string();
         let name = clean(&l.name);
-        if !valid_id(&id) {
+        // 「その他」は、系統を書かなかった論文のためにこちらで足した行
+        if !valid_id(&id) && id != DEFAULT_LANE {
             push(format!(
                 "系統の ID「{id}」は英数字と _ - . : で書いてください"
             ));
@@ -281,7 +265,21 @@ pub fn validate(chart: LineageChart) -> Result<LineageChart, Vec<String>> {
             push(format!("系統「{id}」の名前が長すぎます"));
         }
         let name = if name.is_empty() { id.clone() } else { name };
-        lanes.push(Lane { id, name });
+        let color = crate::lineage_marks::clean_color(&l.color).unwrap_or_else(|e| {
+            push(e);
+            String::new()
+        });
+        lanes.push(Lane { id, name, color });
+    }
+
+    let mut marks = crate::lineage_marks::clean_marks(chart.marks, clean, &mut push);
+    let mut link_names = LinkNames::default();
+    for k in LinkKind::ALL {
+        let name = clean(chart.link_names.get(k));
+        if too_long(&name, MAX_MARK_CHARS) {
+            push(format!("関係の言葉は {MAX_MARK_CHARS} 文字までです"));
+        }
+        *link_names.get_mut(k) = name;
     }
 
     let mut papers: Vec<LineagePaper> = Vec::new();
@@ -364,6 +362,7 @@ pub fn validate(chart: LineageChart) -> Result<LineageChart, Vec<String>> {
                 lanes.push(Lane {
                     id: lane.clone(),
                     name: lane.clone(),
+                    ..Default::default()
                 });
             }
         }
@@ -381,7 +380,7 @@ pub fn validate(chart: LineageChart) -> Result<LineageChart, Vec<String>> {
             lane,
             year: p.year,
             month: p.month,
-            evidence: p.evidence,
+            mark: crate::lineage_marks::resolve_mark(&mut marks, clean(&p.mark)),
             arxiv,
             url,
             authors,
@@ -427,6 +426,8 @@ pub fn validate(chart: LineageChart) -> Result<LineageChart, Vec<String>> {
             lanes,
             papers,
             links,
+            marks,
+            link_names,
         })
     } else {
         Err(errors)
@@ -466,8 +467,8 @@ pub fn unlinked(chart: &LineageChart) -> Vec<bool> {
 pub struct LineageFilter {
     /// 系統（None ならすべて）
     pub lane: Option<String>,
-    /// 実機での確かめ（None ならすべて）
-    pub evidence: Option<Evidence>,
+    /// 印の ID（None ならすべて、空なら印の無いもの）
+    pub mark: Option<String>,
     /// 推定の関係も出す
     pub show_inferred: bool,
     /// 系統関係が未特定のモデルも出す
@@ -478,7 +479,7 @@ impl Default for LineageFilter {
     fn default() -> Self {
         Self {
             lane: None,
-            evidence: None,
+            mark: None,
             show_inferred: true,
             show_unlinked: true,
         }
@@ -494,7 +495,7 @@ pub fn visible(chart: &LineageChart, f: &LineageFilter) -> Vec<bool> {
         .zip(lone)
         .map(|(p, lone)| {
             f.lane.as_ref().is_none_or(|l| *l == p.lane)
-                && f.evidence.is_none_or(|e| e == p.evidence)
+                && f.mark.as_ref().is_none_or(|m| *m == p.mark)
                 && (f.show_unlinked || !lone)
         })
         .collect()
@@ -862,15 +863,6 @@ impl Highlight {
     }
 }
 
-/// 実機の印の色（SVG と画面で同じ）。
-pub fn evidence_rgb(e: Evidence) -> (u8, u8, u8) {
-    match e {
-        Evidence::Real => (46, 139, 87),
-        Evidence::Sim => (110, 120, 140),
-        Evidence::Unknown => (230, 140, 40),
-    }
-}
-
 /// 系統の色（行ごとに順に回す。SVG と画面で同じ）。
 pub fn lane_rgb(lane_index: usize) -> (u8, u8, u8) {
     const COLORS: [(u8, u8, u8); 8] = [
@@ -884,10 +876,6 @@ pub fn lane_rgb(lane_index: usize) -> (u8, u8, u8) {
         (80, 80, 80),
     ];
     COLORS[lane_index % COLORS.len()]
-}
-
-fn hex((r, g, b): (u8, u8, u8)) -> String {
-    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 /// 今の図を SVG にする（保存用。明るい配色）。
@@ -961,7 +949,7 @@ pub fn to_svg(
     }
     for n in &lay.nodes {
         let p = &chart.papers[n.index];
-        let color = hex(lane_rgb(lane_of(n.index)));
+        let color = hex(lane_color(chart, lane_of(n.index)));
         let opacity = if hl.dimmed(n.index) { 0.25 } else { 1.0 };
         let dash = if lone.get(n.index) == Some(&true) {
             " stroke-dasharray=\"4 3\""
@@ -980,7 +968,7 @@ pub fn to_svg(
         };
         let max = ((n.w / 7.0) as usize).max(4);
         s.push_str(&format!(
-            "<g opacity=\"{opacity}\"><title>{full}</title><rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"5\" fill=\"#ffffff\" stroke=\"{color}\" stroke-width=\"{width}\"{dash}/><text x=\"{tx}\" y=\"{ty}\" font-size=\"10\" fill=\"#223\" text-anchor=\"middle\">{label}</text><circle cx=\"{cx}\" cy=\"{y}\" r=\"4\" fill=\"{ev}\"/></g>\n",
+            "<g opacity=\"{opacity}\"><title>{full}</title><rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"5\" fill=\"#ffffff\" stroke=\"{color}\" stroke-width=\"{width}\"{dash}/><text x=\"{tx}\" y=\"{ty}\" font-size=\"10\" fill=\"#223\" text-anchor=\"middle\">{label}</text>{mark}</g>\n",
             full = escape_xml(&p.title),
             x = n.x,
             y = n.y,
@@ -989,43 +977,67 @@ pub fn to_svg(
             tx = n.x + n.w / 2.0,
             ty = n.y + n.h / 2.0 + 3.5,
             label = escape_xml(&crate::tree_image::clip_title(&name, max)),
-            cx = n.x + n.w,
-            ev = hex(evidence_rgb(p.evidence)),
+            mark = mark_of(chart, p).map_or_else(String::new, |m| svg_mark(m, n.x + n.w, n.y)),
         ));
     }
     s.push_str("</svg>\n");
     s
 }
 
+/// 印を SVG にする（言葉は、重ねると出る説明に入れる）。
+fn svg_mark(m: &Mark, x: f32, y: f32) -> String {
+    let title = escape_xml(&m.name);
+    let corners = m.shape.corners(x, y, 4.0);
+    if corners.is_empty() {
+        return format!(
+            "<circle cx=\"{x}\" cy=\"{y}\" r=\"4\" fill=\"{}\"><title>{title}</title></circle>",
+            m.color
+        );
+    }
+    let points: Vec<String> = corners.iter().map(|(a, b)| format!("{a},{b}")).collect();
+    format!(
+        "<polygon points=\"{}\" fill=\"{}\"><title>{title}</title></polygon>",
+        points.join(" "),
+        m.color
+    )
+}
+
 /// XML の書き方（画面の説明と、生成 AI へのプロンプトで同じものを使う）。
-pub const SPEC: &str = r#"系統図の XML の書き方（Yomu の論文グラフの「🌳 系統図」で読めます）:
+pub const SPEC: &str = r##"系統図の XML の書き方（Yomu の Sheaf の「グラフ」で読めます）:
 - 根は <lineage title="系統図の題名">。<description> に説明を書けます
-- <lanes> の <lane id="英数字の ID" name="系統の名前"/> が図の行（系統）。上から書いた順に並びます
-- <papers> の <paper id="英数字の ID" short="省略名" lane="系統の ID" year="2024" month="6" evidence="real|sim|unknown"> がモデル（論文）1 つ
+- <marks> の <mark id="英数字の ID" name="印の言葉" color="#2e8b57" shape="circle|square|triangle|diamond"/> が、論文に付ける印。
+  言葉は調べるテーマに合わせて決めます（例: 量産ずみ・試作・計算だけ）。要らなければ書きません
+- <lanes> の <lane id="英数字の ID" name="系統の名前" color="#28608f"/> が図の行（系統）。上から書いた順に並びます。color は省けます
+- <papers> の <paper id="英数字の ID" short="省略名" lane="系統の ID" year="2024" month="6" mark="印の ID"> がモデル（論文）1 つ
   - short は図に出す短い名前（例: ViNT）。省略すると題名から作ります
-  - evidence は実機で動作確認したか: real（実機）・sim（シミュレーション・オフラインのみ）・unknown（未確認）
+  - mark は <marks> に書いた印の ID。確かめられないものには付けません
   - 子要素: <title>正式な題名</title>、<arxiv>2306.14846</arxiv>（arXiv の ID。あればアプリで開けます）、
     <url>https://…</url>、<authors>著者1; 著者2</authors>、<summary>概要（日本語で 2〜3 文）</summary>
 - <links> の <link from="元の ID" to="後継・派生の ID" type="direct|inferred|reuse" note="根拠"/> が関係
   - direct: 直接の後継・基盤（実線）、inferred: 推定（同じグループ・設計が似ている。破線）、reuse: データ・手法の流用（点線）
+  - 線の言葉を変えるときは <links direct="…" inferred="…" reuse="…"> と書きます
   - どの関係も無いモデルは「系統関係が未特定」として白抜きで出ます
-- 文字の & < > は &amp; &lt; &gt; と書いてください。DTD（<!DOCTYPE>）は使えません"#;
+- 文字の & < > は &amp; &lt; &gt; と書いてください。DTD（<!DOCTYPE>）は使えません"##;
 
 /// XML のひな形。
-pub const TEMPLATE_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+pub const TEMPLATE_XML: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
 <lineage title="視覚ナビゲーション基盤モデルの系統図">
   <description>視覚ナビゲーションの基盤モデルの系譜</description>
+  <marks>
+    <mark id="real" name="実機で動作確認" color="#2e8b57" shape="circle"/>
+    <mark id="sim" name="シミュレーションだけ" color="#d97706" shape="triangle"/>
+  </marks>
   <lanes>
     <lane id="berkeley" name="Berkeley 視覚ナビ系"/>
     <lane id="other" name="その他の方式"/>
   </lanes>
   <papers>
-    <paper id="gnm" short="GNM" lane="berkeley" year="2022" month="10" evidence="real">
+    <paper id="gnm" short="GNM" lane="berkeley" year="2022" month="10" mark="real">
       <title>GNM: A General Navigation Model to Drive Any Robot</title>
       <arxiv>2210.03370</arxiv>
       <summary>複数のロボットのデータで学習した、汎用の視覚ナビゲーションモデル。</summary>
     </paper>
-    <paper id="vint" short="ViNT" lane="berkeley" year="2023" month="6" evidence="real">
+    <paper id="vint" short="ViNT" lane="berkeley" year="2023" month="6" mark="real">
       <title>ViNT: A Foundation Model for Visual Navigation</title>
       <arxiv>2306.14846</arxiv>
       <summary>GNM を発展させた Transformer の視覚ナビゲーション基盤モデル。</summary>
@@ -1035,7 +1047,7 @@ pub const TEMPLATE_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     <link from="gnm" to="vint" type="direct" note="同じグループの後継"/>
   </links>
 </lineage>
-"#;
+"##;
 
 /// 論文の一覧から系統図の XML を作らせるプロンプト（論文グラフのツリーから。生成 AI に貼る）。
 pub fn prompt_for_papers(topic: &str, papers: &[(String, String)]) -> String {
@@ -1057,7 +1069,7 @@ pub fn prompt_for_papers(topic: &str, papers: &[(String, String)]) -> String {
     };
     format!(
         "「{topic}」について、次の論文（と、系譜をつなぐのに要る主な先行研究）の系統図を XML で作ってください。\n\
-         各モデルの年・系統・実機での確かめ・後継関係を、論文の本文と著者の所属から調べ、分からない関係は inferred にするか書かないでください。\n\
+         各モデルの年・系統・印（テーマに合う言葉を決める）・後継関係を、論文の本文と著者の所属から調べ、分からない関係は inferred にするか書かないでください。\n\
          出力は XML だけにしてください。\n\n{list}\n\n{SPEC}\n\nひな形:\n{TEMPLATE_XML}"
     )
 }

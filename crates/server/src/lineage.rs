@@ -9,9 +9,9 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use paper_reader_shared::lineage::{
-    Evidence, Lane, LineageChart, LineageCreated, LineageDetail, LineageInfo, LineageLink,
-    LineageList, LineagePaper, LineagePut, LinkKind, MAX_LINEAGE_CHARTS, MAX_LINEAGE_XML_BYTES,
-    validate,
+    Lane, LineageChart, LineageCreated, LineageDetail, LineageInfo, LineageLink, LineageList,
+    LineagePaper, LineagePut, LinkKind, LinkNames, MAX_LINEAGE_CHARTS, MAX_LINEAGE_XML_BYTES, Mark,
+    MarkShape, validate,
 };
 use paper_reader_shared::lineage_gen::{
     GeneratedLineage, LineageGenerate, MAX_GENERATE_PAPERS, SourcePaper, chart_from_generated,
@@ -103,8 +103,33 @@ pub fn parse_xml(xml: &str) -> Result<LineageChart, Vec<String>> {
         .map(|n| Lane {
             id: n.attribute("id").unwrap_or_default().to_string(),
             name: attr_or_child(n, "name"),
+            color: n.attribute("color").unwrap_or_default().to_string(),
         })
         .collect();
+    let mut marks = Vec::new();
+    for n in elements("marks", "mark") {
+        let shape = MarkShape::parse(n.attribute("shape").unwrap_or_default()).unwrap_or_else(|| {
+            errors.push(format!(
+                "{} 行目: mark の shape は circle・square・triangle・diamond のどれかにしてください",
+                line(n)
+            ));
+            MarkShape::default()
+        });
+        marks.push(Mark {
+            id: n.attribute("id").unwrap_or_default().to_string(),
+            name: attr_or_child(n, "name"),
+            color: n.attribute("color").unwrap_or_default().to_string(),
+            shape,
+        });
+    }
+    let link_names = section("links").map_or_else(LinkNames::default, |n| {
+        let word = |key: &str| n.attribute(key).unwrap_or_default().to_string();
+        LinkNames {
+            direct: word("direct"),
+            inferred: word("inferred"),
+            reuse: word("reuse"),
+        }
+    });
     let mut papers = Vec::new();
     for n in elements("papers", "paper") {
         let number = |key: &str| -> Option<String> {
@@ -131,13 +156,11 @@ pub fn parse_xml(xml: &str) -> Result<LineageChart, Vec<String>> {
                 None
             }
         };
-        let evidence = Evidence::parse(&attr_or_child(n, "evidence")).unwrap_or_else(|| {
-            errors.push(format!(
-                "{} 行目: evidence は real・sim・unknown のどれかにしてください",
-                line(n)
-            ));
-            Evidence::Unknown
-        });
+        // evidence は前の版の書き方（validate が印へ移す）
+        let mark = match attr_or_child(n, "mark") {
+            m if m.trim().is_empty() => attr_or_child(n, "evidence"),
+            m => m,
+        };
         papers.push(LineagePaper {
             id: n.attribute("id").unwrap_or_default().to_string(),
             short: attr_or_child(n, "short"),
@@ -145,7 +168,7 @@ pub fn parse_xml(xml: &str) -> Result<LineageChart, Vec<String>> {
             lane: attr_or_child(n, "lane"),
             year,
             month,
-            evidence,
+            mark,
             arxiv: attr_or_child(n, "arxiv"),
             url: attr_or_child(n, "url"),
             authors: authors_of(n),
@@ -174,6 +197,8 @@ pub fn parse_xml(xml: &str) -> Result<LineageChart, Vec<String>> {
         lanes,
         papers,
         links,
+        marks,
+        link_names,
     };
     match validate(chart) {
         Ok(c) if errors.is_empty() => Ok(c),
@@ -191,6 +216,10 @@ fn bad_xml(errors: Vec<String>) -> AppError {
         "系統図の XML を直してください:\n{}",
         errors.join("\n")
     ))
+}
+
+fn bad_chart(errors: Vec<String>) -> AppError {
+    AppError::BadRequest(errors.join("\n"))
 }
 
 /// 自分の系統図と、自分に共有された系統図（自分のものが先、新しい順）。
@@ -311,16 +340,22 @@ pub async fn update_chart(
         }
         Some(_) => {}
     }
-    let chart = match &req.xml {
-        Some(xml) => Some(parse_xml(xml).map_err(bad_xml)?),
-        None => None,
+    // 画面で直した中身は、確かめてから XML に書き直す（XML が元のデータ）
+    let next: Option<(String, LineageChart)> = match (&req.xml, &req.chart) {
+        (Some(xml), _) => Some((xml.clone(), parse_xml(xml).map_err(bad_xml)?)),
+        (None, Some(chart)) => {
+            let xml = to_xml(&validate(chart.clone()).map_err(bad_chart)?);
+            let chart = parse_xml(&xml).map_err(bad_chart)?;
+            Some((xml, chart))
+        }
+        (None, None) => None,
     };
     let groups = match &req.groups {
         Some(g) => Some(crate::groups::check_scope(pool, user, g).await?),
         None => None,
     };
     let mut tx = pool.begin().await?;
-    if let (Some(xml), Some(chart)) = (&req.xml, chart) {
+    if let Some((xml, chart)) = next {
         sqlx::query(
             "UPDATE lineage_charts SET xml = ?, title = ?, papers = ?, updated_at = ? WHERE id = ?",
         )
@@ -616,14 +651,23 @@ mod tests {
     async fn only_the_owner_can_change_the_words_and_colors() {
         let pool = pool().await;
         let made = create_chart(&pool, 1, TEMPLATE_XML).await.unwrap();
-        let mut chart = get_chart(&pool, &user(1, false), made.id).await.unwrap().chart;
+        let mut chart = get_chart(&pool, &user(1, false), made.id)
+            .await
+            .unwrap()
+            .chart;
         chart.marks[0].name = "量産ずみ".into();
         let put = LineagePut {
             chart: Some(chart.clone()),
             ..Default::default()
         };
-        assert!(update_chart(&pool, &user(2, false), made.id, &put).await.is_err());
-        update_chart(&pool, &user(1, false), made.id, &put).await.unwrap();
+        assert!(
+            update_chart(&pool, &user(2, false), made.id, &put)
+                .await
+                .is_err()
+        );
+        update_chart(&pool, &user(1, false), made.id, &put)
+            .await
+            .unwrap();
         let got = get_chart(&pool, &user(1, false), made.id).await.unwrap();
         assert_eq!(got.chart, chart);
         assert!(got.xml.contains("量産ずみ"));
@@ -632,7 +676,11 @@ mod tests {
             chart: Some(chart),
             ..Default::default()
         };
-        assert!(update_chart(&pool, &user(1, false), made.id, &bad).await.is_err());
+        assert!(
+            update_chart(&pool, &user(1, false), made.id, &bad)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

@@ -3,14 +3,13 @@
 //! - LLM には論文を `p1`・`p2`… の短い記号で渡し、系統（行）・省略名・ひとことの概要・関係だけを JSON で答えさせる
 //!   （小さいモデルでも崩れにくいように、XML ではなく JSON の構造化出力にする）
 //! - 題名・arXiv の ID・年月（arXiv の ID の YYMM から）は LLM に任せず、ツリーの論文から決める（間違えないように）
-//! - 実機での確かめは LLM には分からないので「未確認」にする
+//! - 印は LLM には確かめられないので付けない（画面で付ける）
 //! - 答えを [`chart_from_generated`] で系統図にし、[`to_xml`] で XML にして、ふつうの系統図と同じに保存する
 
 use serde::{Deserialize, Serialize};
 
 use crate::lineage::{
-    DEFAULT_LANE, Evidence, Lane, LineageChart, LineageLink, LineagePaper, LinkKind, escape_xml,
-    validate,
+    DEFAULT_LANE, Lane, LineageChart, LineageLink, LineagePaper, LinkKind, escape_xml, validate,
 };
 
 /// 1 回に LLM に渡す論文の数の上限（多いと TTFT とコンテキストが重くなる）
@@ -259,6 +258,7 @@ pub fn chart_from_generated(
         lanes.push(Lane {
             id: id.clone(),
             name: if name.is_empty() { id.clone() } else { name },
+            ..Default::default()
         });
         lane_map.push((raw, id));
     }
@@ -295,7 +295,7 @@ pub fn chart_from_generated(
                 lane: ans.map_or_else(|| DEFAULT_LANE.to_string(), |a| lane_of(&a.lane)),
                 year,
                 month,
-                evidence: Evidence::Unknown,
+                mark: String::new(),
                 arxiv: if crate::is_arxiv_id(&p.id) {
                     p.id.clone()
                 } else {
@@ -351,11 +351,12 @@ pub fn chart_from_generated(
     };
     validate(LineageChart {
         title,
-        description: "論文グラフのツリーからローカル LLM が作りました（年月は arXiv の ID から。実機での確かめは未確認）"
+        description: "論文グラフのツリーからローカル LLM が作りました（年月は arXiv の ID から。印は付けていません）"
             .into(),
         lanes,
         papers: out_papers,
         links,
+        ..Default::default()
     })
 }
 
@@ -372,23 +373,35 @@ pub fn to_xml(chart: &LineageChart) -> String {
             e(&chart.description)
         ));
     }
+    if !chart.marks.is_empty() {
+        s.push_str("  <marks>\n");
+        for m in &chart.marks {
+            s.push_str(&format!(
+                "    <mark id=\"{}\" name=\"{}\" color=\"{}\" shape=\"{}\"/>\n",
+                e(&m.id),
+                e(&m.name),
+                e(&m.color),
+                m.shape.as_str()
+            ));
+        }
+        s.push_str("  </marks>\n");
+    }
     s.push_str("  <lanes>\n");
-    // 系統を書かなかった論文の行（DEFAULT_LANE）は、読み取るときに自動で足される。
-    // その名前は ID に使えない字なので、書くと読み戻せない
-    for l in chart.lanes.iter().filter(|l| l.id != DEFAULT_LANE) {
+    // 系統を書かなかった論文の行（DEFAULT_LANE）は、読み取るときに自動で足される（名前か色を変えたときだけ書く）
+    let plain = |l: &Lane| l.id == DEFAULT_LANE && l.name == DEFAULT_LANE && l.color.is_empty();
+    for l in chart.lanes.iter().filter(|l| !plain(l)) {
         s.push_str(&format!(
-            "    <lane id=\"{}\" name=\"{}\"/>\n",
+            "    <lane id=\"{}\" name=\"{}\"",
             e(&l.id),
             e(&l.name)
         ));
+        if !l.color.is_empty() {
+            s.push_str(&format!(" color=\"{}\"", e(&l.color)));
+        }
+        s.push_str("/>\n");
     }
     s.push_str("  </lanes>\n  <papers>\n");
     for p in &chart.papers {
-        let evidence = match p.evidence {
-            Evidence::Real => "real",
-            Evidence::Sim => "sim",
-            Evidence::Unknown => "unknown",
-        };
         s.push_str(&format!("    <paper id=\"{}\"", e(&p.id)));
         if !p.short.is_empty() {
             s.push_str(&format!(" short=\"{}\"", e(&p.short)));
@@ -402,7 +415,10 @@ pub fn to_xml(chart: &LineageChart) -> String {
         if let Some(m) = p.month {
             s.push_str(&format!(" month=\"{m}\""));
         }
-        s.push_str(&format!(" evidence=\"{evidence}\">\n"));
+        if !p.mark.is_empty() {
+            s.push_str(&format!(" mark=\"{}\"", e(&p.mark)));
+        }
+        s.push_str(">\n");
         s.push_str(&format!("      <title>{}</title>\n", e(&p.title)));
         if !p.arxiv.is_empty() {
             s.push_str(&format!("      <arxiv>{}</arxiv>\n", e(&p.arxiv)));
@@ -421,7 +437,17 @@ pub fn to_xml(chart: &LineageChart) -> String {
         }
         s.push_str("    </paper>\n");
     }
-    s.push_str("  </papers>\n  <links>\n");
+    s.push_str("  </papers>\n  <links");
+    for (key, name) in [
+        ("direct", &chart.link_names.direct),
+        ("inferred", &chart.link_names.inferred),
+        ("reuse", &chart.link_names.reuse),
+    ] {
+        if !name.is_empty() {
+            s.push_str(&format!(" {key}=\"{}\"", e(name)));
+        }
+    }
+    s.push_str(">\n");
     for l in &chart.links {
         let kind = match l.kind {
             LinkKind::Direct => "direct",

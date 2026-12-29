@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 
 use eframe::egui;
-use paper_reader_shared::agent_run::{AgentRun, RunEntry, for_replay, stage};
+use paper_reader_shared::agent_run::{AgentRun, RunEntry, RunStart, for_replay, stage};
 
 /// 動いているあいだに読み直す間隔（秒）
 const LIVE_EVERY: f64 = 0.9;
@@ -176,12 +176,12 @@ pub fn tick(ctx: &egui::Context, waiting: bool) {
     ctx.request_repaint_after(std::time::Duration::from_secs_f64(every));
 }
 
-/// この Mac の AI に頼む。
-pub fn start(ctx: &egui::Context, sheaf: i64) {
+/// この Mac の AI か、Copilot に頼む。
+pub fn start(ctx: &egui::Context, sheaf: i64, req: RunStart) {
     watch(ctx, sheaf);
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        let r = crate::api::start_run(sheaf).await;
+        let r = crate::api::start_run(sheaf, &req).await;
         apply(&ctx, sheaf, r);
     });
 }

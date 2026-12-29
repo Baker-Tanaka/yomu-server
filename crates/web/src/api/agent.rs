@@ -3,7 +3,7 @@
 use paper_reader_shared::agent::{
     AgentCall, AgentPolicy, AgentPrefs, AgentReply, AgentSettings, ResearchList, UndoResult,
 };
-use paper_reader_shared::agent_run::RunsResponse;
+use paper_reader_shared::agent_run::{CopilotAccount, CopilotToken, RunStart, RunsResponse};
 use paper_reader_shared::sheaf::{AgentDraftPut, AgentDraftReply};
 
 use super::{get_json, post_json, send_json, send_without_body};
@@ -55,8 +55,20 @@ pub async fn fetch_runs(sheaf: i64) -> Result<RunsResponse, String> {
     get_json(&format!("/api/sheaves/{sheaf}/runs")).await
 }
 
-pub async fn start_run(sheaf: i64) -> Result<RunsResponse, String> {
-    post_json::<_, ()>(&format!("/api/sheaves/{sheaf}/runs"), None).await
+pub async fn start_run(sheaf: i64, req: &RunStart) -> Result<RunsResponse, String> {
+    post_json(&format!("/api/sheaves/{sheaf}/runs"), Some(req)).await
+}
+
+pub async fn fetch_copilot() -> Result<CopilotAccount, String> {
+    get_json("/api/agent/copilot").await
+}
+
+pub async fn put_copilot(token: String) -> Result<CopilotAccount, String> {
+    send_json("PUT", "/api/agent/copilot", &CopilotToken { token }).await
+}
+
+pub async fn delete_copilot() -> Result<(), String> {
+    send_without_body("DELETE", "/api/agent/copilot", None).await
 }
 
 pub async fn stop_run(sheaf: i64, run: i64) -> Result<(), String> {

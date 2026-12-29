@@ -184,6 +184,8 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         "調べてほしい Sheaf の「外の AI にも任せる」をオンにして、そこの頼む文を渡します",
     );
 
+    crate::copilot_view::section(ui, p);
+
     ui.add_space(20.0);
     theme::section_title(ui, "いつものブラウザーで WebMCP を使う");
     caption(

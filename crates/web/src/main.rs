@@ -33,6 +33,7 @@ mod command_palette;
 mod commands;
 #[cfg(target_arch = "wasm32")]
 mod connect_view;
+mod copilot_view;
 #[cfg(target_arch = "wasm32")]
 mod dashboard_view;
 #[cfg(target_arch = "wasm32")]

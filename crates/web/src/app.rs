@@ -2224,6 +2224,7 @@ impl PaperReaderApp {
         crate::paper_qr::show(&ctx, &p);
         crate::publish_dialog::show(&self.shared, &ctx, &p);
         crate::biblio_view::show(&ctx, &p);
+        crate::copilot_view::show(&ctx, &p);
         // QR で読んだ論文: 論文の QR（#96）は「論文を探す」のカードに、論文のリンクの QR はそのまま開く
         match crate::qr_scan::take_paper() {
             Some(crate::qr_scan::ScannedPaper::Packet(packet)) => {

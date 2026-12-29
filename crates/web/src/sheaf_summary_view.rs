@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use eframe::egui::{self, RichText};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use paper_reader_shared::agent::Decision;
+use paper_reader_shared::agent_run::RunStart;
 use paper_reader_shared::sheaf::{SheafDetail, SheafInfo, SheafPaper, SheafUpdate};
 use paper_reader_shared::sheaf_body::{
     MAX_CONCLUSION, MAX_OPEN_POINTS, MAX_QUESTION, SheafBody, mark_confidential, report,
@@ -221,7 +222,7 @@ fn ask_ai(ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, d: &SheafDetail, bus
         let ready = !busy && !live && !d.body.question.is_empty() && !info.papers.is_empty();
         ui.horizontal_wrapped(|ui| {
             if theme::primary_button(ui, "この Mac の AI に任せる", ready).clicked() {
-                crate::agent_runs::start(&ctx, info.id);
+                crate::agent_runs::start(&ctx, info.id, RunStart::default());
             }
             let past = crate::agent_runs::past(info.id);
             if !past.is_empty() && !live {
@@ -273,7 +274,8 @@ fn ask_ai(ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, d: &SheafDetail, bus
         if !info.ai {
             return;
         }
-        caption(ui, "頼む文をコピーして、AI に渡します", p.weak);
+        crate::copilot_view::button(ui, info, d, !busy && !live && !d.body.question.is_empty());
+        caption(ui, "ほかの AI には、頼む文をコピーして渡します", p.weak);
         let requested = d.draft.as_ref().is_some_and(|s| !s.request.is_empty());
         ui.horizontal_wrapped(|ui| {
             for t in SheafTask::ALL {

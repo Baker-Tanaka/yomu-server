@@ -54,6 +54,17 @@ async fn what_an_outside_ai_does_becomes_one_run_until_it_finishes() {
 }
 
 #[tokio::test]
+async fn the_last_time_of_each_ai_is_known_only_to_its_owner() {
+    let pool = pool().await;
+    let id = sheaf(&pool, 1).await;
+    begin(&pool, 1, id, "Claude", 1_000).await.unwrap();
+    begin(&pool, 1, id, "Claude", 9_000).await.unwrap();
+    let got = seen(&pool, 1).await.unwrap();
+    assert_eq!((got.len(), got[0].ai.as_str(), got[0].at), (1, "Claude", 9));
+    assert!(seen(&pool, 2).await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_run_left_alone_for_long_is_not_continued() {
     let pool = pool().await;
     let id = sheaf(&pool, 1).await;

@@ -1,10 +1,13 @@
-//! 「LLM 連携」（#125）: この Mac の LLM と、ブラウザーの AI エージェント（WebMCP）がつながっているか、つなぎ方。
-//! 右上の「LLM 連携」から開く。
+//! 「LLM 連携」（#125）: 使える AI の一覧。1 行に 1 つ、いまの状態と、つなぐ操作を出す。右上の「LLM 連携」から開く。
+//!
+//! - つなぎ方は、選んだ行の下にだけ開く（いつも全部を並べない）
+//! - 外の AI に見せる範囲は、一覧の下の 1 文の中で選ぶ
 
-use std::cell::Cell;
+use std::cell::RefCell;
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, Align, Color32, Layout, RichText, Stroke};
 use paper_reader_shared::agent::AgentScope;
+use paper_reader_shared::agent_run::AiSeen;
 use paper_reader_shared::connect::{Client, first_prompt, setup_code};
 
 use crate::app_chrome::LlmLevel;
@@ -13,192 +16,470 @@ use crate::theme::{self, Palette};
 use crate::webmcp::Status;
 
 const FLAG_URL: &str = "chrome://flags/#enable-webmcp-testing";
+/// 名前の列の幅
+const NAME_WIDTH: f32 = 190.0;
+
+/// 一覧の行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Row {
+    Claude,
+    Copilot,
+    Browser,
+}
+
+#[derive(Default)]
+struct State {
+    /// つなぎ方を開いている行
+    open: Option<Row>,
+    /// Copilot を使う場所（None なら Yomu の中）
+    copilot: Option<Client>,
+    seen: Option<Vec<AiSeen>>,
+    loading: bool,
+    /// ファイルでの取り込みを開いている
+    file: bool,
+}
 
 thread_local! {
-    static CLIENT: Cell<Client> = const { Cell::new(Client::ClaudeCode) };
+    static STATE: RefCell<State> = RefCell::default();
 }
 
-fn caption(ui: &mut egui::Ui, p: &Palette, text: &str) {
-    ui.label(RichText::new(text).size(theme::caption()).color(p.weak));
+fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    STATE.with(|s| f(&mut s.borrow_mut()))
 }
 
-/// 状態の 1 行（丸・名前・状態）。
-fn state_row(ui: &mut egui::Ui, p: &Palette, name: &str, color: Color32, text: &str) {
-    ui.horizontal_wrapped(|ui| {
-        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(12.0), egui::Sense::hover());
-        ui.painter().circle_filled(rect.center(), 4.5, color);
-        ui.label(
-            RichText::new(name)
-                .size(theme::body())
-                .strong()
-                .color(p.strong),
-        );
-        ui.label(RichText::new(text).size(theme::body()).color(p.text));
+/// 画面を開いたときに、最後に動いた時刻を読み直す。
+pub fn mark_stale() {
+    with(|s| s.seen = None);
+}
+
+fn load(ctx: &egui::Context) {
+    if with(|s| s.seen.is_some() || std::mem::replace(&mut s.loading, true)) {
+        return;
+    }
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let r = crate::api::fetch_ai_seen().await;
+        with(|s| {
+            s.loading = false;
+            s.seen = Some(r.unwrap_or_default());
+        });
+        ctx.request_repaint();
     });
 }
 
-/// コピーできる 1 かたまり（コマンド・設定・頼む文）。
-fn code(ui: &mut egui::Ui, p: &Palette, text: &str, button: &str) {
-    egui::Frame::new()
-        .fill(p.accent_soft)
-        .corner_radius(6.0)
-        .inner_margin(egui::Margin::symmetric(10, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.add(
-                egui::Label::new(
-                    RichText::new(text)
-                        .monospace()
-                        .size(theme::caption())
-                        .color(p.text),
-                )
-                .wrap(),
-            );
-        });
-    if theme::secondary_button(ui, button).clicked() {
-        ui.ctx().copy_text(text.to_string());
+/// 名前に `word` を含む AI が、最後に動いた時刻。
+fn last_seen(word: &str) -> Option<i64> {
+    with(|s| {
+        s.seen
+            .iter()
+            .flatten()
+            .filter(|x| x.ai.to_lowercase().contains(word))
+            .map(|x| x.at)
+            .max()
+    })
+}
+
+/// 状態の文と色（色だけに頼らないよう、文でも分かるようにする）。
+struct Now {
+    text: String,
+    color: Color32,
+}
+
+fn used(p: &Palette, word: &str) -> Now {
+    match last_seen(word) {
+        Some(at) => Now {
+            text: format!("{} に動きました", crate::app::format_time(at)),
+            color: p.ok,
+        },
+        None => Now {
+            text: "まだ使っていません".into(),
+            color: p.faint,
+        },
     }
 }
 
-/// 外の AI に渡してよい範囲・一時停止と、このタブで渡したものの記録。
-fn handed_over(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
-    let Some(s) = crate::webmcp::settings().filter(|s| s.policy.enabled) else {
-        return;
-    };
-    let ctx = ui.ctx().clone();
-    ui.add_space(20.0);
-    theme::section_title(ui, "外の AI に渡してよい範囲");
-    let mut prefs = s.prefs;
-    let options: Vec<(AgentScope, &str)> = AgentScope::ALL
-        .into_iter()
-        .filter(|v| *v <= s.policy.max_scope)
-        .map(|v| (v, v.label()))
-        .collect();
-    theme::segmented(ui, &mut prefs.scope, &options);
-    caption(
-        ui,
-        p,
-        &format!(
-            "{}。社外秘・極秘のものは、どの範囲でも渡しません",
-            prefs.scope.hint()
-        ),
-    );
-    theme::switch_row(
-        ui,
-        &mut prefs.paused,
-        "一時停止",
-        Some("外の AI からの呼び出しを、すべて断ります"),
-    );
-    if prefs != s.prefs {
-        crate::webmcp::save_prefs(this, &ctx, prefs);
-    }
-    let calls = crate::webmcp::calls();
-    if calls.is_empty() {
-        return;
-    }
-    egui::CollapsingHeader::new(
-        RichText::new(format!("このタブで外の AI に渡したもの {}", calls.len())).color(p.accent),
-    )
-    .id_salt("connect_calls")
-    .show(ui, |ui| {
-        for c in calls {
-            let (text, color) = if c.running {
-                ("動いています".to_string(), p.weak)
-            } else if let Some(n) = c.needs {
-                (format!("範囲を「{}」にすると使えます", n.label()), p.warn)
-            } else if c.error.is_empty() {
-                (c.passed.clone(), p.text)
-            } else {
-                (c.error.clone(), p.error)
-            };
-            ui.horizontal_wrapped(|ui| {
-                caption(ui, p, &crate::app::format_time(c.at));
-                caption(ui, p, &format!("{} / {}", c.ai, c.label));
-                ui.label(RichText::new(text).size(theme::caption()).color(color));
+/// 一覧の 1 行。操作が押されたら true。
+fn row(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    name: &str,
+    sees: &str,
+    now: &Now,
+    action: Option<&str>,
+) -> bool {
+    let mut clicked = false;
+    let narrow = ui.available_width() < 520.0;
+    ui.add_space(12.0);
+    ui.horizontal(|ui| {
+        let text = |ui: &mut egui::Ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 7.0;
+                let (r, _) = ui.allocate_exact_size(egui::Vec2::splat(9.0), egui::Sense::hover());
+                ui.painter().circle_filled(r.center(), 4.0, now.color);
+                ui.label(RichText::new(&now.text).size(theme::body()).color(p.text));
+            });
+            ui.label(RichText::new(sees).size(theme::caption()).color(p.weak));
+        };
+        let title = RichText::new(name)
+            .size(theme::title())
+            .strong()
+            .color(p.strong);
+        if narrow {
+            ui.vertical(|ui| {
+                ui.set_max_width(ui.available_width() - 110.0);
+                ui.label(title);
+                text(ui);
+            });
+        } else {
+            ui.allocate_ui_with_layout(
+                egui::vec2(NAME_WIDTH, 0.0),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_min_width(NAME_WIDTH);
+                    ui.label(title);
+                },
+            );
+            ui.vertical(|ui| {
+                ui.set_max_width(ui.available_width() - 130.0);
+                text(ui);
+            });
+        }
+        if let Some(a) = action {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                clicked =
+                    theme::named(theme::subtle_button(ui, a), &format!("{name}: {a}")).clicked();
             });
         }
     });
+    ui.add_space(12.0);
+    clicked
 }
 
-pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
-    let ctx = ui.ctx().clone();
-    let (level, _, detail) = crate::app::llm_summary(&this.borrow().health);
-    let (color, text) = match level {
-        LlmLevel::Ok => (p.ok, format!("使えます（{detail}）")),
-        LlmLevel::Checking => (p.weak, detail),
-        LlmLevel::Error => (p.error, detail),
-    };
-    state_row(ui, p, "この Mac の LLM", color, &text);
-    let status = crate::webmcp::status();
-    let (color, text) = match &status {
-        Status::Installed(n) => (p.ok, format!("使えます（{n} 個のツールを見せています）")),
-        Status::Installing | Status::Unknown => (p.weak, "確かめています…".to_string()),
-        Status::Unsupported => (p.warn, "このブラウザーでは有効になっていません".to_string()),
-        Status::Disabled => (p.warn, "管理者が使えないようにしています".to_string()),
-        Status::Failed(e) => (p.error, format!("ツールを用意できませんでした: {e}")),
-    };
-    state_row(ui, p, "WebMCP", color, &text);
-    ui.horizontal_wrapped(|ui| {
-        if theme::subtle_button(ui, "確かめ直す").clicked() {
-            crate::state::refresh_health(this, &ctx);
-        }
-    });
+fn rule(ui: &mut egui::Ui, p: &Palette) {
+    let y = ui.cursor().top();
+    ui.painter()
+        .hline(ui.max_rect().x_range(), y, Stroke::new(1.0, p.card_stroke));
+}
 
-    handed_over(this, ui, p);
+/// 開く・閉じるを切り替えるボタンの文字。
+fn toggle_label(row: Row, open: Option<Row>, label: &'static str) -> &'static str {
+    if open == Some(row) {
+        "閉じる"
+    } else {
+        label
+    }
+}
 
-    ui.add_space(20.0);
-    theme::section_title(ui, "Claude Code・GitHub Copilot とつなぐ");
-    caption(
+fn say(ui: &mut egui::Ui, p: &Palette, text: &str) {
+    ui.add(egui::Label::new(RichText::new(text).size(theme::body()).color(p.text)).wrap());
+}
+
+/// 写して使う文。右端の「コピー」で写す。
+fn copyable(ui: &mut egui::Ui, p: &Palette, name: &str, text: &str) {
+    ui.add_space(4.0);
+    egui::Frame::new()
+        .fill(p.card)
+        .stroke(Stroke::new(1.0, p.card_stroke))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::symmetric(12, 9))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                if theme::named(
+                    theme::quiet_button(ui, "コピー"),
+                    &format!("{name}をコピー"),
+                )
+                .clicked()
+                {
+                    ui.ctx().copy_text(text.to_string());
+                }
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(text)
+                                .monospace()
+                                .size(theme::caption())
+                                .color(p.text),
+                        )
+                        .wrap(),
+                    );
+                });
+            });
+        });
+    ui.add_space(12.0);
+}
+
+/// 専用のブラウザーを取り次いで使う AI のつなぎ方。
+fn bridge(ui: &mut egui::Ui, p: &Palette, client: Client) {
+    say(ui, p, client.setup_step());
+    copyable(ui, p, "設定", &setup_code(client));
+    say(
         ui,
         p,
-        "AI が専用のブラウザーを開き、その中の Yomu で論文を調べて Sheaf に下書きを書きます。反映するかは、あなたが決めます",
-    );
-    ui.add_space(6.0);
-    let mut client = CLIENT.get();
-    let options: Vec<(Client, &str)> = Client::ALL.iter().map(|c| (*c, c.label())).collect();
-    theme::segmented(ui, &mut client, &options);
-    CLIENT.set(client);
-    let step = |ui: &mut egui::Ui, n: u8, text: &str| {
-        ui.add_space(10.0);
-        ui.label(
-            RichText::new(format!("{n}. {text}"))
-                .size(theme::body())
-                .color(p.text),
-        );
-    };
-    step(ui, 1, client.setup_step());
-    code(ui, p, &setup_code(client), "設定をコピー");
-    step(
-        ui,
-        2,
         &format!(
-            "{} を起動し直して、次の文を渡します。専用のブラウザーが開いたら、Yomu にログインします（最初の 1 回だけ）",
+            "{} を起動し直して、これを渡します。開いたブラウザーで、1 度だけ Yomu にログインします。",
             client.label()
         ),
     );
     let origin = crate::dom::origin().unwrap_or_default();
-    code(ui, p, &first_prompt(&origin), "頼む文をコピー");
-    step(
-        ui,
-        3,
-        "調べてほしい Sheaf の「外の AI にも任せる」をオンにして、そこの頼む文を渡します",
+    copyable(ui, p, "頼む文", &first_prompt(&origin));
+}
+
+fn copilot(ui: &mut egui::Ui, p: &Palette, inside: bool) {
+    let mut place = with(|s| s.copilot);
+    let mut options = vec![
+        (Some(Client::CopilotCli), "Copilot CLI"),
+        (Some(Client::VsCode), "VS Code"),
+    ];
+    if inside {
+        options.insert(0, (None, "Yomu の中"));
+    } else if place.is_none() {
+        place = Some(Client::CopilotCli);
+    }
+    theme::segmented(ui, &mut place, &options);
+    with(|s| s.copilot = place);
+    ui.add_space(10.0);
+    match place {
+        None => crate::copilot_view::register(ui, p),
+        Some(c) => bridge(ui, p, c),
+    }
+}
+
+/// 外の AI に見せる範囲と、一時停止。
+fn boundary(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
+    let Some(s) = crate::webmcp::settings() else {
+        return;
+    };
+    if !s.policy.enabled {
+        say(ui, p, "外の AI は、管理者が使えないようにしています。");
+        return;
+    }
+    let mut prefs = s.prefs;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        say(ui, p, "外の AI に見せるのは、任せた Sheaf の");
+        egui::ComboBox::from_id_salt("agent_scope")
+            .selected_text(prefs.scope.label())
+            .show_ui(ui, |ui| {
+                for v in AgentScope::ALL {
+                    if v <= s.policy.max_scope {
+                        ui.selectable_value(&mut prefs.scope, v, v.label())
+                            .on_hover_text(v.hint());
+                    }
+                }
+            });
+        say(ui, p, "です。社外秘の論文は、いつも見せません。");
+        let label = if prefs.paused {
+            "再開する"
+        } else {
+            "いったん止める"
+        };
+        if theme::quiet_button(ui, label)
+            .on_hover_text("止めているあいだは、外の AI からの呼び出しをすべて断ります")
+            .clicked()
+        {
+            prefs.paused = !prefs.paused;
+        }
+    });
+    if prefs.paused {
+        ui.label(
+            RichText::new("いまは止めています")
+                .size(theme::body())
+                .color(p.warn),
+        );
+    }
+    if prefs != s.prefs {
+        crate::webmcp::save_prefs(this, ui.ctx(), prefs);
+    }
+}
+
+/// このタブで外の AI に渡したもの。
+fn handed_over(ui: &mut egui::Ui, p: &Palette) {
+    let calls = crate::webmcp::calls();
+    if calls.is_empty() {
+        return;
+    }
+    ui.add_space(28.0);
+    say(ui, p, "この画面を開いてから渡したもの");
+    ui.add_space(4.0);
+    egui::Grid::new("connect_calls")
+        .num_columns(3)
+        .spacing([18.0, 7.0])
+        .show(ui, |ui| {
+            for c in calls {
+                let (text, color) = if c.running {
+                    ("動いています".to_string(), p.weak)
+                } else if let Some(n) = c.needs {
+                    (
+                        format!("断りました（「{}」なら使えます）", n.label()),
+                        p.warn,
+                    )
+                } else if c.error.is_empty() {
+                    (c.passed.clone(), p.text)
+                } else {
+                    (c.error.clone(), p.error)
+                };
+                let cell = |ui: &mut egui::Ui, t: &str, color| {
+                    ui.label(RichText::new(t).size(theme::caption()).color(color));
+                };
+                cell(ui, &crate::app::format_time(c.at), p.weak);
+                cell(ui, &c.ai, p.text);
+                cell(ui, &text, color);
+                ui.end_row();
+            }
+        });
+}
+
+pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
+    let ctx = ui.ctx().clone();
+    load(&ctx);
+    let mut open = with(|s| s.open);
+    let flip = |row: Row, open: &mut Option<Row>| {
+        *open = if *open == Some(row) { None } else { Some(row) };
+    };
+
+    let (level, _, detail) = crate::app::llm_summary(&this.borrow().health);
+    let now = match level {
+        LlmLevel::Ok => Now {
+            text: "使えます".into(),
+            color: p.ok,
+        },
+        LlmLevel::Checking => Now {
+            text: "確かめています…".into(),
+            color: p.faint,
+        },
+        LlmLevel::Error => Now {
+            text: detail.clone(),
+            color: p.error,
+        },
+    };
+    let model = detail.trim_start_matches("モデル: ").to_string();
+    let sees = if level == LlmLevel::Ok {
+        format!("{model}・文書は外に出ません")
+    } else {
+        "文書は外に出ません".to_string()
+    };
+    let again = (level == LlmLevel::Error).then_some("確かめ直す");
+    if row(ui, p, "この Mac の LLM", &sees, &now, again) {
+        crate::state::refresh_health(this, &ctx);
+    }
+
+    rule(ui, p);
+    let how = if last_seen("claude").is_some() {
+        "つなぎ方"
+    } else {
+        "つなぐ"
+    };
+    let how = toggle_label(Row::Claude, open, how);
+    let sees = "専用のブラウザーで Yomu を開き、任せた Sheaf を調べます";
+    if row(ui, p, "Claude Code", sees, &used(p, "claude"), Some(how)) {
+        flip(Row::Claude, &mut open);
+    }
+    if open == Some(Row::Claude) {
+        bridge(ui, p, Client::ClaudeCode);
+    }
+
+    rule(ui, p);
+    let account = crate::copilot_view::account(&ctx);
+    let now = if account.registered && last_seen("copilot").is_none() {
+        Now {
+            text: "登録してあります".into(),
+            color: p.ok,
+        }
+    } else {
+        used(p, "copilot")
+    };
+    let how = toggle_label(
+        Row::Copilot,
+        open,
+        if account.registered {
+            "設定"
+        } else {
+            "つなぐ"
+        },
     );
+    let sees = if account.available {
+        "Yomu の中・Copilot CLI・VS Code から、任せた Sheaf を調べます"
+    } else {
+        "Copilot CLI・VS Code から、任せた Sheaf を調べます"
+    };
+    if row(ui, p, "GitHub Copilot", sees, &now, Some(how)) {
+        flip(Row::Copilot, &mut open);
+    }
+    if open == Some(Row::Copilot) {
+        copilot(ui, p, account.available);
+    }
 
-    crate::copilot_view::section(ui, p);
+    rule(ui, p);
+    let (now, how) = match crate::webmcp::status() {
+        Status::Installed(_) => (
+            Now {
+                text: "使えます".into(),
+                color: p.ok,
+            },
+            None,
+        ),
+        Status::Installing | Status::Unknown => (
+            Now {
+                text: "確かめています…".into(),
+                color: p.faint,
+            },
+            None,
+        ),
+        Status::Unsupported => (
+            Now {
+                text: "WebMCP が有効になっていません".into(),
+                color: p.faint,
+            },
+            Some(toggle_label(Row::Browser, open, "有効にする")),
+        ),
+        Status::Disabled => (
+            Now {
+                text: "管理者が使えないようにしています".into(),
+                color: p.faint,
+            },
+            None,
+        ),
+        Status::Failed(e) => (
+            Now {
+                text: e,
+                color: p.error,
+            },
+            None,
+        ),
+    };
+    let sees = "Chrome・Edge に付いている AI が、開いている Yomu を使います";
+    if row(ui, p, "このブラウザーの AI", sees, &now, how) {
+        flip(Row::Browser, &mut open);
+    }
+    if open == Some(Row::Browser) {
+        say(
+            ui,
+            p,
+            "このアドレスを開いて Enabled にし、ブラウザーを再起動します（Edge は edge://flags で同じ項目を探します）。",
+        );
+        copyable(ui, p, "アドレス", FLAG_URL);
+    }
+    rule(ui, p);
+    with(|s| s.open = open);
 
-    ui.add_space(20.0);
-    theme::section_title(ui, "いつものブラウザーで WebMCP を使う");
-    caption(
-        ui,
-        p,
-        "ブラウザーに付いている AI エージェントから使うときだけ要ります。Chrome は、次のアドレスを開いて Enabled にし、再起動します（Edge は edge://flags から同じ項目を探します）",
-    );
-    code(ui, p, FLAG_URL, "アドレスをコピー");
+    ui.add_space(24.0);
+    boundary(this, ui, p);
+    handed_over(ui, p);
 
-    ui.add_space(20.0);
-    egui::CollapsingHeader::new(
-        RichText::new("WebMCP を使えない AI の調べた結果を、ファイルで取り込む").color(p.accent),
-    )
-    .id_salt("connect_file")
-    .show(ui, |ui| crate::ai_import_view::page(this, ui, p));
+    ui.add_space(28.0);
+    let mut file = with(|s| s.file);
+    let label = if file {
+        "ファイルでの取り込みを閉じる"
+    } else {
+        "ほかの AI が調べた結果を、ファイルで取り込む"
+    };
+    if theme::quiet_button(ui, label).clicked() {
+        file = !file;
+    }
+    with(|s| s.file = file);
+    if file {
+        ui.add_space(8.0);
+        crate::ai_import_view::page(this, ui, p);
+    }
 }

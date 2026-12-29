@@ -3,7 +3,9 @@
 use paper_reader_shared::agent::{
     AgentCall, AgentPolicy, AgentPrefs, AgentReply, AgentSettings, ResearchList, UndoResult,
 };
-use paper_reader_shared::agent_run::{CopilotAccount, CopilotToken, RunStart, RunsResponse};
+use paper_reader_shared::agent_run::{
+    AiSeen, CopilotAccount, CopilotToken, RunStart, RunsResponse,
+};
 use paper_reader_shared::sheaf::{AgentDraftPut, AgentDraftReply};
 
 use super::{get_json, post_json, send_json, send_without_body};
@@ -57,6 +59,10 @@ pub async fn fetch_runs(sheaf: i64) -> Result<RunsResponse, String> {
 
 pub async fn start_run(sheaf: i64, req: &RunStart) -> Result<RunsResponse, String> {
     post_json(&format!("/api/sheaves/{sheaf}/runs"), Some(req)).await
+}
+
+pub async fn fetch_ai_seen() -> Result<Vec<AiSeen>, String> {
+    get_json("/api/agent/seen").await
 }
 
 pub async fn fetch_copilot() -> Result<CopilotAccount, String> {

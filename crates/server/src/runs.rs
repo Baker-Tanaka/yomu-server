@@ -9,7 +9,8 @@ use std::sync::Mutex;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use paper_reader_shared::agent_run::{AgentRun, RunEvent, RunsResponse};
+use paper_reader_shared::agent_run::{AgentRun, AiSeen, RunEntry, RunEvent, RunsResponse};
+pub use paper_reader_shared::agent_run::{COPILOT_AI, LOCAL_AI};
 use paper_reader_shared::sheaf_body::{QuoteCheck, SheafDraft};
 use sqlx::SqlitePool;
 use tokio::task::AbortHandle;
@@ -23,9 +24,6 @@ use crate::error::{AppError, AppResult};
 pub const KEEP_RUNS: i64 = 10;
 /// 外の AI の操作を、同じ作業の続きとみなす間（ミリ秒）
 pub const CONTINUE_MS: i64 = 20 * 60 * 1_000;
-/// この Mac の AI の名前（記録と下書きに出す）
-pub const LOCAL_AI: &str = "この Mac の AI";
-pub const COPILOT_AI: &str = "GitHub Copilot";
 
 /// このサーバーで動いている作業（記録の番号 → 止めるための手がかり）。
 #[derive(Default)]
@@ -154,6 +152,22 @@ pub async fn note(pool: &SqlitePool, id: i64, now: i64, event: RunEvent) -> sqlx
     tx.commit().await
 }
 
+/// まだ同じ記録が無いときだけ残す（Sheaf を何度も読まれても、論文を並べ直さない）。
+pub async fn log_once(state: &AppState, id: i64, event: RunEvent) {
+    let entries: Option<String> = sqlx::query_scalar("SELECT entries FROM agent_runs WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        .unwrap_or_default();
+    let known: Vec<RunEntry> = entries
+        .and_then(|e| serde_json::from_str(&e).ok())
+        .unwrap_or_default();
+    let event = event.clipped();
+    if !known.iter().any(|e| e.event == event) {
+        log(state, id, event).await;
+    }
+}
+
 /// 記録の失敗で、作業そのものは止めない。
 pub async fn log(state: &AppState, id: i64, event: RunEvent) {
     if let Err(e) = note(&state.db, id, now_ms(), event).await {
@@ -254,6 +268,26 @@ pub async fn get_runs(
     Ok(Json(RunsResponse {
         runs: list(&state.db, user.id, id).await?,
     }))
+}
+
+async fn seen(pool: &SqlitePool, user_id: i64) -> sqlx::Result<Vec<AiSeen>> {
+    let rows: Vec<(String, i64)> =
+        sqlx::query_as("SELECT ai, MAX(updated_ms) FROM agent_runs WHERE user_id = ? GROUP BY ai")
+            .bind(user_id)
+            .fetch_all(pool)
+            .await?;
+    let seen = rows
+        .into_iter()
+        .map(|(ai, ms)| AiSeen { ai, at: ms / 1_000 });
+    Ok(seen.collect())
+}
+
+/// `GET /api/agent/seen` — どの AI が、最後にいつ動いたか。
+pub async fn get_seen(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> AppResult<Json<Vec<AiSeen>>> {
+    Ok(Json(seen(&state.db, user.id).await?))
 }
 
 /// `POST /api/sheaves/{id}/runs/{run}/stop`

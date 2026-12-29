@@ -146,6 +146,23 @@ fn replay_shortens_the_waits_but_keeps_the_order() {
 }
 
 #[test]
+fn an_outside_ai_that_went_quiet_is_not_shown_as_working() {
+    let run = |ai: &str| AgentRun {
+        ai: ai.into(),
+        started_at: 1_000,
+        entries: vec![at(10_000, reading("a"))],
+        ..Default::default()
+    };
+    assert!(run("Claude").live(1_020));
+    assert!(!run("Claude").live(1_010 + OUTSIDE_QUIET_SECS));
+    // サーバーの中の AI は、長く考えていても動いている
+    assert!(run(LOCAL_AI).live(9_000) && run(COPILOT_AI).inside());
+    let mut done = run(LOCAL_AI);
+    done.push(20_000, RunEvent::Ready);
+    assert!(!done.live(1_021));
+}
+
+#[test]
 fn long_words_from_an_ai_are_cut_and_the_log_has_a_limit() {
     let long = RunEvent::Conclusion {
         text: "あ".repeat(10_000),

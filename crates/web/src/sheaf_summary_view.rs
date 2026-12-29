@@ -218,15 +218,50 @@ fn ask_ai(ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, d: &SheafDetail, bus
     let ctx = ui.ctx().clone();
     theme::card(ui, |ui| {
         theme::section_title(ui, "AI に頼む");
-        let live = crate::agent_runs::is_live(info.id);
-        let ready = !busy && !live && !d.body.question.is_empty() && !info.papers.is_empty();
+        let live = crate::agent_runs::is_busy(info.id);
+        let asked = !d.body.question.is_empty();
+        let missing = if !asked {
+            Some("「知りたいこと」を書くと、頼めます")
+        } else if info.papers.is_empty() {
+            Some("「論文」のタブで論文を入れると、頼めます")
+        } else {
+            None
+        };
         ui.horizontal_wrapped(|ui| {
-            if theme::primary_button(ui, "この Mac の AI に任せる", ready).clicked() {
+            if theme::primary_button(
+                ui,
+                "この Mac の AI に任せる",
+                !busy && !live && missing.is_none(),
+            )
+            .on_hover_text(
+                "入れてある論文を読み、比較表の空きと結論を下書きします。文書は外に送りません",
+            )
+            .clicked()
+            {
                 crate::agent_runs::start(&ctx, info.id, RunStart::default());
+            }
+            if info.ai {
+                crate::copilot_view::button(ui, info, d, !busy && !live && asked);
+                let requested = d.draft.as_ref().is_some_and(|s| !s.request.is_empty());
+                ui.menu_button("ほかの AI に頼む文 ▾", |ui| {
+                    for t in SheafTask::ALL {
+                        if t == SheafTask::Revise && !requested {
+                            continue;
+                        }
+                        if ui.button(t.label()).clicked() {
+                            ctx.copy_text(sheaf_prompt(t, Some((info.id, &info.name)), ""));
+                            crate::sheaf_detail::set_notice(Some(format!(
+                                "「{}」の頼む文をコピーしました。AI に貼り付けて渡します",
+                                t.label()
+                            )));
+                            ui.close();
+                        }
+                    }
+                });
             }
             let past = crate::agent_runs::past(info.id);
             if !past.is_empty() && !live {
-                ui.menu_button("前の作業を見る ▾", |ui| {
+                ui.menu_button("前の作業 ▾", |ui| {
                     for (run, ai, at) in past {
                         let label = format!("{}　{ai}", crate::app::format_time(at));
                         if ui.button(label).clicked() {
@@ -237,29 +272,18 @@ fn ask_ai(ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, d: &SheafDetail, bus
                 });
             }
         });
-        caption(
-            ui,
-            if d.body.question.is_empty() {
-                "先に「知りたいこと」を書いてください"
-            } else if info.papers.is_empty() {
-                "先に「論文」のタブで論文を入れてください"
-            } else {
-                "入れてある論文を読み、比較表の空きと結論を下書きします。文書は外に送りません"
-            },
-            p.weak,
-        );
+        if let Some(m) = missing {
+            caption(ui, m, p.weak);
+        }
         if let Some(e) = crate::agent_runs::error(info.id) {
             caption(ui, &e, p.error);
         }
-        ui.add_space(6.0);
         let mut on = info.ai;
         theme::switch_row(
             ui,
             &mut on,
             "外の AI にも任せる",
-            Some(
-                "Claude Code や GitHub Copilot が、WebMCP でこの Sheaf を読み、新しい論文も探して下書きを書けます",
-            ),
+            Some("Claude Code や Copilot がこの Sheaf を読み、新しい論文も探して下書きを書けます"),
         );
         if on != info.ai && !busy {
             crate::sheaf_view::update(
@@ -271,31 +295,6 @@ fn ask_ai(ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, d: &SheafDetail, bus
                 },
             );
         }
-        if !info.ai {
-            return;
-        }
-        crate::copilot_view::button(ui, info, d, !busy && !live && !d.body.question.is_empty());
-        caption(ui, "ほかの AI には、頼む文をコピーして渡します", p.weak);
-        let requested = d.draft.as_ref().is_some_and(|s| !s.request.is_empty());
-        ui.horizontal_wrapped(|ui| {
-            for t in SheafTask::ALL {
-                if t == SheafTask::Revise && !requested {
-                    continue;
-                }
-                if theme::secondary_button(ui, t.label()).clicked() {
-                    ctx.copy_text(sheaf_prompt(t, Some((info.id, &info.name)), ""));
-                    crate::sheaf_detail::set_notice(Some(format!(
-                        "「{}」の頼む文をコピーしました",
-                        t.label()
-                    )));
-                }
-            }
-        });
-        caption(
-            ui,
-            "AI に渡す範囲とつなぎ方は、右上の「LLM 連携」で決めます。社外秘の論文は、どの範囲でも渡しません",
-            p.weak,
-        );
     });
 }
 

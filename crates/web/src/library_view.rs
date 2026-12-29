@@ -348,6 +348,7 @@ pub fn set_view(this: &SharedRef, ctx: &egui::Context, v: LibraryView) {
             LibraryView::Ask => crate::ask_view::mark_stale(),
             LibraryView::Watch => crate::watch_view::mark_stale(),
             LibraryView::Glossary => crate::glossary_view::mark_stale(),
+            LibraryView::Connect => crate::connect_view::mark_stale(),
             LibraryView::Research => crate::research_view::mark_stale(),
             LibraryView::Groups => crate::discussion_view::mark_stale(),
             _ => {}

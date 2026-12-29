@@ -69,7 +69,7 @@ fn run(
     });
 }
 
-fn account(ctx: &egui::Context) -> CopilotAccount {
+pub fn account(ctx: &egui::Context) -> CopilotAccount {
     if with(|s| s.account.is_none() && !s.loading) {
         run(ctx, crate::api::fetch_copilot());
     }
@@ -80,40 +80,33 @@ fn caption(ui: &mut egui::Ui, p: &Palette, text: &str) {
     ui.label(RichText::new(text).size(theme::caption()).color(p.weak));
 }
 
-/// 「LLM 連携」の、自分の Copilot の登録。
-pub fn section(ui: &mut egui::Ui, p: &Palette) {
+/// 自分の Copilot の登録（「LLM 連携」の Copilot の行を開いたとき）。
+pub fn register(ui: &mut egui::Ui, p: &Palette) {
     let ctx = ui.ctx().clone();
-    let a = account(&ctx);
-    if !a.available {
-        return;
-    }
-    ui.add_space(20.0);
-    theme::section_title(ui, "Yomu の中で GitHub Copilot を使う");
-    if a.registered {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new("登録してあります。Sheaf の「AI に頼む」から使えます").color(p.text),
-            );
-            if theme::confirm_button(
-                ui,
-                "copilot_remove",
-                "登録を外す",
-                "本当に外す",
-                "このサーバーに置いたトークンを消します。",
-                true,
-            ) {
-                run(&ctx, async {
-                    crate::api::delete_copilot().await?;
-                    crate::api::fetch_copilot().await
-                });
-            }
-        });
-    } else {
-        caption(
+    let say = |ui: &mut egui::Ui, text: &str| {
+        ui.add(egui::Label::new(RichText::new(text).size(theme::body()).color(p.text)).wrap());
+    };
+    if account(&ctx).registered {
+        say(ui, "Sheaf の「AI に頼む」から使えます。");
+        if theme::confirm_button(
             ui,
-            p,
-            "GitHub の設定 → Developer settings → Fine-grained tokens で、「Copilot Requests」を許可したトークンを作って入れます。暗号化して保存し、画面には出しません",
+            "copilot_remove",
+            "登録を外す",
+            "本当に外す",
+            "このサーバーに置いたトークンを消します。",
+            true,
+        ) {
+            run(&ctx, async {
+                crate::api::delete_copilot().await?;
+                crate::api::fetch_copilot().await
+            });
+        }
+    } else {
+        say(
+            ui,
+            "GitHub の Fine-grained token を、「Copilot Requests」を許可して作り、ここに入れます。暗号化して置き、画面には出しません。",
         );
+        ui.add_space(6.0);
         let (mut token, loading) = with(|s| (s.token.clone(), s.loading));
         ui.horizontal_wrapped(|ui| {
             theme::add_text_edit(
@@ -130,15 +123,12 @@ pub fn section(ui: &mut egui::Ui, p: &Palette) {
                 run(&ctx, async move { crate::api::put_copilot(t).await });
             }
         });
-        with(|s| {
-            if !s.token.is_empty() || !token.is_empty() {
-                s.token = token;
-            }
-        });
+        with(|s| s.token = token);
     }
     if let Some(e) = with(|s| s.error.clone()) {
-        ui.label(RichText::new(e).size(theme::caption()).color(p.error));
+        ui.label(RichText::new(e).size(theme::body()).color(p.error));
     }
+    ui.add_space(14.0);
 }
 
 /// Sheaf の「AI に頼む」に出すボタン（登録していなければ出さない）。

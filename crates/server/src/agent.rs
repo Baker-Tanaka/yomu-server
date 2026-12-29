@@ -161,12 +161,12 @@ pub(crate) async fn call_tool(
         }
     };
     crate::audit::note(format!("{who} → {}", reply.passed));
-    log_call(state, user.id, call).await;
+    log_call(state, user.id, call, &reply).await;
     Ok(reply)
 }
 
 /// 読むツールの動きを、作業台の記録に入れる（どの Sheaf の作業か分かるときだけ）。
-async fn log_call(state: &AppState, user_id: i64, call: &AgentCall) {
+async fn log_call(state: &AppState, user_id: i64, call: &AgentCall, reply: &AgentReply) {
     let ai = agent_name(&call.ai);
     let id = call.args["sheaf_id"]
         .as_i64()
@@ -188,6 +188,16 @@ async fn log_call(state: &AppState, user_id: i64, call: &AgentCall) {
             return;
         }
     };
+    // Sheaf を読んだら、渡した論文を台に並べる（渡していない社外秘のものは入らない）
+    if call.tool == "yomu_read_sheaf" {
+        for p in reply.result["papers"].as_array().into_iter().flatten() {
+            let paper = RunEvent::Paper {
+                key: agent_tools::text(p, "id"),
+                title: agent_tools::text(p, "title"),
+            };
+            runs::log_once(state, run, paper).await;
+        }
+    }
     let paper = agent_tools::text(&call.args, "id");
     if call.tool == "yomu_read_paper" && !paper.is_empty() {
         let key = sheaf_draft::key_of(&paper);

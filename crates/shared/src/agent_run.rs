@@ -14,6 +14,12 @@ pub const REPLAY_GAP_MS: u32 = 700;
 /// 一度に書かれたものも、この間を空けて順に見せる（ミリ秒）
 pub const REPLAY_STEP_MS: u32 = 110;
 
+/// この Mac の AI・Copilot の名前（記録と下書きに出す）
+pub const LOCAL_AI: &str = "この Mac の AI";
+pub const COPILOT_AI: &str = "GitHub Copilot";
+/// 外の AI から、この間なにも来なければ、動いていないとみなす（秒）
+pub const OUTSIDE_QUIET_SECS: i64 = 180;
+
 /// 作業の段階。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -178,6 +184,17 @@ impl AgentRun {
         self.entries.last().is_some_and(|e| e.event.ends())
     }
 
+    /// いま動いているか。サーバーの中の AI は終わりを必ず知らせるが、外の AI は黙っていなくなることがある。
+    pub fn live(&self, now: i64) -> bool {
+        let last = self.started_at + self.entries.last().map_or(0, |e| i64::from(e.at / 1_000));
+        !self.ended() && (self.inside() || now - last < OUTSIDE_QUIET_SECS)
+    }
+
+    /// サーバーの中で動く AI か（1 つの Sheaf で同時に 1 つだけ動かす）。
+    pub fn inside(&self) -> bool {
+        self.ai == LOCAL_AI || self.ai == COPILOT_AI
+    }
+
     /// 記録を足す。上限を超えたら、終わりの知らせだけを足す。
     pub fn push(&mut self, at: u32, event: RunEvent) {
         if self.entries.len() < MAX_RUN_ENTRIES || event.ends() {
@@ -227,6 +244,14 @@ pub struct CopilotToken {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunsResponse {
     pub runs: Vec<AgentRun>,
+}
+
+/// AI が最後に動いた時刻（`GET /api/agent/seen`。名前は AI の自己申告）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiSeen {
+    pub ai: String,
+    /// UNIX 秒
+    pub at: i64,
 }
 
 // ───────────── 台の姿 ─────────────

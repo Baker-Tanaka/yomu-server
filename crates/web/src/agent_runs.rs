@@ -38,13 +38,17 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     STATE.with(|s| f(&mut s.borrow_mut()))
 }
 
+fn now_secs() -> i64 {
+    (js_sys::Date::now() / 1_000.0) as i64
+}
+
 impl State {
     fn end(&self) -> f64 {
         self.timeline.last().map_or(0.0, |e| f64::from(e.at))
     }
 
     fn live(&self) -> bool {
-        self.runs.first().is_some_and(|r| !r.ended())
+        self.runs.first().is_some_and(|r| r.live(now_secs()))
     }
 
     /// 記録を差し替える。動いているものが増えたら、増えた分だけ動かす。
@@ -55,7 +59,7 @@ impl State {
         let Some(first) = self.runs.first() else {
             return;
         };
-        let started = was.is_none_or(|(id, _)| id != first.id) && !first.ended();
+        let started = was.is_none_or(|(id, _)| id != first.id) && first.live(now_secs());
         if started {
             // 始まったばかりの作業は、台を開いて頭から動かす
             self.shown = Some(first.id);
@@ -240,8 +244,9 @@ pub fn error(sheaf: i64) -> Option<String> {
     with(|s| s.error.clone().filter(|_| s.sheaf == sheaf))
 }
 
-pub fn is_live(sheaf: i64) -> bool {
-    with(|s| s.sheaf == sheaf && s.live())
+/// この Mac の AI か Copilot が動いているか（外の AI が動いていても、頼める）。
+pub fn is_busy(sheaf: i64) -> bool {
+    with(|s| s.sheaf == sheaf && s.runs.iter().any(|r| r.inside() && !r.ended()))
 }
 
 /// 台に出すもの。
@@ -253,6 +258,8 @@ pub struct Scene {
     pub end: f64,
     /// 本当の作業が続いている
     pub live: bool,
+    /// サーバーの中で動く AI か（ここから止められる）
+    pub inside: bool,
     pub playing: bool,
     /// 始めてからの、実際の時間（秒）
     pub took: u32,
@@ -280,13 +287,17 @@ pub fn scene(ctx: &egui::Context, sheaf: i64) -> Option<Scene> {
             }
         }
         let run = s.runs.iter().find(|r| r.id == shown)?;
+        if run.entries.is_empty() {
+            return None;
+        }
         Some(Scene {
             ai: run.ai.clone(),
             run: shown,
             timeline: s.timeline.clone(),
             cursor: s.cursor,
             end,
-            live: !run.ended(),
+            live: run.live(now_secs()),
+            inside: run.inside(),
             playing: s.playing,
             took: run.entries.last().map_or(0, |e| e.at / 1_000),
         })
@@ -299,7 +310,7 @@ const TAIL_MS: f64 = 3_000.0;
 /// 隅の知らせに出す文（動いている作業の、いましていること）。
 pub fn headline() -> Option<(i64, String)> {
     with(|s| {
-        let run = s.runs.first().filter(|r| !r.ended())?;
+        let run = s.runs.first().filter(|r| r.live(now_secs()))?;
         let now = stage(&run.entries, u32::MAX).now;
         Some((s.sheaf, format!("{}: {now}", run.ai)))
     })

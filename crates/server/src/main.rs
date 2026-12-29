@@ -454,6 +454,7 @@ fn router(state: AppState, config: &Config) -> Router {
             "/sheaves/{id}/runs",
             get(runs::get_runs).post(agent_local::post_run),
         )
+        .route("/agent/seen", get(runs::get_seen))
         .route(
             "/agent/copilot",
             get(agent_copilot::get_account)

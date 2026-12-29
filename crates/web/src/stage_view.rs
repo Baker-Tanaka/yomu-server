@@ -100,9 +100,10 @@ fn head(ui: &mut egui::Ui, scene: &Scene) {
         );
         ui.add_space(8.0);
         if scene.live {
-            if button(ui, "止める")
-                .on_hover_text("ここで止めます。そこまでの下書きは残ります")
-                .clicked()
+            if scene.inside
+                && button(ui, "止める")
+                    .on_hover_text("ここで止めます。そこまでの下書きは残ります")
+                    .clicked()
             {
                 crate::agent_runs::stop(ui.ctx());
             }

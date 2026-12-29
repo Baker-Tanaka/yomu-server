@@ -389,6 +389,7 @@ pub async fn delete(pool: &SqlitePool, uid: i64, id: i64) -> AppResult<()> {
         "DELETE FROM sheaf_drafts WHERE sheaf_id = ?",
         "DELETE FROM sheaf_groups WHERE sheaf_id = ?",
         "DELETE FROM sheaf_chats WHERE sheaf_id = ?",
+        "DELETE FROM agent_runs WHERE sheaf_id = ?",
         "UPDATE watches SET sheaf_id = 0 WHERE sheaf_id = ?",
         "UPDATE researches SET sheaf_id = 0 WHERE sheaf_id = ?",
         "DELETE FROM sheaves WHERE id = ?",

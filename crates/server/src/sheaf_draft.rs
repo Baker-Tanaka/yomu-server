@@ -119,11 +119,32 @@ pub struct Written {
     pub rejected: Vec<String>,
 }
 
-/// 下書きに足す・置き換える。AI の書いた「確認済み」「照合の結果」は使わない。
+/// 外の AI が、下書きに足す・置き換える（任せた Sheaf だけ。社外秘の論文には書けない）。
+/// AI の書いた「確認済み」「照合の結果」は使わない。
 pub async fn write(
     pool: &SqlitePool,
     user: &CurrentUser,
     req: AgentDraftPut,
+) -> AppResult<Written> {
+    let hidden = crate::agent::hidden(pool, user.id).await?;
+    write_with(pool, user, req, &hidden, true).await
+}
+
+/// この Mac の AI が書く（文書は外に出ないので、社外秘の論文も使い、「AI に任せる」も要らない）。
+pub async fn write_inside(
+    pool: &SqlitePool,
+    user: &CurrentUser,
+    req: AgentDraftPut,
+) -> AppResult<Written> {
+    write_with(pool, user, req, &HashSet::new(), false).await
+}
+
+async fn write_with(
+    pool: &SqlitePool,
+    user: &CurrentUser,
+    req: AgentDraftPut,
+    hidden: &HashSet<String>,
+    need_open: bool,
 ) -> AppResult<Written> {
     let id = req.sheaf_id;
     let row: Option<(String, bool)> =
@@ -133,7 +154,7 @@ pub async fn write(
             .fetch_optional(pool)
             .await?;
     // 任せていない Sheaf は、あることも知らせない
-    let Some((name, true)) = row else {
+    let Some((name, _)) = row.filter(|(_, open)| *open || !need_open) else {
         return Err(AppError::NotFound(
             "その Sheaf は、AI に任されていません（利用者が Sheaf の「AI に任せる」をオンにすると使えます）"
                 .into(),
@@ -156,6 +177,7 @@ pub async fn write(
         id,
         &mut state.draft,
         req.draft,
+        hidden,
         &mut rejected,
     )
     .await?;
@@ -175,6 +197,7 @@ async fn merge(
     id: i64,
     draft: &mut SheafDraft,
     new: SheafDraft,
+    hidden: &HashSet<String>,
     rejected: &mut Vec<String>,
 ) -> AppResult<()> {
     draft.ai = paper_reader_shared::agent::agent_name(&new.ai);
@@ -239,7 +262,6 @@ async fn merge(
             });
         }
     }
-    let hidden = crate::agent::hidden(pool, user_id).await?;
     let mut known: HashSet<String> = crate::sheaves::paper_keys(pool, id)
         .await?
         .into_iter()
@@ -267,7 +289,7 @@ async fn merge(
             cells.push(c);
         }
     }
-    check_cells(pool, user_id, &mut cells, &hidden).await?;
+    check_cells(pool, user_id, &mut cells, hidden).await?;
     draft.cells.extend(cells);
     Ok(())
 }
@@ -302,7 +324,7 @@ async fn check(
     Ok(())
 }
 
-fn key_of(id: &str) -> String {
+pub(crate) fn key_of(id: &str) -> String {
     sheaf_body::DraftPaper {
         paper: paper_reader_shared::ai_import::ImportPaper {
             id: id.to_string(),

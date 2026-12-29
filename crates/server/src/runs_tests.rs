@@ -31,9 +31,16 @@ async fn what_an_outside_ai_does_becomes_one_run_until_it_finishes() {
     let pool = pool().await;
     let id = sheaf(&pool, 1).await;
     let a = current(&pool, 1, id, "Claude", 1_000).await.unwrap();
-    note(&pool, a, 1_500, RunEvent::Reading { key: "2401.00001".into() })
-        .await
-        .unwrap();
+    note(
+        &pool,
+        a,
+        1_500,
+        RunEvent::Reading {
+            key: "2401.00001".into(),
+        },
+    )
+    .await
+    .unwrap();
     // 続きの操作は同じ記録に入る。ほかの AI は別の記録
     assert_eq!(current(&pool, 1, id, "Claude", 2_000).await.unwrap(), a);
     assert_ne!(current(&pool, 1, id, "Copilot", 2_000).await.unwrap(), a);

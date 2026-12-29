@@ -309,3 +309,55 @@ async fn unknown_papers_are_reported_as_not_found() {
     .result;
     assert_eq!(r["found"], false, "{r}");
 }
+
+/// この Mac の AI は社外秘の論文も読む。その下書きの中身は、外の AI に渡さない。
+#[tokio::test]
+async fn what_the_local_ai_wrote_from_a_confidential_paper_stays_inside() {
+    use paper_reader_shared::sheaf::AgentDraftPut;
+    use paper_reader_shared::sheaf_body::SheafDraft;
+    let (pool, id) = setup().await;
+    classify(&pool).await;
+    let put = |ai: &str| {
+        let cell = |k: &str, v: &str| SheafCell {
+            paper: k.into(),
+            column: "値".into(),
+            value: v.into(),
+            ..Default::default()
+        };
+        AgentDraftPut {
+            sheaf_id: id,
+            finish: false,
+            draft: SheafDraft {
+                ai: ai.into(),
+                conclusion: Some("HIDDEN-CONCLUSION".into()),
+                open_points: Some(vec!["HIDDEN-POINT".into()]),
+                cells: vec![
+                    cell("2301.00001", "OPEN-VALUE"),
+                    cell("2301.00002", "HIDDEN-VALUE"),
+                ],
+                ..Default::default()
+            },
+        }
+    };
+    let inside = crate::sheaf_draft::write_inside(&pool, &user(1), put("この Mac の AI"))
+        .await
+        .unwrap();
+    assert_eq!(inside.state.draft.cells.len(), 2);
+    let args = json!({ "sheaf_id": id });
+    let r = read_sheaf(&pool, &user(1), &args, AgentScope::Excerpts)
+        .await
+        .unwrap();
+    let text = all(&r);
+    assert!(text.contains("OPEN-VALUE"), "{text}");
+    assert!(!text.contains("HIDDEN"), "{text}");
+    // 続けて書いた外の AI への返事にも、社外秘のマスの数は入れない
+    let w = crate::sheaf_draft::write(&pool, &user(1), put("Claude"))
+        .await
+        .unwrap();
+    let reply = crate::agent::draft_reply(&pool, &user(1), id, w, AgentScope::Excerpts)
+        .await
+        .unwrap();
+    assert_eq!(reply.cells, 1);
+    assert_eq!(reply.unverified, 1);
+    assert_eq!(reply.checks.unwrap().len(), 1);
+}

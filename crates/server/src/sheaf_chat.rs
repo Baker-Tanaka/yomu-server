@@ -67,7 +67,7 @@ async fn turns(pool: &SqlitePool, user_id: i64, id: i64) -> sqlx::Result<Vec<Cha
         .collect())
 }
 
-async fn load(pool: &SqlitePool, user: &CurrentUser, id: i64) -> AppResult<SheafChat> {
+pub(crate) async fn load(pool: &SqlitePool, user: &CurrentUser, id: i64) -> AppResult<SheafChat> {
     let mut docs = Vec::new();
     for (key, title) in papers(pool, user, id).await? {
         let state = if passages::readable(pool, user.id, &key).await? {

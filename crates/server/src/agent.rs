@@ -13,15 +13,16 @@ use paper_reader_shared::agent::{
     AgentCall, AgentPolicy, AgentPrefs, AgentReply, AgentScope, AgentSettings, UPDATE_SHEAF_TOOL,
     agent_name, check_tool, may_hand_over,
 };
+use paper_reader_shared::agent_run::RunEvent;
 use paper_reader_shared::sheaf::{AgentDraftPut, AgentDraftReply};
 use paper_reader_shared::sheaf_body::{changes, conflicts};
 use sqlx::SqlitePool;
 
 use crate::app_settings;
 use crate::auth::CurrentUser;
-use crate::clock::now_secs;
+use crate::clock::{now_ms, now_secs};
 use crate::error::{AppError, AppResult, json_body};
-use crate::{AppState, agent_tools, passages, secrecy, sheaf_draft};
+use crate::{AppState, agent_tools, passages, runs, secrecy, sheaf_draft};
 
 const POLICY_KEY: &str = "agent";
 
@@ -152,7 +153,38 @@ pub async fn post_call(
         }
     };
     crate::audit::note(format!("{who} → {}", reply.passed));
+    log_call(&state, user.id, &call).await;
     Ok(Json(reply))
+}
+
+/// 読むツールの動きを、作業台の記録に入れる（どの Sheaf の作業か分かるときだけ）。
+async fn log_call(state: &AppState, user_id: i64, call: &AgentCall) {
+    let ai = agent_name(&call.ai);
+    let id = call.args["sheaf_id"]
+        .as_i64()
+        .or_else(|| call.args["sheaf_id"].as_str()?.parse().ok())
+        .unwrap_or(0);
+    let result = match (call.tool.as_str(), id) {
+        // 論文を読むツールは Sheaf の番号を持たないので、続いている作業に入れる
+        ("yomu_read_paper", _) => runs::latest(&state.db, user_id, &ai, now_ms()).await,
+        (_, 0) => return,
+        _ => runs::current(&state.db, user_id, id, &ai, now_ms())
+            .await
+            .map(Some),
+    };
+    let run = match result {
+        Ok(Some(run)) => run,
+        Ok(None) => return,
+        Err(e) => {
+            tracing::warn!(error = %e, "failed to log the agent run");
+            return;
+        }
+    };
+    let paper = agent_tools::text(&call.args, "id");
+    if call.tool == "yomu_read_paper" && !paper.is_empty() {
+        let key = sheaf_draft::key_of(&paper);
+        runs::log(state, run, RunEvent::Reading { key }).await;
+    }
 }
 
 /// `POST /api/agent/draft` — AI が Sheaf の下書きに書く（反映は利用者がする）。
@@ -170,30 +202,50 @@ pub async fn post_draft(
     crate::audit::note(&who);
     let scope = require(&state, user.id, UPDATE_SHEAF_TOOL).await?.scope();
     let id = req.sheaf_id;
+    let (sent, finish) = (req.draft.clone(), req.finish);
     let w = sheaf_draft::write(&state.db, &user, req).await?;
-    let (now, _) = crate::sheaf_content::load_body(&state.db, id).await?;
-    let closed = hidden(&state.db, user.id).await?;
-    let d = &w.state.draft;
+    match runs::current(&state.db, user.id, id, &agent_name(&sent.ai), now_ms()).await {
+        Ok(run) => {
+            for e in runs::draft_events(&sent, &w.state.draft, finish) {
+                runs::log(&state, run, e).await;
+            }
+        }
+        Err(e) => tracing::warn!(error = %e, "failed to log the agent run"),
+    }
     crate::audit::note(format!(
         "{who}（案 {}。論文 {}・表 {} マス）",
         w.state.revision,
-        d.papers.len(),
-        d.cells.len()
+        w.state.draft.papers.len(),
+        w.state.draft.cells.len()
     ));
-    Ok(Json(AgentDraftReply {
+    Ok(Json(draft_reply(&state.db, &user, id, w, scope).await?))
+}
+
+/// 外の AI への返事。この Mac の AI が社外秘の論文から書いたマスは、数にも入れない。
+pub(crate) async fn draft_reply(
+    pool: &SqlitePool,
+    user: &CurrentUser,
+    id: i64,
+    w: sheaf_draft::Written,
+    scope: AgentScope,
+) -> AppResult<AgentDraftReply> {
+    let (now, _) = crate::sheaf_content::load_body(pool, id).await?;
+    let closed = hidden(pool, user.id).await?;
+    let mut d = w.state.draft;
+    d.cells.retain(|c| !closed.contains(&c.paper));
+    Ok(AgentDraftReply {
         // 照合の結果から本文の中身を探れるので、抜粋を渡してよいときだけ返す
         checks: (scope >= AgentScope::Excerpts).then(|| {
             d.cells
                 .iter()
-                .filter(|c| !closed.contains(&c.paper))
                 .map(|c| (c.paper.clone(), c.column.clone(), c.check))
                 .collect()
         }),
         papers: d.papers.len(),
         cells: d.cells.len(),
         unverified: d.cells.iter().filter(|c| c.unverified()).count(),
-        conflicts: conflicts(&now, &w.state.base, d).len(),
-        changed: changes(&now, d)
+        conflicts: conflicts(&now, &w.state.base, &d).len(),
+        changed: changes(&now, &d)
             .into_iter()
             .filter(|c| !c.id.contains(':'))
             .map(|c| c.label)
@@ -202,5 +254,5 @@ pub async fn post_draft(
         seq: w.seq,
         revision: w.state.revision,
         rejected: w.rejected,
-    }))
+    })
 }

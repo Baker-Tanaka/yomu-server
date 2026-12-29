@@ -1,4 +1,5 @@
 mod agent;
+mod agent_local;
 mod agent_tools;
 mod ai_import;
 mod app_settings;
@@ -50,8 +51,8 @@ mod ranking;
 mod read_later;
 mod request_guard;
 mod research;
-mod sanitize;
 mod runs;
+mod sanitize;
 mod search;
 mod secrecy;
 mod settings;
@@ -125,6 +126,8 @@ pub struct AppState {
     pub access: Arc<dashboard::AccessCounter>,
     /// ログインに続けて失敗した利用者名
     pub login_guard: Arc<auth::LoginGuard>,
+    /// サーバーの中で動いている AI の作業（#127）
+    pub running: Arc<runs::Running>,
     /// 組版を保った PDF の翻訳（同時に 1 つ）
     pub layout_jobs: Arc<layout_translate::Jobs>,
     /// バックアップの最後の実行（#103。このサーバーが動き始めてから）
@@ -206,6 +209,7 @@ async fn main() -> Result<()> {
         issues: Arc::default(),
         access: Arc::default(),
         login_guard: Arc::default(),
+        running: Arc::default(),
         backup_last: Arc::default(),
         layout_jobs: Arc::default(),
         feedback: Arc::default(),
@@ -228,6 +232,9 @@ async fn main() -> Result<()> {
     dashboard::spawn_flusher(state.clone());
     backup::spawn_scheduler(state.clone());
     audit::spawn_pruner(state.clone());
+    if let Err(e) = runs::close_orphans(&state.db, clock::now_ms()).await {
+        tracing::warn!(error = %e, "failed to close unfinished agent runs");
+    }
     watches::spawn_scheduler(state.clone());
     let app = router(state, &config);
     let listener = tokio::net::TcpListener::bind(config.bind_addr)
@@ -442,6 +449,11 @@ fn router(state: AppState, config: &Config) -> Router {
                 .post(sheaf_chat::post_chat)
                 .delete(sheaf_chat::delete_chat),
         )
+        .route(
+            "/sheaves/{id}/runs",
+            get(runs::get_runs).post(agent_local::post_run),
+        )
+        .route("/sheaves/{id}/runs/{run}/stop", post(runs::post_stop))
         .route("/paper/body", get(paper::get_body))
         .route("/sheaves/{id}/draft", delete(sheaf_draft::delete_draft))
         .route("/sheaves/{id}/draft/apply", post(sheaf_draft::post_apply))

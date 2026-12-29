@@ -360,6 +360,7 @@ const PERSONAL_TABLES: &[&str] = &[
     "paper_cards",
     "watches",
     "watch_items",
+    "watch_reads",
     "agent_prefs",
     "researches",
     "research_items",
@@ -475,6 +476,12 @@ async fn remove_user(pool: &SqlitePool, id: i64) -> sqlx::Result<bool> {
     .bind(id)
     .execute(&mut *tx)
     .await?;
+    for sql in [
+        "DELETE FROM watch_groups WHERE watch_id IN (SELECT id FROM watches WHERE user_id = ?)",
+        "DELETE FROM watch_reads WHERE watch_id IN (SELECT id FROM watches WHERE user_id = ?)",
+    ] {
+        sqlx::query(sql).bind(id).execute(&mut *tx).await?;
+    }
     for table in PERSONAL_TABLES {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE user_id = ?"

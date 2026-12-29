@@ -23,6 +23,11 @@ pub struct WatchPut {
     /// 結びつける Sheaf（0 なら無し）
     #[serde(default)]
     pub sheaf_id: i64,
+    /// ほかの人にも届けるか・届けるグループ（空なら全員）
+    #[serde(default)]
+    pub shared: bool,
+    #[serde(default)]
+    pub groups: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -44,6 +49,19 @@ pub struct Watch {
     pub last_error: String,
     #[serde(default)]
     pub sheaf_id: i64,
+    /// 自分が作ったものか（違えば、届いたもの。直せない）
+    #[serde(default)]
+    pub mine: bool,
+    /// 作った人
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub shared: bool,
+    #[serde(default)]
+    pub groups: Vec<i64>,
+    /// 届くのを止めている（届いたものだけ）
+    #[serde(default)]
+    pub muted: bool,
     /// 見つけた論文（新しい順）
     pub items: Vec<WatchItem>,
 }
@@ -103,7 +121,19 @@ pub fn clean_watch(w: &WatchPut) -> Result<WatchPut, String> {
         queries,
         webhook,
         sheaf_id: w.sheaf_id,
+        shared: w.shared,
+        groups: if w.shared {
+            w.groups.clone()
+        } else {
+            Vec::new()
+        },
     })
+}
+
+/// `PUT /api/watches/{id}/mute` の body（届いたお知らせを止める・また受け取る）。
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WatchMute {
+    pub muted: bool,
 }
 
 /// Teams・Power Automate の Webhook の URL か（Microsoft のホストだけ。ほかの宛先へは送らせない）。

@@ -325,6 +325,7 @@ fn router(state: AppState, config: &Config) -> Router {
             "/watches/{id}",
             put(watches::put_watch).delete(watches::delete_watch),
         )
+        .route("/watches/{id}/mute", put(watches::put_mute))
         .route("/watches/{id}/check", post(watches::post_check))
         .route("/layout-translate", get(layout_translate::get_status))
         .route(

@@ -118,7 +118,17 @@ pub async fn delete_group(pool: &SqlitePool, id: i64, actor: i64) -> AppResult<(
     .bind(id)
     .execute(&mut *tx)
     .await?;
+    // 新着のお知らせも同じ
+    sqlx::query(
+        "UPDATE watches SET shared = 0
+         WHERE id IN (SELECT watch_id FROM watch_groups WHERE group_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM watch_groups o WHERE o.watch_id = watches.id AND o.group_id <> ?1)",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     for sql in [
+        "DELETE FROM watch_groups WHERE group_id = ?",
         "DELETE FROM sheaf_groups WHERE group_id = ?",
         "DELETE FROM share_groups WHERE group_id = ?",
         "DELETE FROM library_tree_groups WHERE group_id = ?",

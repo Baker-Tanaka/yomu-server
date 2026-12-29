@@ -1094,10 +1094,12 @@ mod tests {
                 Lane {
                     id: "a".into(),
                     name: "A 系".into(),
+                    ..Default::default()
                 },
                 Lane {
                     id: "b".into(),
                     name: "B 系".into(),
+                    ..Default::default()
                 },
             ],
             papers: vec![
@@ -1112,6 +1114,7 @@ mod tests {
                 link("vint", "nomad", LinkKind::Direct),
                 link("vint", "navid", LinkKind::Inferred),
             ],
+            ..Default::default()
         }
     }
 
@@ -1220,9 +1223,9 @@ mod tests {
         };
         assert_eq!(visible(&c, &f), vec![false, false, false, true, true]);
         let mut c2 = c.clone();
-        c2.papers[1].evidence = Evidence::Real;
+        c2.papers[1].mark = "real".into();
         let f = LineageFilter {
-            evidence: Some(Evidence::Real),
+            mark: Some("real".into()),
             ..Default::default()
         };
         assert_eq!(visible(&c2, &f), vec![false, true, false, false, false]);
@@ -1361,9 +1364,6 @@ mod tests {
 
     #[test]
     fn kinds_parse_from_xml_words() {
-        assert_eq!(Evidence::parse("REAL"), Some(Evidence::Real));
-        assert_eq!(Evidence::parse(""), Some(Evidence::Unknown));
-        assert_eq!(Evidence::parse("maybe"), None);
         assert_eq!(LinkKind::parse("inferred"), Some(LinkKind::Inferred));
         assert_eq!(LinkKind::parse("reuse"), Some(LinkKind::Reuse));
         assert_eq!(LinkKind::parse("?"), None);
@@ -1382,6 +1382,6 @@ mod tests {
         assert!(p.contains("- ViNT（2306.14846）"));
         assert!(p.contains("- X\n"));
         assert!(p.contains("<lineage"));
-        assert!(p.contains("evidence"));
+        assert!(p.contains("<marks>"));
     }
 }

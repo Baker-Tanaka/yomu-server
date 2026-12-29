@@ -588,7 +588,7 @@ mod tests {
         assert_eq!(gnm.title, "GNM: A General Navigation Model");
         assert_eq!((gnm.year, gnm.month), (Some(2022), Some(10)));
         assert_eq!(gnm.short, "GNM");
-        assert_eq!(gnm.evidence, Evidence::Unknown);
+        assert_eq!(gnm.mark, "");
         assert_eq!(gnm.summary, "汎用のナビゲーションモデル");
         // 古い形の ID は使える ID にする（/ は使えない）
         assert_eq!(c.papers[2].id, "cs_0701001");
@@ -652,7 +652,7 @@ mod tests {
         // 書いたものを同じ形に読み戻せる（読み取りはサーバーの roxmltree なので、ここでは形だけ）
         assert_eq!(xml.matches("<paper ").count(), 3);
         assert_eq!(xml.matches("<link ").count(), 2);
-        assert!(xml.contains("evidence=\"unknown\""));
+        assert!(!xml.contains("evidence"));
         assert!(xml.contains("type=\"direct\""));
         assert!(xml.contains("<arxiv>cs/0701001</arxiv>"));
         let lanes: Vec<Lane> = c.lanes.clone();

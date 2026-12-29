@@ -548,7 +548,8 @@ mod tests {
         assert_eq!(c.papers[1].short, "ViNT");
         assert_eq!(c.papers[1].arxiv, "2306.14846");
         assert_eq!(c.papers[1].year, Some(2023));
-        assert_eq!(c.papers[1].evidence, Evidence::Real);
+        assert_eq!(c.papers[1].mark, "real");
+        assert!(c.marks.iter().any(|m| m.id == "real"));
         assert_eq!(c.links[0].kind, LinkKind::Direct);
         assert_eq!(c.links[0].note, "同じグループの後継");
     }
@@ -573,10 +574,9 @@ mod tests {
     fn broken_xml_is_explained_with_line_numbers() {
         assert!(parse_xml("<lineage>").unwrap_err()[0].contains("XML として読めません"));
         assert!(parse_xml("<graph title='x'/>").unwrap_err()[0].contains("<lineage>"));
-        let xml = "<lineage title=\"T\">\n<papers>\n<paper id=\"a\" title=\"A\" year=\"twenty\" evidence=\"maybe\"/>\n</papers>\n<links><link from=\"a\" to=\"z\" type=\"odd\"/></links>\n</lineage>";
+        let xml = "<lineage title=\"T\">\n<papers>\n<paper id=\"a\" title=\"A\" year=\"twenty\"/>\n</papers>\n<links><link from=\"a\" to=\"z\" type=\"odd\"/></links>\n</lineage>";
         let e = parse_xml(xml).unwrap_err().join("\n");
         assert!(e.contains("3 行目: year"), "{e}");
-        assert!(e.contains("3 行目: evidence"), "{e}");
         assert!(e.contains("5 行目: link の type"), "{e}");
         assert!(e.contains("無いモデル"), "{e}");
     }
@@ -592,6 +592,47 @@ mod tests {
             " ".repeat(MAX_LINEAGE_XML_BYTES)
         );
         assert!(parse_xml(&huge).unwrap_err()[0].contains("大きすぎ"));
+    }
+
+    #[test]
+    fn old_and_new_marks_are_both_read_and_survive_a_round_trip() {
+        let old = r#"<lineage title="T"><papers><paper id="a" title="A" evidence="sim"/></papers></lineage>"#;
+        assert_eq!(parse_xml(old).unwrap().papers[0].mark, "sim");
+        let new = r##"<lineage title="T">
+          <marks><mark id="m" name="量産" color="#aa3355" shape="diamond"/></marks>
+          <lanes><lane id="l" name="L" color="#123456"/></lanes>
+          <papers><paper id="a" title="A" lane="l" mark="m"/><paper id="b" title="B"/></papers>
+          <links reuse="部品の流用"><link from="a" to="b" type="reuse"/></links>
+        </lineage>"##;
+        let c = parse_xml(new).unwrap();
+        assert_eq!(c.marks[0].name, "量産");
+        assert_eq!(c.link_names.reuse, "部品の流用");
+        assert_eq!(parse_xml(&to_xml(&c)).unwrap(), c);
+        let odd = new.replace("diamond", "star");
+        assert!(parse_xml(&odd).unwrap_err()[0].contains("shape"));
+    }
+
+    #[tokio::test]
+    async fn only_the_owner_can_change_the_words_and_colors() {
+        let pool = pool().await;
+        let made = create_chart(&pool, 1, TEMPLATE_XML).await.unwrap();
+        let mut chart = get_chart(&pool, &user(1, false), made.id).await.unwrap().chart;
+        chart.marks[0].name = "量産ずみ".into();
+        let put = LineagePut {
+            chart: Some(chart.clone()),
+            ..Default::default()
+        };
+        assert!(update_chart(&pool, &user(2, false), made.id, &put).await.is_err());
+        update_chart(&pool, &user(1, false), made.id, &put).await.unwrap();
+        let got = get_chart(&pool, &user(1, false), made.id).await.unwrap();
+        assert_eq!(got.chart, chart);
+        assert!(got.xml.contains("量産ずみ"));
+        chart.marks[0].color = "javascript:".into();
+        let bad = LineagePut {
+            chart: Some(chart),
+            ..Default::default()
+        };
+        assert!(update_chart(&pool, &user(1, false), made.id, &bad).await.is_err());
     }
 
     #[tokio::test]

@@ -128,6 +128,12 @@ pub async fn delete_watch(id: i64) -> Result<(), String> {
     send_without_body("DELETE", &format!("/api/watches/{id}"), None).await
 }
 
+/// 届いたお知らせを止める・また受け取る。
+pub async fn mute_watch(id: i64, muted: bool) -> Result<WatchesResponse, String> {
+    let req = paper_reader_shared::watch::WatchMute { muted };
+    send_json("PUT", &format!("/api/watches/{id}/mute"), &req).await
+}
+
 pub async fn mark_watches_seen() -> Result<(), String> {
     send_without_body("POST", "/api/watches/seen", None).await
 }

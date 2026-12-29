@@ -69,6 +69,8 @@ struct MyLib {
     tags_expanded: std::collections::HashSet<String>,
     /// ネット記事の登録（#79）の入力の誤り（入力中の文字は HTML の入力欄が持つ）
     article_error: Option<String>,
+    /// ネット記事の登録欄を開いている（#124）
+    article_open: bool,
 }
 
 /// ネット記事の登録欄の案内文・題名の長さの上限・高さ（指で押しやすい 44）
@@ -772,7 +774,7 @@ fn ai_tab(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, data: &MyLibraryResp
     let batches = origin_batches(&data.origins);
     if batches.is_empty() {
         ui.label(
-            RichText::new("生成 AI から取り込んだ論文はまだありません。論文ライブラリの「\u{E6A2} AI から取り込む」で取り込めます。")
+            RichText::new("生成 AI から取り込んだ論文はまだありません。Sheaf の下書きを反映するか、右上の「LLM 連携」からファイルで取り込むと、ここに出ます。")
                 .color(p.text),
         );
         return;
@@ -958,32 +960,43 @@ fn all_tab(
     host: &mut dyn PageHost,
 ) {
     let data = data.clone();
-    article_form(ui, p, host);
-    ui.add_space(8.0);
     if data.items.is_empty() {
+        article_button(ui);
+        article_form(ui, p, host);
         if theme::empty_state(
             ui,
             "\u{E46A}",
             "読んだ論文や記事をまとめておけます",
-            "検索結果・共有された論文・読んでいる論文の「\u{E46A} マイライブラリ」か、上の欄の記事の URL で登録します（共有はしません）",
+            "検索結果・共有された論文・読んでいる論文の「\u{E46A} マイライブラリ」、記事は「＋ ネット記事」で登録します（共有はしません）",
             Some("論文を探す →"),
         ) {
             crate::library_view::set_view(this, ui.ctx(), crate::library_view::LibraryView::Search);
         }
         return;
     }
-    if theme::subtle_button(ui, "\u{E186} あまり読んでいない論文を整理…")
-        .on_hover_text(
-            "直近で開いた回数の少ない論文を一覧にして、まとめてマイライブラリから外します",
-        )
-        .clicked()
-    {
-        cleanup_view::open(ui.ctx(), Target::Mine);
-    }
-    let one_tag = with(|m| (m.filter.len() == 1).then(|| m.filter[0].clone()));
-    crate::biblio_view::exchange_menu(ui, p, one_tag.as_deref());
-    ui.add_space(4.0);
     let query = crate::list_search::field(ui, p, "mine", "題名・著者・タグ・メモで探す");
+    ui.add_space(2.0);
+    // 一覧に足す・受け渡す・減らす操作は、1 行にまとめる
+    ui.horizontal_wrapped(|ui| {
+        article_button(ui);
+        let one_tag = with(|m| (m.filter.len() == 1).then(|| m.filter[0].clone()));
+        crate::biblio_view::exchange_menu(ui, p, one_tag.as_deref());
+        if theme::subtle_button(ui, "タグの説明")
+            .on_hover_text("自分のタグの一覧と説明を見て、直します")
+            .clicked()
+        {
+            crate::library_view::set_view(this, ui.ctx(), crate::library_view::LibraryView::Tags);
+        }
+        if theme::subtle_button(ui, "整理…")
+            .on_hover_text(
+                "直近で開いた回数の少ない論文を一覧にして、まとめてマイライブラリから外します",
+            )
+            .clicked()
+        {
+            cleanup_view::open(ui.ctx(), Target::Mine);
+        }
+    });
+    article_form(ui, p, host);
     ui.add_space(4.0);
     filter_bar(ui, p, &data);
     ui.add_space(6.0);
@@ -1222,31 +1235,41 @@ pub fn article_host(url: &str) -> &str {
     rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
 
+/// ネット記事の登録欄を開くボタン（#124。ふだんは欄を出さない）。
+fn article_button(ui: &mut egui::Ui) {
+    if theme::subtle_button(ui, "＋ ネット記事").clicked() {
+        with(|m| {
+            m.article_open = !m.article_open;
+            m.article_error = None;
+        });
+    }
+}
+
 /// ネット記事の登録欄（#79）: URL（と題名）を入れて登録する。サーバーは記事を取得しない。
 ///
 /// 欄は canvas に重ねた HTML の入力欄（#115）。canvas に描いた欄では、iPhone で URL を貼り付けられない。
 fn article_form(ui: &mut egui::Ui, p: &Palette, host: &mut dyn PageHost) {
+    if !with(|m| m.article_open) {
+        return;
+    }
     let ctx = ui.ctx().clone();
+    ui.add_space(6.0);
+    let mut close = false;
     let url = search_input::value(Field::ArticleUrl);
     let title = search_input::value(Field::ArticleTitle);
     let mut error = with(|m| m.article_error.clone());
     let mut submit = false;
     theme::card(ui, |ui| {
         ui.label(
-            RichText::new("\u{E288} ネット記事を登録")
-                .size(crate::theme::body())
-                .strong()
-                .color(p.strong),
-        );
-        ui.label(
-            RichText::new("https の記事の URL を入れると、マイライブラリから「↗ 開く」でブラウザーの新しいタブに開けます（サーバーは記事を保存しません）")
+            RichText::new("記事の URL を登録します。一覧の「↗ 開く」で新しいタブに開きます（記事の中身は保存しません）")
                 .size(crate::theme::caption())
                 .color(p.weak),
         );
         submit |= article_field(ui, host, Field::ArticleUrl, &url, ARTICLE_URL_HINT);
         submit |= article_field(ui, host, Field::ArticleTitle, &title, ARTICLE_TITLE_HINT);
         ui.horizontal_wrapped(|ui| {
-            submit |= theme::primary_button(ui, "＋ 登録", !url.trim().is_empty()).clicked();
+            submit |= theme::primary_button(ui, "登録", !url.trim().is_empty()).clicked();
+            close = theme::subtle_button(ui, "やめる").clicked();
             if let Some(e) = &error {
                 ui.label(
                     RichText::new(e)
@@ -1281,7 +1304,11 @@ fn article_form(ui: &mut egui::Ui, p: &Palette, host: &mut dyn PageHost) {
             Err(e) => error = Some(e),
         }
     }
-    with(|m| m.article_error = error);
+    with(|m| {
+        // 登録できたら閉じる（知らせがあるときは、読めるように残す）
+        m.article_open = !close && (error.is_some() || !submit);
+        m.article_error = error;
+    });
 }
 
 /// 登録欄の 1 行。Enter が押されたら true。

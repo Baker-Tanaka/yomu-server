@@ -30,6 +30,8 @@ mod command_palette;
 #[cfg(target_arch = "wasm32")]
 mod commands;
 #[cfg(target_arch = "wasm32")]
+mod connect_view;
+#[cfg(target_arch = "wasm32")]
 mod dashboard_view;
 #[cfg(target_arch = "wasm32")]
 mod discussion_view;
@@ -63,7 +65,6 @@ mod keyboard;
 mod layout_view;
 #[cfg(target_arch = "wasm32")]
 mod library_view;
-#[cfg(target_arch = "wasm32")]
 mod lineage_marks_view;
 mod lineage_view;
 #[cfg(target_arch = "wasm32")]

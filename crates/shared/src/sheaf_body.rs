@@ -177,6 +177,8 @@ pub struct LineageNode {
     pub id: String,
     pub short: String,
     pub lane: String,
+    /// 印の言葉（AI がテーマに合わせて決める。空なら印なし）
+    pub mark: String,
     pub summary: String,
 }
 

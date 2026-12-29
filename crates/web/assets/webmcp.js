@@ -1,19 +1,16 @@
 // WebMCP（ブラウザーの AI エージェント向けのツール。#111）。
-// ブラウザーが document.modelContext（古い版は navigator.modelContext）を持つときだけ、webmcp.rs が import() して install() を呼ぶ。
+// ブラウザーが WebMCP を持つときだけ（呼び方の違いは webmcp_host.js が吸収する）、webmcp.rs が import() して install() を呼ぶ。
 // - ツールはこのタブのログイン（Cookie）で /api/agent/* を呼ぶ。渡してよい範囲・一時停止・情報の区分はサーバーが確かめる
 // - AI が書くのは Sheaf の下書きだけ。仕上げ（finish）のときに、画面の中の確認（agent_live.js）で利用者の返事を待つ
 //   （反映する・直しを頼む・あとで・捨てる）。直しを頼むと、その指示が AI に返る
 // - 名前は shared の agent::AGENT_TOOLS と同じ（テストで確かめる）。増やす前に、今あるツールの項目で足りないかを考える
 import { decision } from "/agent_core.js";
 import * as live from "/agent_live.js";
+import { findHost } from "/webmcp_host.js";
 
 let hooks = {};
 let nextId = 1;
 let pending = new AbortController();
-
-function context() {
-  return document.modelContext || navigator.modelContext || null;
-}
 
 function reply(value) {
   return { content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }] };
@@ -144,7 +141,7 @@ function updateSheaf(args) {
           ? {
               title: str(l.title),
               lanes: list(l.lanes).map((x) => ({ id: str(x.id), name: str(x.name) })),
-              papers: list(l.papers).map((x) => ({ id: str(x.id), short: str(x.short), lane: str(x.lane), summary: str(x.summary) })),
+              papers: list(l.papers).map((x) => ({ id: str(x.id), short: str(x.short), lane: str(x.lane), mark: str(x.mark), summary: str(x.summary) })),
               links: list(l.links).map((x) => ({ from: str(x.from), to: str(x.to), type: str(x.type), note: str(x.note) })),
             }
           : null,
@@ -232,7 +229,7 @@ function tools() {
             type: "object", description: "Optional lineage chart (系統図).",
             properties: {
               title: S("Title"), lanes: A({ id: S("a-z0-9_"), name: S("Japanese name") }, ["id", "name"], "Method families (rows)."),
-              papers: A({ id: ID, short: S("Short name, e.g. ViNT"), lane: S("Lane id"), summary: S("One Japanese sentence") }, ["id"]),
+              papers: A({ id: ID, short: S("Short name, e.g. ViNT"), lane: S("Lane id"), mark: S("Optional short Japanese label that fits the theme, e.g. 量産ずみ or 試作. Use the same few words across papers; omit if unverified."), summary: S("One Japanese sentence") }, ["id"]),
               links: A({ from: S("Paper id (earlier)"), to: S("Paper id (later)"), type: S("direct, inferred or reuse"), note: S("Why") }, ["from", "to"]),
             },
           },
@@ -277,14 +274,14 @@ export async function install(h) {
       return data;
     },
   });
-  const mc = context();
-  if (!settings.policy.enabled || !mc || typeof mc.registerTool !== "function") return 0;
+  const host = findHost(window);
+  if (!settings.policy.enabled || !host) return 0;
   controller = new AbortController();
   let count = 0;
   for (const tool of tools()) {
     try {
       // 新しい版は Promise を返し、signal で外せる。古い版は同期で、unregisterTool で外す
-      await mc.registerTool(tool, { signal: controller.signal });
+      await host.register(tool, controller.signal);
       count += 1;
     } catch (e) {
       console.warn("WebMCP: registerTool failed", tool.name, e);

@@ -1,4 +1,7 @@
-//! 新着のお知らせ（論文ライブラリの「新着のお知らせ」）: 週に 1 回、登録した言葉で arXiv の新しい論文を探す。
+//! 「新着」: 追いかけているテーマの新しい論文が、週に 1 回届く（arXiv）。
+//!
+//! - 自分のテーマと、ほかの人が自分に届けたテーマを、同じ並びで見せる。操作は「…」にまとめる
+//! - 届け先（#128）: 自分だけ・Sheaf・共有グループ・全員
 
 use std::cell::RefCell;
 
@@ -10,6 +13,16 @@ use paper_reader_shared::watch::{
 use crate::state::SharedRef;
 use crate::text_field::TextField;
 use crate::theme::{self, Palette};
+
+/// 届け先。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Dest {
+    #[default]
+    Me,
+    Sheaf,
+    Groups,
+    All,
+}
 
 #[derive(Default, Clone)]
 struct Form {
@@ -23,8 +36,10 @@ struct Form {
     /// 前からの Teams への送り先を外す
     remove_teams: bool,
     had_teams: bool,
-    /// 結びつける Sheaf（0 なら無し）
+    dest: Dest,
+    /// 届ける Sheaf（届け先が Sheaf のとき）
     sheaf_id: i64,
+    groups: Vec<i64>,
 }
 
 #[derive(Default)]
@@ -81,6 +96,7 @@ pub fn edit_for_sheaf(id: i64, name: &str) {
             None => Form {
                 open: true,
                 name: name.chars().take(MAX_WATCH_NAME_CHARS).collect(),
+                dest: Dest::Sheaf,
                 sheaf_id: id,
                 ..Default::default()
             },
@@ -95,7 +111,14 @@ fn form_of(w: &Watch) -> Form {
         name: w.name.clone(),
         queries: w.queries.join("\n"),
         had_teams: w.teams,
+        dest: match (w.shared, w.groups.is_empty(), w.sheaf_id) {
+            (true, true, _) => Dest::All,
+            (true, false, _) => Dest::Groups,
+            (false, _, 0) => Dest::Me,
+            _ => Dest::Sheaf,
+        },
         sheaf_id: w.sheaf_id,
+        groups: w.groups.clone(),
         ..Default::default()
     }
 }
@@ -146,15 +169,11 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     if let Some(e) = error {
         ui.label(RichText::new(e).color(p.error));
     }
+    let empty = data.as_ref().is_some_and(|d| d.watches.is_empty());
+    let mut add = false;
     ui.horizontal_wrapped(|ui| {
-        if !form.open && theme::primary_button(ui, "＋ お知らせを作る", !loading).clicked()
-        {
-            with(|s| {
-                s.form = Form {
-                    open: true,
-                    ..Default::default()
-                };
-            });
+        if !form.open && !empty {
+            add = theme::secondary_button(ui, "＋ テーマを追う").clicked();
         }
         if data.as_ref().is_some_and(|d| d.unseen() > 0)
             && theme::subtle_button(ui, "全部見たことにする").clicked()
@@ -174,19 +193,81 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         }
     });
     if form.open {
-        editor(ui, p, form, loading);
+        editor(ui, p, form.clone(), loading);
     }
     let Some(data) = data else { return };
-    if data.watches.is_empty() && !loading {
-        caption(
+    if empty && !form.open && !loading {
+        add = theme::empty_state(
             ui,
-            p,
-            "まだありません。追いかけたいテーマの英語の言葉を登録すると、毎週月曜の朝に新しい論文を探します",
+            "\u{E0CE}",
+            "追いかけるテーマを決めましょう",
+            "英語の言葉を登録すると、新しい論文が毎週月曜の朝に届きます",
+            Some("テーマを追う"),
         );
     }
+    if add {
+        with(|s| {
+            s.form = Form {
+                open: true,
+                ..Default::default()
+            };
+        });
+    }
     for w in &data.watches {
-        ui.add_space(8.0);
-        theme::card(ui, |ui| watch(this, ui, p, w, loading));
+        ui.add_space(16.0);
+        watch(this, ui, p, w, loading);
+    }
+}
+
+/// 届け先を選ぶ。まだ選び終わっていなければ false。
+fn dest_picker(ui: &mut egui::Ui, p: &Palette, f: &mut Form) -> bool {
+    let ctx = ui.ctx().clone();
+    caption(ui, p, "届け先");
+    theme::segmented(
+        ui,
+        &mut f.dest,
+        &[
+            (Dest::Me, "自分だけ"),
+            (Dest::Sheaf, "Sheaf"),
+            (Dest::Groups, "共有グループ"),
+            (Dest::All, "全員"),
+        ],
+    );
+    match f.dest {
+        Dest::Me => true,
+        Dest::Sheaf => {
+            let list = crate::sheaf_view::mine(&ctx);
+            if list.is_empty() {
+                caption(ui, p, "まだ Sheaf がありません。「Sheaf」で作ると選べます");
+                return false;
+            }
+            let name = list
+                .iter()
+                .find(|s| s.0 == f.sheaf_id)
+                .map_or("Sheaf を選ぶ", |s| s.1.as_str());
+            egui::ComboBox::from_id_salt("watch_sheaf")
+                .selected_text(name)
+                .width(260.0)
+                .show_ui(ui, |ui| {
+                    for (id, name) in &list {
+                        ui.selectable_value(&mut f.sheaf_id, *id, name);
+                    }
+                });
+            list.iter().any(|s| s.0 == f.sheaf_id)
+        }
+        Dest::Groups => {
+            crate::members_view::ensure_groups(&ctx);
+            crate::members_view::group_checks(ui, p, "watch_groups", &mut f.groups);
+            !f.groups.is_empty()
+        }
+        Dest::All => {
+            caption(
+                ui,
+                p,
+                "このサーバーの全員に、テーマの名前・探す言葉・あなたの名前が見えます",
+            );
+            true
+        }
     }
 }
 
@@ -210,6 +291,9 @@ fn editor(ui: &mut egui::Ui, p: &Palette, mut f: Form, loading: bool) {
                 .desired_rows(3)
                 .desired_width(f32::INFINITY),
         );
+        ui.add_space(4.0);
+        let picked = dest_picker(ui, p, &mut f);
+        ui.add_space(4.0);
         caption(
             ui,
             p,
@@ -229,8 +313,9 @@ fn editor(ui: &mut egui::Ui, p: &Palette, mut f: Form, loading: bool) {
         if f.had_teams {
             ui.checkbox(&mut f.remove_teams, "Teams に送るのをやめる");
         }
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let ready = !loading && !f.queries.trim().is_empty();
+            let ready = !loading && picked && !f.queries.trim().is_empty();
             if theme::primary_button(ui, "保存して探す", ready).clicked() {
                 let webhook = match (f.remove_teams, f.webhook.trim()) {
                     (true, _) => Some(String::new()),
@@ -241,7 +326,13 @@ fn editor(ui: &mut egui::Ui, p: &Palette, mut f: Form, loading: bool) {
                     name: f.name.clone(),
                     queries: f.queries.lines().map(str::to_string).collect(),
                     webhook,
-                    sheaf_id: f.sheaf_id,
+                    sheaf_id: if f.dest == Dest::Sheaf { f.sheaf_id } else { 0 },
+                    shared: matches!(f.dest, Dest::Groups | Dest::All),
+                    groups: if f.dest == Dest::Groups {
+                        f.groups.clone()
+                    } else {
+                        Vec::new()
+                    },
                 };
                 let id = f.id;
                 // 新しく作るときはサーバーが探す。直したときは、ここで探しに行く
@@ -269,50 +360,96 @@ fn editor(ui: &mut egui::Ui, p: &Palette, mut f: Form, loading: bool) {
     });
 }
 
+/// 「…」の中身。自分のテーマは探す・直す・削除、届いたものは止める・また受け取る。
+fn menu(ui: &mut egui::Ui, w: &Watch, loading: bool) {
+    let ctx = ui.ctx().clone();
+    let id = w.id;
+    if !w.mine {
+        let label = if w.muted {
+            "また受け取る"
+        } else {
+            "このテーマを受け取らない"
+        };
+        if ui.button(label).clicked() && !loading {
+            let muted = !w.muted;
+            run(
+                &ctx,
+                async move { crate::api::mute_watch(id, muted).await },
+                false,
+            );
+            ui.close();
+        }
+        return;
+    }
+    if ui.button("今すぐ探す").clicked() && !loading {
+        run(
+            &ctx,
+            async move { crate::api::check_watch(id).await },
+            false,
+        );
+        ui.close();
+    }
+    if ui.button("言葉と届け先を直す").clicked() {
+        with(|s| s.form = form_of(w));
+        ui.close();
+    }
+    if theme::confirm_delete_button(
+        ui,
+        ("watch_delete", id),
+        "削除",
+        "このテーマと、見つけた論文の一覧を削除します。",
+        !loading,
+    ) {
+        run(
+            &ctx,
+            async move {
+                crate::api::delete_watch(id).await?;
+                crate::api::fetch_watches().await
+            },
+            false,
+        );
+        ui.close();
+    }
+}
+
+/// だれに届くか・だれから届いたか。
+fn whose(ui: &egui::Ui, w: &Watch) -> String {
+    if !w.mine {
+        return format!("{} さんから", w.owner);
+    }
+    let mut to = match (w.shared, w.groups.is_empty()) {
+        (true, true) => "全員に届けています".to_string(),
+        (true, false) => format!("{} つのグループに届けています", w.groups.len()),
+        _ => crate::sheaf_view::mine(ui.ctx())
+            .into_iter()
+            .find(|s| s.0 == w.sheaf_id)
+            .map_or_else(
+                || "自分だけ".to_string(),
+                |s| format!("Sheaf「{}」に届きます", s.1),
+            ),
+    };
+    if w.teams {
+        to.push_str("・Teams にも送ります");
+    }
+    to
+}
+
 fn watch(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, w: &Watch, loading: bool) {
     let ctx = ui.ctx().clone();
     ui.horizontal_wrapped(|ui| {
-        theme::section_title(ui, &format!("\u{E0CE} {}", w.name));
-        if w.sheaf_id > 0 {
-            theme::chip(ui, "\u{E466} Sheaf の新着", p.accent, p.accent_soft);
-        }
-        if w.teams {
-            theme::chip(ui, "Teams にも送る", p.ok, p.ok.gamma_multiply(0.12));
-        }
-        let id = w.id;
-        if theme::subtle_button(ui, "今すぐ探す").clicked() && !loading {
-            run(
-                &ctx,
-                async move { crate::api::check_watch(id).await },
-                false,
-            );
-        }
-        if theme::subtle_button(ui, "直す").clicked() {
-            with(|s| s.form = form_of(w));
-        }
-        if theme::confirm_delete_button(
-            ui,
-            ("watch_delete", w.id),
-            "削除",
-            "このお知らせと、見つけた論文の一覧を削除します。",
-            !loading,
-        ) {
-            run(
-                &ctx,
-                async move {
-                    crate::api::delete_watch(id).await?;
-                    crate::api::fetch_watches().await
-                },
-                false,
-            );
-        }
+        ui.label(
+            RichText::new(&w.name)
+                .size(theme::title())
+                .strong()
+                .color(p.strong),
+        );
+        theme::more_menu(ui, |ui| menu(ui, w, loading));
     });
-    let checked = if w.checked_at > 0 {
-        format!("最後に探した時刻 {}", crate::app::format_time(w.checked_at))
-    } else {
-        "まだ探していません".to_string()
-    };
-    caption(ui, p, &format!("{}・{checked}", w.queries.join(" / ")));
+    let mut line = vec![whose(ui, w), w.queries.join(" / ")];
+    if w.checked_at > 0 {
+        line.push(format!("{} に確認", crate::app::format_time(w.checked_at)));
+    }
+    caption(ui, p, &line.join("・"));
     if !w.last_error.is_empty() {
         ui.label(
             RichText::new(format!("前回うまくいきませんでした: {}", w.last_error))
@@ -320,11 +457,13 @@ fn watch(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, w: &Watch, loading: b
                 .color(p.error),
         );
     }
-    if w.items.is_empty() {
-        caption(ui, p, "この 2 週間に出た論文は見つかりませんでした");
+    if w.muted {
+        caption(ui, p, "受け取っていません");
+    } else if w.items.is_empty() {
+        caption(ui, p, "この 2 週間に出た論文はありませんでした");
     }
     for i in w.items.iter().take(30) {
-        ui.add_space(4.0);
+        ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             if !i.seen {
                 theme::chip(ui, "新着", p.accent, p.accent_soft);
@@ -345,6 +484,7 @@ fn watch(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, w: &Watch, loading: b
                 crate::library_view::close(this, &ctx);
                 crate::state::open_by_id(this, &ctx, &i.item.id);
             }
+            crate::sheaf_view::paper_menu(ui, &i.item.id, &i.item.title, &i.item.authors);
             crate::mylib_view::mine_button(ui, p, &i.item.id, &i.item.title, &i.item.authors);
         });
     }

@@ -140,6 +140,16 @@ pub fn current_name() -> Option<String> {
     })
 }
 
+/// 自分の Sheaf の番号と名前（まだなら読みに行く）。
+pub fn mine(ctx: &egui::Context) -> Vec<(i64, String)> {
+    let (list, busy, failed) = with(|s| (s.list.clone(), s.busy, s.error.is_some()));
+    if list.is_none() && !busy && !failed {
+        refresh(ctx);
+    }
+    let mine = list.into_iter().flatten().filter(|s| s.mine);
+    mine.map(|s| (s.id, s.name)).collect()
+}
+
 /// 論文のカードに置く「Sheaf ▾」。入っている Sheaf に印を付け、押すと入れる・外す。
 pub fn paper_menu(ui: &mut egui::Ui, key: &str, title: &str, authors: &[String]) {
     let (list, busy, failed) = with(|s| (s.list.clone(), s.busy, s.error.is_some()));
@@ -228,7 +238,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<
     match current.and_then(|c| list.iter().find(|s| s.id == c)) {
         Some(sheaf) => detail(this, ui, p, sheaf, busy, actions),
         None => {
-            index(ui, p, &list, busy);
+            index(ui, p, &list, busy, actions);
             crate::sheaf_links_view::all_graphs(this, ui, p, actions);
             old_records(ui, p, actions);
         }
@@ -236,7 +246,13 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<
 }
 
 /// 一覧と、新しく作る欄。
-fn index(ui: &mut egui::Ui, p: &Palette, list: &[SheafInfo], busy: bool) {
+fn index(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    list: &[SheafInfo],
+    busy: bool,
+    actions: &mut Vec<Action>,
+) {
     let mut name = with(|s| s.new_name.clone());
     ui.horizontal_wrapped(|ui| {
         let field = ui.add(
@@ -265,6 +281,12 @@ fn index(ui: &mut egui::Ui, p: &Palette, list: &[SheafInfo], busy: bool) {
                     crate::sheaf_links_view::set_picking(true);
                 },
             );
+        }
+        if theme::subtle_button(ui, "すべての文書に聞く")
+            .on_hover_text("Sheaf を選ばずに、持っている論文と PDF の全体に質問します")
+            .clicked()
+        {
+            actions.push(Action::SetView(LibraryView::Ask));
         }
         if busy {
             ui.spinner();

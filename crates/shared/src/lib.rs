@@ -11,6 +11,7 @@ pub mod chrome;
 pub mod citations;
 mod cite;
 pub mod cleanup;
+pub mod connect;
 pub mod dashboard;
 pub mod design;
 pub mod discussion;

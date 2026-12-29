@@ -1,6 +1,6 @@
 //! 論文ライブラリ: 論文を読む 2 ペインとは別の、全画面の検索・管理ページ。
 //!
-//! 作業の流れ（探す → 読む → 集める → 整理する → 共有する）に合わせて、ホーム・探す・マイ論文・整理の 4 つにまとめる。
+//! 作業の流れ（探す → 読む → 集める → 整理する → 共有する）に合わせて、ホームと新着・テーマ（Sheaf）・論文・共有にまとめる。
 //!
 //! - ホーム: 検索欄と、続きから（見た論文）・後で読む・共有された論文の先頭を並べる
 //! - AI 検索: 1 つの文章から LLM が検索キーワードを作り（`/api/library/queries`）、arXiv か全分野（OpenAlex）で順に探して結果をまとめる
@@ -53,8 +53,8 @@ pub enum LibraryView {
     Sheaves,
     /// タグで探す（#73）
     Tags,
-    /// 生成 AI から取り込む（#97）
-    Import,
+    /// LLM 連携（#125。右上の「LLM 連携」から開く）
+    Connect,
     /// 共有グループ（#106）
     Groups,
     /// 自分のライブラリ全体への質問
@@ -68,21 +68,19 @@ pub enum LibraryView {
 }
 
 impl LibraryView {
-    /// サイドバー・切り替えに並べるもの（論文グラフと、前の版の調査の記録は Sheaf の中から開く）
-    const ALL: [LibraryView; 14] = [
+    /// サイドバー・切り替えに並べるもの。論文グラフ・前の版の調査の記録・全部の文書への質問は Sheaf の中から、
+    /// LLM 連携は右上から開く
+    const ALL: [LibraryView; 11] = [
         LibraryView::Home,
-        LibraryView::Search,
-        LibraryView::Ask,
         LibraryView::Watch,
-        LibraryView::Import,
+        LibraryView::Sheaves,
+        LibraryView::Search,
         LibraryView::Mine,
         LibraryView::Later,
         LibraryView::Visited,
         LibraryView::Pdf,
         LibraryView::Shared,
         LibraryView::Groups,
-        LibraryView::Sheaves,
-        LibraryView::Tags,
         LibraryView::Glossary,
     ];
 
@@ -97,7 +95,7 @@ impl LibraryView {
             LibraryView::Graph => "\u{EB58}",
             LibraryView::Mine => "\u{E46A}",
             LibraryView::Tags => "\u{E478}",
-            LibraryView::Import => "\u{E6A2}",
+            LibraryView::Connect => "\u{E6A2}",
             LibraryView::Groups => "\u{E68E}",
             LibraryView::Sheaves => "\u{E466}",
             LibraryView::Ask => "\u{E3E8}",
@@ -118,11 +116,11 @@ impl LibraryView {
             LibraryView::Graph => "論文グラフ",
             LibraryView::Mine => "マイライブラリ",
             LibraryView::Tags => "タグで探す",
-            LibraryView::Import => "AI から取り込む",
+            LibraryView::Connect => "LLM 連携",
             LibraryView::Groups => "共有グループ",
             LibraryView::Sheaves => "Sheaf",
-            LibraryView::Ask => "質問する",
-            LibraryView::Watch => "新着のお知らせ",
+            LibraryView::Ask => "すべての文書に聞く",
+            LibraryView::Watch => "新着",
             LibraryView::Glossary => "用語集",
             LibraryView::Research => "過去の調査の記録",
         }
@@ -158,7 +156,7 @@ impl LibraryView {
                 "持っている論文・PDF の全体に質問すると、根拠の文書と場所を付けて答えます"
             }
             LibraryView::Watch => {
-                "追いかけたいテーマの新しい論文を、毎週月曜の朝に arXiv から探して知らせます"
+                "追いかけたいテーマの新しい論文が、毎週月曜の朝に届きます（arXiv から探します）。Sheaf・共有グループ・全員にも届けられます"
             }
             LibraryView::Research => {
                 "AI エージェントに頼んだ調査ごとに、採った論文と見送った論文を理由つきで残します。取り込みを元に戻すこともできます"
@@ -169,8 +167,8 @@ impl LibraryView {
             LibraryView::Tags => {
                 "自分のタグとその説明。タグを選ぶと、そのタグを付けた論文（マイライブラリと共有された論文）を出します"
             }
-            LibraryView::Import => {
-                "生成 AI（Claude Code・ChatGPT など）が調べた論文を、どの AI がどの調べもので入れたかの印つきで、マイライブラリと PDF に取り込みます"
+            LibraryView::Connect => {
+                "この Mac の LLM と、Claude Code・GitHub Copilot などの AI エージェントとのつながりを確かめ、設定します"
             }
             LibraryView::Groups => {
                 "入っている共有グループ。グループを押すと、メンバー・リンク集と、そのグループに公開された論文・ツリー・系統図を見られます"
@@ -181,7 +179,8 @@ impl LibraryView {
     /// サイドバー・切り替えで印を付ける項目（論文グラフは Sheaf の中）
     fn nav(self) -> Self {
         match self {
-            LibraryView::Graph | LibraryView::Research => LibraryView::Sheaves,
+            LibraryView::Graph | LibraryView::Research | LibraryView::Ask => LibraryView::Sheaves,
+            LibraryView::Tags => LibraryView::Mine,
             v => v,
         }
     }
@@ -189,19 +188,18 @@ impl LibraryView {
     /// サイドバー・スマホの切り替えの群（見出し）
     fn group(self) -> &'static str {
         match self {
-            LibraryView::Home => "",
-            LibraryView::Search | LibraryView::Import | LibraryView::Ask | LibraryView::Watch => {
-                "探す"
-            }
-            LibraryView::Mine | LibraryView::Later | LibraryView::Visited | LibraryView::Pdf => {
-                "マイ論文"
-            }
-            LibraryView::Shared | LibraryView::Groups => "共有",
+            LibraryView::Home | LibraryView::Watch | LibraryView::Connect => "",
             LibraryView::Sheaves
             | LibraryView::Research
             | LibraryView::Graph
+            | LibraryView::Ask => "テーマ",
+            LibraryView::Search
+            | LibraryView::Mine
             | LibraryView::Tags
-            | LibraryView::Glossary => "整理する",
+            | LibraryView::Later
+            | LibraryView::Visited
+            | LibraryView::Pdf => "論文",
+            LibraryView::Shared | LibraryView::Groups | LibraryView::Glossary => "共有",
         }
     }
 }
@@ -348,7 +346,7 @@ pub fn set_view(this: &SharedRef, ctx: &egui::Context, v: LibraryView) {
 
 /// スマホの切り替え（折り返して全部見せる。横にはみ出さない）。
 fn mobile_nav(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, view: LibraryView) {
-    // 2 段にする: 上は群（ホーム・探す・マイ論文・共有・整理）、下はその群の画面。
+    // 2 段にする: 上は群（ホーム・テーマ・論文・共有）、下はその群の画面。
     // 11 個を 1 行に並べて横にスクロールすると、端が切れて何があるか分からないため
     let ctx = ui.ctx().clone();
     let group_of = |v: LibraryView| {
@@ -581,6 +579,12 @@ pub fn refresh(this: &SharedRef, ctx: &egui::Context) {
 }
 
 /// ライブラリを論文グラフで開き、`id` の論文を出して選び、引用を広げる。
+/// 「LLM 連携」を開く（右上のボタン）。
+pub fn open_connect(this: &SharedRef, ctx: &egui::Context) {
+    open(this, ctx);
+    set_view(this, ctx, LibraryView::Connect);
+}
+
 pub fn open_graph(this: &SharedRef, ctx: &egui::Context, id: &str, title: &str) {
     this.borrow_mut().library.view = LibraryView::Graph;
     open(this, ctx);
@@ -1277,8 +1281,8 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
                     LibraryView::Watch => crate::watch_view::page(this, ui, &p),
                     LibraryView::Glossary => crate::glossary_view::page(ui, &p),
                     LibraryView::Research => crate::research_view::page(this, ui, &p),
-                    LibraryView::Import => {
-                        crate::ai_import_view::page(this, ui, &p);
+                    LibraryView::Connect => {
+                        crate::connect_view::page(this, ui, &p);
                         if crate::ai_import_view::take_open_graph() {
                             actions.push(Action::SetView(LibraryView::Graph));
                         }

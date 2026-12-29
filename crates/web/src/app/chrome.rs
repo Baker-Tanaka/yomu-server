@@ -18,7 +18,7 @@ pub(super) enum HeaderMenu {
 }
 
 /// LLM の状態（色の段階・短い文言・詳しい説明）。スマホの見出しの表示と共通。
-pub(super) fn llm_summary(health: &HealthStatus) -> (LlmLevel, String, String) {
+pub(crate) fn llm_summary(health: &HealthStatus) -> (LlmLevel, String, String) {
     match health {
         HealthStatus::Checking => (
             LlmLevel::Checking,
@@ -33,7 +33,7 @@ pub(super) fn llm_summary(health: &HealthStatus) -> (LlmLevel, String, String) {
         HealthStatus::Ok(h) => match (h.llm, h.model_available) {
             (Some(true), Some(true)) => (
                 LlmLevel::Ok,
-                "LLM 準備完了".into(),
+                "LLM 連携".into(),
                 format!("モデル: {}", h.model),
             ),
             (Some(true), _) => (
@@ -104,7 +104,10 @@ impl App {
             }
             ChromeAction::Bookmark => self.toggle_header_menu(HeaderMenu::Bookmark),
             ChromeAction::Share => self.toggle_header_menu(HeaderMenu::Share),
-            ChromeAction::Llm => state::refresh_health(&self.shared, ctx),
+            ChromeAction::Llm => {
+                state::refresh_health(&self.shared, ctx);
+                crate::library_view::open_connect(&self.shared, ctx);
+            }
             ChromeAction::Back => state::trail_back(&self.shared, ctx),
             ChromeAction::Trail => self.toggle_header_menu(HeaderMenu::Trail),
             ChromeAction::Translate => crate::hover_translate::toggle(),

@@ -776,14 +776,23 @@ pub fn scope_picker(
     only_groups: &mut bool,
     ids: &mut Vec<i64>,
 ) {
-    let groups = cached_groups();
     ui.horizontal_wrapped(|ui| {
         ui.selectable_value(only_groups, false, "全員");
         ui.selectable_value(only_groups, true, "グループだけ");
     });
-    if !*only_groups {
-        return;
+    if *only_groups {
+        group_checks(ui, p, id_salt, ids);
     }
+}
+
+/// 入っているグループから選ぶ。
+pub fn group_checks(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    id_salt: impl std::hash::Hash + std::fmt::Debug + Copy,
+    ids: &mut Vec<i64>,
+) {
+    let groups = cached_groups();
     // 入っているグループがなければ選べない（全員に見えてしまわないよう、空のままでは共有しない）
     let own: Vec<&GroupInfo> = groups.iter().collect();
     if own.is_empty() {

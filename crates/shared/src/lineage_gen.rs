@@ -68,6 +68,9 @@ pub struct GeneratedPaper {
     pub short: String,
     #[serde(default)]
     pub lane: String,
+    /// 印の言葉（ローカル LLM には聞かない。外の AI が Sheaf の下書きに書いたとき）
+    #[serde(default)]
+    pub mark: String,
     #[serde(default)]
     pub summary: String,
 }
@@ -295,7 +298,9 @@ pub fn chart_from_generated(
                 lane: ans.map_or_else(|| DEFAULT_LANE.to_string(), |a| lane_of(&a.lane)),
                 year,
                 month,
-                mark: String::new(),
+                mark: ans
+                    .map(|a| crate::normalize_whitespace(&a.mark))
+                    .unwrap_or_default(),
                 arxiv: if crate::is_arxiv_id(&p.id) {
                     p.id.clone()
                 } else {
@@ -510,18 +515,21 @@ mod tests {
             papers: vec![
                 GeneratedPaper {
                     key: "p1".into(),
+                    mark: String::new(),
                     short: "GNM".into(),
                     lane: "berkeley".into(),
                     summary: "汎用のナビゲーションモデル".into(),
                 },
                 GeneratedPaper {
                     key: "p2".into(),
+                    mark: String::new(),
                     short: "ViNT".into(),
                     lane: "berkeley".into(),
                     summary: String::new(),
                 },
                 GeneratedPaper {
                     key: "p9".into(),
+                    mark: String::new(),
                     short: "Ghost".into(),
                     lane: "berkeley".into(),
                     summary: "無い論文".into(),

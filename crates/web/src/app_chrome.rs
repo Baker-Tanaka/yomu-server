@@ -298,7 +298,7 @@ pub fn sync(view: &ChromeView) {
         if let Ok(Some(span)) = llm.query_selector("span") {
             span.set_text_content(Some(text));
         }
-        llm.set_title(&format!("{detail}\nクリックで再確認"));
+        llm.set_title(&format!("{detail}\n押すと、つながりの確認と設定を開きます"));
     }
     set_pressed("ribbon-search", view.search_active);
     set_pressed("ribbon-library", view.library_active);

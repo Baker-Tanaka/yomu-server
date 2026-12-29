@@ -343,6 +343,7 @@ async fn lineage_xml(
             key: paper_key(papers.len()),
             short: n.short.clone(),
             lane: n.lane.clone(),
+            mark: n.mark.clone(),
             summary: n.summary.clone(),
         });
         papers.push(SourcePaper {
@@ -390,10 +391,7 @@ async fn lineage_xml(
     };
     Ok(chart_from_generated(topic, &papers, answer)
         .map(|mut c| {
-            c.description = format!(
-                "{} が作りました（年月は arXiv の ID から。印は付けていません）",
-                draft.ai
-            );
+            c.description = format!("{} が作りました（年月は arXiv の ID から）", draft.ai);
             to_xml(&c)
         })
         .map_err(|e| e.join(" / ")))

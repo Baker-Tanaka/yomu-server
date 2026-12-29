@@ -1,11 +1,9 @@
-//! 論文ライブラリの「✨ AI から取り込む」（#97）。生成 AI が調べた論文を、経緯（AI と調べもの）の消えない印つきで取り込む。
+//! ファイルでの取り込み（#97。「LLM 連携」の下の折りたたみ）。生成 AI が調べた論文を、経緯（AI と調べもの）の消えない印つきで取り込む。
 //!
 //! - ファイルから: AI の名前と調べものを入れると、形を守らせるプロンプトを出す（コピーして生成 AI に渡す）。
 //!   返ってきた JSON（か、`manifest.json` と PDF の ZIP）を選ぶと取り込み、論文ごとの結果を出す
 //! - 系統図（#109）: レ点で、プロンプトに系統図の XML の書き方を足す。対象は調べた論文か、論文グラフのツリーの論文も入れるか。
 //!   書き方とひな形もここに出す（論文グラフの系統図の画面からここへ移した）
-//! - ブラウザーの AI エージェントと連携（WebMCP。#111）: このタブにツールを登録し、エージェントがログインのまま取り込む。
-//!   トークンは使わない（Claude Code の連携トークンはやめた）
 
 use std::cell::RefCell;
 
@@ -56,8 +54,6 @@ pub fn page(this: &crate::state::SharedRef, ui: &mut egui::Ui, p: &Palette) {
     let ask = lineage_section(this, ui, p);
     ui.add_space(8.0);
     file_section(ui, p, &ctx, &ask);
-    ui.add_space(12.0);
-    webmcp_section(this, ui, p, &ctx);
 }
 
 /// 系統図も作らせるか（#109）。レ点と、対象（調べた論文だけか、論文グラフのツリーの論文も入れるか）、書き方。
@@ -414,104 +410,4 @@ fn pick_file(ctx: &egui::Context) -> Result<(), String> {
         .map_err(|_| "ファイルの選択を待てません")?;
     input.click();
     Ok(())
-}
-
-// ───────────── ブラウザーの AI エージェントと連携（WebMCP。#111） ─────────────
-
-fn webmcp_section(
-    this: &crate::state::SharedRef,
-    ui: &mut egui::Ui,
-    p: &Palette,
-    ctx: &egui::Context,
-) {
-    use crate::webmcp::Status;
-    theme::card(ui, |ui| {
-        theme::section_title(
-            ui,
-            "\u{E288} ブラウザーの AI エージェントと連携する（WebMCP）",
-        );
-        ui.label(
-            RichText::new(
-                "WebMCP に対応したブラウザーでこの画面を開いていると、ブラウザーの AI エージェントが下のツールで調べ、Sheaf に下書きを書けます。\
-                 動いているあいだは画面の隅に進み具合が出て、⤢ で詳しく見られます。下書きは、あなたが反映するまで本物のデータになりません。\
-                 頼むときは、Sheaf の「AI に任せる」をオンにして、そこの頼む文を使うのがいちばん簡単です",
-            )
-            .size(crate::theme::caption())
-            .color(p.weak),
-        );
-        let (text, color) = match crate::webmcp::status() {
-            Status::Installed(n) => (format!("✔ このタブに {n} 個のツールを登録しています"), p.ok),
-            Status::Installing => ("ツールを登録しています…".to_string(), p.weak),
-            Status::Unsupported => (
-                "このブラウザーは WebMCP に対応していません（対応したブラウザーで開くと使えます）"
-                    .to_string(),
-                p.weak,
-            ),
-            Status::Disabled => (
-                "管理者が、このサーバーでは使えないようにしています".to_string(),
-                p.weak,
-            ),
-            Status::Failed(e) => (format!("ツールを登録できませんでした: {e}"), p.error),
-            Status::Unknown => ("確かめています…".to_string(), p.weak),
-        };
-        if matches!(crate::webmcp::status(), Status::Unsupported) {
-            crate::theme::notice(ui, &text);
-        } else {
-            ui.label(
-                RichText::new(text)
-                    .size(crate::theme::caption())
-                    .color(color),
-            );
-        }
-        if theme::secondary_button(ui, "動きの見本を見る")
-            .on_hover_text("何も送信・保存しません")
-            .clicked()
-        {
-            crate::webmcp::demo(this, ctx);
-        }
-        ui.add_space(4.0);
-        for t in paper_reader_shared::agent::AGENT_TOOLS {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    RichText::new(t.name)
-                        .monospace()
-                        .size(crate::theme::caption())
-                        .color(p.text),
-                );
-                ui.label(
-                    RichText::new(t.description)
-                        .size(crate::theme::caption())
-                        .color(p.weak),
-                );
-                if t.needs > paper_reader_shared::agent::AgentScope::Titles {
-                    theme::chip(ui, t.needs.label(), p.accent, p.accent_soft)
-                        .on_hover_text("この範囲を渡してよいと決めたときだけ使えます");
-                }
-            });
-        }
-        ui.add_space(8.0);
-        let purpose = with(|v| v.purpose.clone());
-        let purpose = if purpose.trim().is_empty() {
-            "（ここに調べたいテーマを書く）".to_string()
-        } else {
-            purpose.trim().to_string()
-        };
-        ui.label(
-            RichText::new("AI エージェントに渡すプロンプト（調べものは上の欄から入ります）")
-                .size(crate::theme::caption())
-                .color(p.strong),
-        );
-        prompt_box(
-            ui,
-            p,
-            ctx,
-            "ai_import_webmcp",
-            &paper_reader_shared::sheaf_prompt::sheaf_prompt(
-                paper_reader_shared::sheaf_prompt::SheafTask::Research,
-                None,
-                &purpose,
-            ),
-            "\u{E198} AI エージェント用のプロンプトをコピー",
-        );
-    });
 }

@@ -242,6 +242,7 @@ mod tests {
             ],
             webhook: Some(String::new()),
             sheaf_id: 0,
+            ..Default::default()
         })
         .unwrap();
         assert_eq!(

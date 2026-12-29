@@ -1,6 +1,6 @@
 //! WebMCP（#111）: ブラウザーの AI エージェントに、このタブで使えるツール（assets/webmcp.js）を見せる。
 //!
-//! - ブラウザーが `document.modelContext`（古い版は `navigator.modelContext`）を持ち、ログインしているときだけ
+//! - ブラウザーが WebMCP（`window.toolManager`・`document.modelContext`・`navigator.modelContext` のどれか）を持ち、ログインしているときだけ
 //!   webmcp.js を import() して登録する。持たないブラウザーでは何も読み込まない（体感速度を落とさない）
 //! - ツールはこのタブのログインで同じオリジンの API を呼ぶ。トークンは使わない。AI が書くのは Sheaf の下書きだけで、反映は利用者が決める
 //! - ログアウトしたら登録を外す
@@ -85,7 +85,7 @@ fn set(s: Status) {
 /// ブラウザーが WebMCP を持つか。
 pub fn supported() -> bool {
     Function::new_no_args(
-        "return !!((typeof document !== 'undefined' && document.modelContext) || (typeof navigator !== 'undefined' && navigator.modelContext))",
+        "return !!(window.toolManager || document.modelContext || navigator.modelContext)",
     )
     .call0(&JsValue::NULL)
     .ok()

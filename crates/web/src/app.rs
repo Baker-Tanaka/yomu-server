@@ -21,6 +21,7 @@ use crate::dom;
 use crate::math_view;
 
 mod chrome;
+pub(crate) use chrome::llm_summary;
 mod explain_pane;
 mod settings;
 use crate::search_input::Field;
@@ -992,9 +993,10 @@ impl PaperReaderApp {
         );
         let resp = resp
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(format!("{detail}\nクリックで再確認"));
+            .on_hover_text(format!("{detail}\n押すと、つながりの確認と設定を開きます"));
         if resp.clicked() {
             state::refresh_health(&self.shared, ui.ctx());
+            crate::library_view::open_connect(&self.shared, ui.ctx());
         }
     }
 

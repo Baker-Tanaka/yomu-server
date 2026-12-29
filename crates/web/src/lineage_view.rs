@@ -314,7 +314,7 @@ fn stacked(
 fn empty_help(ui: &mut egui::Ui, p: &Palette) {
     ui.label(
         RichText::new(
-            "まだ系統図はありません。上の「\u{E6A2} ローカル LLM で今のツリーから作る」「\u{E256} XML を読み込む」「\u{E198} XML を貼り付けて作る」で作るか、論文ライブラリの「\u{E6A2} AI から取り込む」で生成 AI に作らせられます（系統図も作らせる、にレ点）。",
+            "まだ系統図はありません。上の「\u{E6A2} ローカル LLM で今のツリーから作る」「\u{E256} XML を読み込む」「\u{E198} XML を貼り付けて作る」で作るか、Sheaf の「AI に頼む」で AI エージェントに作らせます。",
         )
         .color(p.text),
     );

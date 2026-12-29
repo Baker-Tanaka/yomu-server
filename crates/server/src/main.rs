@@ -1,4 +1,5 @@
 mod agent;
+mod agent_copilot;
 mod agent_local;
 mod agent_tools;
 mod ai_import;

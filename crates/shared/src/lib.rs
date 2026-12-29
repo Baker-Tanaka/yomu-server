@@ -32,6 +32,7 @@ pub mod listing;
 mod mathtex;
 pub mod mylib;
 pub mod note;
+pub mod obsidian;
 mod palette;
 pub mod paper_graph;
 pub mod paper_packet;

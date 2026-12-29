@@ -199,18 +199,38 @@ fn a_strand_starts_when_a_paper_is_first_read() {
 #[test]
 fn the_conclusion_is_shown_as_plain_words() {
     let md = "## 今の答え\n\nナビ向けは**基盤モデル**へ移っている。重みは [公開](https://x.example) 済み。\n\n## 動向\n1. 次の話。";
-    assert_eq!(lead(md), "ナビ向けは基盤モデルへ移っている。重みは 公開 済み。");
+    assert_eq!(
+        lead(md),
+        "ナビ向けは基盤モデルへ移っている。重みは 公開 済み。"
+    );
     // 改行の消えた前の記録でも、記号は出さない
     let old = lead("## 今の答え ナビ向けは**基盤モデル**へ。 ## 動向 1. 次の話");
     assert!(!old.contains(['#', '*']), "{old}");
     // 長ければ文の終わりで切る
     let long = "これは長い文です。".repeat(40);
     let cut = lead(&long);
-    assert!(cut.chars().count() <= MAX_LEAD_CHARS && cut.ends_with('。'), "{cut}");
+    assert!(
+        cut.chars().count() <= MAX_LEAD_CHARS && cut.ends_with('。'),
+        "{cut}"
+    );
     assert_eq!(lead(""), "");
     // 記録するときに、改行を残す
     let RunEvent::Conclusion { text } = (RunEvent::Conclusion { text: md.into() }).clipped() else {
         panic!()
     };
     assert!(text.contains("\n"));
+}
+
+#[test]
+fn writing_about_another_paper_ends_the_reading() {
+    let log = [
+        at(0, paper("a")),
+        at(1, paper("b")),
+        at(10, reading("a")),
+        at(20, cell("b", "x", "1", true)),
+    ];
+    assert_eq!(stage(&log, 99).progress(), (2, 2));
+    // 読んでいる論文そのものの値なら、まだ読んでいる
+    let log = [at(10, reading("a")), at(20, cell("a", "x", "1", true))];
+    assert_eq!(stage(&log, 99).papers[0].state, PaperState::Reading);
 }

@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 
 use eframe::egui;
-use paper_reader_shared::agent_run::{AgentRun, RunEntry, RunStart, for_replay, stage};
+use paper_reader_shared::agent_run::{AgentRun, RunEntry, RunStart, paced, stage};
 use paper_reader_shared::sheaf_chat::Readiness;
 
 /// 動いているあいだに読み直す間隔（秒）
@@ -73,11 +73,11 @@ impl State {
             return;
         };
         if started || run.entries.len() < self.timeline.len() {
-            self.timeline = for_replay(&run.entries);
+            self.timeline = paced(&run.entries);
             return;
         }
         // 続きは、いまの時刻のあとに足す（先へ進んだ時刻より前に置くと、動きが見えない）
-        let fresh = for_replay(&run.entries[self.timeline.len()..]);
+        let fresh = paced(&run.entries[self.timeline.len()..]);
         if !fresh.is_empty() {
             let base = self.cursor.max(self.end()) as u32 + 1;
             self.timeline.extend(fresh.into_iter().map(|e| RunEntry {
@@ -183,7 +183,6 @@ pub fn tick(ctx: &egui::Context, waiting: bool) {
     ctx.request_repaint_after(std::time::Duration::from_secs_f64(every));
 }
 
-/// この Mac の AI か、Copilot に頼む。
 /// この Mac の AI に任せる。まだ読めていない論文は、先に本文を取り込む（[`preparing`] が続きをする）。
 pub fn start_local(sheaf: i64) {
     with(|s| {
@@ -221,6 +220,7 @@ pub fn preparing(ctx: &egui::Context, sheaf: i64) -> Option<(usize, usize)> {
     None
 }
 
+/// この Mac の AI か、Copilot に頼む。
 pub fn start(ctx: &egui::Context, sheaf: i64, req: RunStart) {
     watch(ctx, sheaf);
     let ctx = ctx.clone();
@@ -244,40 +244,13 @@ pub fn stop(ctx: &egui::Context) {
     });
 }
 
-/// 前の作業を、頭から見直す。
-pub fn replay(run: i64) {
-    with(|s| {
-        if let Some(r) = s.runs.iter().find(|r| r.id == run) {
-            s.timeline = for_replay(&r.entries);
-            s.shown = Some(run);
-            s.cursor = 0.0;
-            s.playing = true;
-        }
-    });
+/// この Sheaf で台を出しているか。
+pub fn stage_open(sheaf: i64) -> bool {
+    with(|s| s.sheaf == sheaf && s.shown.is_some())
 }
 
 pub fn close_stage() {
     with(|s| s.shown = None);
-}
-
-pub fn seek(at: f64) {
-    with(|s| {
-        s.cursor = at.clamp(0.0, s.end());
-        s.playing = false;
-    });
-}
-
-/// 見直せる作業（番号・だれが・いつ）。
-pub fn past(sheaf: i64) -> Vec<(i64, String, i64)> {
-    with(|s| {
-        if s.sheaf != sheaf {
-            return Vec::new();
-        }
-        s.runs
-            .iter()
-            .map(|r| (r.id, r.ai.clone(), r.started_at))
-            .collect()
-    })
 }
 
 pub fn error(sheaf: i64) -> Option<String> {
@@ -292,17 +265,13 @@ pub fn is_busy(sheaf: i64) -> bool {
 /// 台に出すもの。
 pub struct Scene {
     pub ai: String,
-    pub run: i64,
     pub timeline: Vec<RunEntry>,
     pub cursor: f64,
-    pub end: f64,
     /// 本当の作業が続いている
     pub live: bool,
     /// サーバーの中で動く AI か（ここから止められる）
     pub inside: bool,
     pub playing: bool,
-    /// 始めてからの、実際の時間（秒）
-    pub took: u32,
 }
 
 /// 台の時刻を進めて、いまの場面を返す（台を出さないなら None）。
@@ -332,14 +301,11 @@ pub fn scene(ctx: &egui::Context, sheaf: i64) -> Option<Scene> {
         }
         Some(Scene {
             ai: run.ai.clone(),
-            run: shown,
             timeline: s.timeline.clone(),
             cursor: s.cursor,
-            end,
             live: run.live(now_secs()),
             inside: run.inside(),
             playing: s.playing,
-            took: run.entries.last().map_or(0, |e| e.at / 1_000),
         })
     })
 }

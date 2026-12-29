@@ -1343,7 +1343,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, host: &mut dyn PageHost) {
             .id_salt(("library_scroll", view as u8))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let limit = if view == LibraryView::Sheaves && crate::sheaf_view::showing_table() {
+                let limit = if view == LibraryView::Sheaves && crate::sheaf_view::wants_width() {
                     TABLE_WIDTH
                 } else {
                     MAX_CONTENT_WIDTH

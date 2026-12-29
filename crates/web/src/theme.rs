@@ -81,34 +81,6 @@ const fn from_tokens(c: design::Colors) -> Palette {
     }
 }
 
-/// AI の作業台の色。糸の光が見えるように、配色の設定に関わらず暗くする。
-pub struct StageColors {
-    pub bg: Color32,
-    pub panel: Color32,
-    pub line: Color32,
-    pub text: Color32,
-    pub weak: Color32,
-    pub accent: Color32,
-    pub ok: Color32,
-    pub warn: Color32,
-    /// 値の入ったマスの地
-    pub cell: Color32,
-    pub warn_cell: Color32,
-}
-
-pub const STAGE: StageColors = StageColors {
-    bg: hex(0x0e1120),
-    panel: hex(0x171b2f),
-    line: hex(0x2d3352),
-    text: hex(0xeceefb),
-    weak: hex(0xa0a7c9),
-    accent: hex(0x8f9bff),
-    ok: hex(0x4fd6a0),
-    warn: hex(0xffb45c),
-    cell: hex(0x232a52),
-    warn_cell: hex(0x33260f),
-};
-
 pub const LIGHT: Palette = from_tokens(design::LIGHT);
 pub const DARK: Palette = from_tokens(design::DARK);
 

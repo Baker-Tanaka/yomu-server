@@ -1,4 +1,4 @@
-use paper_reader_shared::agent_run::{RunPhase, stage};
+use paper_reader_shared::agent_run::stage;
 use paper_reader_shared::sheaf::{SheafPaper, SheafPut, SheafUpdate};
 use paper_reader_shared::sheaf_body::{DraftPaper, QuoteCheck, SheafCell, SheafColumn, SheafDraft};
 
@@ -145,7 +145,7 @@ fn a_draft_is_shown_as_what_was_really_kept() {
     assert_eq!(s.cells.len(), 1);
     assert!(!s.cells[0].sure);
     assert_eq!(s.papers.len(), 2);
-    assert_eq!(s.phase, RunPhase::Review);
+    assert!(s.ended);
     assert_eq!(s.conclusion, "結論");
 }
 

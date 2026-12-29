@@ -260,18 +260,6 @@ fn ask_ai(ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, d: &SheafDetail, bus
                     }
                 });
             }
-            let past = crate::agent_runs::past(info.id);
-            if !past.is_empty() && !live {
-                ui.menu_button("前の作業 ▾", |ui| {
-                    for (run, ai, at) in past {
-                        let label = format!("{}　{ai}", crate::app::format_time(at));
-                        if ui.button(label).clicked() {
-                            crate::agent_runs::replay(run);
-                            ui.close();
-                        }
-                    }
-                });
-            }
         });
         if let Some(m) = missing {
             caption(ui, m, p.weak);

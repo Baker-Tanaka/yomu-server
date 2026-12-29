@@ -153,9 +153,13 @@ pub fn open(id: i64) {
     }
 }
 
-/// 比較表を開いている（画面の幅を広く使う）。
-pub fn showing_table() -> bool {
-    with(|s| s.current.is_some() && s.tab == Tab::Table)
+/// 比較表か、AI の作業台を開いている（画面の幅を広く使う）。
+pub fn wants_width() -> bool {
+    with(|s| {
+        s.current.is_some_and(|id| {
+            s.tab == Tab::Table || (!s.drafting && crate::agent_runs::stage_open(id))
+        })
+    })
 }
 
 /// 開いている Sheaf の名前（論文グラフから戻るボタンに出す）。
@@ -451,9 +455,14 @@ fn detail(
     let Some(d) = snap.data else {
         return;
     };
+    let drafting = with(|s| s.drafting) && d.draft.is_some();
+    let mut stage = crate::stage_view::Shown::default();
     if sheaf.mine {
         crate::agent_runs::watch(&ctx, sheaf.id);
-        crate::stage_view::show(ui, sheaf);
+        // 下書きを確かめているあいだは、下書きだけを見せる
+        if !drafting {
+            stage = crate::stage_view::show(ui, p, sheaf, d.draft.as_ref());
+        }
     }
     if let Some(draft) = &d.draft {
         if with(|s| s.drafting) {
@@ -462,7 +471,7 @@ fn detail(
             }
             return;
         }
-        if crate::sheaf_draft_view::banner(ui, p, draft) {
+        if stage.review || (!stage.visible && crate::sheaf_draft_view::banner(ui, p, draft)) {
             with(|s| s.drafting = true);
         }
         ui.add_space(8.0);

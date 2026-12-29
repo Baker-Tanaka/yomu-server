@@ -34,7 +34,8 @@ fn what_an_ai_sends_becomes_a_draft() {
         UPDATE_SHEAF_TOOL,
         &json!({ "ai": "Claude", "sheaf_id": 7, "finish": true, "conclusion": "C", "columns": ["値", { "name": "温度", "hint": "℃" }],
             "cells": [{ "paper_id": "2401.00001", "column": "値", "value": 9.4, "quote": "q" }],
-            "lineage": { "title": "L", "papers": [{ "id": "2401.00001", "mark": "量産" }] } }),
+            "lineage": { "title": "L", "papers": [{ "id": "2401.00001", "mark": "量産" }] },
+            "graph": { "name": "G", "papers": [{ "id": "2401.00001" }, { "id": "2401.00002", "parent": "2401.00001" }] } }),
     )
     .unwrap();
     assert!(put.finish);
@@ -50,6 +51,8 @@ fn what_an_ai_sends_becomes_a_draft() {
         ("2401.00001", "9.4")
     );
     assert_eq!(d.lineage.unwrap().papers[0].mark, "量産");
+    let g = d.graph.unwrap();
+    assert_eq!((g.name.as_str(), g.papers[1].parent.as_str()), ("G", "2401.00001"));
 }
 
 #[test]

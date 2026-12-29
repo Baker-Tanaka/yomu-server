@@ -105,4 +105,13 @@ mod tests {
         let p = sheaf_prompt(SheafTask::Research, None, "材料の調査");
         assert!(p.contains("材料の調査") && !p.contains("sheaf_id"));
     }
+
+    #[test]
+    fn charts_can_be_asked_for() {
+        let p = |t| sheaf_prompt(t, Some((7, "x")), "");
+        assert!(p(SheafTask::Lineage).contains("yomu_update_sheaf（lineage）"));
+        assert!(p(SheafTask::Graph).contains("yomu_update_sheaf（graph）"));
+        // 前の図を読んでから描く
+        assert!(p(SheafTask::Lineage).contains("graphs") && p(SheafTask::Graph).contains("graphs"));
+    }
 }

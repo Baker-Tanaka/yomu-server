@@ -4,6 +4,7 @@ use paper_reader_shared::agent::Decision;
 use paper_reader_shared::ai_import::ImportPaper;
 use paper_reader_shared::governance::Secrecy;
 use paper_reader_shared::sheaf::{SheafPaper, SheafPut, SheafUpdate};
+use paper_reader_shared::sheaf_graph::{GraphNode, SheafGraph};
 use paper_reader_shared::sheaf_body::{
     DraftPaper, LineageNode, QuoteCheck, SheafCell, SheafColumn, SheafLineage,
 };
@@ -473,4 +474,157 @@ async fn undo_keeps_the_sheaf_and_the_library_in_step() {
     let info = crate::sheaves::list(&pool, &me).await.unwrap();
     assert!(info[0].has_paper("2301.00002"));
     assert_eq!(library(&pool).await, 1);
+}
+
+fn graph(name: &str, papers: &[(&str, &str)]) -> SheafGraph {
+    SheafGraph {
+        name: name.into(),
+        papers: papers
+            .iter()
+            .map(|(id, parent)| GraphNode {
+                id: id.to_string(),
+                parent: parent.to_string(),
+            })
+            .collect(),
+    }
+}
+
+async fn nodes_of(pool: &SqlitePool, tree: i64) -> Vec<(String, Option<String>)> {
+    sqlx::query_as("SELECT paper_id, parent_id FROM library_nodes WHERE user_id = 1 AND tree_id = ? ORDER BY paper_id")
+        .bind(tree)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_graph_becomes_a_new_tree_only_when_applied() {
+    let pool = pool().await;
+    let me = user(1, false);
+    let id = sheaf(&pool, true).await;
+    let mut p = put(id);
+    p.draft.graph = Some(graph(
+        "電解質の流れ",
+        &[
+            ("https://arxiv.org/abs/2301.00001v2", ""),
+            ("2301.00002", "2301.00001"),
+            ("2309.99999", ""),
+        ],
+    ));
+    let w = write(&pool, &me, p).await.unwrap();
+    assert!(w.rejected.iter().any(|r| r.contains("2309.99999")), "{:?}", w.rejected);
+    assert_eq!(crate::trees::list_trees(&pool, &me).await.unwrap().len(), 1);
+    let r = apply_draft(&pool, &me, id, &all()).await.unwrap();
+    let trees = crate::trees::list_trees(&pool, &me).await.unwrap();
+    let t = trees.iter().find(|t| t.name == "電解質の流れ").unwrap();
+    assert_eq!(
+        nodes_of(&pool, t.id).await,
+        [
+            ("2301.00001".to_string(), None),
+            ("2301.00002".to_string(), Some("2301.00001".to_string()))
+        ]
+    );
+    let info = &crate::sheaves::list(&pool, &me).await.unwrap()[0];
+    assert!(info.items.iter().any(|i| i.title == "電解質の流れ"));
+    // 戻すと、手を入れていないツリーは論文ごと消える（マイツリーに散らからない）
+    undo(&pool, &me, r.research_id).await.unwrap();
+    assert_eq!(crate::trees::list_trees(&pool, &me).await.unwrap().len(), 1);
+    assert!(nodes_of(&pool, t.id).await.is_empty() && nodes_of(&pool, 0).await.is_empty());
+}
+
+#[tokio::test]
+async fn existing_trees_are_never_changed_by_an_ai() {
+    let pool = pool().await;
+    let me = user(1, false);
+    let id = sheaf(&pool, true).await;
+    let node = |id: &str| paper_reader_shared::library::LibraryPut {
+        paper_id: id.into(),
+        parent_id: None,
+        title: "mine".into(),
+        authors: vec![],
+        summary: String::new(),
+        tree_id: 0,
+    };
+    crate::library::save_node(&pool, 1, &node("2301.00001")).await.unwrap();
+    let mut p = put(id);
+    p.draft.graph = Some(graph("G", &[("2301.00001", ""), ("2301.00002", "2301.00001")]));
+    let w = write(&pool, &me, p).await.unwrap();
+    assert!(w.rejected.iter().any(|r| r.contains("ほかのツリー")), "{:?}", w.rejected);
+    // 同じ名前のツリーがあっても、作れる
+    crate::trees::create_tree(&pool, 1, "G").await.unwrap();
+    let r = apply_draft(&pool, &me, id, &all()).await.unwrap();
+    assert_eq!(nodes_of(&pool, 0).await.len(), 1);
+    let trees = crate::trees::list_trees(&pool, &me).await.unwrap();
+    let t = trees.iter().find(|t| t.name == "G 2").unwrap();
+    assert_eq!(nodes_of(&pool, t.id).await, [("2301.00002".to_string(), None)]);
+    // 反映のあとで手を入れたツリーは、戻しても残す
+    let mut mine = node("2301.00009");
+    mine.tree_id = t.id;
+    crate::library::save_node(&pool, 1, &mine).await.unwrap();
+    undo(&pool, &me, r.research_id).await.unwrap();
+    assert_eq!(nodes_of(&pool, t.id).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_graph_the_user_did_not_pick_is_not_made() {
+    let pool = pool().await;
+    let me = user(1, false);
+    let id = sheaf(&pool, true).await;
+    let mut p = put(id);
+    p.draft.graph = Some(graph("G", &[("2301.00001", ""), ("2301.00002", "")]));
+    write(&pool, &me, p).await.unwrap();
+    let req = DraftApply {
+        skip: Some(vec!["graph".into()]),
+        seq: 0,
+        rev: None,
+    };
+    apply_draft(&pool, &me, id, &req).await.unwrap();
+    assert_eq!(crate::trees::list_trees(&pool, &me).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn quotes_are_checked_again_when_the_text_arrives() {
+    let pool = pool().await;
+    let me = user(1, false);
+    let id = sheaf(&pool, true).await;
+    write(&pool, &me, put(id)).await.unwrap();
+    let checks = |cells: &[SheafCell]| -> Vec<QuoteCheck> {
+        cells.iter().filter(|c| c.paper == "2301.00001").map(|c| c.check).collect()
+    };
+    let draft = |d: Option<(DraftState, i64)>| d.unwrap();
+    let (s, seq) = draft(load_draft(&pool, 1, id).await.unwrap());
+    assert!(checks(&s.draft.cells).contains(&QuoteCheck::NoText));
+    let text = |user: i64| {
+        let pool = pool.clone();
+        async move {
+            let put = paper_reader_shared::passage::PassagesPut {
+                key: "2301.00001".into(),
+                title: "Old".into(),
+                passages: vec![paper_reader_shared::passage::Passage {
+                    loc: 1,
+                    text: "We report an ionic conductivity of 9.4 mS/cm at room temperature.".into(),
+                }],
+            };
+            crate::passages::store(&pool, user, &put).await.unwrap();
+        }
+    };
+    // ほかの人が取り込んでも、自分の照合は変わらない
+    text(2).await;
+    let (s, _) = draft(load_draft(&pool, 1, id).await.unwrap());
+    assert!(checks(&s.draft.cells).contains(&QuoteCheck::NoText));
+    text(1).await;
+    let (s, now) = draft(load_draft(&pool, 1, id).await.unwrap());
+    assert!(checks(&s.draft.cells).contains(&QuoteCheck::Matched));
+    // 見ている下書きを「変わった」ことにはしない
+    assert_eq!(now, seq);
+    // 反映したあとの比較表でも同じ
+    sqlx::query("DELETE FROM doc_passages").execute(&pool).await.unwrap();
+    write(&pool, &me, put(id)).await.unwrap();
+    apply_draft(&pool, &me, id, &all()).await.unwrap();
+    let (body, rev) = load_body(&pool, id).await.unwrap();
+    assert!(checks(&body.cells).contains(&QuoteCheck::NoText));
+    text(1).await;
+    let (body, after) = load_body(&pool, id).await.unwrap();
+    assert!(checks(&body.cells).contains(&QuoteCheck::Matched));
+    assert_eq!(rev, after);
 }

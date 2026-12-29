@@ -393,3 +393,38 @@ fn a_skipped_paper_that_became_confidential_is_not_mentioned() {
         "{text}"
     );
 }
+
+#[tokio::test]
+async fn a_lineage_chart_can_be_read_without_confidential_papers() {
+    let (pool, id) = setup().await;
+    let xml = r#"<lineage title="L"><lanes><lane id="x" name="X"/></lanes><papers>
+        <paper id="a" lane="x"><title>Solid Battery</title><arxiv>2301.00001</arxiv><summary>要旨の文</summary></paper>
+        <paper id="b" lane="x"><title>Secret Battery</title><arxiv>2301.00002</arxiv></paper></papers>
+        <links><link from="a" to="b" note="秘密の線"/></links></lineage>"#;
+    let chart = crate::lineage::create_chart(&pool, 1, xml).await.unwrap();
+    let req = SheafUpdate {
+        add: vec![SheafItem {
+            kind: SheafKind::Lineage,
+            id: chart.id,
+        }],
+        ..Default::default()
+    };
+    crate::sheaves::update(&pool, &user(1), id, &req).await.unwrap();
+    let read = |scope| {
+        let pool = pool.clone();
+        async move {
+            read_sheaf(&pool, &user(1), &json!({ "sheaf_id": id }), scope)
+                .await
+                .unwrap()
+                .result["graphs"]
+                .to_string()
+        }
+    };
+    let titles = read(AgentScope::Titles).await;
+    assert!(titles.contains("2301.00001") && !titles.contains("要旨の文"), "{titles}");
+    let more = read(AgentScope::Summaries).await;
+    assert!(more.contains("要旨の文"));
+    for t in [&titles, &more] {
+        assert!(!t.contains("Secret") && !t.contains("2301.00002") && !t.contains("秘密の線"), "{t}");
+    }
+}

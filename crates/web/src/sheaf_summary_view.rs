@@ -405,7 +405,9 @@ fn outputs(ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, b: &SheafBody, d: &
             );
             crate::sheaf_detail::set_notice(Some(text));
         }
+        crate::obsidian_view::buttons(ui, info, d);
     });
+    crate::obsidian_view::after(ui, p, info, d);
 }
 
 fn sharing(ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, busy: bool) {

@@ -74,14 +74,17 @@ fn a_sheaf_becomes_a_folder_of_linked_notes() {
         "いちばん高いのは",
         "結論の文",
         "- 量産の条件",
-        "[[LGPS a fast ion conductor]]",
-        "![[比較表.base]]",
+        "[[Yomu/固体 電解質 比較/論文/LGPS a fast ion conductor|LGPS a fast ion conductor]]",
+        "![[Yomu/固体 電解質 比較/比較表.base]]",
     ] {
         assert!(main.contains(s), "{s}\n{main}");
     }
     let note = &files[1].text;
     // 列は属性になり、Obsidian の表（Bases）で並べ替えられる
-    assert!(note.contains(r#""伝導度: \"室温\"": "9.4 mS/cm | 25 ℃""#), "{note}");
+    assert!(
+        note.contains(r#""伝導度: \"室温\"": "9.4 mS/cm | 25 ℃""#),
+        "{note}"
+    );
     assert!(note.contains("https://arxiv.org/abs/2401.00001"));
     assert!(note.contains("> quote of 2401.00001") && note.contains("根拠なし"));
 }
@@ -109,7 +112,10 @@ fn what_the_user_wrote_around_the_block_is_kept() {
     let merged = merge(&mine, new).unwrap();
     assert!(merged.contains("大事なこと") && merged.contains("自分の属性: 5"));
     assert!(merged.contains("  - 電池"));
-    assert!(merged.contains("9.4") && !merged.contains("OLD"), "{merged}");
+    assert!(
+        merged.contains("9.4") && !merged.contains("OLD"),
+        "{merged}"
+    );
     // もう一度書いても変わらない
     assert_eq!(merge(&merged, new).unwrap(), merged);
 }
@@ -126,6 +132,59 @@ fn a_removed_column_disappears_from_the_properties() {
 }
 
 #[test]
+fn properties_rewritten_by_obsidian_are_still_recognized() {
+    let new = notes(&input(false))[1].text.clone();
+    let body = new.split_once("\n---\n").unwrap().1;
+    // Obsidian の画面で属性を直すと、リストが複数行になり、引用符の付け方も変わる
+    let old = format!(
+        "---\n題名: 前の題\n著者:\n  - 前の人\n'伝導度: \"室温\"': OLD\n自分の: 1\nyomu_keys:\n  - 題名\n  - 著者\n  - '伝導度: \"室温\"'\n---\n{body}"
+    );
+    let merged = merge(&old, &new).unwrap();
+    assert!(
+        !merged.contains("OLD") && !merged.contains("前の"),
+        "{merged}"
+    );
+    assert!(merged.contains("自分の: 1"));
+}
+
+#[test]
+fn another_sheaf_with_the_same_name_does_not_overwrite() {
+    let old = notes(&input(false));
+    let mut other = input(false);
+    other.id = 8;
+    for (a, b) in old
+        .iter()
+        .zip(notes(&other))
+        .filter(|(a, _)| a.path.ends_with(".md"))
+    {
+        assert!(merge(&a.text, &b.text).is_none(), "{}", a.path);
+    }
+}
+
+#[test]
+fn a_table_the_user_changed_is_left_alone() {
+    let new = &notes(&input(false))[3].text;
+    assert!(merge_base("", new).is_some() && merge_base(new, new).is_some());
+    // Obsidian で直すと、Yomu の印（コメント）が消える
+    let theirs = new.lines().skip(1).collect::<Vec<_>>().join("\n");
+    assert!(merge_base(&theirs, new).is_none());
+}
+
+#[test]
+fn the_zip_can_be_opened() {
+    let files = notes(&input(false));
+    let zip = zip_of(&files);
+    assert!(zip.starts_with(b"PK\x03\x04"));
+    assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+    let end = zip.len() - 22;
+    assert_eq!(&zip[end..end + 4], b"PK\x05\x06");
+    assert_eq!(
+        u16::from_le_bytes([zip[end + 10], zip[end + 11]]) as usize,
+        files.len()
+    );
+}
+
+#[test]
 fn a_note_that_is_not_ours_is_never_touched() {
     let new = &notes(&input(false))[0].text;
     assert!(merge("# 自分のノート\n", new).is_none());
@@ -136,9 +195,19 @@ fn a_note_that_is_not_ours_is_never_touched() {
 
 #[test]
 fn names_are_safe_and_do_not_collide() {
-    for bad in ["../../etc/passwd", "a\\b", "x\u{0}y", "  ", ".hidden", "CON"] {
+    for bad in [
+        "../../etc/passwd",
+        "a\\b",
+        "x\u{0}y",
+        "  ",
+        ".hidden",
+        "CON",
+    ] {
         let n = file_name(bad);
-        assert!(!n.is_empty() && !n.contains(['/', '\\', '\0']) && !n.starts_with('.'), "{bad} {n}");
+        assert!(
+            !n.is_empty() && !n.contains(['/', '\\', '\0']) && !n.starts_with('.'),
+            "{bad} {n}"
+        );
     }
     assert!(file_name(&"長".repeat(300)).len() <= 180);
     let mut e = input(false);

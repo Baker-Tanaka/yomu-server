@@ -807,21 +807,32 @@ pub fn safe_file_name(title: &str) -> String {
     }
 }
 
-/// 文字（SVG・XML）をファイルとして保存させる。
+/// 文字（SVG・XML・Markdown）をファイルとして保存させる。
 pub fn download_text(file_name: &str, mime: &str, text: &str) -> (bool, String) {
+    download_bytes(file_name, &format!("{mime};charset=utf-8"), text.as_bytes())
+}
+
+/// ファイルとして保存させる。うまくいったかと、知らせる文を返す。
+pub fn download_bytes(file_name: &str, mime: &str, bytes: &[u8]) -> (bool, String) {
     use wasm_bindgen::JsCast;
     let run = || -> Option<()> {
         let doc = web_sys::window()?.document()?;
-        let url = format!(
-            "data:{mime};charset=utf-8,{}",
-            String::from(js_sys::encode_uri_component(text))
-        );
+        let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+        let options = web_sys::BlobPropertyBag::new();
+        options.set_type(mime);
+        let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options).ok()?;
+        let url = web_sys::Url::create_object_url_with_blob(&blob).ok()?;
         let a: web_sys::HtmlElement = doc.create_element("a").ok()?.dyn_into().ok()?;
         a.set_attribute("href", &url).ok()?;
         a.set_attribute("download", file_name).ok()?;
         doc.body()?.append_child(&a).ok()?;
         a.click();
         a.remove();
+        // 保存が始まる前に消さない
+        wasm_bindgen_futures::spawn_local(async move {
+            crate::doc_text::sleep(30_000).await;
+            let _ = web_sys::Url::revoke_object_url(&url);
+        });
         Some(())
     };
     match run() {

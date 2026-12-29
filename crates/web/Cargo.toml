@@ -25,7 +25,7 @@ web-sys = { version = "0.3.107", features = [
   "Selection", "Range", "Event", "EventTarget", "Request", "RequestInit", "Response", "Headers",
   "AbortController", "AbortSignal", "ReadableStream", "ReadableStreamDefaultReader",
   "TextDecoder", "TextDecodeOptions",
-  "KeyboardEvent", "PointerEvent", "MouseEvent", "Storage", "DomParser", "SupportedType", "DomRect", "DomTokenList",
+  "KeyboardEvent", "PointerEvent", "MouseEvent", "Storage", "BlobPropertyBag", "Url", "DomParser", "SupportedType", "DomRect", "DomTokenList",
   "CssStyleDeclaration", "MediaQueryList", "ResizeObserver", "DomRectList", "HtmlInputElement", "HtmlTextAreaElement",
   "Text", "CharacterData", "NodeList", "ScrollIntoViewOptions", "ScrollBehavior", "ScrollLogicalPosition",
   "DocumentFragment", "Navigator", "Clipboard", "SpeechSynthesis", "SpeechSynthesisUtterance",

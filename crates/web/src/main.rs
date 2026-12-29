@@ -81,6 +81,7 @@ mod members_view;
 mod mylib_view;
 #[cfg(target_arch = "wasm32")]
 mod note_view;
+mod obsidian_view;
 #[cfg(target_arch = "wasm32")]
 mod outbound;
 mod paper_chat;
@@ -158,6 +159,7 @@ mod tree_bar;
 #[cfg(target_arch = "wasm32")]
 mod tree_png;
 #[cfg(target_arch = "wasm32")]
+mod vault;
 mod watch_view;
 #[cfg(target_arch = "wasm32")]
 mod webmcp;

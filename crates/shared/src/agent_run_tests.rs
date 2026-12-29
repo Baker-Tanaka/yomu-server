@@ -141,7 +141,8 @@ fn replay_shortens_the_waits_but_keeps_the_order() {
             .all(|w| w[0] <= w[1] && w[1] - w[0] <= REPLAY_GAP_MS)
     );
     assert_eq!(r.len(), run().len());
-    assert_eq!(times[1] - times[0], 100);
+    // 同時に書かれたものも、順に見える
+    assert!(times.windows(2).all(|w| w[1] - w[0] >= REPLAY_STEP_MS));
 }
 
 #[test]

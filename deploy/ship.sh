@@ -72,7 +72,6 @@ checks() {
   step clippy cargo clippy --workspace --exclude paper-reader-web --all-targets -- -D warnings
   step test cargo test --workspace --exclude paper-reader-web
   # 画面の JS の状態の計算（Node が無い Mac では省く）
-  if command -v node >/dev/null; then step test-js node --test scripts/js_tests/; else say "点検: test-js は Node が無いので省きます"; fi
   step ui-lint python3 scripts/ui_lint.py
   echo "$tree" > "$out/checked"
 }

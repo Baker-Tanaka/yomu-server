@@ -22,6 +22,8 @@ struct State {
     skip: HashSet<String>,
     request: String,
     asking: bool,
+    /// 「あとで」が押された
+    later: bool,
 }
 
 thread_local! {
@@ -142,7 +144,7 @@ pub fn page(
             });
     }
     with(|st| st.skip = skip);
-    close
+    close || with(|st| std::mem::take(&mut st.later))
 }
 
 /// 論文の題名（Sheaf か、下書きの論文から）。
@@ -341,6 +343,13 @@ fn actions(
                 }
             });
         }
+        if theme::subtle_button(ui, "あとで")
+            .on_hover_text("下書きを残して閉じます。AI が返事を待っていれば、そう伝えます")
+            .clicked()
+        {
+            crate::webmcp::decided(id, "later", &serde_json::json!({}));
+            with(|st| st.later = true);
+        }
         if theme::confirm_delete_button(
             ui,
             ("draft_discard", id),
@@ -354,7 +363,7 @@ fn actions(
                 id,
                 async move { crate::api::discard_draft(id).await },
                 move |_| {
-                    crate::webmcp::decided(&ctx2, id, "discarded", serde_json::json!({}));
+                    crate::webmcp::decided(id, "discarded", &serde_json::json!({}));
                     crate::sheaf_view::refresh(&ctx2);
                 },
             );
@@ -383,10 +392,9 @@ fn actions(
                         move |_| {
                             with(|st| st.request.clear());
                             crate::webmcp::decided(
-                                &ctx2,
                                 id,
                                 "revise",
-                                serde_json::json!({ "feedback": text }),
+                                &serde_json::json!({ "feedback": text }),
                             );
                             crate::sheaf_view::refresh(&ctx2);
                         },
@@ -442,10 +450,9 @@ fn apply(ctx: &egui::Context, d: &SheafDetail, skip: Vec<String>) {
             }
             crate::sheaf_detail::set_notice(Some(text));
             crate::webmcp::decided(
-                &ctx2,
                 id,
                 "applied",
-                serde_json::json!({ "papers": r.papers, "left_out": r.skipped, "failed": r.failed }),
+                &serde_json::json!({ "papers": r.papers, "left_out": r.skipped, "failed": r.failed }),
             );
             crate::webmcp::refresh_views(&ctx2);
         },

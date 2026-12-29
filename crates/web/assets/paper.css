@@ -1418,3 +1418,45 @@ body.chrome.ribbon-right #image-viewer.docked { left: 0; right: var(--ribbon-w);
 #hover-translate p + p { margin-top: 8px; }
 #hover-translate .ht-note { color: var(--muted); }
 #hover-translate .ht-error { color: var(--error); }
+
+/* ───────────── AI が動いているときの、隅の知らせ（agent_live.rs）───────────── */
+#agent-live {
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 60;
+  max-width: min(560px, calc(100vw - 32px));
+  min-height: 40px;
+  padding: 8px 18px 8px 38px;
+  border: 1px solid #2d3352;
+  border-radius: 20px;
+  background: #0e1120;
+  color: #eceefb;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.28);
+  cursor: pointer;
+}
+#agent-live[hidden] { display: none; }
+#agent-live::before {
+  content: "";
+  position: absolute;
+  left: 17px;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  background: #8f9bff;
+  animation: agent-live-breathe 1.6s ease-in-out infinite;
+}
+#agent-live[data-asks="1"]::before { background: #4fd6a0; }
+#agent-live:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+@keyframes agent-live-breathe { 50% { opacity: 0.35; } }
+@media (max-width: 800px) { #agent-live { bottom: calc(84px + env(safe-area-inset-bottom)); min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { #agent-live::before { animation: none; } }

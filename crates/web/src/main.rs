@@ -4,8 +4,10 @@
 mod a11y;
 mod account_view;
 #[cfg(target_arch = "wasm32")]
-mod agent_policy_view;
+mod agent_live;
 #[cfg(target_arch = "wasm32")]
+mod agent_policy_view;
+mod agent_runs;
 mod ai_import_view;
 #[cfg(target_arch = "wasm32")]
 mod api;
@@ -138,6 +140,7 @@ mod sheaf_view;
 #[cfg(target_arch = "wasm32")]
 mod slash_view;
 #[cfg(target_arch = "wasm32")]
+mod stage_view;
 mod state;
 #[cfg(target_arch = "wasm32")]
 mod text_field;

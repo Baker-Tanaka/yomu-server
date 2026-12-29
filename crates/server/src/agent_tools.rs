@@ -74,7 +74,7 @@ async fn open_sheaf(pool: &SqlitePool, user: &CurrentUser, id: i64) -> AppResult
         .find(|s| s.id == id)
         .ok_or_else(|| {
             AppError::NotFound(
-                "その Sheaf は、AI に任されていません（利用者が Sheaf の「AI に任せる」をオンにすると使えます）"
+                "その Sheaf は、AI に任されていません（利用者が Sheaf の「外の AI にも任せる」をオンにすると使えます）"
                     .into(),
             )
         })
@@ -199,7 +199,7 @@ async fn list_sheaves(pool: &SqlitePool, user: &CurrentUser) -> AppResult<AgentR
     let mut out = json!({ "sheaves": sheaves });
     if all.is_empty() {
         out["message"] = json!(
-            "No Sheaf is open to agents. Ask the user to create a Sheaf in Yomu and turn on「AI に任せる」."
+            "No Sheaf is open to agents. Ask the user to create a Sheaf in Yomu and turn on「外の AI にも任せる」."
         );
     }
     Ok(AgentReply {

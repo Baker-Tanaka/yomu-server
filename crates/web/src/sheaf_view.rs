@@ -110,6 +110,26 @@ pub fn update(ctx: &egui::Context, id: i64, req: SheafUpdate) {
     );
 }
 
+/// この Sheaf の画面を見ているか（作業台・下書きが見えている）。
+pub fn is_showing(this: &SharedRef, id: i64) -> bool {
+    id != 0 && at_sheaves(this) && with(|s| s.current == Some(id))
+}
+
+/// 外の AI が始めるのを待つ画面か（AI に任せた Sheaf を開いている）。
+pub fn waiting_for_ai(this: &SharedRef) -> bool {
+    at_sheaves(this)
+        && with(|s| {
+            let list = s.list.iter().flatten();
+            s.current
+                .is_some_and(|id| list.clone().any(|x| x.id == id && x.ai))
+        })
+}
+
+fn at_sheaves(this: &SharedRef) -> bool {
+    let s = this.borrow();
+    s.library.open && s.library.view == LibraryView::Sheaves
+}
+
 /// 「まとめ」のタブに移る。
 pub fn show_summary() {
     with(|s| s.tab = Tab::Summary);
@@ -431,6 +451,10 @@ fn detail(
     let Some(d) = snap.data else {
         return;
     };
+    if sheaf.mine {
+        crate::agent_runs::watch(&ctx, sheaf.id);
+        crate::stage_view::show(ui, sheaf);
+    }
     if let Some(draft) = &d.draft {
         if with(|s| s.drafting) {
             if crate::sheaf_draft_view::page(ui, p, sheaf, &d, draft, busy) {

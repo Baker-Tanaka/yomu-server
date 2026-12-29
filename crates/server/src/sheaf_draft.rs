@@ -1,7 +1,7 @@
 //! AI の下書き（`/api/agent/draft`・`/api/sheaves/{id}/draft…`）: 生成 → 直しの依頼 → 生成 … → 反映。
 //!
 //! - AI が書くのは下書きだけ。利用者が反映するまで、マイライブラリ・Sheaf・系統図は変わらない
-//! - 書けるのは、利用者が「AI に任せる」をオンにした自分の Sheaf だけ
+//! - 書けるのは、利用者が「外の AI にも任せる」をオンにした自分の Sheaf だけ
 //! - 反映は 1 回分ずつ「調査の記録」に前後の中身を付けて残し、[`undo`] で戻せる
 
 use std::collections::{HashMap, HashSet};
@@ -130,7 +130,7 @@ pub async fn write(
     write_with(pool, user, req, &hidden, true).await
 }
 
-/// この Mac の AI が書く（文書は外に出ないので、社外秘の論文も使い、「AI に任せる」も要らない）。
+/// この Mac の AI が書く（文書は外に出ないので、社外秘の論文も使い、「外の AI にも任せる」も要らない）。
 pub async fn write_inside(
     pool: &SqlitePool,
     user: &CurrentUser,
@@ -156,7 +156,7 @@ async fn write_with(
     // 任せていない Sheaf は、あることも知らせない
     let Some((name, _)) = row.filter(|(_, open)| *open || !need_open) else {
         return Err(AppError::NotFound(
-            "その Sheaf は、AI に任されていません（利用者が Sheaf の「AI に任せる」をオンにすると使えます）"
+            "その Sheaf は、AI に任されていません（利用者が Sheaf の「外の AI にも任せる」をオンにすると使えます）"
                 .into(),
         ));
     };

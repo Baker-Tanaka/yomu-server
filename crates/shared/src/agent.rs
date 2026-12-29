@@ -124,7 +124,7 @@ pub const MAX_AGENT_TOOLS: usize = 8;
 /// 下書きに書くツールの名前
 pub const UPDATE_SHEAF_TOOL: &str = "yomu_update_sheaf";
 
-/// WebMCP に見せるツール（assets/webmcp.js と同じ名前。テストで確かめる）。
+/// WebMCP に見せるツール（説明と引数の形は `agent_bridge`。同じ並びかをテストで確かめる）。
 pub const AGENT_TOOLS: &[AgentTool] = &[
     tool(
         "yomu_read_sheaf",
@@ -528,27 +528,5 @@ mod tests {
     #[test]
     fn the_tool_list_stays_small() {
         assert!(AGENT_TOOLS.len() <= MAX_AGENT_TOOLS);
-        // 画面側だけで増やすのも防ぐ
-        let js = include_str!("../../web/assets/webmcp.js");
-        let named = js.matches("name: \"yomu_").count();
-        assert_eq!(named, AGENT_TOOLS.len());
-    }
-
-    #[test]
-    fn the_browser_bridge_registers_every_tool_named_here() {
-        let js = include_str!("../../web/assets/webmcp.js");
-        for t in AGENT_TOOLS {
-            assert!(
-                js.contains(&format!("\"{}\"", t.name)),
-                "webmcp.js に {} が無い",
-                t.name
-            );
-        }
-        // 画面の「要る範囲」も、ここと同じ
-        let core = include_str!("../../web/assets/agent_core.js");
-        for t in AGENT_TOOLS.iter().filter(|t| t.needs > AgentScope::Titles) {
-            let scope = serde_json::to_string(&t.needs).unwrap();
-            assert!(core.contains(&format!("{}: {scope}", t.name)), "{}", t.name);
-        }
     }
 }

@@ -11,6 +11,8 @@ pub const MAX_RUN_ENTRIES: usize = 600;
 pub const MAX_RUN_TEXT: usize = 600;
 /// 見直すとき、待ち時間をこの長さまでに縮める（ミリ秒）
 pub const REPLAY_GAP_MS: u32 = 700;
+/// 一度に書かれたものも、この間を空けて順に見せる（ミリ秒）
+pub const REPLAY_STEP_MS: u32 = 110;
 
 /// 作業の段階。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -349,13 +351,18 @@ pub fn stage(entries: &[RunEntry], t: u32) -> Stage {
     s
 }
 
-/// 見直すための記録（長い待ちを縮める）。
+/// 台で動かすための記録（長い待ちを縮め、同時に来たものは少しずつずらす）。
 pub fn for_replay(entries: &[RunEntry]) -> Vec<RunEntry> {
     let mut out: Vec<RunEntry> = Vec::with_capacity(entries.len());
     let mut before = 0;
     let mut now = 0;
     for e in entries {
-        now += e.at.saturating_sub(before).min(REPLAY_GAP_MS);
+        let gap = e.at.saturating_sub(before).min(REPLAY_GAP_MS);
+        now += if out.is_empty() {
+            0
+        } else {
+            gap.max(REPLAY_STEP_MS)
+        };
         before = e.at;
         out.push(RunEntry {
             at: now,

@@ -4,6 +4,7 @@
 use std::cell::Cell;
 
 use eframe::egui::{self, Color32, RichText};
+use paper_reader_shared::agent::AgentScope;
 use paper_reader_shared::connect::{Client, first_prompt, setup_code};
 
 use crate::app_chrome::LlmLevel;
@@ -59,6 +60,66 @@ fn code(ui: &mut egui::Ui, p: &Palette, text: &str, button: &str) {
     }
 }
 
+/// 外の AI に渡してよい範囲・一時停止と、このタブで渡したものの記録。
+fn handed_over(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
+    let Some(s) = crate::webmcp::settings().filter(|s| s.policy.enabled) else {
+        return;
+    };
+    let ctx = ui.ctx().clone();
+    ui.add_space(20.0);
+    theme::section_title(ui, "外の AI に渡してよい範囲");
+    let mut prefs = s.prefs;
+    let options: Vec<(AgentScope, &str)> = AgentScope::ALL
+        .into_iter()
+        .filter(|v| *v <= s.policy.max_scope)
+        .map(|v| (v, v.label()))
+        .collect();
+    theme::segmented(ui, &mut prefs.scope, &options);
+    caption(
+        ui,
+        p,
+        &format!(
+            "{}。社外秘・極秘のものは、どの範囲でも渡しません",
+            prefs.scope.hint()
+        ),
+    );
+    theme::switch_row(
+        ui,
+        &mut prefs.paused,
+        "一時停止",
+        Some("外の AI からの呼び出しを、すべて断ります"),
+    );
+    if prefs != s.prefs {
+        crate::webmcp::save_prefs(this, &ctx, prefs);
+    }
+    let calls = crate::webmcp::calls();
+    if calls.is_empty() {
+        return;
+    }
+    egui::CollapsingHeader::new(
+        RichText::new(format!("このタブで外の AI に渡したもの {}", calls.len())).color(p.accent),
+    )
+    .id_salt("connect_calls")
+    .show(ui, |ui| {
+        for c in calls {
+            let (text, color) = if c.running {
+                ("動いています".to_string(), p.weak)
+            } else if let Some(n) = c.needs {
+                (format!("範囲を「{}」にすると使えます", n.label()), p.warn)
+            } else if c.error.is_empty() {
+                (c.passed.clone(), p.text)
+            } else {
+                (c.error.clone(), p.error)
+            };
+            ui.horizontal_wrapped(|ui| {
+                caption(ui, p, &crate::app::format_time(c.at));
+                caption(ui, p, &format!("{} / {}", c.ai, c.label));
+                ui.label(RichText::new(text).size(theme::caption()).color(color));
+            });
+        }
+    });
+}
+
 pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     let ctx = ui.ctx().clone();
     let (level, _, detail) = crate::app::llm_summary(&this.borrow().health);
@@ -81,13 +142,9 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         if theme::subtle_button(ui, "確かめ直す").clicked() {
             crate::state::refresh_health(this, &ctx);
         }
-        if theme::subtle_button(ui, "AI が動く様子を見る")
-            .on_hover_text("見本です。何も送信・保存しません")
-            .clicked()
-        {
-            crate::webmcp::demo(this, &ctx);
-        }
     });
+
+    handed_over(this, ui, p);
 
     ui.add_space(20.0);
     theme::section_title(ui, "Claude Code・GitHub Copilot とつなぐ");
@@ -124,7 +181,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
     step(
         ui,
         3,
-        "調べてほしい Sheaf の「AI に任せる」をオンにして、そこの頼む文を渡します",
+        "調べてほしい Sheaf の「外の AI にも任せる」をオンにして、そこの頼む文を渡します",
     );
 
     ui.add_space(20.0);

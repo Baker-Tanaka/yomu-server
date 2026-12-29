@@ -212,18 +212,52 @@ fn editor(
     });
 }
 
-/// AI に任せるスイッチと、頼む文。
+/// AI に頼む: この Mac の AI はボタン 1 つで、外の AI は任せるスイッチと頼む文で。
 fn ask_ai(ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, d: &SheafDetail, busy: bool) {
     let ctx = ui.ctx().clone();
     theme::card(ui, |ui| {
-        theme::section_title(ui, "\u{E6A2} AI に頼む");
+        theme::section_title(ui, "AI に頼む");
+        let live = crate::agent_runs::is_live(info.id);
+        let ready = !busy && !live && !d.body.question.is_empty() && !info.papers.is_empty();
+        ui.horizontal_wrapped(|ui| {
+            if theme::primary_button(ui, "この Mac の AI に任せる", ready).clicked() {
+                crate::agent_runs::start(&ctx, info.id);
+            }
+            let past = crate::agent_runs::past(info.id);
+            if !past.is_empty() && !live {
+                ui.menu_button("前の作業を見る ▾", |ui| {
+                    for (run, ai, at) in past {
+                        let label = format!("{}　{ai}", crate::app::format_time(at));
+                        if ui.button(label).clicked() {
+                            crate::agent_runs::replay(run);
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
+        caption(
+            ui,
+            if d.body.question.is_empty() {
+                "先に「知りたいこと」を書いてください"
+            } else if info.papers.is_empty() {
+                "先に「論文」のタブで論文を入れてください"
+            } else {
+                "入れてある論文を読み、比較表の空きと結論を下書きします。文書は外に送りません"
+            },
+            p.weak,
+        );
+        if let Some(e) = crate::agent_runs::error(info.id) {
+            caption(ui, &e, p.error);
+        }
+        ui.add_space(6.0);
         let mut on = info.ai;
         theme::switch_row(
             ui,
             &mut on,
-            "この Sheaf を AI に任せる",
+            "外の AI にも任せる",
             Some(
-                "ブラウザーの AI エージェントが、この Sheaf の名前・問い・論文の題名を読み、下書きを書けるようになります。反映は、あなたが決めます",
+                "Claude Code や GitHub Copilot が、WebMCP でこの Sheaf を読み、新しい論文も探して下書きを書けます",
             ),
         );
         if on != info.ai && !busy {
@@ -239,18 +273,14 @@ fn ask_ai(ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, d: &SheafDetail, bus
         if !info.ai {
             return;
         }
-        caption(
-            ui,
-            "頼む文をコピーして、この画面を開いているブラウザーの AI エージェントに渡します",
-            p.weak,
-        );
+        caption(ui, "頼む文をコピーして、AI に渡します", p.weak);
         let requested = d.draft.as_ref().is_some_and(|s| !s.request.is_empty());
         ui.horizontal_wrapped(|ui| {
             for t in SheafTask::ALL {
                 if t == SheafTask::Revise && !requested {
                     continue;
                 }
-                if theme::secondary_button(ui, &format!("\u{E198} {}", t.label())).clicked() {
+                if theme::secondary_button(ui, t.label()).clicked() {
                     ctx.copy_text(sheaf_prompt(t, Some((info.id, &info.name)), ""));
                     crate::sheaf_detail::set_notice(Some(format!(
                         "「{}」の頼む文をコピーしました",
@@ -261,7 +291,7 @@ fn ask_ai(ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, d: &SheafDetail, bus
         });
         caption(
             ui,
-            "結論と比較表まで AI に読ませるには、エージェント・ライブの詳細で「要点まで」、引用の照合まで返すには「本文の抜粋まで」を選びます。社外秘の論文は、どの範囲でも渡しません",
+            "AI に渡す範囲とつなぎ方は、右上の「LLM 連携」で決めます。社外秘の論文は、どの範囲でも渡しません",
             p.weak,
         );
     });

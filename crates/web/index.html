@@ -28,15 +28,6 @@
   <!-- 実験モード（端末の LLM）の橋渡し。dist にコピーするだけで、実験モードをオンにしたときに wasm から import() する -->
   <link data-trunk rel="copy-file" href="assets/local_llm.js" />
   <link data-trunk rel="copy-file" href="assets/local_llm_worker.js" />
-  <!-- ブラウザーの AI エージェント向けのツール（WebMCP。#111）。ブラウザーが WebMCP を持つときだけ wasm から import() する -->
-  <link data-trunk rel="copy-file" href="assets/webmcp.js" />
-  <!-- AI エージェントの動きの表示。webmcp.js が使うときだけ読み込む -->
-  <link data-trunk rel="copy-file" href="assets/agent_core.js" />
-  <link data-trunk rel="copy-file" href="assets/webmcp_host.js" />
-  <link data-trunk rel="copy-file" href="assets/sheaf_board.js" />
-  <link data-trunk rel="copy-file" href="assets/sheaf_board_view.js" />
-  <link data-trunk rel="copy-file" href="assets/agent_live.js" />
-  <link data-trunk rel="copy-file" href="assets/agent_live.css" />
   <link data-trunk rel="copy-file" href="assets/fonts/Phosphor-subset.woff2" />
 </head>
 <body>

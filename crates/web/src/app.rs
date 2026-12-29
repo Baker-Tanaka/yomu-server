@@ -2054,6 +2054,7 @@ impl PaperReaderApp {
         crate::account_view::watch_auth_lost(&self.account);
         // ブラウザーの AI エージェント向けのツール（WebMCP。#111）: ログインしているあいだだけ登録する
         crate::webmcp::sync(&self.shared, &ctx, self.account.borrow().logged_in());
+        crate::agent_live::sync(&self.shared, &ctx);
         if !self.account.borrow().logged_in() {
             self.close_settings(false);
             if mobile && dom::sheet() != dom::Sheet::Full {

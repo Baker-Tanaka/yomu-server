@@ -1,0 +1,133 @@
+use super::*;
+
+fn at(ms: u32, event: RunEvent) -> RunEntry {
+    RunEntry { at: ms, event }
+}
+
+fn paper(key: &str) -> RunEvent {
+    RunEvent::Paper {
+        key: key.into(),
+        title: format!("T {key}"),
+    }
+}
+
+fn cell(paper: &str, column: &str, value: &str, sure: bool) -> RunEvent {
+    RunEvent::Cell {
+        paper: paper.into(),
+        column: column.into(),
+        value: value.into(),
+        sure,
+    }
+}
+
+fn reading(key: &str) -> RunEvent {
+    RunEvent::Reading { key: key.into() }
+}
+
+fn run() -> Vec<RunEntry> {
+    vec![
+        at(
+            0,
+            RunEvent::Plan {
+                columns: vec!["伝導度".into(), "温度".into()],
+            },
+        ),
+        at(100, paper("a")),
+        at(200, paper("b")),
+        at(
+            300,
+            RunEvent::Skip {
+                key: "c".into(),
+                title: "T c".into(),
+                reason: "条件が違う".into(),
+            },
+        ),
+        at(1_000, reading("a")),
+        at(5_000, cell("a", "伝導度", "9.4", true)),
+        at(5_100, cell("a", "温度", "25", false)),
+        at(9_000, reading("b")),
+        at(12_000, RunEvent::Conclusion { text: "A が有力".into() }),
+        at(13_000, RunEvent::Ready),
+    ]
+}
+
+#[test]
+fn the_stage_shows_only_what_has_happened_by_then() {
+    let s = stage(&run(), 5_050);
+    assert_eq!(s.columns, ["伝導度", "温度"]);
+    assert_eq!(s.papers.len(), 3);
+    assert_eq!(s.papers[0].state, PaperState::Reading);
+    assert_eq!(s.papers[1].state, PaperState::Found);
+    assert_eq!(s.papers[2].state, PaperState::Skipped);
+    assert_eq!(s.cells.len(), 1);
+    assert_eq!((s.cells[0].row, s.cells[0].col, s.cells[0].at), (0, 0, 5_000));
+    assert!(s.conclusion.is_empty() && !s.ended);
+    assert_eq!(s.phase, RunPhase::Compare);
+    assert_eq!(s.reached, [RunPhase::Plan, RunPhase::Search, RunPhase::Read, RunPhase::Compare]);
+}
+
+#[test]
+fn at_the_end_everything_is_in_place() {
+    let s = stage(&run(), u32::MAX);
+    assert_eq!(s.papers[0].state, PaperState::Read);
+    assert_eq!(s.cells.len(), 2);
+    assert!(!s.cells[1].sure);
+    assert_eq!(s.conclusion, "A が有力");
+    assert_eq!(s.phase, RunPhase::Review);
+    assert!(s.ended);
+}
+
+#[test]
+fn a_rewritten_cell_replaces_the_old_one_and_unknown_columns_are_added() {
+    let mut r = run();
+    r.push(at(14_000, cell("a", "伝導度", "9.5", true)));
+    r.push(at(15_000, cell("z", "厚さ", "30", true)));
+    let s = stage(&r, u32::MAX);
+    let first: Vec<_> = s.cells.iter().filter(|c| (c.row, c.col) == (0, 0)).collect();
+    assert_eq!(first.len(), 1);
+    assert_eq!((first[0].value.as_str(), first[0].at), ("9.5", 14_000));
+    // 知らせなしに書かれた論文と列も、台に出す
+    assert_eq!(s.columns.last().unwrap(), "厚さ");
+    assert_eq!(s.papers.last().unwrap().key, "z");
+}
+
+#[test]
+fn stopping_and_failing_say_why() {
+    for (e, want) in [
+        (RunEvent::Stopped, "止めました"),
+        (RunEvent::Failed { message: "LLM が答えません".into() }, "LLM が答えません"),
+    ] {
+        let s = stage(&[at(0, reading("a")), at(10, e)], u32::MAX);
+        assert!(s.ended && s.now.contains(want), "{}", s.now);
+        // 読んでいる途中のまま光らせない
+        assert_ne!(s.papers[0].state, PaperState::Reading);
+    }
+    let s = stage(&[at(0, RunEvent::Waiting)], 5);
+    assert!(s.now.contains("待っています") && !s.ended);
+}
+
+#[test]
+fn replay_shortens_the_waits_but_keeps_the_order() {
+    let r = for_replay(&run());
+    let times: Vec<u32> = r.iter().map(|e| e.at).collect();
+    assert!(times.windows(2).all(|w| w[0] <= w[1] && w[1] - w[0] <= REPLAY_GAP_MS));
+    assert_eq!(r.len(), run().len());
+    assert_eq!(times[1] - times[0], 100);
+}
+
+#[test]
+fn long_words_from_an_ai_are_cut_and_the_log_has_a_limit() {
+    let long = RunEvent::Conclusion { text: "あ".repeat(10_000) };
+    let RunEvent::Conclusion { text } = long.clipped() else {
+        panic!()
+    };
+    assert!(text.chars().count() <= MAX_RUN_TEXT + 1);
+    let mut run = AgentRun::default();
+    for i in 0..(MAX_RUN_ENTRIES as u32 + 10) {
+        run.push(i, reading("a"));
+    }
+    run.push(99_999, RunEvent::Ready);
+    // 上限に達しても、終わったことは残る
+    assert_eq!(run.entries.len(), MAX_RUN_ENTRIES + 1);
+    assert!(stage(&run.entries, u32::MAX).ended);
+}

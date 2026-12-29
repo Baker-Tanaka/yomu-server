@@ -51,6 +51,7 @@ mod read_later;
 mod request_guard;
 mod research;
 mod sanitize;
+mod runs;
 mod search;
 mod secrecy;
 mod settings;

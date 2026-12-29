@@ -1,7 +1,6 @@
 //! 系統図の印: 図ごとに、言葉・色・形を自由に決める（#129）。
 //!
 //! - 印（[`Mark`]）は図が持ち、論文は印の ID を 1 つ持つか、何も持たない
-//! - 前の版の `evidence`（real・sim・unknown）は、読むときに同じ意味の印へ移す（unknown は印なし）
 //! - 色は `#rrggbb` だけ（SVG・XML にそのまま書くため）
 
 use serde::{Deserialize, Serialize};
@@ -209,22 +208,13 @@ pub(crate) fn clean_marks(
     out
 }
 
-/// 論文の印の ID を決める。宣言していない言葉は、前の版の言葉なら移し、ほかは新しい印として足す。
+/// 論文の印の ID を決める。宣言していない言葉は、新しい印として足す。
 pub(crate) fn resolve_mark(marks: &mut Vec<Mark>, word: String) -> String {
     if word.is_empty() || marks.iter().any(|m| m.id == word) {
         return word;
     }
-    let (id, name) = match word.to_lowercase().as_str() {
-        "unknown" | "未確認" => return String::new(),
-        "real" | "実機" => ("real".to_string(), "実機で動作確認".to_string()),
-        "sim" | "simulation" | "offline" | "シミュ" => {
-            ("sim".to_string(), "シミュ・オフラインのみ".to_string())
-        }
-        _ => (
-            word.chars().take(crate::lineage::MAX_ID_CHARS).collect(),
-            word.chars().take(MAX_MARK_CHARS).collect(),
-        ),
-    };
+    let id: String = word.chars().take(crate::lineage::MAX_ID_CHARS).collect();
+    let name: String = word.chars().take(MAX_MARK_CHARS).collect();
     if marks.iter().any(|m| m.id == id) {
         return id;
     }

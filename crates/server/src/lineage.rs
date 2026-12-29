@@ -156,11 +156,6 @@ pub fn parse_xml(xml: &str) -> Result<LineageChart, Vec<String>> {
                 None
             }
         };
-        // evidence は前の版の書き方（validate が印へ移す）
-        let mark = match attr_or_child(n, "mark") {
-            m if m.trim().is_empty() => attr_or_child(n, "evidence"),
-            m => m,
-        };
         papers.push(LineagePaper {
             id: n.attribute("id").unwrap_or_default().to_string(),
             short: attr_or_child(n, "short"),
@@ -168,7 +163,7 @@ pub fn parse_xml(xml: &str) -> Result<LineageChart, Vec<String>> {
             lane: attr_or_child(n, "lane"),
             year,
             month,
-            mark,
+            mark: attr_or_child(n, "mark"),
             arxiv: attr_or_child(n, "arxiv"),
             url: attr_or_child(n, "url"),
             authors: authors_of(n),
@@ -630,9 +625,9 @@ mod tests {
     }
 
     #[test]
-    fn old_and_new_marks_are_both_read_and_survive_a_round_trip() {
+    fn marks_survive_a_round_trip_and_the_old_attribute_is_ignored() {
         let old = r#"<lineage title="T"><papers><paper id="a" title="A" evidence="sim"/></papers></lineage>"#;
-        assert_eq!(parse_xml(old).unwrap().papers[0].mark, "sim");
+        assert!(parse_xml(old).unwrap().marks.is_empty());
         let new = r##"<lineage title="T">
           <marks><mark id="m" name="量産" color="#aa3355" shape="diamond"/></marks>
           <lanes><lane id="l" name="L" color="#123456"/></lanes>

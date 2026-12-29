@@ -64,6 +64,7 @@ mod layout_view;
 #[cfg(target_arch = "wasm32")]
 mod library_view;
 #[cfg(target_arch = "wasm32")]
+mod lineage_marks_view;
 mod lineage_view;
 #[cfg(target_arch = "wasm32")]
 mod list_search;

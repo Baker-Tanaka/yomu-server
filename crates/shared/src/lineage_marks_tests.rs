@@ -58,17 +58,9 @@ fn a_chart_keeps_the_words_and_colors_the_user_chose() {
 }
 
 #[test]
-fn marks_from_the_old_evidence_words_are_carried_over() {
-    let c = validate(chart(
-        vec![],
-        vec![paper("a", "real"), paper("b", "sim"), paper("c", "unknown")],
-    ))
-    .unwrap();
-    let names: Vec<&str> = c.marks.iter().map(|m| m.name.as_str()).collect();
-    assert_eq!(names, ["実機で動作確認", "シミュ・オフラインのみ"]);
-    assert_eq!(c.papers[2].mark, "");
-    // 宣言していない印も、その言葉のまま足す
-    let c = validate(chart(vec![], vec![paper("a", "量産")])).unwrap();
+fn a_mark_that_was_not_declared_is_added_with_its_own_word() {
+    let c = validate(chart(vec![], vec![paper("a", "量産"), paper("b", "量産")])).unwrap();
+    assert_eq!(c.marks.len(), 1);
     assert_eq!(
         (c.marks[0].id.as_str(), c.marks[0].name.as_str()),
         ("量産", "量産")

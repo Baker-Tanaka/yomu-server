@@ -2,15 +2,15 @@
 //!
 //! - 中身は XML（書き方は shared の lineage::SPEC）。ファイルを読み込むか貼り付けて作り、生成 AI からの取り込み（#97）でも入る
 //! - ノードには省略名を出し（「題名を全部出す」で正式な題名）、押すと祖先・子孫を強調して、概要と「📖 読む」を出す
-//! - 絞り込み（系統・実機・推定の関係・未特定のモデル）、モデル検索、SVG・XML での保存、メンバーへの共有（読むだけ）
+//! - 絞り込み（系統・印・推定の関係・未特定のモデル）、モデル検索、SVG・XML での保存、メンバーへの共有（読むだけ）
 //! - 配置の計算は shared の lineage::layout（テスト済み）。絞り込みが変わったときだけ計算し直す
 
 use std::cell::RefCell;
 
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use paper_reader_shared::lineage::{
-    Evidence, Highlight, LayoutOptions, LineageChart, LineageDetail, LineageFilter, LineageInfo,
-    LineageLayout, LineagePut, LinkKind, display_name, edge_curve, evidence_rgb, lane_rgb, layout,
+    Highlight, LayoutOptions, LineageChart, LineageDetail, LineageFilter, LineageInfo,
+    LineageLayout, LineagePut, LinkKind, display_name, edge_curve, lane_color, layout, mark_of,
     search, unlinked, visible, visible_links,
 };
 
@@ -367,7 +367,7 @@ fn chooser(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, list: &[LineageInfo
             && theme::subtle_button(ui, "\u{E6A2} ローカル LLM で今のツリーから作る")
                 .on_hover_text(format!(
                     "論文グラフのツリー「{tree_name}」の論文（{count} 本）から、この Mac の LLM が系統・省略名・関係を考えて系統図を作ります。\
-                     年月は arXiv の ID から、実機での確かめは「未確認」にします。数分かかることがあります"
+                     年月は arXiv の ID から決めます。数分かかることがあります"
                 ))
                 .clicked()
             && !generating
@@ -391,7 +391,7 @@ fn chooser(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, list: &[LineageInfo
         .show(ui, |ui| {
             ui.label(
                 RichText::new(
-                    "XML の書き方・ひな形と、生成 AI に作らせるプロンプトは、論文ライブラリの「\u{E6A2} AI から取り込む」にあります（\u{E67C} 系統図も作らせる、にレ点）",
+                    "XML の書き方とひな形は、右上の「LLM 連携」の「ファイルで取り込む」にあります",
                 )
                 .size(crate::theme::caption())
                 .color(p.weak),
@@ -618,18 +618,32 @@ fn toolbar(ui: &mut egui::Ui, p: &Palette, d: &LineageDetail) {
                     ui.selectable_value(&mut filter.lane, Some(l.id.clone()), &l.name);
                 }
             });
+        if chart.marks.is_empty() {
+            filter.mark = None;
+            return;
+        }
         ui.label(
-            RichText::new("実機")
+            RichText::new("印")
                 .size(crate::theme::caption())
                 .color(p.weak),
         );
-        egui::ComboBox::from_id_salt("lineage_ev")
-            .selected_text(filter.evidence.map_or("すべて", |e| e.label()))
+        let mark_label = match filter.mark.as_deref() {
+            None => "すべて",
+            Some("") => "印なし",
+            Some(id) => chart
+                .marks
+                .iter()
+                .find(|m| m.id == id)
+                .map_or("すべて", |m| m.name.as_str()),
+        };
+        egui::ComboBox::from_id_salt("lineage_mark")
+            .selected_text(mark_label)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut filter.evidence, None, "すべて");
-                for e in Evidence::ALL {
-                    ui.selectable_value(&mut filter.evidence, Some(e), e.label());
+                ui.selectable_value(&mut filter.mark, None, "すべて");
+                for m in &chart.marks {
+                    ui.selectable_value(&mut filter.mark, Some(m.id.clone()), &m.name);
                 }
+                ui.selectable_value(&mut filter.mark, Some(String::new()), "印なし");
             });
     });
     ui.horizontal_wrapped(|ui| {
@@ -696,7 +710,9 @@ fn toolbar(ui: &mut egui::Ui, p: &Palette, d: &LineageDetail) {
             delete(ui.ctx(), d.info.id);
         }
     });
-    legend(ui, p);
+    if let Some(next) = crate::lineage_marks_view::legend(ui, p, d.info.id, chart, d.info.mine) {
+        save_chart(ui.ctx(), d.info.id, next);
+    }
     // 検索で見つけたモデル（押すと選んで図を動かす）
     let hits = search(chart, &query);
     if !query.trim().is_empty() {
@@ -744,33 +760,31 @@ fn select(i: usize, filter: &mut LineageFilter, chart: &LineageChart) {
     });
 }
 
-fn legend(ui: &mut egui::Ui, p: &Palette) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        for k in LinkKind::ALL {
-            let mark = match k {
-                LinkKind::Direct => "──",
-                LinkKind::Inferred => "- - -",
-                LinkKind::Reuse => "·····",
-            };
-            ui.label(
-                RichText::new(format!("{mark} {}", k.label()))
-                    .size(crate::theme::caption())
-                    .color(p.weak),
-            );
+/// 画面で直した図を保存する。
+fn save_chart(ctx: &egui::Context, id: i64, chart: LineageChart) {
+    let ctx = ctx.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let put = LineagePut {
+            chart: Some(chart),
+            ..Default::default()
+        };
+        match crate::api::update_lineage(id, &put).await {
+            Ok(()) => {
+                crate::lineage_marks_view::close_editor();
+                let fresh = crate::api::fetch_lineage(id).await;
+                with(|s| {
+                    // 選んでいる論文と表示の位置はそのままにして、中身だけを入れ替える
+                    if let (Ok(d), Some(cur)) = (fresh, s.current)
+                        && cur == id
+                    {
+                        s.detail = Some(d);
+                        s.cached = None;
+                    }
+                });
+            }
+            Err(e) => with(|s| s.message = Some((false, e))),
         }
-        ui.label(
-            RichText::new("▭ 白抜きの点線 = 系統関係が未特定")
-                .size(crate::theme::caption())
-                .color(p.weak),
-        );
-        for e in Evidence::ALL {
-            ui.label(
-                RichText::new(format!("● {}", e.label()))
-                    .size(crate::theme::caption())
-                    .color(theme::shared_rgb(evidence_rgb(e))),
-            );
-        }
+        ctx.request_repaint();
     });
 }
 
@@ -962,7 +976,7 @@ fn canvas(ui: &mut egui::Ui, p: &Palette, chart: &LineageChart, height: f32) {
                             .unwrap_or(0);
                         let dim = hl.dimmed(n.index);
                         let alpha = |c: Color32| if dim { c.gamma_multiply(0.25) } else { c };
-                        let color = alpha(theme::shared_rgb(lane_rgb(lane)));
+                        let color = alpha(theme::shared_rgb(lane_color(chart, lane)));
                         painter.rect_filled(r, 5.0 * zoom, alpha(p.card));
                         let width = if selected == Some(n.index) { 3.0 } else { 1.6 };
                         if lone.get(n.index) == Some(&true) {
@@ -1001,11 +1015,16 @@ fn canvas(ui: &mut egui::Ui, p: &Palette, chart: &LineageChart, height: f32) {
                             egui::FontId::proportional(font),
                             alpha(p.strong),
                         );
-                        painter.circle_filled(
-                            r.right_top(),
-                            (4.0 * zoom).clamp(3.0, 6.0),
-                            alpha(theme::shared_rgb(evidence_rgb(paper.evidence))),
-                        );
+                        if let Some(m) = mark_of(chart, paper) {
+                            let size = (4.0 * zoom).clamp(3.0, 6.0);
+                            crate::lineage_marks_view::paint(
+                                &painter,
+                                r.right_top(),
+                                size,
+                                m,
+                                alpha,
+                            );
+                        }
                     }
                     if scroll_to && let Some(n) = selected.and_then(|i| lay.node(i)) {
                         let r = Rect::from_min_max(at(n.x, n.y), at(n.x + n.w, n.y + n.h));
@@ -1030,7 +1049,7 @@ fn canvas(ui: &mut egui::Ui, p: &Palette, chart: &LineageChart, height: f32) {
                         resp.on_hover_text(format!(
                             "{}{year}\n{}",
                             paper.title,
-                            paper.evidence.label()
+                            mark_of(chart, paper).map_or("", |m| m.name.as_str())
                         ));
                     }
                 });
@@ -1115,19 +1134,21 @@ fn status_line(ui: &mut egui::Ui, p: &Palette, chart: &LineageChart) {
     let idx: Vec<usize> = (0..chart.papers.len()).filter(|&i| shown[i]).collect();
     let n = idx.len();
     let unknown_lineage = idx.iter().filter(|&&i| lone[i]).count();
-    let count = |e: Evidence| {
-        idx.iter()
-            .filter(|&&i| chart.papers[i].evidence == e)
-            .count()
-    };
+    let mut parts = vec![format!("論文 {n}"), format!("関係 {}", links.len())];
+    if unknown_lineage > 0 {
+        parts.push(format!("つながりが分からないもの {unknown_lineage}"));
+    }
+    for m in &chart.marks {
+        let k = idx
+            .iter()
+            .filter(|&&i| chart.papers[i].mark == m.id)
+            .count();
+        parts.push(format!("{} {k}", m.name));
+    }
     ui.label(
         RichText::new(format!(
-            "ノードを押すと、元モデル（祖先）と派生モデル（子孫）を強調し、概要を下に出します。表示中: {n} モデル（系統関係あり {}／未特定 {unknown_lineage}、実機で動作確認 {}／シミュのみ {}／未確認 {}）、関係 {} 本",
-            n - unknown_lineage,
-            count(Evidence::Real),
-            count(Evidence::Sim),
-            count(Evidence::Unknown),
-            links.len()
+            "{}。論文を押すと、元になった論文と後に続く論文を強調します",
+            parts.join("・")
         ))
         .size(crate::theme::caption())
         .color(p.weak),
@@ -1153,8 +1174,14 @@ fn selected_card(ui: &mut egui::Ui, p: &Palette, chart: &LineageChart, actions: 
                     .strong()
                     .color(p.strong),
             );
-            let c = theme::shared_rgb(evidence_rgb(paper.evidence));
-            theme::chip(ui, paper.evidence.label(), c, c.gamma_multiply(0.15));
+            let (id, mine) = with(|s| {
+                s.detail
+                    .as_ref()
+                    .map_or((0, false), |d| (d.info.id, d.info.mine))
+            });
+            if let Some(next) = crate::lineage_marks_view::picker(ui, p, chart, i, mine) {
+                save_chart(ui.ctx(), id, next);
+            }
         });
         ui.add(
             egui::Label::new(

@@ -142,14 +142,24 @@ pub async fn record_lookup(pool: &SqlitePool, uid: i64, word: &str, max: i64) ->
         .bind(now)
         .execute(pool)
         .await?;
-    sqlx::query("DELETE FROM word_lookups WHERE id <= (SELECT MAX(id) FROM word_lookups) - ?")
-        .bind(MAX_LOOKUP_LOG)
-        .execute(pool)
-        .await?;
+    trim_lookups(pool, uid, MAX_LOOKUP_LOG).await?;
     evict_over(pool, uid, max, word).await
 }
 
-/// 辞書を引いた記録（word_lookups）に残す件数（全員の合計）
+/// 引いた記録を、その利用者の新しい `keep` 件だけにする（ほかの人の記録は押し出さない）。
+async fn trim_lookups(pool: &SqlitePool, uid: i64, keep: i64) -> sqlx::Result<()> {
+    sqlx::query(
+        "DELETE FROM word_lookups WHERE user_id = ?1 AND id <=
+           (SELECT id FROM word_lookups WHERE user_id = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",
+    )
+    .bind(uid)
+    .bind(keep)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// 辞書を引いた記録（word_lookups）に残す件数（1 人あたり）
 const MAX_LOOKUP_LOG: i64 = 100_000;
 
 /// 上限（利用者ごと）を超えた分を、検索回数の少ない順（同じなら古い順）に消す。`keep` の語と自分で登録した語は残す。

@@ -495,14 +495,26 @@ mod tests {
             .await
             .unwrap();
         // 見ていない人は消せず、あるかどうかも分からない
-        assert!(!db::delete_visit(&pool, 3, "2401.00001", true).await.unwrap());
+        assert!(
+            !db::delete_visit(&pool, 3, "2401.00001", true)
+                .await
+                .unwrap()
+        );
         assert_eq!(cached(pool.clone()).await, 1);
         open_at(&pool, 1, "2401.00001", NOW).await;
         open_at(&pool, 2, "2401.00001v2", NOW).await;
-        assert!(db::delete_visit(&pool, 1, "2401.00001", true).await.unwrap());
+        assert!(
+            db::delete_visit(&pool, 1, "2401.00001", true)
+                .await
+                .unwrap()
+        );
         assert_eq!(cached(pool.clone()).await, 1);
         // 最後の 1 人が外したら消える
-        assert!(db::delete_visit(&pool, 2, "2401.00001", true).await.unwrap());
+        assert!(
+            db::delete_visit(&pool, 2, "2401.00001", true)
+                .await
+                .unwrap()
+        );
         assert_eq!(cached(pool.clone()).await, 0);
     }
 }

@@ -402,7 +402,15 @@ async fn delete_visit_in(
         }
     }
     let mut purged = 0;
-    if purge {
+    // 本文と図は全員で使うので、見ていた人だけが、ほかに見ている人のいないときに消せる
+    let others: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM paper_visits WHERE paper_id = ? OR paper_id LIKE ?)",
+    )
+    .bind(base)
+    .bind(&versions)
+    .fetch_one(&mut *conn)
+    .await?;
+    if purge && removed > 0 && !others {
         purged = sqlx::query("DELETE FROM paper_cache WHERE id = ? OR id LIKE ?")
             .bind(base)
             .bind(&versions)

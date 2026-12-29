@@ -40,10 +40,15 @@ const SESSION_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// PBKDF2 の繰り返し回数（OWASP の推奨値）
 const PBKDF2_ROUNDS: u32 = 600_000;
 /// 続けて失敗したらしばらくログインさせない回数と時間
+/// 同じ名前・同じ送信元で続けて失敗できる回数
 const MAX_FAILURES: u32 = 5;
+/// 1 つの送信元が、いろいろな名前で失敗できる回数
+const MAX_FAILURES_PER_SOURCE: u32 = 60;
+/// 1 つの名前に、いろいろな送信元から失敗できる回数
+const MAX_FAILURES_PER_NAME: u32 = 100;
 const LOCKOUT: Duration = Duration::from_secs(60);
 /// 失敗を覚えておく利用者名の数の上限（いろいろな名前を送られてもメモリを増やし続けない）
-const MAX_TRACKED_NAMES: usize = 10_000;
+const MAX_TRACKED: usize = 10_000;
 
 /// アカウントを作る前のデータの持ち主（まだ誰のものでもない）
 pub const LEGACY_USER_ID: i64 = 0;
@@ -92,13 +97,32 @@ fn not_logged_in() -> AppError {
     AppError::Unauthorized("ログインしてください".into())
 }
 
-/// ログインの失敗回数（利用者名ごと。メモリだけに持つ）。
+/// ログインの失敗回数（メモリだけに持つ）。
 ///
-/// 照合（PBKDF2）に時間がかかるあいだに同じ名前で大量に並列で送られても数えられるよう、
-/// 照合の**前**に失敗 1 回分を数え（`begin`）、成功したら消す（`succeed`）。ロックの判定と数え始めは 1 つのロックの中で行う。
+/// - 名前と送信元の組で数える。名前だけで数えると、他人が失敗を重ねるだけで本人を締め出せる
+/// - 送信元ごと（いろいろな名前での総当たり）と、名前ごと（いろいろな送信元からの総当たり）にも、ゆるい上限を付ける
+/// - 照合（PBKDF2）に時間がかかるあいだに並列で送られても数えられるよう、照合の**前**に 1 回分を数え（`begin`）、
+///   成功したら消す（`succeed`）。判定と数え始めは 1 つのロックの中で行う
 #[derive(Default)]
 pub struct LoginGuard {
-    failures: Mutex<HashMap<String, (u32, Instant)>>,
+    failures: Mutex<HashMap<GuardKey, (u32, Instant)>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum GuardKey {
+    Both(String, String),
+    Source(String),
+    Name(String),
+}
+
+impl GuardKey {
+    fn limit(&self) -> u32 {
+        match self {
+            GuardKey::Both(..) => MAX_FAILURES,
+            GuardKey::Source(_) => MAX_FAILURES_PER_SOURCE,
+            GuardKey::Name(_) => MAX_FAILURES_PER_NAME,
+        }
+    }
 }
 
 /// ログインを試せない理由。
@@ -111,46 +135,55 @@ pub enum LoginBlocked {
 }
 
 impl LoginGuard {
-    fn with<R>(&self, f: impl FnOnce(&mut HashMap<String, (u32, Instant)>) -> R) -> R {
+    fn with<R>(&self, f: impl FnOnce(&mut HashMap<GuardKey, (u32, Instant)>) -> R) -> R {
         let mut g = self.failures.lock().unwrap_or_else(|p| p.into_inner());
         f(&mut g)
     }
 
     /// 照合の前に呼ぶ。ロック中なら Err、そうでなければ失敗 1 回分を先に数える。
-    pub fn begin(&self, name: &str) -> Result<(), LoginBlocked> {
+    pub fn begin(&self, name: &str, source: &str) -> Result<(), LoginBlocked> {
+        let keys = [
+            GuardKey::Both(name.into(), source.into()),
+            GuardKey::Source(source.into()),
+            GuardKey::Name(name.into()),
+        ];
         self.with(|m| {
-            if let Some((n, at)) = m.get_mut(name) {
-                if at.elapsed() >= LOCKOUT {
-                    *n = 0;
-                }
-                if *n >= MAX_FAILURES {
-                    return Err(LoginBlocked::Locked);
-                }
-                *n += 1;
-                *at = Instant::now();
-                return Ok(());
+            let full = |m: &HashMap<GuardKey, (u32, Instant)>, k: &GuardKey| {
+                m.get(k)
+                    .is_some_and(|(n, at)| at.elapsed() < LOCKOUT && *n >= k.limit())
+            };
+            // 断った分は数えない（送り続けるだけで、名前ごとの上限まで使い切れないように）
+            if keys.iter().any(|k| full(m, k)) {
+                return Err(LoginBlocked::Locked);
             }
-            if m.len() >= MAX_TRACKED_NAMES {
-                // 古い記録は捨てる（メモリを増やし続けない）
+            if m.len() + keys.len() > MAX_TRACKED {
+                // 期限の切れた記録だけを捨てる（古いものを追い出すと、狙った名前の記録も消せてしまう）
                 m.retain(|_, (_, at)| at.elapsed() < LOCKOUT);
-                if m.len() >= MAX_TRACKED_NAMES {
-                    // 古いものを追い出すと、狙った名前の記録も消せてしまうので、新しい名前は受け付けない
+                if m.len() + keys.len() > MAX_TRACKED {
                     return Err(LoginBlocked::Busy);
                 }
             }
-            m.insert(name.to_string(), (1, Instant::now()));
+            for k in keys {
+                let e = m.entry(k).or_insert((0, Instant::now()));
+                if e.1.elapsed() >= LOCKOUT {
+                    e.0 = 0;
+                }
+                *e = (e.0 + 1, Instant::now());
+            }
             Ok(())
         })
     }
 
-    /// 照合に成功したら、先に数えた分も含めて記録を消す。
-    pub fn succeed(&self, name: &str) {
-        self.with(|m| m.remove(name));
-    }
-
-    #[cfg(test)]
-    fn tracked(&self) -> usize {
-        self.with(|m| m.len())
+    /// 照合に成功したら、この名前の記録を消す。送信元の分は、先に数えた 1 回だけを戻す
+    /// （自分のアカウントに入り直して、ほかの名前の総当たりを続けられないように）。
+    pub fn succeed(&self, name: &str, source: &str) {
+        self.with(|m| {
+            m.remove(&GuardKey::Both(name.into(), source.into()));
+            m.remove(&GuardKey::Name(name.into()));
+            if let Some(e) = m.get_mut(&GuardKey::Source(source.into())) {
+                e.0 = e.0.saturating_sub(1);
+            }
+        });
     }
 }
 
@@ -321,6 +354,21 @@ async fn user_count(pool: &SqlitePool) -> sqlx::Result<i64> {
         .await
 }
 
+/// 管理者にする・外す。最後の 1 人は外せない（false。人数の確かめと変更を 1 つの文で行う）。
+async fn set_admin(pool: &SqlitePool, id: i64, admin: bool) -> sqlx::Result<bool> {
+    let n = sqlx::query(
+        "UPDATE users SET is_admin = ?1 WHERE id = ?2 AND (?1 OR is_admin = 0
+           OR EXISTS (SELECT 1 FROM users WHERE is_admin <> 0 AND id <> ?2))",
+    )
+    .bind(admin)
+    .bind(id)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(n > 0)
+}
+
+#[cfg(test)]
 async fn admin_count(pool: &SqlitePool) -> sqlx::Result<i64> {
     sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE is_admin <> 0")
         .fetch_one(pool)
@@ -463,11 +511,15 @@ pub async fn insert_user(
 /// 利用者と、その人の個人のデータ・セッションを消す。
 async fn remove_user(pool: &SqlitePool, id: i64) -> sqlx::Result<bool> {
     let mut tx = pool.begin().await?;
-    let n = sqlx::query("DELETE FROM users WHERE id = ?")
+    // 最後の管理者は消さない（2 人が同時に消し合ったときも）
+    let n = sqlx::query("DELETE FROM users WHERE id = ?1 AND (is_admin = 0 OR EXISTS (SELECT 1 FROM users WHERE is_admin <> 0 AND id <> ?1))")
         .bind(id)
         .execute(&mut *tx)
         .await?
         .rows_affected();
+    if n == 0 {
+        return Ok(false);
+    }
     sqlx::query("DELETE FROM sessions WHERE user_id = ?")
         .bind(id)
         .execute(&mut *tx)
@@ -655,12 +707,14 @@ impl<S: Send + Sync> axum::extract::OptionalFromRequestParts<S> for CurrentUser 
 /// `POST /api/auth/login`
 pub async fn post_login(
     State(state): State<AppState>,
+    headers: HeaderMap,
     body: Result<Json<LoginRequest>, JsonRejection>,
 ) -> AppResult<Response> {
     let req = json_body(body)?;
     let name = req.name.trim().to_string();
-    let key = name.to_lowercase();
-    match state.login_guard.begin(&key) {
+    let key = login_key(&name)?;
+    let source = login_source(&headers);
+    match state.login_guard.begin(&key, &source) {
         Ok(()) => {}
         Err(LoginBlocked::Locked) => {
             return Err(AppError::Unauthorized(
@@ -699,7 +753,7 @@ pub async fn post_login(
             "利用者名かパスワードが違います".into(),
         ));
     };
-    state.login_guard.succeed(&key);
+    state.login_guard.succeed(&key, &source);
     let token = create_session(&state.db, id).await?;
     tracing::info!(user = %name, "logged in");
     let info = UserInfo { id, name, admin };
@@ -715,6 +769,30 @@ pub async fn post_login(
 
 /// 存在しない利用者でログインを試したときに比べるハッシュ（中身に意味は無い）
 const DUMMY_HASH: &str = "pbkdf2-sha256$600000$00000000000000000000000000000000$0000000000000000000000000000000000000000000000000000000000000000";
+
+/// 失敗を数えるときの名前。ありえない長さの名前は、覚える前に断る（メモリを使い切らせない）。
+fn login_key(name: &str) -> AppResult<String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > paper_reader_shared::account::MAX_USER_NAME_CHARS {
+        return Err(AppError::Unauthorized(
+            "利用者名かパスワードが違います".into(),
+        ));
+    }
+    Ok(name.to_lowercase())
+}
+
+/// ログインの送信元。tailscale serve が付ける利用者名（端末からは偽れない）か、すぐ前の中継が書いた IP。どちらも無ければ空。
+fn login_source(headers: &HeaderMap) -> String {
+    const MAX_CHARS: usize = 200;
+    let last = |name: &str| {
+        let v = headers.get_all(name).iter().next_back()?.to_str().ok()?;
+        let v = v.rsplit(',').next().unwrap_or("").trim();
+        (!v.is_empty()).then(|| v.chars().take(MAX_CHARS).collect::<String>())
+    };
+    last("tailscale-user-login")
+        .or_else(|| last("x-forwarded-for"))
+        .unwrap_or_default()
+}
 
 /// `POST /api/auth/logout`
 pub async fn post_logout(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
@@ -890,17 +968,15 @@ pub async fn post_update_user(
 ) -> AppResult<Json<Value>> {
     user.require_admin()?;
     let req = json_body(body)?;
-    let target: Option<bool> = sqlx::query_scalar("SELECT is_admin FROM users WHERE id = ?")
+    let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE id = ?")
         .bind(id)
         .fetch_optional(&state.db)
         .await?;
-    let Some(was_admin) = target else {
+    if exists.is_none() {
         return Err(AppError::NotFound("その利用者はいません".into()));
-    };
+    }
     if let Some(admin) = req.admin
-        && was_admin
-        && !admin
-        && admin_count(&state.db).await? <= 1
+        && !set_admin(&state.db, id, admin).await?
     {
         return Err(AppError::BadRequest(
             "Webアプリのアドミンが 1 人もいなくなるので、外せません".into(),
@@ -921,13 +997,6 @@ pub async fn post_update_user(
             None
         };
         revoke_sessions(&state.db, id, keep.as_deref()).await?;
-    }
-    if let Some(admin) = req.admin {
-        sqlx::query("UPDATE users SET is_admin = ? WHERE id = ?")
-            .bind(admin)
-            .bind(id)
-            .execute(&state.db)
-            .await?;
     }
     tracing::info!(by = %user.name, id, "user updated");
     Ok(Json(json!({ "ok": true })))
@@ -1119,10 +1188,16 @@ mod tests {
     fn the_source_comes_from_what_tailscale_adds() {
         let mut h = HeaderMap::new();
         assert_eq!(login_source(&h), "");
-        h.insert("x-forwarded-for", HeaderValue::from_static("6.6.6.6, 100.64.0.3"));
+        h.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("6.6.6.6, 100.64.0.3"),
+        );
         // 前のほうは端末が書ける。最後の 1 つだけが、すぐ前の中継の書いたもの
         assert_eq!(login_source(&h), "100.64.0.3");
-        h.insert("tailscale-user-login", HeaderValue::from_static("a@example.com"));
+        h.insert(
+            "tailscale-user-login",
+            HeaderValue::from_static("a@example.com"),
+        );
         assert_eq!(login_source(&h), "a@example.com");
     }
 

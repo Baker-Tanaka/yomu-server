@@ -513,9 +513,16 @@ fn router(state: AppState, config: &Config) -> Router {
         .route("/pdfs/shared/{key}", post(pdfs::post_import_shared))
         .merge(optional_routes(config))
         .route("/auth/me", get(auth::get_me))
-        .route("/auth/login", post(auth::post_login))
+        // ログインせずに届くので、受け取る本文を小さくする
+        .route(
+            "/auth/login",
+            post(auth::post_login).layer(axum::extract::DefaultBodyLimit::max(8 * 1024)),
+        )
         .route("/auth/logout", post(auth::post_logout))
-        .route("/auth/setup", post(auth::post_setup))
+        .route(
+            "/auth/setup",
+            post(auth::post_setup).layer(axum::extract::DefaultBodyLimit::max(8 * 1024)),
+        )
         .route("/auth/password", post(auth::post_password))
         .route("/users", get(auth::get_users).post(auth::post_user))
         .route(

@@ -681,7 +681,7 @@ pub async fn post_investigate(
         }
     };
 
-    let key = investigation_key(&state.config.llm_model, &id, &summary, &topic);
+    let key = investigation_key(&state.config.llm_model, &id, &title, &summary, &topic);
     let cached: Option<String> =
         sqlx::query_scalar("SELECT result FROM paper_investigations WHERE key = ?")
             .bind(&key)
@@ -744,10 +744,10 @@ fn parent_topic(title: &str, summary: &str) -> String {
     t.chars().take(MAX_INVESTIGATE_TOPIC_CHARS).collect()
 }
 
-/// sha256(モデル + プロンプトの版 + 論文 ID + 概要 + テーマ) の 16 進表記。
-fn investigation_key(model: &str, id: &str, summary: &str, topic: &str) -> String {
+/// sha256(モデル + プロンプトの版 + 論文 ID + 題名 + 概要 + テーマ) の 16 進表記。
+fn investigation_key(model: &str, id: &str, title: &str, summary: &str, topic: &str) -> String {
     let mut h = Sha256::new();
-    for part in [model, INVESTIGATE_PROMPT_VERSION, id, summary, topic] {
+    for part in [model, INVESTIGATE_PROMPT_VERSION, id, title, summary, topic] {
         h.update(part.as_bytes());
         h.update([0u8]);
     }

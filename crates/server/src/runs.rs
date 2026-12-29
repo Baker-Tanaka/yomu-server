@@ -59,7 +59,6 @@ pub async fn begin(
     ai: &str,
     now: i64,
 ) -> sqlx::Result<i64> {
-    let mut tx = pool.begin().await?;
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO agent_runs (user_id, sheaf_id, ai, started_ms, updated_ms) VALUES (?, ?, ?, ?, ?) RETURNING id",
     )
@@ -68,8 +67,40 @@ pub async fn begin(
     .bind(ai)
     .bind(now)
     .bind(now)
-    .fetch_one(&mut *tx)
+    .fetch_one(pool)
     .await?;
+    trim(pool, user_id, sheaf).await?;
+    Ok(id)
+}
+
+/// サーバーの中の AI の作業を始める。同じ Sheaf で、もう動いていれば None（確かめと開始を 1 つの文で行う）。
+pub async fn begin_inside(
+    pool: &SqlitePool,
+    user_id: i64,
+    sheaf: i64,
+    ai: &str,
+    now: i64,
+) -> sqlx::Result<Option<i64>> {
+    let id: Option<i64> = sqlx::query_scalar(
+        "INSERT INTO agent_runs (user_id, sheaf_id, ai, started_ms, updated_ms)
+         SELECT ?1, ?2, ?3, ?4, ?4 WHERE NOT EXISTS
+           (SELECT 1 FROM agent_runs WHERE user_id = ?1 AND sheaf_id = ?2 AND ended = 0 AND ai IN (?5, ?6))
+         RETURNING id",
+    )
+    .bind(user_id)
+    .bind(sheaf)
+    .bind(ai)
+    .bind(now)
+    .bind(LOCAL_AI)
+    .bind(COPILOT_AI)
+    .fetch_optional(pool)
+    .await?;
+    trim(pool, user_id, sheaf).await?;
+    Ok(id)
+}
+
+/// 古い記録を消す。
+async fn trim(pool: &SqlitePool, user_id: i64, sheaf: i64) -> sqlx::Result<()> {
     sqlx::query(
         "DELETE FROM agent_runs WHERE user_id = ?1 AND sheaf_id = ?2 AND id NOT IN
            (SELECT id FROM agent_runs WHERE user_id = ?1 AND sheaf_id = ?2 ORDER BY id DESC LIMIT ?3)",
@@ -77,10 +108,9 @@ pub async fn begin(
     .bind(user_id)
     .bind(sheaf)
     .bind(KEEP_RUNS)
-    .execute(&mut *tx)
+    .execute(pool)
     .await?;
-    tx.commit().await?;
-    Ok(id)
+    Ok(())
 }
 
 /// 外の AI の、続いている作業。無ければ始める。

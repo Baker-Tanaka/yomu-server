@@ -11,7 +11,7 @@ use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
 use paper_reader_shared::agent::{
     AgentCall, AgentPolicy, AgentPrefs, AgentReply, AgentScope, AgentSettings, UPDATE_SHEAF_TOOL,
-    agent_name, check_tool, may_hand_over,
+    agent_name, check_tool, may_hand_over, outside_name,
 };
 use paper_reader_shared::agent_run::RunEvent;
 use paper_reader_shared::sheaf::{AgentDraftPut, AgentDraftReply};
@@ -124,7 +124,9 @@ pub async fn post_call(
     user: CurrentUser,
     body: Result<Json<AgentCall>, JsonRejection>,
 ) -> AppResult<Json<AgentReply>> {
-    Ok(Json(call_tool(&state, &user, &json_body(body)?).await?))
+    let mut call = json_body(body)?;
+    call.ai = outside_name(&call.ai);
+    Ok(Json(call_tool(&state, &user, &call).await?))
 }
 
 /// 読む道具と質問の本体（WebMCP と Copilot で同じ）。
@@ -168,10 +170,8 @@ pub(crate) async fn call_tool(
 /// 読むツールの動きを、作業台の記録に入れる（どの Sheaf の作業か分かるときだけ）。
 async fn log_call(state: &AppState, user_id: i64, call: &AgentCall, reply: &AgentReply) {
     let ai = agent_name(&call.ai);
-    let id = call.args["sheaf_id"]
-        .as_i64()
-        .or_else(|| call.args["sheaf_id"].as_str()?.parse().ok())
-        .unwrap_or(0);
+    // 道具が持ち主を確かめたのと同じ番号だけを使う
+    let id = agent_tools::sheaf_id(&call.args);
     let result = match (call.tool.as_str(), id) {
         // 論文を読むツールは Sheaf の番号を持たないので、続いている作業に入れる
         ("yomu_read_paper", _) => runs::latest(&state.db, user_id, &ai, now_ms()).await,
@@ -211,7 +211,9 @@ pub async fn post_draft(
     user: CurrentUser,
     body: Result<Json<AgentDraftPut>, JsonRejection>,
 ) -> AppResult<Json<AgentDraftReply>> {
-    Ok(Json(write_draft(&state, &user, json_body(body)?).await?))
+    let mut req = json_body(body)?;
+    req.draft.ai = outside_name(&req.draft.ai);
+    Ok(Json(write_draft(&state, &user, req).await?))
 }
 
 /// 下書きに書く道具の本体（WebMCP と Copilot で同じ）。

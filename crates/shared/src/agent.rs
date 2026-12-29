@@ -221,6 +221,15 @@ pub fn agent_name(ai: &str) -> String {
         .collect()
 }
 
+/// 外から来た AI の名前。サーバーの中で動く AI の名前は名乗らせない（作業台・記録で見分けがつかなくなるため）。
+pub fn outside_name(ai: &str) -> String {
+    let name = agent_name(ai);
+    if name == crate::agent_run::LOCAL_AI || name == crate::agent_run::COPILOT_AI {
+        return format!("外の AI（{name}と名乗る）");
+    }
+    name
+}
+
 /// 渡した題名の短い説明（「3 件: A、B、C」。多ければ先頭だけ）。
 pub fn passed_titles(titles: &[String]) -> String {
     const SHOWN: usize = 3;

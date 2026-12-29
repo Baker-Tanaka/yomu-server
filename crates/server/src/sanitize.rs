@@ -20,6 +20,14 @@ const RESERVED_IDS: &[&str] = &[
     "paper",
     "paper-column",
     "recent-words",
+    "pdf_canvas",
+    "pdf-text",
+    "pdf-lens",
+    "image-viewer",
+    "hover-translate",
+    "qr-scan",
+    "agent-live",
+    "top-edge",
     "egui_canvas",
     "app",
     "layout",
@@ -35,6 +43,20 @@ const RESERVED_IDS: &[&str] = &[
     "command-palette-input",
     "command-palette-list",
 ];
+
+/// この文字で始まる id も使わせない（部品を足したときに、上の一覧から漏れないように）。
+const RESERVED_ID_PREFIXES: &[&str] = &[
+    "app-",
+    "chrome-",
+    "ribbon-",
+    "sr-",
+    "toc-",
+    "command-palette",
+];
+
+fn is_reserved_id(id: &str) -> bool {
+    RESERVED_IDS.contains(&id) || RESERVED_ID_PREFIXES.iter().any(|p| id.starts_with(p))
+}
 
 /// MathML の要素（ammonia は名前空間を検証したうえで許可する）。
 const MATHML_TAGS: &[&str] = &[
@@ -199,7 +221,7 @@ pub fn sanitize(html: &str, base: &Url) -> String {
         .add_tag_attributes("th", ["colspan", "rowspan", "align", "scope"])
         .url_relative(ammonia::UrlRelative::Custom(Box::new(rewrite)))
         .attribute_filter(|_element, attr, value| {
-            if attr == "id" && RESERVED_IDS.contains(&value) {
+            if attr == "id" && is_reserved_id(value) {
                 None
             } else {
                 Some(value.into())
@@ -412,7 +434,10 @@ mod tests {
         assert!(ids.len() > 30, "{ids:?}");
         for id in ids {
             let html = sanitize(&format!("<p id=\"{id}\">x</p>"), &base());
-            assert!(!html.contains("id="), "{id} を論文が使える（RESERVED_IDS に足す）");
+            assert!(
+                !html.contains("id="),
+                "{id} を論文が使える（RESERVED_IDS に足す）"
+            );
         }
         // 論文の中のリンク先は残す
         assert!(sanitize("<p id=\"S1.E1\">x</p>", &base()).contains("S1.E1"));

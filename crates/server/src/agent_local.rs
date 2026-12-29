@@ -24,7 +24,7 @@ use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::clock::now_ms;
 use crate::error::{AppError, AppResult, json_body};
-use crate::runs::{self, COPILOT_AI, LOCAL_AI};
+use crate::runs::{self, LOCAL_AI};
 use crate::{passages, sheaf_draft};
 
 /// 1 回に読む論文の数
@@ -389,13 +389,6 @@ pub async fn post_run(
     body: Result<Json<RunStart>, JsonRejection>,
 ) -> AppResult<Json<RunsResponse>> {
     let req = json_body(body)?;
-    let before = runs::list(&state.db, user.id, id).await?;
-    let mut here = before
-        .iter()
-        .filter(|r| r.ai == LOCAL_AI || r.ai == COPILOT_AI);
-    if here.any(|r| !r.ended()) {
-        return Err(AppError::BadRequest("もう動いています".into()));
-    }
     match req.engine {
         Engine::Local => start(&state, &user, id).await?,
         Engine::Copilot => crate::agent_copilot::start(&state, &user, id, &req).await?,
@@ -403,6 +396,10 @@ pub async fn post_run(
     Ok(Json(RunsResponse {
         runs: runs::list(&state.db, user.id, id).await?,
     }))
+}
+
+pub(crate) fn already_running() -> AppError {
+    AppError::BadRequest("もう動いています".into())
 }
 
 async fn start(state: &AppState, user: &CurrentUser, id: i64) -> AppResult<i64> {
@@ -434,7 +431,9 @@ async fn start(state: &AppState, user: &CurrentUser, id: i64) -> AppResult<i64> 
             "読める論文がまだありません。「質問」のタブで、本文の取り込みを確かめてください".into(),
         ));
     }
-    let run = runs::begin(&state.db, user.id, id, LOCAL_AI, now_ms()).await?;
+    let run = runs::begin_inside(&state.db, user.id, id, LOCAL_AI, now_ms())
+        .await?
+        .ok_or_else(already_running)?;
     crate::audit::note(format!("{LOCAL_AI} / Sheaf {id}"));
     let work = Work {
         state: state.clone(),

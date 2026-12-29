@@ -403,7 +403,9 @@ pub async fn start(
     let (Some(bin), Some(token)) = (bin, token) else {
         return Err(AppError::Internal(anyhow::anyhow!("copilot went away")));
     };
-    let run = runs::begin(&state.db, user.id, sheaf, COPILOT_AI, now_ms()).await?;
+    let run = runs::begin_inside(&state.db, user.id, sheaf, COPILOT_AI, now_ms())
+        .await?
+        .ok_or_else(crate::agent_local::already_running)?;
     crate::audit::note(format!("{COPILOT_AI} / Sheaf {sheaf}（送信を承認）"));
     let prompt = format!(
         "{}\n\n新しい論文は {SEARCH_TOOL} で探せます（arXiv）。finish: true で渡したら、返事を待たずに終わってください。",

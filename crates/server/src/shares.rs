@@ -176,7 +176,15 @@ async fn publish_scoped(
     let (ref_id, title) = match req.kind {
         PublishKind::Paper => {
             let id = valid_openable_base_id(&req.ref_id)?.to_string();
-            let title = clean_text(&req.title, MAX_TITLE_CHARS);
+            // サーバーが取ってきた論文なら、その題名を使う（別の題名を付けて公開できないように）
+            let real: Option<String> = sqlx::query_scalar(
+                "SELECT title FROM paper_cache WHERE (id = ? OR id LIKE ?) AND title <> '' ORDER BY id DESC LIMIT 1",
+            )
+            .bind(&id)
+            .bind(format!("{id}v%"))
+            .fetch_optional(pool)
+            .await?;
+            let title = clean_text(real.as_ref().unwrap_or(&req.title), MAX_TITLE_CHARS);
             if title.is_empty() {
                 return Err(AppError::BadRequest("論文の題名がありません".into()));
             }

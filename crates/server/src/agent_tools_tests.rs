@@ -388,5 +388,8 @@ fn a_skipped_paper_that_became_confidential_is_not_mentioned() {
     };
     let hidden = HashSet::from(["2301.00002".to_string()]);
     let text = json!(skipped(&d, &hidden)).to_string();
-    assert!(text.contains("2301.00001") && !text.contains("2301.00002"), "{text}");
+    assert!(
+        text.contains("2301.00001") && !text.contains("2301.00002"),
+        "{text}"
+    );
 }

@@ -45,8 +45,12 @@ pub fn text(args: &Value, key: &str) -> String {
         .to_string()
 }
 
-fn sheaf_id(args: &Value) -> i64 {
-    args.get("sheaf_id").and_then(Value::as_i64).unwrap_or(0)
+/// 引数の Sheaf の番号（無ければ 0）。文字で送ってくる AI もいる。
+pub fn sheaf_id(args: &Value) -> i64 {
+    let id = &args["sheaf_id"];
+    id.as_i64()
+        .or_else(|| id.as_str()?.trim().parse().ok())
+        .unwrap_or(0)
 }
 
 /// 引数の論文の指定（ID・URL・`pdf:<鍵>`）を、保存してある鍵の形にする。
@@ -111,7 +115,7 @@ pub async fn read_sheaf(
         "columns": body.columns,
         "last_applied_at": d.history.iter().find(|h| h.undone_at == 0).map(|h| h.created_at),
         "new_candidates": candidates(pool, user.id, &info, &hidden).await?,
-        "skipped_before": skipped(&d),
+        "skipped_before": skipped(&d, &hidden),
     });
     if body.columns.is_empty() {
         out["column_examples"] = column_examples();
@@ -149,6 +153,7 @@ pub async fn read_sheaf(
                 .draft
                 .papers
                 .iter()
+                .filter(|p| !hidden.contains(&p.key()))
                 .map(|p| json!({ "id": p.key(), "title": p.paper.title, "reason": p.reason }))
                 .collect();
             let own: Vec<SheafCell> = s
@@ -289,13 +294,15 @@ async fn candidates(
         .collect())
 }
 
-fn skipped(d: &SheafDetail) -> Vec<Value> {
+fn skipped(d: &SheafDetail, hidden: &HashSet<String>) -> Vec<Value> {
     use paper_reader_shared::agent::Decision;
     let mut seen = HashSet::new();
     d.history
         .iter()
         .flat_map(|h| &h.items)
         .filter(|i| matches!(i.decision, Decision::SkippedByAi | Decision::SkippedByUser))
+        // 見送ったあとで社外秘にしたもの
+        .filter(|i| !hidden.contains(&i.key))
         // 新しい順なので、同じ論文はいちばん新しい判断だけを残す
         .filter(|i| seen.insert((i.key.clone(), i.title.clone())))
         .take(MAX_PAPERS)

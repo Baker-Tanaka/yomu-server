@@ -13,7 +13,7 @@ license = "MIT"
 [workspace.dependencies]
 paper-reader-shared = { path = "crates/shared" }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 
 [profile.release]
 opt-level = 3

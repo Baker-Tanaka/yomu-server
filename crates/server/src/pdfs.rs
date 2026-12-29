@@ -59,9 +59,12 @@ fn to_item(
 }
 
 /// 中身が PDF か（先頭 1KB の中に `%PDF-` がある。PDF の仕様でもその範囲にあればよい）。
+/// その前に `<` があれば、印だけ付けた HTML・SVG とみなして断る。
 pub fn is_pdf(data: &[u8]) -> bool {
     let head = &data[..data.len().min(1024)];
-    head.windows(5).any(|w| w == b"%PDF-")
+    head.windows(5)
+        .position(|w| w == b"%PDF-")
+        .is_some_and(|at| !head[..at].contains(&b'<'))
 }
 
 /// 題名を整える（制御文字を除き、空白をまとめ、長さを切る）。
@@ -218,6 +221,23 @@ fn store_full(store_max: i64) -> AppError {
     ))
 }
 
+/// ほかの利用者がいるサーバーでは、1 人で全体の半分まで（1 人が全員の保存領域を使い切れないように）。
+async fn check_user_quota(pool: &SqlitePool, uid: i64, size: i64, store_max: i64) -> AppResult<()> {
+    let (users, mine): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM users), (SELECT COALESCE(SUM(size), 0) FROM pdf_docs WHERE user_id = ?)",
+    )
+    .bind(uid)
+    .fetch_one(pool)
+    .await?;
+    if users > 1 && mine + size > store_max / 2 {
+        return Err(AppError::BadRequest(format!(
+            "1 人で保存できる PDF は {} MB までです。要らない PDF を消してください",
+            (store_max / 2) >> 20
+        )));
+    }
+    Ok(())
+}
+
 /// PDF（中身は確かめ済み）を利用者の PDF として保存する。`fetched` はサーバーが論文のサイトから取ってきたもの。
 /// 自分が同じ中身を持っていればそれを返す。中身は全員で 1 つにまとめ、ほかの人が同じ中身を持っていれば容量を増やさない。
 /// 全体の上限を超えるなら 400。
@@ -271,6 +291,7 @@ pub(crate) async fn store_with_sha(
         });
     }
     let size = body.len() as i64;
+    check_user_quota(pool, uid, size, store_max).await?;
     let created_at = now_secs();
     // 中身の追加（容量の確認つき）と利用者の行の追加を 1 つのトランザクションで行う。
     // 途中で誰かが同じ中身の最後の 1 件を消しても、中身が消えないようにするため

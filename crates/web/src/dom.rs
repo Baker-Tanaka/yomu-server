@@ -1460,10 +1460,23 @@ fn block_snippet(el: &Element) -> String {
 /// 本文を、付箋と同じ番号を付けた段落にして取り出す（要点・対訳・質問用。数式は LaTeX にする）。
 /// 段落の中に段落があるとき（箇条書きの中の段落など）は、内側だけを取る。
 pub fn passages() -> Vec<paper_reader_shared::passage::Passage> {
-    let Some(paper) = paper_element() else {
-        return Vec::new();
-    };
-    blocks(&paper)
+    paper_element().map_or_else(Vec::new, |paper| passages_in(&paper))
+}
+
+/// 表示していない論文の本文から、[`passages`] と同じ番号の段落を取り出す（画像などは読み込まない）。
+pub fn passages_of_html(html: &str) -> Option<Vec<paper_reader_shared::passage::Passage>> {
+    let doc = document()?
+        .implementation()
+        .ok()?
+        .create_html_document_with_title("")
+        .ok()?;
+    let root = doc.body()?;
+    root.set_inner_html(html);
+    Some(passages_in(&root))
+}
+
+fn passages_in(root: &Element) -> Vec<paper_reader_shared::passage::Passage> {
+    blocks(root)
         .iter()
         .enumerate()
         .filter(|(_, el)| el.query_selector(BLOCK_SELECTOR).ok().flatten().is_none())

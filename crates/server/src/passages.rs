@@ -5,7 +5,7 @@
 //!   LLM と交互に呼ぶたびに数秒の載せ替えが起きる。LLM の枠の中でまとめて作り、終わったら LLM を載せ直しておく。
 //!   1 次元 1 バイトに丸めて、読む量を 4 分の 1 にする
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use axum::Json;
@@ -416,6 +416,40 @@ pub async fn search(
     .bind(tag)
     .fetch_all(pool)
     .await?;
+    closest(pool, user_id, vector, rows, k, per_doc).await
+}
+
+/// [`search`] と同じだが、`keys` の文書だけから探す。
+pub async fn search_within(
+    pool: &SqlitePool,
+    user_id: i64,
+    vector: &[f32],
+    keys: &HashSet<String>,
+    k: usize,
+    per_doc: usize,
+) -> sqlx::Result<Vec<Found>> {
+    let list = serde_json::to_string(keys).unwrap_or_default();
+    let rows: Vec<(String, i64, Vec<u8>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT p.item_key, p.seq, p.embedding FROM doc_passages p
+         WHERE p.user_id = ?1 AND p.embedding IS NOT NULL
+           AND p.item_key IN (SELECT value FROM json_each(?2)) AND {READABLE}"
+    )))
+    .bind(user_id)
+    .bind(list)
+    .fetch_all(pool)
+    .await?;
+    closest(pool, user_id, vector, rows, k, per_doc).await
+}
+
+/// 近い順に並べて、`k` 件の本文を読む。
+async fn closest(
+    pool: &SqlitePool,
+    user_id: i64,
+    vector: &[f32],
+    rows: Vec<(String, i64, Vec<u8>)>,
+    k: usize,
+    per_doc: usize,
+) -> sqlx::Result<Vec<Found>> {
     let mut hits: Vec<(f32, String, i64)> = rows
         .into_iter()
         .map(|(key, seq, e)| (similarity(&e, vector), key, seq))

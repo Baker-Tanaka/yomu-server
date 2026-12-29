@@ -29,7 +29,7 @@ const PER_DOC: usize = 3;
 const EXCERPT_CHARS: usize = 6_500;
 const MAX_TOKENS: u32 = 900;
 /// 本文を探す言葉。続きの質問でも探せるように、直前の問いを足す。
-fn search_text(question: &str, history: &[ChatMessage]) -> String {
+pub(crate) fn search_text(question: &str, history: &[ChatMessage]) -> String {
     match history.iter().rev().find(|m| m.role == ChatRole::User) {
         Some(prev) => format!("{}\n{question}", prev.content),
         None => question.to_string(),
@@ -81,24 +81,46 @@ pub(crate) async fn stream_answer(
     body: &serde_json::Value,
     tx: &mpsc::Sender<Event>,
 ) {
-    let Some(_permit) = acquire_gate(state, tx).await else {
-        return;
-    };
+    if generate(state, body, tx).await.is_some() {
+        let _ = send(tx, sse_event::DONE, "").await;
+    }
+}
+
+/// 1 回の生成を流して、答えの全文を返す（終わりは知らせない）。失敗は知らせて None。
+pub(crate) async fn generate(
+    state: &AppState,
+    body: &serde_json::Value,
+    tx: &mpsc::Sender<Event>,
+) -> Option<String> {
+    let _permit = acquire_gate(state, tx).await?;
     if send(tx, sse_event::STARTED, "").await.is_err() {
-        return;
+        return None;
     }
     let r = tokio::time::timeout(GENERATION_TIMEOUT, stream_llm(state, body, tx)).await;
     let message = match r {
-        Ok(Ok(_)) => {
-            let _ = send(tx, sse_event::DONE, "").await;
-            return;
-        }
-        Ok(Err(StreamError::ClientGone)) => return,
+        Ok(Ok(done)) => return Some(done.text),
+        Ok(Err(StreamError::ClientGone)) => return None,
         Ok(Err(StreamError::Llm(m))) => m,
         Err(_) => "回答の生成がタイムアウトしました".into(),
     };
     tracing::warn!(error = %message, "assist failed");
     let _ = send(tx, sse_event::ERROR, &message).await;
+    None
+}
+
+/// 抜粋を、答えの番号に対応する根拠にする。
+pub(crate) fn sources_of(found: &[passages::Found], hint: &str) -> Vec<AskSource> {
+    found
+        .iter()
+        .enumerate()
+        .map(|(i, f)| AskSource {
+            n: i + 1,
+            key: f.key.clone(),
+            title: f.title.clone(),
+            loc: f.loc,
+            quote: passages::quote_for(&f.text, hint, &[]),
+        })
+        .collect()
 }
 
 /// `GET /api/ask` — 質問に使える文書。
@@ -164,17 +186,7 @@ pub async fn post_ask(
         ));
     }
     let (excerpts, n) = passages::numbered(&found, EXCERPT_CHARS, true);
-    let sources: Vec<AskSource> = found[..n]
-        .iter()
-        .enumerate()
-        .map(|(i, f)| AskSource {
-            n: i + 1,
-            key: f.key.clone(),
-            title: f.title.clone(),
-            loc: f.loc,
-            quote: passages::quote(&f.text),
-        })
-        .collect();
+    let sources = sources_of(&found[..n], &req.question);
     let terms =
         crate::glossary::section_for(&state.db, user.id, &format!("{}\n{excerpts}", req.question))
             .await;

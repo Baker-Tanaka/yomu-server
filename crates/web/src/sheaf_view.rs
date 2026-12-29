@@ -25,6 +25,7 @@ const ICON: &str = "\u{E466}";
 enum Tab {
     #[default]
     Summary,
+    Chat,
     Table,
     Papers,
     Graphs,
@@ -87,6 +88,7 @@ fn send(
             match result {
                 Ok(r) => {
                     s.list = Some(r.sheaves);
+                    crate::sheaf_chat_view::mark_stale();
                     s.error = None;
                     done(s);
                 }
@@ -106,6 +108,11 @@ pub fn update(ctx: &egui::Context, id: i64, req: SheafUpdate) {
         async move { crate::api::update_sheaf(id, &req).await },
         |_| {},
     );
+}
+
+/// 「まとめ」のタブに移る。
+pub fn show_summary() {
+    with(|s| s.tab = Tab::Summary);
 }
 
 /// AI が書いた・反映したあとに、一覧と開いている Sheaf を読み直す。
@@ -138,6 +145,11 @@ pub fn current_name() -> Option<String> {
         let list = s.list.as_ref()?;
         list.iter().find(|x| x.id == id).map(|x| x.name.clone())
     })
+}
+
+/// どれかの Sheaf に入っているか（読んでいなければ false）。
+pub fn contains(key: &str) -> bool {
+    with(|s| s.list.iter().flatten().any(|x| x.has_paper(key)))
 }
 
 /// 自分の Sheaf の番号と名前（まだなら読みに行く）。
@@ -439,6 +451,7 @@ fn detail(
     let mut tab = with(|s| s.tab);
     let mut tabs = vec![
         (Tab::Summary, "まとめ"),
+        (Tab::Chat, "質問"),
         (Tab::Table, "比較表"),
         (Tab::Papers, "論文"),
         (Tab::Graphs, "グラフ"),
@@ -461,6 +474,7 @@ fn detail(
                 edit_row(ui, sheaf, busy);
             }
         }
+        Tab::Chat => crate::sheaf_chat_view::page(this, ui, p, sheaf, &d),
         Tab::Table => crate::sheaf_table_view::page(this, ui, p, sheaf, &d, busy),
         Tab::Papers => crate::sheaf_links_view::papers(this, ui, p, sheaf, busy),
         Tab::Graphs => crate::sheaf_links_view::graphs(this, ui, p, sheaf, busy, actions),

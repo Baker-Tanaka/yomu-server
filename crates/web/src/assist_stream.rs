@@ -69,8 +69,9 @@ impl Stream {
     }
 
     /// 前の答えを止めて、聞き直す。
-    pub fn start(&self, ctx: &egui::Context, path: &'static str, body: serde_json::Value) {
+    pub fn start(&self, ctx: &egui::Context, path: impl Into<String>, body: serde_json::Value) {
         self.clear();
+        let path = path.into();
         let Ok(controller) = AbortController::new() else {
             self.0.borrow_mut().phase = Phase::Error("通信を始められません".into());
             return;
@@ -86,7 +87,7 @@ impl Stream {
         wasm_bindgen_futures::spawn_local(async move {
             let r = {
                 let (this, ctx) = (this.clone(), ctx.clone());
-                crate::api::stream_assist(path, &body, &signal, move |ev| {
+                crate::api::stream_assist(&path, &body, &signal, move |ev| {
                     let mut s = this.0.borrow_mut();
                     if s.seq != seq {
                         return;

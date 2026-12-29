@@ -1,7 +1,7 @@
 //! 右ペインの「この論文」タブ: 要点・対訳・図表・請求項・質問・抄読会。
 //!
 //! どれも「本文を場所つきの段落として取り込む」（doc_text.rs）ことから始まる。取り込みは、要る道具を開いたときか、
-//! マイライブラリの論文を開いてしばらくしたときに行う。
+//! マイライブラリか Sheaf の論文を開いてしばらくしたときに行う。
 
 use std::cell::RefCell;
 
@@ -92,7 +92,8 @@ pub fn tick(this: &SharedRef, ctx: &egui::Context) {
     let Some((key, title)) = crate::doc_text::current(this) else {
         return;
     };
-    if !sync(&key) || !crate::mylib_view::contains(&key) {
+    let kept = crate::mylib_view::contains(&key) || crate::sheaf_view::contains(&key);
+    if !sync(&key) || !kept {
         return;
     }
     let (this, ctx) = (this.clone(), ctx.clone());

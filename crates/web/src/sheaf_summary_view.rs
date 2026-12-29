@@ -77,6 +77,26 @@ pub fn page(
     }
 }
 
+/// 質問の答えを今の結論の下に足して、編集の欄を開く（保存するまで変わらない）。
+pub fn edit_with(d: &SheafDetail, answer: &str) {
+    let b = &d.body;
+    // 根拠の番号は、会話の中でしか意味が無い
+    let text = paper_reader_shared::sheaf_chat::without_numbers(answer);
+    let conclusion = if b.conclusion.is_empty() {
+        text
+    } else {
+        format!("{}\n\n{text}", b.conclusion)
+    };
+    with(|s| {
+        s.edit = Some((
+            d.id,
+            b.question.clone(),
+            conclusion,
+            b.open_points.join("\n"),
+        ));
+    });
+}
+
 fn body(ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, d: &SheafDetail) {
     let b = &d.body;
     theme::card(ui, |ui| {

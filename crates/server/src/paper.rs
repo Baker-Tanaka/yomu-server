@@ -84,6 +84,30 @@ pub async fn get_paper(
     Ok(Json(respond(&state, user.id, paper).await))
 }
 
+#[derive(Debug, serde::Deserialize)]
+pub struct BodyQuery {
+    pub id: String,
+}
+
+/// `GET /api/paper/body?id=` — 質問に使う本文だけを返す（Sheaf の論文を画面の裏で取り込むため）。
+/// 見た論文としては記録しない。HTML の全文が無い論文は 404（PDF は、開いたときに画面が取り込む）。
+pub async fn get_body(
+    State(state): State<AppState>,
+    _user: crate::auth::CurrentUser,
+    query: Result<Query<BodyQuery>, QueryRejection>,
+) -> AppResult<Json<PaperResponse>> {
+    let Query(q) = query.map_err(|_| AppError::BadRequest("id を指定してください".into()))?;
+    if let Some(cached) = crate::db::get_paper(&state.db, &q.id).await? {
+        return Ok(Json(cached));
+    }
+    if !paper_reader_shared::is_arxiv_id(&q.id) {
+        return Err(AppError::NotFound(
+            "この論文は、開くと質問に使えるようになります".into(),
+        ));
+    }
+    Ok(Json(load_arxiv_paper(&state, &q.id).await?))
+}
+
 /// arXiv の論文の本文（無害化済み）。キャッシュにあればそれを、無ければ HTML 版を取ってきてキャッシュする。
 /// 見た論文としては記録しない（引用グラフで参考文献を取り出すときにも使う）。
 pub async fn load_arxiv_paper(state: &AppState, id: &str) -> AppResult<PaperResponse> {

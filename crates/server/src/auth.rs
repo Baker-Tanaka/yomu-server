@@ -350,6 +350,7 @@ const PERSONAL_TABLES: &[&str] = &[
     "sheaf_items",
     "sheaf_papers",
     "sheaf_drafts",
+    "sheaf_chats",
     "my_library",
     "paper_tags",
     "tag_notes",
@@ -477,6 +478,7 @@ async fn remove_user(pool: &SqlitePool, id: i64) -> sqlx::Result<bool> {
     .execute(&mut *tx)
     .await?;
     for sql in [
+        "DELETE FROM sheaf_chats WHERE sheaf_id IN (SELECT id FROM sheaves WHERE user_id = ?)",
         "DELETE FROM watch_groups WHERE watch_id IN (SELECT id FROM watches WHERE user_id = ?)",
         "DELETE FROM watch_reads WHERE watch_id IN (SELECT id FROM watches WHERE user_id = ?)",
     ] {

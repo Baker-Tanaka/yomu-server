@@ -137,3 +137,20 @@ pub async fn mute_watch(id: i64, muted: bool) -> Result<WatchesResponse, String>
 pub async fn mark_watches_seen() -> Result<(), String> {
     send_without_body("POST", "/api/watches/seen", None).await
 }
+
+/// Sheaf の会話と、どの論文に聞けるか。
+pub async fn fetch_sheaf_chat(
+    id: i64,
+) -> Result<paper_reader_shared::sheaf_chat::SheafChat, String> {
+    get_json(&format!("/api/sheaves/{id}/chat")).await
+}
+
+pub async fn delete_sheaf_chat(id: i64) -> Result<(), String> {
+    send_without_body("DELETE", &format!("/api/sheaves/{id}/chat"), None).await
+}
+
+/// 質問に使う本文だけを取る（見た論文には残らない）。
+pub async fn fetch_paper_body(id: &str) -> Result<paper_reader_shared::PaperResponse, String> {
+    let id = String::from(js_sys::encode_uri_component(id));
+    get_json(&format!("/api/paper/body?id={id}")).await
+}

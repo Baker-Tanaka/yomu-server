@@ -124,6 +124,7 @@ mod search_input;
 #[cfg(target_arch = "wasm32")]
 mod selection_menu;
 #[cfg(target_arch = "wasm32")]
+mod sheaf_chat_view;
 mod sheaf_detail;
 #[cfg(target_arch = "wasm32")]
 mod sheaf_draft_view;

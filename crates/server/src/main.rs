@@ -435,6 +435,13 @@ fn router(state: AppState, config: &Config) -> Router {
                 .delete(sheaves::delete_handler),
         )
         .route("/sheaves/{id}/body", put(sheaf_content::put_body))
+        .route(
+            "/sheaves/{id}/chat",
+            get(sheaf_chat::get_chat)
+                .post(sheaf_chat::post_chat)
+                .delete(sheaf_chat::delete_chat),
+        )
+        .route("/paper/body", get(paper::get_body))
         .route("/sheaves/{id}/draft", delete(sheaf_draft::delete_draft))
         .route("/sheaves/{id}/draft/apply", post(sheaf_draft::post_apply))
         .route("/sheaves/{id}/draft/revise", post(sheaf_draft::post_revise))

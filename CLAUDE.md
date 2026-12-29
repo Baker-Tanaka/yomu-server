@@ -16,7 +16,8 @@ MacBook Air
   ├─ 埋め込みモデル（EMBED_MODEL。知識（RAG）の検索用。LLM ランタイムの /embeddings を使う）
   └─ SQLite（辞書・解説キャッシュ・論文キャッシュ・知識）
 外部: arxiv.org・biorxiv.org・medrxiv.org・chemrxiv.org（サーバーからのみアクセス）。Issue にするときだけ api.github.com かWebアプリのアドミンが設定した GitLab（利用者のトークンで）。論文ライブラリの全分野の検索では api.openalex.org（OPENALEX_SEARCH=false で使わない）。チャットで利用者が Web 検索をオンにしたときだけ ollama.com の Web 検索 API（サーバーから）。
-  設定したときだけ api.jstage.jst.go.jp・cir.nii.ac.jp・api.unpaywall.org、利用者が Teams の Webhook を登録した新着のお知らせだけ Microsoft のホスト（shared の watch::is_teams_webhook）
+  設定したときだけ api.jstage.jst.go.jp・cir.nii.ac.jp・api.unpaywall.org、利用者が Teams の Webhook を登録した新着のお知らせだけ Microsoft のホスト（shared の watch::is_teams_webhook）。
+  COPILOT_BIN があり、利用者が送る内容を承認したときだけ、Copilot CLI が GitHub につなぐ
 実験モード（既定オフ）: 端末の WebGPU で小さな LLM を動かす。WebLLM とモデルは scripts/fetch_webllm.py で Mac に置き、
   サーバーが /webllm/ で配信する（端末から外部へは直接アクセスしない）。オフのあいだは関係するファイルを読み込まない
 
@@ -80,10 +81,10 @@ POST /api/import                … 生成 AI が調べた論文の取り込み�
                                    タグ（足す）・メモ（無いときだけ）と、経緯（paper_origins。タグとは別で消えない）を付ける。ログインしているときだけ（#111 で連携トークンはやめた）。
                                    ブラウザーの AI エージェントは WebMCP（#111。下の /api/agent/*）で取り込む
 GET・PUT /api/agent/settings / PUT /api/agent/policy / POST /api/agent/call / POST /api/agent/draft …
-                                 … ブラウザーの AI エージェント（WebMCP。crates/web/assets/webmcp.js がツールを登録。仕様の版の違いは webmcp_host.js。標準の MCP サーバーは作らない）の入口。ツールは shared の agent::AGENT_TOOLS の 6 個
+                                 … ブラウザーの AI エージェント（WebMCP。crates/web/src/webmcp.rs がツールを登録。仕様の版の違いは shared の agent_bridge。標準の MCP サーバーは作らない）の入口。ツールは shared の agent::AGENT_TOOLS の 6 個
                                    （上限 MAX_AGENT_TOOLS = 8。増やす前に、今あるツールの項目で足す）。渡す範囲（既定は題名だけ）・一時停止・管理者の上限・社外秘の除外はサーバーで確かめ、渡したものの説明を操作の記録に残す。
-                                   AI が書くのは「AI に任せる」をオンにした Sheaf の下書き（sheaf_drafts）だけで、反映・直しの依頼・破棄は利用者が決める（仕上げの呼び出しは agent_live.js で返事を待つ）。
-                                   エージェントから来た文字は信用しない（textContent で入れる）。状態の計算は agent_core.js（テストは scripts/js_tests/）
+                                   AI が書くのは「AI に任せる」をオンにした Sheaf の下書き（sheaf_drafts）だけで、反映・直しの依頼・破棄は利用者が決める（仕上げの呼び出しは返事を待つ）。
+                                   エージェントから来た文字は信用しない（egui の文字として出すだけ）
 GET  /api/notes?key= / PUT /api/notes … 論文のメモ（#84。利用者ごとに論文 1 つにつき 1 つ。Markdown（#86）で、画面はリンクを http・https だけ開く）。
                                    共有したメモはログインしている全員が読める（直す・消すのは本人だけ）
 GET  /api/groups / POST /api/groups / POST /api/groups/{id} / DELETE /api/groups/{id} / PUT・DELETE /api/groups/{id}/members / GET /api/members
@@ -102,6 +103,10 @@ GET  /api/sheaves / POST /api/sheaves / POST・DELETE /api/sheaves/{id}
                                    反映は 1 回分ずつ researches に前後の中身を残して戻せる。共有（読むだけ）と AI には、社外秘の論文と、それがあるときの結論を出さない
                                    質問（#126）は …/{id}/chat（SSE）: その Sheaf の論文だけを根拠に答え、会話は聞いた本人のものとして sheaf_chats に残す（ほかの質問・チャットは保存しない）
                                    紐づけられるのは見られるものだけで、見られなくなったものは返さない。Sheaf を消してもツリー・系統図は残る
+GET・PUT・DELETE /api/agent/copilot / GET /api/agent/seen / GET・POST /api/sheaves/{id}/runs / POST /api/sheaves/{id}/runs/{run}/stop
+                                 … AI の作業（#127）: Sheaf の調べものを、この Mac の LLM（agent_local.rs）か GitHub Copilot（agent_copilot.rs）に任せ、したことを agent_runs に残して作業台（web の stage_view.rs）に出す。
+                                   台に出すのは実際にした操作だけ。書くのは下書きだけ。Copilot は本人のトークン・Sheaf のスイッチ・送る前の承認（consent）がそろったときだけ動かし、
+                                   Copilot CLI にはサーバーの鍵などの環境変数を渡さず、Yomu の道具と arXiv の検索だけを許す。Obsidian への書き出し（#123）は shared の obsidian.rs（ブラウザーだけで書く。サーバーは触らない）
 GET  /api/library/trees / POST /api/library/trees / POST・DELETE /api/library/trees/{id} / POST /api/library/move
                                  … 論文グラフのツリー（#100）: 名前を付けて分ける。`GET /api/library?tree=` はそのツリーの論文（共有されたツリーは読むだけ）。
                                    `tree_id = 0` は利用者ごとの「マイツリー」（消せない）。ツリーを消すと論文は「マイツリー」へ移る。共有の範囲はグループ
@@ -219,6 +224,7 @@ JSTAGE_SEARCH=false                                     # J-STAGE の検索（�
 CINII_APPID=                                            # CiNii Research の検索のアプリケーション ID（空なら使わない）
 UNPAYWALL_EMAIL=                                        # Unpaywall に名乗るメールアドレス（空なら使わない）
 VISION_MODEL=                                           # 図・表の画像を読ませるモデル（空なら LLM_MODEL）
+COPILOT_BIN=                                            # Sheaf の調べものを任せる GitHub Copilot CLI のコマンド（空なら使わない）
 BABELDOC_BIN=                                           # 組版を保った対訳 PDF に使う BabelDOC のコマンド（空なら使わない）
 OPENALEX_SEARCH=true                                    # 論文ライブラリの全分野の検索（api.openalex.org）。false なら arXiv だけ
 PDF_STORE_MAX_MB=2048                                   # 保存する PDF 全体（全員の合計。中身は全員で 1 つにまとめ、同じファイルは 1 回だけ数える）の上限

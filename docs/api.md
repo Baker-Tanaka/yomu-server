@@ -269,7 +269,7 @@
     論文はマイライブラリに（上限は同じ）、PDF は自分の PDF に入れ、タグは今のタグに足し（10 個まで）、メモはまだ無いときだけ（自分だけ）入れる。
     入れたものには `paper_origins`（利用者・キー・AI・調べもの・時刻）を残す（タグの編集では消えない。`GET /api/my-library` の `origins`）。
     ログインしているときだけ使える（#111 で連携トークン `/api/import-tokens` と `Authorization: Bearer` はやめ、表 `import_tokens` もマイグレーション 0031 で消した）。
-    ブラウザーの AI エージェントは WebMCP のツール（`crates/web/assets/webmcp.js`）から、このタブのログインのまま呼ぶ
+    ブラウザーの AI エージェントは WebMCP のツール（`crates/web/src/webmcp.rs`）から、このタブのログインのまま呼ぶ
 - 論文のメモ（#84。利用者ごとに論文 1 つにつき 1 つ。鍵はタグと同じ形）
   - `GET /api/notes?key=` → `{ key, mine: { author, body, shared, updated_at } | null, shared: [同じ形] }`
     （`shared` はほかの人が共有したメモ。新しい順に 50 件まで。自分のメモは共有していても `mine` に出す）
@@ -349,7 +349,7 @@
   `p1`・`p2`… の記号で LLM に渡し（60 本まで・題名 160 字・概要 240 字に切る）、系統・省略名・概要・関係だけを JSON の構造化出力で答えさせる。
   題名・arXiv の ID・年月（ID の YYMM から）はツリーの論文から決め、印は付けない。LLM が関係を返さなければ、ツリーの親子を推定の関係にする。
   答えを XML にして、ふつうの系統図と同じ確かめをしてから保存する（読めない答えは 503 で保存しない）。LLM の枠は解説と共通（待ちが長ければ 503）
-- WebMCP（#111）: ブラウザーが WebMCP（`window.toolManager`・`document.modelContext`・`navigator.modelContext` のどれか。違いは `webmcp_host.js` が吸収する）を持ち、ログインしているときだけ、画面が `/webmcp.js` を読み込んで
+- WebMCP（#111）: ブラウザーが WebMCP（`window.toolManager`・`document.modelContext`・`navigator.modelContext` のどれか。違いは shared の `agent_bridge` が吸収する）を持ち、ログインしているときだけ、画面（`crates/web/src/webmcp.rs`）が
   ツールを登録する（ログアウトで外す）。ツールはこのタブのログイン（Cookie）で `/api/agent/*` を呼ぶ。6 個のツールは usage.md、入口は下の「AI エージェント（WebMCP）」。
 
 ## 操作の記録・情報の区分・共有の決まり
@@ -391,6 +391,16 @@
 - `POST /api/agent/draft` body: `{ sheaf_id, finish, draft: { ai, summary, question?, conclusion?, open_points?, columns, cells: [{ paper, column, value, quote }], papers: [{ paper, reason }], skipped, lineage? } }`
   → `{ name, seq, revision, rejected, checks?, papers, cells, unverified, conflicts, changed }`（AI が下書きに書く。「AI に任せる」をオンにした自分の Sheaf だけ。`checks` は抜粋まで渡してよいときだけ）
 - `GET /api/agent/research`（過去の記録）、`DELETE /api/agent/research/<id>`、`POST /api/agent/research/<id>/undo`（Sheaf に反映したものは、中身も 1 回分戻す）
+- `GET /api/agent/seen` → `[{ ai, at }]`（自分が使った AI が、最後に動いた時刻。名前は自己申告）
+- `GET /api/agent/copilot` → `{ available, registered }`、`PUT` body: `{ token }`（`github_pat_`・`gho_`・`ghu_` だけ。ISSUE_TOKEN_KEY で暗号化して置き、返さない。登録のときは GitHub に確かめない）、`DELETE`
+
+## AI の作業（#127）
+
+- `GET /api/sheaves/<id>/runs` → `{ runs: [{ id, sheaf_id, ai, started_at, entries }] }`（自分のものだけ。新しい順に 10 件。外の AI の操作もここに残る）
+- `POST /api/sheaves/<id>/runs` body: `{ engine, task, consent }` → 同じ形。`engine` は `local`（この Mac の LLM。本文を読める論文が無ければ 400）か `copilot`。
+  Copilot は、サーバーの設定・本人の登録・「外の AI にも任せる」・`consent: true` がそろわなければ 400。サーバーが Copilot CLI を使い捨てのフォルダーで起動し、Yomu の道具と arXiv の検索だけを渡す（20 分まで）。
+  書くのは下書きだけ。1 つの Sheaf で同時に 1 つ
+- `POST /api/sheaves/<id>/runs/<run>/stop` → 204（そこまでの下書きは残る）
 
 ## Sheaf の中身と下書き
 

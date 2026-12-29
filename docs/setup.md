@@ -109,10 +109,25 @@ cargo run -p paper-reader-server   # http://127.0.0.1:8080 で UI も配信
 | `FEEDBACK_ENABLED` | `false` | 不具合・要望（フィードバック）を GitHub・GitLab の Issue にする機能と Issue の一覧。`true` のときだけ有効で、どの画面にも 💬 のボタンを出す。それ以外なら `/api/feedback*`・`/api/issue*` は 404・画面にも出さない（[feedback.md](feedback.md)） |
 | `ISSUE_TOKEN_KEY` | （空） | 利用者が登録した GitHub・GitLab のトークン（Issue を作る）を DB に暗号化して置く鍵（64 桁の 16 進）。空なら登録できない。失うと登録し直し（[feedback.md](feedback.md#issue-にするgithubgitlab)） |
 | `OLLAMA_API_KEY` | （空） | チャットの Web 検索に使う ollama.com の API キー（[作成](https://ollama.com/settings/keys)）。未設定なら Web 検索は出さない。ブラウザ・LLM・ログには出さない |
+| `COPILOT_BIN` | （空） | GitHub Copilot CLI のコマンドの場所。空なら Yomu の中では Copilot を使わない（[GitHub Copilot を Yomu の中で使う](#github-copilot-を-yomu-の中で使う)） |
 | `WORD_STORE_MAX` | `20000` | 単語帳に残す語数の上限（100〜1,000,000）。超えたら検索回数の少ない語から消す |
 
 `.env` の作成・更新は `scripts/setup_env.sh` で行えます。`.env.example` に増えた設定は既定値で足し、既にある値は変えません。
 `ISSUE_TOKEN_KEY` が空なら作ります（配置先の `.env` に鍵があればそれを使います）。
+
+## GitHub Copilot を Yomu の中で使う
+
+任意です。Copilot CLI を Mac に入れて場所を `.env` に書くと、Sheaf の調べものを、利用者それぞれの Copilot に任せられます。
+
+```sh
+npm install -g @github/copilot
+which copilot      # この場所を .env の COPILOT_BIN に書いて、サーバーを起動し直す
+```
+
+- `ISSUE_TOKEN_KEY` も要ります（利用者のトークンを暗号化して置く鍵）
+- 利用者は、GitHub の Fine-grained token を「Copilot Requests」を許可して作り、「LLM 連携」で登録します。使うのは本人の Copilot の契約と利用枠です
+- 任せると、Sheaf の内容が社外の GitHub に送られます。送る前に、毎回、送る内容を出して承認を求めます。社外秘・極秘の論文は送りません。会社で認められているかを先に確かめてください
+- `COPILOT_BIN` が空なら、この機能は画面に出ません
 
 ## 組版を保った対訳 PDF（BabelDOC）
 

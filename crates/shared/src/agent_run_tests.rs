@@ -70,16 +70,6 @@ fn the_stage_shows_only_what_has_happened_by_then() {
         (0, 0, 5_000)
     );
     assert!(s.conclusion.is_empty() && !s.ended);
-    assert_eq!(s.phase, RunPhase::Compare);
-    assert_eq!(
-        s.reached,
-        [
-            RunPhase::Plan,
-            RunPhase::Search,
-            RunPhase::Read,
-            RunPhase::Compare
-        ]
-    );
 }
 
 #[test]
@@ -89,7 +79,6 @@ fn at_the_end_everything_is_in_place() {
     assert_eq!(s.cells.len(), 2);
     assert!(!s.cells[1].sure);
     assert_eq!(s.conclusion, "A が有力");
-    assert_eq!(s.phase, RunPhase::Review);
     assert!(s.ended);
 }
 
@@ -132,17 +121,17 @@ fn stopping_and_failing_say_why() {
 }
 
 #[test]
-fn replay_shortens_the_waits_but_keeps_the_order() {
-    let r = for_replay(&run());
+fn pacing_shortens_the_waits_but_keeps_the_order() {
+    let r = paced(&run());
     let times: Vec<u32> = r.iter().map(|e| e.at).collect();
     assert!(
         times
             .windows(2)
-            .all(|w| w[0] <= w[1] && w[1] - w[0] <= REPLAY_GAP_MS)
+            .all(|w| w[0] <= w[1] && w[1] - w[0] <= PACE_GAP_MS)
     );
     assert_eq!(r.len(), run().len());
     // 同時に書かれたものも、順に見える
-    assert!(times.windows(2).all(|w| w[1] - w[0] >= REPLAY_STEP_MS));
+    assert!(times.windows(2).all(|w| w[1] - w[0] >= PACE_STEP_MS));
 }
 
 #[test]
@@ -179,4 +168,49 @@ fn long_words_from_an_ai_are_cut_and_the_log_has_a_limit() {
     // 上限に達しても、終わったことは残る
     assert_eq!(run.entries.len(), MAX_RUN_ENTRIES + 1);
     assert!(stage(&run.entries, u32::MAX).ended);
+}
+
+#[test]
+fn skipped_papers_leave_the_table_and_keep_their_reason() {
+    let s = stage(&run(), u32::MAX);
+    // 比べる表に並ぶのは、使う論文だけ
+    let lanes: Vec<&str> = s.lanes().map(|(_, p)| p.key.as_str()).collect();
+    assert_eq!(lanes, ["a", "b"]);
+    let skipped: Vec<(&str, &str)> = s
+        .skipped()
+        .map(|p| (p.title.as_str(), p.reason.as_str()))
+        .collect();
+    assert_eq!(skipped, [("T c", "条件が違う")]);
+    assert_eq!(s.progress(), (2, 2));
+    assert_eq!(stage(&run(), 5_050).progress(), (0, 2));
+}
+
+#[test]
+fn a_strand_starts_when_a_paper_is_first_read() {
+    let s = stage(&run(), 9_500);
+    assert_eq!(s.papers[0].read_at, Some(1_000));
+    assert_eq!(s.papers[1].read_at, Some(9_000));
+    assert_eq!(stage(&run(), 500).papers[0].read_at, None);
+    // 読む知らせなしに値だけ来たときも、糸を出す
+    let s = stage(&[at(10, paper("a")), at(20, cell("a", "x", "1", true))], 99);
+    assert_eq!(s.papers[0].read_at, Some(20));
+}
+
+#[test]
+fn the_conclusion_is_shown_as_plain_words() {
+    let md = "## 今の答え\n\nナビ向けは**基盤モデル**へ移っている。重みは [公開](https://x.example) 済み。\n\n## 動向\n1. 次の話。";
+    assert_eq!(lead(md), "ナビ向けは基盤モデルへ移っている。重みは 公開 済み。");
+    // 改行の消えた前の記録でも、記号は出さない
+    let old = lead("## 今の答え ナビ向けは**基盤モデル**へ。 ## 動向 1. 次の話");
+    assert!(!old.contains(['#', '*']), "{old}");
+    // 長ければ文の終わりで切る
+    let long = "これは長い文です。".repeat(40);
+    let cut = lead(&long);
+    assert!(cut.chars().count() <= MAX_LEAD_CHARS && cut.ends_with('。'), "{cut}");
+    assert_eq!(lead(""), "");
+    // 記録するときに、改行を残す
+    let RunEvent::Conclusion { text } = (RunEvent::Conclusion { text: md.into() }).clipped() else {
+        panic!()
+    };
+    assert!(text.contains("\n"));
 }

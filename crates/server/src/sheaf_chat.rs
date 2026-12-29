@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use axum::response::sse::Event;
 use paper_reader_shared::passage::{AskSource, MAX_QUESTION_CHARS, recent_turns};
 use paper_reader_shared::sheaf_chat::{
-    ChatDoc, ChatTurn, DocState, MAX_TURNS, SheafAsk, SheafChat, background, history,
+    ChatDoc, ChatTurn, DocState, MAX_TURNS, SheafAsk, SheafChat, background, history, plain_numbers,
 };
 use paper_reader_shared::sse_event;
 use sqlx::SqlitePool;
@@ -204,6 +204,7 @@ pub async fn post_chat(
         let Some(answer) = ask::generate(&state, &llm, &tx).await else {
             return;
         };
+        let answer = plain_numbers(&answer);
         // 画面が読み直したときに載っているよう、残してから終わりを知らせる
         if let Err(e) = save(&state.db, user.id, id, &question, &answer, &sources).await {
             tracing::warn!(error = %e, "failed to keep the sheaf chat");

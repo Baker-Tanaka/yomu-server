@@ -39,8 +39,13 @@ fn caption(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
 
 /// Markdown を描く。AI やほかの人が書いた文なので、リンクは http・https だけを開く。
 pub fn markdown(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, text: &str) {
+    let text = paper_reader_shared::normalize_math_delimiters(text);
     ui.push_id(id, |ui| {
-        with(|s| CommonMarkViewer::new().show(ui, &mut s.cache, text));
+        with(|s| {
+            CommonMarkViewer::new()
+                .render_math_fn(Some(&crate::math_view::show))
+                .show(ui, &mut s.cache, &text);
+        });
     });
     ui.ctx().output_mut(|o| {
         o.commands.retain(|c| match c {

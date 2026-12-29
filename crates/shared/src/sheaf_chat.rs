@@ -113,6 +113,36 @@ pub fn background(body: &SheafBody, titles: &[(String, String)]) -> String {
     out.chars().take(MAX_BACKGROUND_CHARS).collect()
 }
 
+/// 数だけを囲んだ `$…$` を外す（小さい LLM は、ふつうの数にも数式の印を付けることがある）。
+pub fn plain_numbers(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('$') {
+        let tail = &rest[at + 1..];
+        let number = tail
+            .find('$')
+            .map(|end| &tail[..end])
+            .filter(|n| n.starts_with(|c: char| c.is_ascii_digit()))
+            .filter(|n| {
+                n.chars()
+                    .all(|c| c.is_ascii_digit() || matches!(c, '.' | ','))
+            });
+        out.push_str(&rest[..at]);
+        match number {
+            Some(n) if !out.ends_with('$') => {
+                out.push_str(n);
+                rest = &tail[n.len() + 1..];
+            }
+            _ => {
+                out.push('$');
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// 答えの中の根拠の番号（`[1]`・`[2][3]`）を外す（会話の外へ持ち出すとき）。
 pub fn without_numbers(answer: &str) -> String {
     let mut out = String::new();
@@ -125,6 +155,11 @@ pub fn without_numbers(answer: &str) -> String {
         if digits > 0 && after.starts_with(']') && !after.starts_with("](") {
             out.push_str(rest[..at].trim_end_matches(' '));
             rest = &after[1..];
+            // 「[1], [3]」のように並べた番号の、あいだの区切りも外す
+            let next = rest.trim_start_matches([',', '、', ' ']);
+            if next.starts_with('[') && next[1..].starts_with(|c: char| c.is_ascii_digit()) {
+                rest = next;
+            }
         } else {
             out.push_str(&rest[..=at]);
             rest = tail;
@@ -190,8 +225,21 @@ mod tests {
             ("高い [1]。低い[2][13]。", "高い。低い。"),
             ("[論文](https://a.b) と [x]", "[論文](https://a.b) と [x]"),
             ("[1", "[1"),
+            ("P100 でした [1], [3]。", "P100 でした。"),
+            ("でした[2]、[4]。次に、低い", "でした。次に、低い"),
         ] {
             assert_eq!(without_numbers(a), b);
+        }
+    }
+
+    #[test]
+    fn plain_numbers_lose_the_math_signs_but_formulas_keep_them() {
+        for (a, b) in [
+            ("$100,000$ ステップ、$3.5$ 日", "100,000 ステップ、3.5 日"),
+            ("$x^2$ と $5", "$x^2$ と $5"),
+            ("$$12$$", "$$12$$"),
+        ] {
+            assert_eq!(plain_numbers(a), b);
         }
     }
 

@@ -1465,13 +1465,11 @@ pub fn passages() -> Vec<paper_reader_shared::passage::Passage> {
 
 /// 表示していない論文の本文から、[`passages`] と同じ番号の段落を取り出す（画像などは読み込まない）。
 pub fn passages_of_html(html: &str) -> Option<Vec<paper_reader_shared::passage::Passage>> {
-    let doc = document()?
-        .implementation()
+    let doc = web_sys::DomParser::new()
         .ok()?
-        .create_html_document_with_title("")
+        .parse_from_string(html, web_sys::SupportedType::TextHtml)
         .ok()?;
     let root = doc.body()?;
-    root.set_inner_html(html);
     Some(passages_in(&root))
 }
 

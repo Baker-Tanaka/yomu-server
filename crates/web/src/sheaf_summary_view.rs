@@ -218,7 +218,8 @@ fn ask_ai(ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, d: &SheafDetail, bus
     let ctx = ui.ctx().clone();
     theme::card(ui, |ui| {
         theme::section_title(ui, "AI に頼む");
-        let live = crate::agent_runs::is_busy(info.id);
+        let preparing = crate::agent_runs::preparing(&ctx, info.id);
+        let live = preparing.is_some() || crate::agent_runs::is_busy(info.id);
         let asked = !d.body.question.is_empty();
         let missing = if !asked {
             Some("「知りたいこと」を書くと、頼めます")
@@ -238,7 +239,7 @@ fn ask_ai(ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, d: &SheafDetail, bus
             )
             .clicked()
             {
-                crate::agent_runs::start(&ctx, info.id, RunStart::default());
+                crate::agent_runs::start_local(info.id);
             }
             if info.ai {
                 crate::copilot_view::button(ui, info, d, !busy && !live && asked);
@@ -274,6 +275,25 @@ fn ask_ai(ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, d: &SheafDetail, bus
         });
         if let Some(m) = missing {
             caption(ui, m, p.weak);
+        }
+        if let Some((done, all)) = preparing {
+            ui.horizontal_wrapped(|ui| {
+                ui.add(egui::Spinner::new().size(theme::body()));
+                let text = if all == 0 {
+                    "論文を確かめています".to_string()
+                } else {
+                    format!("始める前に、論文の本文を読み込んでいます（{all} 本のうち {done} 本）")
+                };
+                caption(ui, &text, p.weak);
+                if done > 0 && theme::quiet_button(ui, &format!("{done} 本で始める")).clicked()
+                {
+                    crate::agent_runs::cancel_local();
+                    crate::agent_runs::start(&ctx, info.id, RunStart::default());
+                }
+                if theme::quiet_button(ui, "やめる").clicked() {
+                    crate::agent_runs::cancel_local();
+                }
+            });
         }
         if let Some(e) = crate::agent_runs::error(info.id) {
             caption(ui, &e, p.error);

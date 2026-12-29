@@ -7,6 +7,7 @@ use std::cell::RefCell;
 
 use eframe::egui;
 use paper_reader_shared::agent_run::{AgentRun, RunEntry, RunStart, for_replay, stage};
+use paper_reader_shared::sheaf_chat::Readiness;
 
 /// 動いているあいだに読み直す間隔（秒）
 const LIVE_EVERY: f64 = 0.9;
@@ -21,6 +22,8 @@ struct State {
     loaded: bool,
     loading: bool,
     error: Option<String>,
+    /// 本文を取り込み終えたら、この Mac の AI に任せる Sheaf
+    wanted: Option<i64>,
     next_at: f64,
     /// 出している記録（None なら台を出さない）
     shown: Option<i64>,
@@ -181,6 +184,43 @@ pub fn tick(ctx: &egui::Context, waiting: bool) {
 }
 
 /// この Mac の AI か、Copilot に頼む。
+/// この Mac の AI に任せる。まだ読めていない論文は、先に本文を取り込む（[`preparing`] が続きをする）。
+pub fn start_local(sheaf: i64) {
+    with(|s| {
+        s.wanted = Some(sheaf);
+        s.error = None;
+    });
+}
+
+pub fn cancel_local() {
+    with(|s| s.wanted = None);
+}
+
+/// 任せる前の取り込みの進み具合（済んだ本数・全部の本数）。終わったら始める。毎フレーム呼ぶ。
+pub fn preparing(ctx: &egui::Context, sheaf: i64) -> Option<(usize, usize)> {
+    if with(|s| s.wanted != Some(sheaf)) {
+        return None;
+    }
+    let error = match crate::sheaf_chat_view::prepare(ctx, sheaf) {
+        Ok(None) => return Some((0, 0)),
+        Ok(Some(Readiness::Waiting { done, all })) => return Some((done, all)),
+        Ok(Some(Readiness::Ready)) => None,
+        Ok(Some(Readiness::Nothing)) => Some(
+            "本文を読める論文がありません。PDF だけの論文は、1 度開くと読めるようになります".into(),
+        ),
+        Err(e) => Some(e),
+    };
+    cancel_local();
+    match error {
+        Some(e) => with(|s| {
+            s.sheaf = sheaf;
+            s.error = Some(e);
+        }),
+        None => start(ctx, sheaf, RunStart::default()),
+    }
+    None
+}
+
 pub fn start(ctx: &egui::Context, sheaf: i64, req: RunStart) {
     watch(ctx, sheaf);
     let ctx = ctx.clone();

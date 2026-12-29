@@ -16,8 +16,6 @@ pub const MAX_TAGS_PER_ITEM: usize = 10;
 pub const MAX_TAG_NOTE_CHARS: usize = 500;
 /// マイライブラリに入れられる論文の数
 pub const MAX_MY_LIBRARY: usize = 2_000;
-/// タグを付けられるもの（論文の ID か `pdf:<共有キー>`）の長さの上限
-pub const MAX_TAG_KEY_CHARS: usize = 100;
 /// タグを付けられる論文の数と、説明を書けるタグの数（1 人あたり）
 pub const MAX_TAGGED_ITEMS: usize = 5_000;
 pub const MAX_TAG_NOTES: usize = 1_000;

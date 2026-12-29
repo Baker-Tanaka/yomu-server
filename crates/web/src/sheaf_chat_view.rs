@@ -9,7 +9,9 @@ use std::cell::RefCell;
 use eframe::egui::{self, RichText};
 use paper_reader_shared::passage::{MAX_QUESTION_CHARS, PassagesPut};
 use paper_reader_shared::sheaf::{SheafDetail, SheafInfo};
-use paper_reader_shared::sheaf_chat::{ChatDoc, ChatTurn, DocState, SheafAsk, SheafChat};
+use paper_reader_shared::sheaf_chat::{
+    ChatDoc, ChatTurn, DocState, Readiness, SheafAsk, SheafChat,
+};
 
 use crate::assist_stream::{Phase, Stream};
 use crate::state::SharedRef;
@@ -108,12 +110,8 @@ pub fn mark_stale() {
 
 /// 本文を取り込んでいない論文を 1 本取り込む（終わったら、次の描画でその次へ進む）。
 fn read_next(ctx: &egui::Context, id: i64, docs: &[ChatDoc]) {
-    let next = docs.iter().find(|d| {
-        d.state == DocState::Missing
-            && !d.key.starts_with("pdf:")
-            && !with(|s| s.failed.contains(&d.key))
-    });
-    let Some(doc) = next.cloned() else { return };
+    let next = with(|s| docs.iter().find(|d| d.fetchable(&s.failed)).cloned());
+    let Some(doc) = next else { return };
     with(|s| s.reading = Some(doc.title.clone()));
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
@@ -165,6 +163,29 @@ fn poll(ctx: &egui::Context, id: i64) {
             load(&ctx, id);
         }
     });
+}
+
+/// 取り込みを 1 歩進める（毎フレーム呼ぶ）。
+fn advance(ctx: &egui::Context, id: i64, docs: &[ChatDoc]) {
+    if with(|s| s.reading.is_none()) {
+        read_next(ctx, id, docs);
+        if docs.iter().any(|x| x.state == DocState::Preparing) {
+            poll(ctx, id);
+        }
+    }
+}
+
+/// AI に任せる前に、Sheaf の論文の本文を取り込む（毎フレーム呼ぶ）。一覧を読み込む前は None。
+pub fn prepare(ctx: &egui::Context, id: i64) -> Result<Option<Readiness>, String> {
+    sync(ctx, id);
+    if let Some(e) = with(|s| s.error.clone()) {
+        return Err(e);
+    }
+    let Some(docs) = with(|s| s.data.as_ref().map(|d| d.docs.clone())) else {
+        return Ok(None);
+    };
+    advance(ctx, id, &docs);
+    Ok(Some(with(|s| Readiness::of(&docs, &s.failed))))
 }
 
 /// 何本に聞けるかと、取り込みの進み具合。1 本でも聞けるなら true。
@@ -302,12 +323,7 @@ pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, 
         );
         return;
     }
-    if with(|s| s.reading.is_none()) {
-        read_next(&ctx, info.id, &data.docs);
-        if data.docs.iter().any(|x| x.state == DocState::Preparing) {
-            poll(&ctx, info.id);
-        }
-    }
+    advance(&ctx, info.id, &data.docs);
     let ready = readiness(this, ui, p, &data.docs);
     for t in &data.turns {
         turn(this, ui, p, d, t, info.mine);

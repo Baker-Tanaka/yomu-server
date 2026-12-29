@@ -52,6 +52,47 @@ pub struct ChatDoc {
     pub state: DocState,
 }
 
+impl ChatDoc {
+    /// 開かなくても、裏で本文を取り込めるか（PDF は、開いたときに取り込む）。
+    pub fn fetchable(&self, failed: &[String]) -> bool {
+        self.state == DocState::Missing
+            && !self.key.starts_with("pdf:")
+            && !failed.contains(&self.key)
+    }
+}
+
+/// AI に読ませる支度ができたか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Readiness {
+    /// 本文を取り込んでいる途中
+    Waiting {
+        done: usize,
+        all: usize,
+    },
+    Ready,
+    /// 読める論文が無い
+    Nothing,
+}
+
+impl Readiness {
+    /// `failed` は、取り込めなかった論文。
+    pub fn of(docs: &[ChatDoc], failed: &[String]) -> Self {
+        let done = docs.iter().filter(|d| d.state == DocState::Ready).count();
+        let left = docs
+            .iter()
+            .filter(|d| d.state == DocState::Preparing || d.fetchable(failed))
+            .count();
+        match (left, done) {
+            (0, 0) => Self::Nothing,
+            (0, _) => Self::Ready,
+            _ => Self::Waiting {
+                done,
+                all: done + left,
+            },
+        }
+    }
+}
+
 /// `GET /api/sheaves/{id}/chat`
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SheafChat {
@@ -268,5 +309,31 @@ mod tests {
         let h = history(&[turn("Q1", "A1"), turn("Q2", "A2")]);
         let text: Vec<&str> = h.iter().map(|m| m.content.as_str()).collect();
         assert_eq!(text, ["Q1", "A1", "Q2", "A2"]);
+    }
+
+    #[test]
+    fn a_run_waits_until_every_readable_paper_is_ready() {
+        let doc = |key: &str, state: DocState| ChatDoc {
+            key: key.into(),
+            state,
+            ..Default::default()
+        };
+        use DocState::{Missing, Preparing, Ready};
+        let failed = ["2401.00009".to_string()];
+        let of = |docs: &[ChatDoc]| Readiness::of(docs, &failed);
+        // まだ読めていないものが 1 本でもあれば待つ
+        let docs = [doc("2401.00001", Ready), doc("2401.00002", Missing)];
+        assert_eq!(of(&docs), Readiness::Waiting { done: 1, all: 2 });
+        let docs = [doc("2401.00001", Ready), doc("2401.00002", Preparing)];
+        assert_eq!(of(&docs), Readiness::Waiting { done: 1, all: 2 });
+        // PDF だけの論文と、読めなかった論文は待たない（いつまでも始まらなくなる）
+        let docs = [
+            doc("2401.00001", Ready),
+            doc("pdf:abc", Missing),
+            doc("2401.00009", Missing),
+        ];
+        assert_eq!(of(&docs), Readiness::Ready);
+        assert_eq!(of(&docs[1..]), Readiness::Nothing);
+        assert_eq!(of(&[]), Readiness::Nothing);
     }
 }

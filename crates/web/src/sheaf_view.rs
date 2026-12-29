@@ -153,12 +153,12 @@ pub fn open(id: i64) {
     }
 }
 
-/// 開いている Sheaf の名前（論文グラフから戻るボタンに出す）。
 /// 比較表を開いている（画面の幅を広く使う）。
 pub fn showing_table() -> bool {
     with(|s| s.current.is_some() && s.tab == Tab::Table)
 }
 
+/// 開いている Sheaf の名前（論文グラフから戻るボタンに出す）。
 pub fn current_name() -> Option<String> {
     with(|s| {
         let id = s.current?;

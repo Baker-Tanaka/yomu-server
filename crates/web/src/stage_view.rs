@@ -138,18 +138,17 @@ fn phases(ui: &mut egui::Ui, now: &Stage) {
             } else {
                 phase.label().to_string()
             };
-            egui::Frame::new()
-                .fill(fill)
-                .stroke(Stroke::new(1.0, line))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(egui::Margin::symmetric(10, 3))
-                .show(ui, |ui| {
-                    let mut t = RichText::new(label).size(theme::caption()).color(text);
-                    if current {
-                        t = t.strong();
-                    }
-                    ui.label(t);
-                });
+            // Frame は折り返しの幅に入らず縦につぶれるので、大きさを決めて自分で描く
+            let galley =
+                ui.painter()
+                    .layout_no_wrap(label, theme::body_font(theme::caption()), text);
+            let (r, resp) =
+                ui.allocate_exact_size(galley.size() + Vec2::new(20.0, 8.0), Sense::hover());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, phase.label()));
+            ui.painter()
+                .rect(r, 12.0, fill, Stroke::new(1.0, line), StrokeKind::Inside);
+            ui.painter()
+                .galley(r.center() - galley.size() / 2.0, galley, text);
         }
     });
 }

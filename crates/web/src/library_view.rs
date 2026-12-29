@@ -396,6 +396,10 @@ fn family_tabs(this: &SharedRef, ui: &mut egui::Ui, view: LibraryView) {
 }
 
 fn tip(ui: &mut egui::Ui, key: &str, view: LibraryView, guided: bool) {
+    // Sheaf の説明は一覧でだけ出す（1 つを開いたら、中身を先に見せる）
+    if view == LibraryView::Sheaves && crate::sheaf_view::current_name().is_some() {
+        return;
+    }
     if guided || view.needs_tip() {
         ui.scope(|ui| {
             ui.set_max_width(ui.available_width().min(MAX_CONTENT_WIDTH));
@@ -642,7 +646,6 @@ pub fn refresh(this: &SharedRef, ctx: &egui::Context) {
     });
 }
 
-/// ライブラリを論文グラフで開き、`id` の論文を出して選び、引用を広げる。
 /// 「論文を探す」を開いて、すぐ書けるようにする。
 pub fn open_search(this: &SharedRef, ctx: &egui::Context) {
     open(this, ctx);
@@ -656,6 +659,7 @@ pub fn open_connect(this: &SharedRef, ctx: &egui::Context) {
     set_view(this, ctx, LibraryView::Connect);
 }
 
+/// ライブラリを論文グラフで開き、`id` の論文を出して選び、引用を広げる。
 pub fn open_graph(this: &SharedRef, ctx: &egui::Context, id: &str, title: &str) {
     this.borrow_mut().library.view = LibraryView::Graph;
     open(this, ctx);

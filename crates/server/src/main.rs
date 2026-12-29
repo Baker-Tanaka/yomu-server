@@ -55,6 +55,7 @@ mod search;
 mod secrecy;
 mod settings;
 mod shares;
+mod sheaf_chat;
 mod sheaf_content;
 mod sheaf_draft;
 mod sheaves;

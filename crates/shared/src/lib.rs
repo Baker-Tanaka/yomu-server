@@ -53,6 +53,7 @@ pub mod request;
 pub mod share;
 pub mod sheaf;
 pub mod sheaf_body;
+pub mod sheaf_chat;
 pub mod sheaf_prompt;
 mod sheaf_rules;
 mod slash;

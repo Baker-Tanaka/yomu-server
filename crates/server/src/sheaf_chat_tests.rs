@@ -126,3 +126,21 @@ async fn a_sheaf_that_is_not_shared_cannot_be_asked() {
     let id = sheaf(&pool, 1, &["2401.00001"]).await;
     assert!(load(&pool, &user(2, false), id).await.is_err());
 }
+
+#[tokio::test]
+async fn a_follow_up_question_also_finds_papers_far_from_the_earlier_one() {
+    let pool = pool().await;
+    let keys = ["2401.00001", "2401.00002", "2401.00003"];
+    let id = sheaf(&pool, 1, &keys).await;
+    // 1 は前の質問、2 は今の質問に近い。3 はどちらにも遠いが、まとめに名前が出てくる
+    index(&pool, 1, keys[0], Some(&[1.0, 0.0, 0.0])).await;
+    index(&pool, 1, keys[1], Some(&[0.0, 1.0, 0.0])).await;
+    index(&pool, 1, keys[2], Some(&[0.0, 0.3, 0.9])).await;
+    let all = crate::sheaves::paper_keys(&pool, id).await.unwrap();
+    let (now, joined) = (vec![0.0, 1.0, 0.0], vec![1.0, 0.0, 0.0]);
+    let got = gather(&pool, 1, &all, &[now, joined], &[keys[2].to_string()])
+        .await
+        .unwrap();
+    let got: Vec<&str> = got.iter().map(|f| f.key.as_str()).collect();
+    assert_eq!(got, [keys[1], keys[2], keys[0]]);
+}

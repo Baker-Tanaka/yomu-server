@@ -60,6 +60,7 @@ pub mod sheaf_chat;
 pub mod sheaf_graph;
 pub mod sheaf_prompt;
 mod sheaf_rules;
+pub mod sheaf_sources;
 mod slash;
 pub mod text_field;
 pub mod trail;

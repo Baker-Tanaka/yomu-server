@@ -809,7 +809,7 @@ impl PaperReaderApp {
             && ui
                 .button("\u{E1E0} QR で見せる")
                 .on_hover_text(
-                    "この論文（ID・題名と、あなたのタグ・メモ）を QR にして見せます。別の Yomu の「論文」タブの「\u{E10E} QR で論文を開く」で読むと、その Yomu に登録できます",
+                    "この論文（ID・題名と、あなたのタグ・メモ）を QR にして見せます。別の Yomu の論文ライブラリの「論文を探す」にある「\u{E10E} QR で論文を受け取る」で読むと、その Yomu に登録できます",
                 )
                 .clicked()
         {
@@ -1099,6 +1099,7 @@ impl PaperReaderApp {
             ExplainPhase::Idle if mode == Mode::Word => "単語を選択中",
             ExplainPhase::Idle => "英文を選択中",
             ExplainPhase::Done => "解説ができました",
+            ExplainPhase::Error(e) if e == state::STOPPED => "解説を止めました",
             ExplainPhase::Error(_) => "解説できませんでした",
             _ => "解説を生成中…",
         };
@@ -1968,6 +1969,7 @@ impl Announced {
             ExplainPhase::Connecting | ExplainPhase::Streaming => format!("{what}を作っています"),
             ExplainPhase::Queued => "ほかの解説が終わるのを待っています".to_string(),
             ExplainPhase::Done => format!("{what}ができました"),
+            ExplainPhase::Error(e) if e == state::STOPPED => "止めました".to_string(),
             ExplainPhase::Error(e) => format!("{what}を作れませんでした: {e}"),
         };
         let dict = match &s.dict {
@@ -2055,8 +2057,11 @@ impl PaperReaderApp {
         // ブラウザーの AI エージェント向けのツール（WebMCP。#111）: ログインしているあいだだけ登録する
         crate::webmcp::sync(&self.shared, &ctx, self.account.borrow().logged_in());
         crate::agent_live::sync(&self.shared, &ctx);
+        let user = self.account.borrow().user_id();
+        self.shared.borrow_mut().recent.switch(user);
         if !self.account.borrow().logged_in() {
             self.close_settings(false);
+            crate::recent_bar::render(std::iter::empty(), None);
             if mobile && dom::sheet() != dom::Sheet::Full {
                 dom::raise_sheet(dom::Sheet::Full);
             }

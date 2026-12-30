@@ -425,6 +425,20 @@ pub fn list_ui(shared: &SharedRef, ui: &mut egui::Ui, p: &Palette) {
         Some(Action::Open(item)) => crate::state::open_pdf(shared, &ctx, item),
         Some(Action::Rename(id, title)) => {
             with_list(|l| l.renaming = None);
+            {
+                // 読んでいる論文の題名と「続きから」も、すぐ新しい題名にする
+                let mut s = shared.borrow_mut();
+                let of = format!("pdf-{id}");
+                if let crate::state::PaperStatus::Loaded {
+                    id, title: shown, ..
+                } = &mut s.paper
+                    && *id == of
+                {
+                    *shown = title.clone();
+                }
+                s.trail.rename(&of, &title);
+                s.papers_stale = true;
+            }
             spawn_update(&ctx, async move {
                 crate::api::rename_pdf(id, &title).await.map(|_| ())
             });

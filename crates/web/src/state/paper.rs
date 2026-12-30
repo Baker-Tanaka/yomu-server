@@ -158,6 +158,10 @@ impl Opening {
 pub(super) fn begin_open(this: &SharedRef, via_citation: bool) -> Opening {
     leave_library(this);
     let mut s = this.borrow_mut();
+    // 開けなかったときに戻す（続けて開いたときは、はじめに読んでいたものを残す）
+    if matches!(s.paper, PaperStatus::Loaded { .. }) {
+        s.paper_before = Some(s.paper.clone());
+    }
     s.paper = PaperStatus::Loading;
     s.share_message = None;
     s.share_jump_error = None;
@@ -171,6 +175,16 @@ pub(super) fn begin_open(this: &SharedRef, via_citation: bool) -> Opening {
 /// 開けなかった（最新の要求だけが呼ぶ）。道すじで向かっていた先は捨てる（次に開く論文に持ち越さない）。
 pub(super) fn fail_open(s: &mut Shared, error: String) {
     s.trail.cancel_pending();
+    // 本文がまだ左に残っていれば、読んでいた論文に戻して、理由だけを知らせる
+    if let Some(before) = s.paper_before.take() {
+        s.paper = before;
+        s.toast = Some(super::Toast {
+            text: format!("開けませんでした: {error}"),
+            error: true,
+            until: None,
+        });
+        return;
+    }
     s.paper = PaperStatus::Error(error);
 }
 
@@ -198,6 +212,8 @@ pub(super) fn open_pdf_at(
     wasm_bindgen_futures::spawn_local(async move {
         // 前の論文の選択・付箋の印などを片付けてから描く
         dom::set_paper_html("", &item.title);
+        crate::jump_back::forget();
+        this.borrow_mut().paper_before = None;
         let is_current = || opening.is_current(&this.borrow());
         let result = crate::pdf_app::open(&item.file_url(), &item.share_key, is_current).await;
         let bookmark_load = {
@@ -299,6 +315,8 @@ fn open_paper_via(this: &SharedRef, ctx: &egui::Context, url: String, via_citati
                 // PDF を表示していたら閉じる
                 crate::pdf_app::close();
                 dom::set_paper_html(&paper.html, &paper.title);
+                crate::jump_back::forget();
+                s.paper_before = None;
                 // 付箋があれば、続きから読めるようその位置まで移る（共有リンクの位置があればそちらへ移り、付箋は印だけ）
                 s.bookmark_error = None;
                 let bookmark_scroll = if jump.is_some() {

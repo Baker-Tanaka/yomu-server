@@ -135,6 +135,10 @@ pub fn run(shared: &SharedRef, ctx: &egui::Context, command: Command) {
     let reveal = || dom::raise_sheet(dom::Sheet::Half);
     match command {
         Command::ShowTab(tab) => {
+            // タブは読む画面にあるので、論文ライブラリの上からでも見えるようにする
+            if shared.borrow().library.open {
+                crate::library_view::close(shared, ctx);
+            }
             state::show_tab(shared, tab);
             reveal();
         }

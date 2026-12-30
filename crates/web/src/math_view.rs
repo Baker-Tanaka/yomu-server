@@ -686,6 +686,11 @@ pub fn math(ui: &mut egui::Ui, tex: &str, inline: bool) -> egui::Response {
     };
     let place = |ui: &mut egui::Ui, width: f32| {
         let (rect, response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
+        // 絵で描くので、読み上げには文字にした式を渡す
+        response.widget_info(|| {
+            let said = paper_reader_shared::note::plain_tex(&format!("${tex}$"));
+            egui::WidgetInfo::labeled(egui::Role::Label, true, said)
+        });
         if ui.is_rect_visible(rect) {
             let x = rect.left() + ((width - laid.w) / 2.0).max(0.0);
             let y = if inline {

@@ -246,6 +246,7 @@ fn update() {
 pub fn jump(index: usize) {
     let target = HEADINGS.with(|h| h.borrow().get(index).map(|(el, _)| el.clone()));
     if let Some(el) = target {
+        crate::jump_back::remember();
         el.scroll_into_view();
     }
 }

@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use eframe::egui::{self, RichText};
 use paper_reader_shared::sheaf_body::{QuoteCheck, SheafCell};
 
+use crate::state::SharedRef;
 use crate::theme::{self, Palette};
 
 /// 続けて取りに行くときの間（ミリ秒）。論文のサイトに負担をかけない
@@ -34,7 +35,13 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 }
 
 /// 本文が無くて照らせていない論文があれば取り込み、進み具合を出す（毎フレーム呼ぶ）。
-pub fn show(ui: &mut egui::Ui, p: &Palette, cells: &[SheafCell], title: &dyn Fn(&str) -> String) {
+pub fn show(
+    this: &SharedRef,
+    ui: &mut egui::Ui,
+    p: &Palette,
+    cells: &[SheafCell],
+    title: &dyn Fn(&str) -> String,
+) {
     let mut missing: Vec<&str> = Vec::new();
     for c in cells.iter().filter(|c| c.check == QuoteCheck::NoText) {
         if !missing.contains(&c.paper.as_str()) {
@@ -67,21 +74,20 @@ pub fn show(ui: &mut egui::Ui, p: &Palette, cells: &[SheafCell], title: &dyn Fn(
         });
     }
     if !closed.is_empty() {
-        ui.label(
-            RichText::new(format!(
-                "全文を自動で読み込めない論文が {} 本あります。「論文を読む」で開くと、照らします",
-                closed.len()
-            ))
-            .size(theme::caption())
-            .color(p.weak),
-        )
-        .on_hover_text(
-            closed
-                .iter()
-                .map(|k| title(k))
-                .collect::<Vec<_>>()
-                .join("\n"),
+        let head = format!(
+            "全文を自動で読み込めない論文 {} 本（開くと、引用を照らします）",
+            closed.len()
         );
+        egui::CollapsingHeader::new(RichText::new(head).size(theme::caption()).color(p.weak))
+            .id_salt("quote_closed")
+            .show(ui, |ui| {
+                for key in closed {
+                    if theme::subtle_button(ui, &format!("{} を開く", title(key))).clicked() {
+                        crate::library_view::close(this, ui.ctx());
+                        crate::state::open_by_id(this, ui.ctx(), key);
+                    }
+                }
+            });
     }
 }
 

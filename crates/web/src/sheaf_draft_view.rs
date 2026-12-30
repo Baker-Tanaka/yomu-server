@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 
 use eframe::egui::{self, RichText};
+use paper_reader_shared::agent_run::{LOCAL_AI, RunStart};
 use paper_reader_shared::sheaf::{DraftApply, DraftMark, SheafDetail, SheafInfo};
 use paper_reader_shared::sheaf_body::{
     DraftChange, DraftState, MAX_REQUEST_CHARS, SheafCell, cell_change_id, changes, conflicts,
@@ -11,6 +12,7 @@ use paper_reader_shared::sheaf_body::{
 };
 use paper_reader_shared::sheaf_prompt::{SheafTask, sheaf_prompt};
 
+use crate::state::SharedRef;
 use crate::text_field::TextField;
 use crate::theme::{self, Palette};
 
@@ -66,6 +68,7 @@ pub fn banner(ui: &mut egui::Ui, p: &Palette, s: &DraftState) -> bool {
 
 /// 下書きの画面。閉じるなら true。
 pub fn page(
+    this: &SharedRef,
     ui: &mut egui::Ui,
     p: &Palette,
     info: &SheafInfo,
@@ -137,7 +140,7 @@ pub fn page(
         }
         ui.add_space(8.0);
     }
-    crate::quote_source::show(ui, p, &s.draft.cells, &title);
+    crate::quote_source::show(this, ui, p, &s.draft.cells, &title);
     cells(ui, p, d, s, &all, &mut skip, &clash, &title);
     if !s.draft.skipped.is_empty() {
         egui::CollapsingHeader::new(format!("AI が見送った論文 {}", s.draft.skipped.len()))
@@ -357,6 +360,16 @@ fn cells(
 fn requested(ui: &mut egui::Ui, p: &Palette, info: &SheafInfo, s: &DraftState) {
     theme::card(ui, |ui| {
         ui.label(RichText::new(format!("直しの依頼: {}", s.request)).color(p.text));
+        if s.draft.ai == LOCAL_AI {
+            let busy = crate::agent_runs::is_busy(info.id);
+            if busy {
+                caption(ui, "この Mac の AI が直しています", p.weak);
+            } else if theme::secondary_button(ui, "この Mac の AI に直させる").clicked() {
+                crate::agent_runs::start(ui.ctx(), info.id, RunStart::default());
+                crate::sheaf_view::show_stage();
+            }
+            return;
+        }
         caption(
             ui,
             "AI が返事を待っていれば、このまま直し始めます。待っていなければ、頼む文をコピーして AI に渡してください",
@@ -383,6 +396,7 @@ fn actions(
 ) {
     let ctx = ui.ctx().clone();
     let id = d.id;
+    let local = s.draft.ai == LOCAL_AI;
     let picked = all.iter().filter(|c| !skip.contains(&c.id)).count();
     let (mut asking, mut request) = with(|st| (st.asking, st.request.clone()));
     ui.horizontal_wrapped(|ui| {
@@ -452,6 +466,7 @@ fn actions(
                 id,
                 async move { crate::api::discard_draft(id).await },
                 move |_| {
+                    crate::agent_runs::close_stage();
                     crate::webmcp::decided(id, "discarded", &serde_json::json!({}));
                     crate::sheaf_view::refresh(&ctx2);
                 },
@@ -486,6 +501,11 @@ fn actions(
                                 &serde_json::json!({ "feedback": text }),
                             );
                             crate::sheaf_view::refresh(&ctx2);
+                            // この Mac の AI は待っていないので、ここで直し始める
+                            if local {
+                                crate::agent_runs::start(&ctx2, id, RunStart::default());
+                                crate::sheaf_view::show_stage();
+                            }
                         },
                     );
                     asking = false;
@@ -538,6 +558,7 @@ fn apply(ctx: &egui::Context, d: &SheafDetail, skip: Vec<String>) {
                 text.push_str(&format!("。取り込めなかった論文: {}", r.failed.join("、")));
             }
             crate::sheaf_detail::set_notice(Some(text));
+            crate::agent_runs::close_stage();
             crate::webmcp::decided(
                 id,
                 "applied",

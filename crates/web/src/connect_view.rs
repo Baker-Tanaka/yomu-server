@@ -323,32 +323,25 @@ fn handed_over(ui: &mut egui::Ui, p: &Palette) {
     ui.add_space(28.0);
     say(ui, p, "この画面を開いてから渡したもの");
     ui.add_space(4.0);
-    egui::Grid::new("connect_calls")
-        .num_columns(3)
-        .spacing([18.0, 7.0])
-        .show(ui, |ui| {
-            for c in calls {
-                let (text, color) = if c.running {
-                    ("動いています".to_string(), p.weak)
-                } else if let Some(n) = c.needs {
-                    (
-                        format!("断りました（「{}」なら使えます）", n.label()),
-                        p.warn,
-                    )
-                } else if c.error.is_empty() {
-                    (c.passed.clone(), p.text)
-                } else {
-                    (c.error.clone(), p.error)
-                };
-                let cell = |ui: &mut egui::Ui, t: &str, color| {
-                    ui.label(RichText::new(t).size(theme::caption()).color(color));
-                };
-                cell(ui, &crate::app::format_time(c.at), p.weak);
-                cell(ui, &c.ai, p.text);
-                cell(ui, &text, color);
-                ui.end_row();
-            }
-        });
+    for c in calls {
+        let (text, color) = if c.running {
+            ("動いています".to_string(), p.weak)
+        } else if let Some(n) = c.needs {
+            (
+                format!("断りました（「{}」なら使えます）", n.label()),
+                p.warn,
+            )
+        } else if c.error.is_empty() {
+            (c.passed.clone(), p.text)
+        } else {
+            (c.error.clone(), p.error)
+        };
+        let small = |t: String, color| RichText::new(t).size(theme::caption()).color(color);
+        ui.add_space(3.0);
+        let head = format!("{}　{}", crate::app::format_time(c.at), c.ai);
+        ui.label(small(head, p.weak));
+        ui.add(egui::Label::new(small(text, color)).wrap());
+    }
 }
 
 pub fn page(this: &SharedRef, ui: &mut egui::Ui, p: &Palette) {

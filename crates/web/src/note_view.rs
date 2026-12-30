@@ -47,7 +47,10 @@ thread_local! {
 fn markdown(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, body: &str) {
     ui.push_id(id, |ui| {
         MARKDOWN.with(|c| {
-            CommonMarkViewer::new().show(ui, &mut c.borrow_mut(), body);
+            let body = paper_reader_shared::normalize_math_delimiters(body);
+            CommonMarkViewer::new()
+                .render_math_fn(Some(&crate::math_view::show))
+                .show(ui, &mut c.borrow_mut(), &body);
         });
     });
     ui.ctx().output_mut(|o| {
@@ -179,7 +182,14 @@ pub fn note_box(ui: &mut egui::Ui, p: &Palette, key: &str, eager: bool) {
             .on_hover_text("この論文に自分のメモを書きます。共有すると、ほかの人もここで読めます")
             .clicked()
         {
-            with(key, |e| e.open = !open);
+            with(key, |e| {
+                e.open = !open;
+                // 「メモを書く」と出ているなら、そのまま書き始める
+                if e.open && loaded && mine.is_none() && shared_count == 0 && e.draft.is_none() {
+                    e.draft = Some((String::new(), false));
+                    e.preview = false;
+                }
+            });
         }
         if !open && let Some(m) = &mine {
             let head = note_preview(&m.body, PREVIEW_CHARS);

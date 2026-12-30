@@ -88,6 +88,13 @@ impl Account {
         matches!(self.phase, Phase::LoggedIn(_))
     }
 
+    pub fn user_id(&self) -> Option<i64> {
+        match &self.phase {
+            Phase::LoggedIn(u) => Some(u.id),
+            _ => None,
+        }
+    }
+
     pub fn is_admin(&self) -> bool {
         matches!(&self.phase, Phase::LoggedIn(u) if u.admin)
     }

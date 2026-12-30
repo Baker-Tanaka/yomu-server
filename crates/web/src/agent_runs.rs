@@ -13,6 +13,8 @@ use paper_reader_shared::sheaf_chat::Readiness;
 const LIVE_EVERY: f64 = 0.9;
 /// 外の AI が始めるのを待つ間隔（秒。AI に任せた Sheaf を開いているとき）
 const IDLE_EVERY: f64 = 4.0;
+/// 始まってこの秒数のうちに見たら、頭から動かす
+const JUST_STARTED_SECS: i64 = 15;
 
 #[derive(Default)]
 struct State {
@@ -31,6 +33,8 @@ struct State {
     /// 台の時刻（timeline の上のミリ秒）
     cursor: f64,
     playing: bool,
+    /// 途中から見始めた（はじめの記録は動かさない）
+    late: bool,
 }
 
 thread_local! {
@@ -68,12 +72,18 @@ impl State {
             self.shown = Some(first.id);
             self.cursor = 0.0;
             self.playing = true;
+            // 途中から見たときは、そこまでを飛ばして今の姿から出す
+            self.late = now_secs() - first.started_at > JUST_STARTED_SECS;
         }
         let Some(run) = self.runs.iter().find(|r| Some(r.id) == self.shown) else {
             return;
         };
         if started || run.entries.len() < self.timeline.len() {
             self.timeline = paced(&run.entries);
+            if std::mem::take(&mut self.late) {
+                self.cursor = self.end() + TAIL_MS;
+                self.playing = false;
+            }
             return;
         }
         // 続きは、いまの時刻のあとに足す（先へ進んだ時刻より前に置くと、動きが見えない）
@@ -316,7 +326,7 @@ const TAIL_MS: f64 = 3_000.0;
 /// 隅の知らせに出す文（動いている作業の、いましていること）。
 pub fn headline() -> Option<(i64, String)> {
     with(|s| {
-        let run = s.runs.first().filter(|r| r.live(now_secs()))?;
+        let run = s.runs.first().filter(|r| r.acting(now_secs()))?;
         let now = stage(&run.entries, u32::MAX).now;
         Some((s.sheaf, format!("{}: {now}", run.ai)))
     })

@@ -72,7 +72,12 @@ pub(super) struct LabelCandidate {
 }
 
 /// 題名を大事な順に置き、先に置いたものと重なるものは出さない。読みやすいよう、カードの色の下地を敷く。
-pub(super) fn draw_labels(painter: &egui::Painter, p: &Palette, mut labels: Vec<LabelCandidate>) {
+pub(super) fn draw_labels(
+    painter: &egui::Painter,
+    p: &Palette,
+    mut labels: Vec<LabelCandidate>,
+    dots: &[(Pos2, f32)],
+) {
     let clip = painter.clip_rect();
     // 見えない題名は並べる前に除く（重なりを調べる数を抑える）
     labels.retain(|l| clip.contains(l.at));
@@ -83,6 +88,12 @@ pub(super) fn draw_labels(painter: &egui::Painter, p: &Palette, mut labels: Vec<
         let rect = Align2::CENTER_TOP.anchor_size(l.at, galley.size());
         let padded = rect.expand2(Vec2::new(3.0, 1.0));
         if placed.iter().any(|r| r.intersects(padded)) {
+            continue;
+        }
+        // 触れている・選んだ・保存した論文の題名は、点に重なっても出す
+        let (focused, selected, main, ..) = l.priority;
+        let covers = |(at, r): &(Pos2, f32)| rect.distance_to_pos(*at) < *r;
+        if !(focused || selected || main) && dots.iter().any(covers) {
             continue;
         }
         painter.rect_filled(

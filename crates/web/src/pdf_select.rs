@@ -130,8 +130,10 @@ pub(crate) fn select(
         return;
     }
     // マウスのドラッグで範囲を選ぶ
+    // ドラッグと分かるのは少し動いてからなので、選び始めは押した位置にする
+    let pressed = ui.input(|i| i.pointer.press_origin()).or(pos);
     if resp.drag_started()
-        && let Some((page, x, y)) = pos.and_then(|at| to_page(view, place, at))
+        && let Some((page, x, y)) = pressed.and_then(|at| to_page(view, place, at))
         && let Some(i) = view.glyphs(page).and_then(|g| nearest_glyph(g, x, y))
     {
         view.drag_anchor = Some((page, i));

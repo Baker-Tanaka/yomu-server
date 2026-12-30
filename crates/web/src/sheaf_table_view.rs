@@ -48,7 +48,7 @@ fn caption(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
 pub fn mark_chip(ui: &mut egui::Ui, p: &Palette, c: &SheafCell) {
     let color = if c.confirmed {
         p.ok
-    } else if c.unverified() {
+    } else if c.unverified() || c.quote_problem() {
         p.error
     } else {
         p.accent
@@ -104,7 +104,7 @@ pub fn page(
             let found = info.papers.iter().find(|x| x.key == key);
             found.map_or_else(|| key.to_string(), |x| x.title.clone())
         };
-        crate::quote_source::show(ui, p, &d.body.cells, &title);
+        crate::quote_source::show(this, ui, p, &d.body.cells, &title);
     }
     editor(this, ui, p, info, d, busy);
     let query = crate::list_search::field(ui, p, "sheaf_table", "題名・値で探す");

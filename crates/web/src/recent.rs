@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 pub const MAX_RECENT_WORDS: usize = 10;
 /// 1 語に残す訳の数
 const MEANINGS_PER_WORD: usize = 2;
+/// 利用者ごとに分ける（後ろに利用者の番号を付ける）。分けていなかったころの記録は、だれのものか分からないので消す
 const STORAGE_KEY: &str = "paper-reader.recent-words";
 /// 表示するかの設定を保存するキー
 pub const SHOW_KEY: &str = "paper-reader.show-recent-words";
@@ -26,20 +27,33 @@ pub struct RecentWord {
 #[derive(Debug, Clone, Default)]
 pub struct RecentWords {
     items: VecDeque<RecentWord>,
+    /// だれの記録か（ログインしていなければ None で、何も出さない・残さない）
+    user: Option<i64>,
 }
 
 impl RecentWords {
-    /// localStorage から読む（壊れていたら空から始める）。
-    pub fn load() -> Self {
-        let items = storage()
-            .and_then(|s| s.get_item(STORAGE_KEY).ok().flatten())
+    /// ログイン中の利用者に合わせる（毎フレーム呼んでよい）。変わったら、その人の記録を読む（壊れていたら空から）。
+    pub fn switch(&mut self, user: Option<i64>) {
+        if self.user == user {
+            return;
+        }
+        self.user = user;
+        self.items = storage()
+            .zip(self.key())
+            .and_then(|(s, key)| {
+                let _ = s.remove_item(STORAGE_KEY);
+                s.get_item(&key).ok().flatten()
+            })
             .and_then(|json| serde_json::from_str::<Vec<RecentWord>>(&json).ok())
             .map(|mut v| {
                 v.truncate(MAX_RECENT_WORDS);
                 v.into()
             })
             .unwrap_or_default();
-        Self { items }
+    }
+
+    fn key(&self) -> Option<String> {
+        Some(format!("{STORAGE_KEY}.{}", self.user?))
     }
 
     pub fn items(&self) -> impl Iterator<Item = &RecentWord> + Clone {
@@ -68,18 +82,18 @@ impl RecentWords {
 
     pub fn clear(&mut self) {
         self.items.clear();
-        if let Some(s) = storage() {
-            let _ = s.remove_item(STORAGE_KEY);
+        if let Some((s, key)) = storage().zip(self.key()) {
+            let _ = s.remove_item(&key);
         }
     }
 
     fn save(&self) {
-        let Some(s) = storage() else {
+        let Some((s, key)) = storage().zip(self.key()) else {
             return;
         };
         let items: Vec<&RecentWord> = self.items.iter().collect();
         if let Ok(json) = serde_json::to_string(&items) {
-            let _ = s.set_item(STORAGE_KEY, &json);
+            let _ = s.set_item(&key, &json);
         }
     }
 }

@@ -61,6 +61,7 @@ mod issue_list_view;
 #[cfg(target_arch = "wasm32")]
 mod issue_qr_view;
 mod issue_view;
+mod jump_back;
 #[cfg(target_arch = "wasm32")]
 mod keyboard;
 #[cfg(target_arch = "wasm32")]

@@ -84,6 +84,9 @@ pub async fn index(this: &SharedRef, key: &str, title: &str) -> Result<IndexStat
 /// 本文のその場所へ移る。表示中の文書でなければ、開いてから移る。
 pub fn jump(this: &SharedRef, ctx: &egui::Context, key: &str, loc: u32) {
     if current(this).is_some_and(|(k, _)| k == key) {
+        if !key.starts_with("pdf:") {
+            crate::jump_back::remember();
+        }
         go(key, loc);
         // スマホでは、移った先が見えるようにシートを下げる
         if crate::dom::is_mobile() {

@@ -84,7 +84,15 @@ impl Scene<'_> {
             self.dot_rings(&dot);
             labels.extend(self.label(&dot));
         }
-        draw_labels(self.painter, self.p, labels);
+        // 題名が、ほかの点に重ならないようにする
+        let dots: Vec<(Pos2, f32)> = (1..self.graph.nodes.len())
+            .filter(|&i| self.visible.contains(self.screen[i]))
+            .map(|i| {
+                let d = self.dot(i);
+                (d.at, d.r)
+            })
+            .collect();
+        draw_labels(self.painter, self.p, labels, &dots);
     }
 
     /// 点の見た目を決める。

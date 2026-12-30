@@ -71,6 +71,13 @@ pub fn answer(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, stream: &Stream,
         return;
     }
     ui.add_space(8.0);
+    // 聞いた直後に、答えの頭が見える所まで送る
+    let asked = egui::Id::unique((id, "asked"));
+    let running = stream.phase().running();
+    let was = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<bool>(asked), running));
+    if running && !was {
+        ui.scroll_to_cursor(Some(egui::Align::Center));
+    }
     theme::card(ui, |ui| stream.show(ui, p, id));
     let sources: Vec<AskSource> = serde_json::from_str(&stream.sources()).unwrap_or_default();
     if sources.is_empty() {
@@ -92,7 +99,8 @@ pub fn answer(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, stream: &Stream,
             crate::paper_tools::loc_button(this, ui, p, &s.key, s.loc, &s.quote);
             ui.label(RichText::new(&s.title).size(theme::caption()).color(color));
         });
-        ui.label(RichText::new(&s.quote).size(theme::caption()).color(p.weak));
+        let quote = paper_reader_shared::note::plain_tex(&s.quote);
+        ui.label(RichText::new(quote).size(theme::caption()).color(p.weak));
     }
 }
 

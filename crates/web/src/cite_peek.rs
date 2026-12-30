@@ -249,6 +249,7 @@ fn build(paper: &Element, link: &Element, item: &Element, on_action: Handler) ->
         &actions,
         button(&doc, "", "一覧の位置へ移る", move || {
             close();
+            crate::jump_back::remember();
             target.scroll_into_view();
         })?,
     )?;

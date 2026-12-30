@@ -267,12 +267,15 @@ pub fn set_explain_style(this: &SharedRef, ctx: &egui::Context, style: ExplainSt
     start_explain(this, ctx, false);
 }
 
+/// 自分で止めたときの文（失敗ではないので、エラーの形では出さない）
+pub const STOPPED: &str = "止めました";
+
 /// 進行中の解説を止める（受信済みの部分は残す）。
 pub fn stop_explain(this: &SharedRef) {
     let mut s = this.borrow_mut();
     if s.explain.phase.is_running() {
         s.explain.abort();
-        s.explain.phase = ExplainPhase::Error("中止しました".into());
+        s.explain.phase = ExplainPhase::Error(STOPPED.into());
     }
 }
 

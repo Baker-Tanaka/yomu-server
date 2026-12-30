@@ -170,6 +170,17 @@ fn thumbnail(a: &Attached, height: f32, max_width: f32) -> egui::Image<'static> 
     egui::Image::from_texture(egui::load::SizedTexture::new(a.texture.id(), size * scale))
 }
 
+/// 図の呼び名。図の説明の頭（Figure 2 など）を使い、無ければ並び順で呼ぶ。
+fn figure_name(caption: &str, index: usize) -> String {
+    let head = caption.split([':', '.', '：']).next().unwrap_or("").trim();
+    let numbered = head.chars().count() <= 14 && head.chars().any(|c| c.is_ascii_digit());
+    if numbered {
+        format!("{head}（{} 枚目の画像）", index + 1)
+    } else {
+        format!("{} 枚目の画像", index + 1)
+    }
+}
+
 fn figure_strip(ui: &mut egui::Ui, p: &Palette) {
     let (figures, attached) = with(|s| (s.figures.clone(), s.attached.clone()));
     if figures.is_empty() && attached.is_none() {
@@ -192,7 +203,7 @@ fn figure_strip(ui: &mut egui::Ui, p: &Palette) {
                             .is_some_and(|a| a.figure.image == f.figure.image);
                         let button =
                             egui::Button::image(thumbnail(f, THUMB_HEIGHT, 140.0)).selected(on);
-                        let r = theme::named(ui.add(button), &format!("図 {}", i + 1));
+                        let r = theme::named(ui.add(button), &figure_name(&f.figure.caption, i));
                         if r.on_hover_text(note_preview(&f.figure.caption, 200))
                             .clicked()
                         {

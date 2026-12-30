@@ -459,7 +459,7 @@ fn watch(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, w: &Watch, loading: b
     }
     if w.muted {
         caption(ui, p, "受け取っていません");
-    } else if w.items.is_empty() {
+    } else if w.items.is_empty() && w.last_error.is_empty() {
         caption(ui, p, "この 2 週間に出た論文はありませんでした");
     }
     for i in w.items.iter().take(30) {

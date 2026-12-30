@@ -451,8 +451,22 @@ impl PaperReaderApp {
                 }
                 ExplainPhase::Streaming | ExplainPhase::Done => {}
                 ExplainPhase::Error(msg) => {
-                    notice(ui, p, msg);
-                    if theme::subtle_button(ui, "再試行").clicked() {
+                    let stopped = msg == state::STOPPED;
+                    if stopped {
+                        ui.label(
+                            RichText::new(msg)
+                                .size(crate::theme::caption())
+                                .color(p.weak),
+                        );
+                    } else {
+                        notice(ui, p, msg);
+                    }
+                    let again = if stopped {
+                        "もう一度解説する"
+                    } else {
+                        "再試行"
+                    };
+                    if theme::subtle_button(ui, again).clicked() {
                         state::start_explain(&self.shared, &ctx, false);
                     }
                 }

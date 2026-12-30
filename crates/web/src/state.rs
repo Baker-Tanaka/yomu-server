@@ -28,7 +28,7 @@ use crate::dom::{self, SelectionInfo};
 pub use bookmark::{jump_to_bookmark, place_bookmark, remove_bookmark};
 pub use chat::{Chat, close_chat, open_chat, send_chat, stop_chat};
 pub use explain::{
-    Explain, ExplainPhase, select_tag, set_explain_style, start_explain, stop_explain,
+    Explain, ExplainPhase, STOPPED, select_tag, set_explain_style, start_explain, stop_explain,
 };
 pub use feedback::{
     Feedback, FeedbackStage, IssueList, load_issues, preview_feedback, request_feedback,
@@ -104,6 +104,8 @@ pub enum HealthStatus {
 pub struct Shared {
     pub tab: Tab,
     pub paper: PaperStatus,
+    /// 新しい論文を開くあいだの、前に読んでいた論文
+    pub(super) paper_before: Option<PaperStatus>,
     /// 論文・PDF を開く要求の番号（論文と PDF で共通。追い越された要求の応答は捨てる）
     open_seq: RequestSeq,
     pub selection: Option<SelectionInfo>,
@@ -188,7 +190,7 @@ impl Shared {
     pub fn new() -> Self {
         Self {
             show_kana: dom::load_bool(SHOW_KANA_KEY, true),
-            recent: crate::recent::RecentWords::load(),
+            recent: crate::recent::RecentWords::default(),
             show_recent: dom::load_bool(crate::recent::SHOW_KEY, true),
             show_slash: dom::load_bool(SHOW_SLASH_KEY, true),
             auto_explain: dom::load_string(AUTO_EXPLAIN_KEY)

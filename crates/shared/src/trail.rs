@@ -64,6 +64,13 @@ impl Trail {
     }
 
     /// 木の `idx` の論文へ移る準備をする（開く論文の ID を返す）。
+    /// 題名が変わったとき。
+    pub fn rename(&mut self, id: &str, title: &str) {
+        for n in self.nodes.iter_mut().filter(|n| n.id == id) {
+            n.title = title.to_string();
+        }
+    }
+
     pub fn jump_to(&mut self, idx: usize) -> Option<&str> {
         let node = self.nodes.get(idx)?;
         self.pending = Some(idx);

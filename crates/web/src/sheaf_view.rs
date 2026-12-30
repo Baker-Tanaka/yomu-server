@@ -141,6 +141,11 @@ pub fn mark_changed(ctx: &egui::Context) {
     refresh(ctx);
 }
 
+/// 下書きの画面を閉じて、作業台を見せる。
+pub fn show_stage() {
+    with(|s| s.drafting = false);
+}
+
 /// Sheaf の画面を開く（下書きがあれば、下書きから）。0 なら一覧のまま。
 pub fn open(id: i64) {
     if id > 0 {
@@ -420,6 +425,12 @@ fn detail(
     let ctx = ui.ctx().clone();
     let snap = crate::sheaf_detail::get(&ctx, sheaf.id);
     let busy = busy || snap.busy;
+    let name = RichText::new(&sheaf.name)
+        .size(theme::title())
+        .strong()
+        .color(p.strong);
+    // 狭い画面では、長い名前がボタンの下へ回り込まないように、次の行に置く
+    let narrow = theme::is_mobile();
     ui.horizontal_wrapped(|ui| {
         if theme::subtle_button(ui, "← Sheaf の一覧").clicked() {
             with(|s| {
@@ -429,12 +440,9 @@ fn detail(
             });
             crate::sheaf_detail::set_notice(None);
         }
-        ui.label(
-            RichText::new(&sheaf.name)
-                .size(theme::title())
-                .strong()
-                .color(p.strong),
-        );
+        if !narrow {
+            ui.label(name.clone());
+        }
         if !sheaf.mine {
             let who = format!("\u{E4D6} {} さんの Sheaf（読むだけ）", sheaf.owner);
             theme::chip(ui, &who, p.accent, p.accent_soft);
@@ -443,6 +451,10 @@ fn detail(
             ui.spinner();
         }
     });
+    if narrow {
+        ui.add(egui::Label::new(name).wrap());
+        ui.add_space(4.0);
+    }
     if let Some(e) = &snap.error {
         crate::app::notice(ui, p, e);
         if theme::subtle_button(ui, "読み直す").clicked() {
@@ -466,7 +478,7 @@ fn detail(
     }
     if let Some(draft) = &d.draft {
         if with(|s| s.drafting) {
-            if crate::sheaf_draft_view::page(ui, p, sheaf, &d, draft, busy) {
+            if crate::sheaf_draft_view::page(this, ui, p, sheaf, &d, draft, busy) {
                 with(|s| s.drafting = false);
             }
             return;

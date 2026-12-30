@@ -1998,9 +1998,13 @@ fn search_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
                 .any(|(_, st)| matches!(st, QueryState::Waiting | QueryState::Running));
         if !searching && l.search_error.is_none() {
             ui.label(
-                RichText::new(
-                    "見つかりませんでした。言い方を変えるか、探す先を「全分野」にしてみてください。",
-                )
+                RichText::new(if paper_reader_shared::biblio::clean_doi(&l.prompt).is_some() {
+                    "この DOI の論文は見つかりませんでした。番号が合っているかを確かめてください。"
+                } else if l.source == SearchSource::Arxiv {
+                    "見つかりませんでした。言い方を変えるか、探す先を「全分野」にしてみてください。"
+                } else {
+                    "見つかりませんでした。言い方を変えてみてください。"
+                })
                 .color(p.text),
             );
         }
@@ -2020,7 +2024,15 @@ fn search_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
                 .strong()
                 .color(p.strong),
         );
-        if investigate_button(ui, running) {
+        let left = l
+            .hits
+            .iter()
+            .filter(|h| {
+                !l.investigations
+                    .contains_key(&inv_key(SEARCH_SCOPE, &h.item.id))
+            })
+            .count();
+        if investigate_button(ui, running, left) {
             actions.push(Action::InvestigateTop(SEARCH_SCOPE.to_string()));
         }
         if any_investigated {
@@ -2072,7 +2084,8 @@ fn search_view(this: &SharedRef, ui: &mut egui::Ui, p: &Palette, actions: &mut V
     }
 }
 
-fn investigate_button(ui: &mut egui::Ui, running: bool) -> bool {
+/// `left` は、まだ読んでいない論文の数。
+fn investigate_button(ui: &mut egui::Ui, running: bool, left: usize) -> bool {
     // LLM をオフにしていれば（#88）出さない
     if !search_llm_on() {
         return false;
@@ -2082,7 +2095,16 @@ fn investigate_button(ui: &mut egui::Ui, running: bool) -> bool {
         ui.label(RichText::new("AI が読んでいます…").size(crate::theme::body()));
         return false;
     }
-    theme::subtle_button(ui, &format!("\u{E79E} AI が上位 {INVESTIGATE_BATCH} 件を読む"))
+    let n = left.min(INVESTIGATE_BATCH);
+    if n == 0 {
+        return false;
+    }
+    let label = if left > n {
+        format!("\u{E79E} AI が上位 {n} 件を読む")
+    } else {
+        format!("\u{E79E} AI が {n} 件を読む")
+    };
+    theme::subtle_button(ui, &label)
         .on_hover_text("LLM が論文の概要（abstract）を読み、関連度（★）・要点・関連の理由をまとめます。押すたびに次の論文を読みます")
         .clicked()
 }
@@ -2534,7 +2556,7 @@ pub(crate) fn tree_node_card(
             .suggestions
             .iter()
             .any(|sg| sg.parent_id == id && sg.investigation.is_none());
-        if pending && investigate_button(ui, l.investigating.contains(id)) {
+        if pending && investigate_button(ui, l.investigating.contains(id), INVESTIGATE_BATCH) {
             actions.push(Action::InvestigateTop(id.to_string()));
         }
     });

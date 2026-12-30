@@ -137,6 +137,22 @@ fn usable(paper: &str, asked: &[SheafColumn], answers: Vec<Answer>) -> Vec<Sheaf
     out
 }
 
+/// 直しの依頼に名前の出てくる列。
+fn named(columns: &[SheafColumn], request: &str) -> HashSet<String> {
+    let flat = |s: &str| s.split_whitespace().collect::<String>().to_lowercase();
+    let request = flat(request);
+    columns
+        .iter()
+        .filter(|c| request.contains(&flat(&c.name)))
+        .map(|c| c.name.clone())
+        .collect()
+}
+
+/// この列を触ってよいか。依頼に列の名前があれば、その列と、新しく足す列だけにする（小さい LLM は、頼まれていない所も直しがちなため）。
+fn allowed(only: &HashSet<String>, columns: &[SheafColumn], name: &str) -> bool {
+    only.is_empty() || only.contains(name) || !columns.iter().any(|c| c.name == name)
+}
+
 /// 直しの答えのうち、値の変わったマス。根拠の引用は前のものを残す。空の値は、マスを取り下げる。
 fn rewritten(old: &[SheafCell], answers: Vec<Answer>) -> Vec<SheafCell> {
     let mut out: Vec<SheafCell> = Vec::new();
@@ -383,7 +399,10 @@ impl Work {
             json!({ "columns": list_of(json!({ "name": { "type": "string" }, "hint": { "type": "string" } })) }),
         );
         let mut again: Columns = self.ask(&prompt, format).await?;
-        again.columns.retain(|c| !c.name.trim().is_empty());
+        let only = named(&columns, request);
+        again
+            .columns
+            .retain(|c| !c.name.trim().is_empty() && allowed(&only, &columns, c.name.trim()));
         again.columns.truncate(NEW_COLUMNS);
         let mut vectors = Vec::new();
         for c in &again.columns {
@@ -427,9 +446,10 @@ impl Work {
             );
             let answers: Cells = self.ask(&prompt, format).await?;
             for c in rewritten(&old, answers.cells) {
-                if !cells
-                    .iter()
-                    .any(|x| x.paper == c.paper && x.column == c.column)
+                if allowed(&only, &columns, &c.column)
+                    && !cells
+                        .iter()
+                        .any(|x| x.paper == c.paper && x.column == c.column)
                 {
                     cells.push(c);
                 }
@@ -680,5 +700,21 @@ mod tests {
         );
         // 消すように頼まれたマスは、空にして取り下げる
         assert_eq!(rewritten(&old, vec![answer("方式", "", "")])[0].value, "");
+    }
+
+    #[test]
+    fn a_revision_touches_only_the_columns_it_names() {
+        let columns = [col("学習の時間"), col("モデルの種類")];
+        let names = |r| -> Vec<String> { named(&columns, r).into_iter().collect() };
+        assert_eq!(names("学習の時間の列は、数値と単位だけに"), ["学習の時間"]);
+        // 列を挙げていなければ、しぼらない
+        assert!(names("全体に短くして").is_empty());
+        let only = HashSet::from(["学習の時間".to_string()]);
+        assert!(
+            allowed(&only, &columns, "学習の時間") && !allowed(&only, &columns, "モデルの種類")
+        );
+        // 新しく足す列は、いつでもよい
+        assert!(allowed(&only, &columns, "実機"));
+        assert!(allowed(&HashSet::new(), &columns, "モデルの種類"));
     }
 }

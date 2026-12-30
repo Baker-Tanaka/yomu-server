@@ -59,7 +59,7 @@ impl SettingsPage {
             Self::Display => "スラッシュリーディング・読み・単語のメモ・起動時の画面",
             Self::Knowledge => "解説から整理した用語と要点",
             Self::Issue => "GitHub・GitLab のアカウントと Issue の送り先",
-            Self::Members => "メンバー・グループ・ダッシュボード・バックアップ",
+            Self::Members => "メンバー・グループ（アドミンは、記録とバックアップも）",
             Self::Experimental => "端末の GPU で LLM を動かす",
             Self::About => "版・コマンドパレット",
         }

@@ -102,7 +102,7 @@ pub fn show(ctx: &egui::Context, p: &Palette) {
         ui.label(RichText::new(&title).size(crate::theme::caption()).color(p.text));
         ui.label(
             RichText::new(
-                "受け取る側の Yomu の「論文」タブの「\u{E10E} QR で論文を開く」で、この QR を読んでください。論文の ID・題名と、あなたのタグ・メモが渡ります（同じ QR を何度読んでも大丈夫です）。",
+                "受け取る側の Yomu の論文ライブラリの「論文を探す」にある「\u{E10E} QR で論文を受け取る」で、この QR を読んでください。論文の ID・題名と、あなたのタグ・メモが渡ります（同じ QR を何度読んでも大丈夫です）。",
             )
             .size(crate::theme::caption())
             .color(p.weak),

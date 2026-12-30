@@ -298,7 +298,8 @@ pub fn plain_tex(s: &str) -> String {
         ("theta", "θ"),
         ("pi", "π"),
     ];
-    let paired = s.matches('$').count() >= 2 && s.matches('$').count() % 2 == 0;
+    let signs = s.matches('$').count();
+    let paired = signs >= 2 && signs.is_multiple_of(2);
     if !paired && !s.contains('\\') {
         return s.to_string();
     }

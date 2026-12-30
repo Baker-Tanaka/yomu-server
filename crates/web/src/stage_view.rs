@@ -98,6 +98,9 @@ fn head(
 ) -> bool {
     let mut review = false;
     let (done, all) = now.progress();
+    // 狭い画面では、名前と本数に重なるので、ボタンを文の下に置く
+    let narrow = ui.available_width() < WIDE;
+    let ready = draft.is_some() && !scene.playing && !scene.live;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 14.0;
         ui.label(
@@ -128,23 +131,31 @@ fn head(
             if theme::quiet_button(ui, "閉じる").clicked() {
                 crate::agent_runs::close_stage();
             }
-            if draft.is_some() && !scene.playing {
+            if ready && !narrow {
                 review = theme::primary_button(ui, "下書きを確かめる", true).clicked();
             }
         });
     });
     let summary = draft
-        .filter(|_| now.ended && !scene.live)
+        .filter(|_| now.ready && !scene.live)
         .map(|d| d.draft.summary.as_str())
         .filter(|s| !s.is_empty());
     ui.add(
         egui::Label::new(
-            RichText::new(summary.unwrap_or(&now.now))
-                .size(theme::body())
-                .color(p.text),
+            RichText::new(if now.ready && draft.is_none() {
+                "この回の下書きは、もう片づいています"
+            } else {
+                summary.unwrap_or(&now.now)
+            })
+            .size(theme::body())
+            .color(p.text),
         )
         .wrap(),
     );
+    if ready && narrow {
+        ui.add_space(4.0);
+        review = theme::primary_button(ui, "下書きを確かめる", true).clicked();
+    }
     review
 }
 
@@ -284,7 +295,16 @@ fn sheet(ui: &mut egui::Ui, p: &Palette, scene: &Scene, now: &Stage) {
         .map_or(10.0, |g| (g.size().y + 34.0).max(TIE_HEIGHT + 12.0));
     let size = Vec2::new(avail.width(), table_bottom - top + below);
     let (rect, area) = ui.allocate_exact_size(size, Sense::hover());
-    let label = format!("{}。{text}", now.now);
+    // 読み上げでは、表を 1 つの長い文にしない（中身は「比較表」で 1 マスずつ読める）
+    let (done, all) = now.progress();
+    let label = if concluded {
+        format!("結論の下書き: {text}")
+    } else {
+        format!(
+            "論文 {all} 本のうち {done} 本を読みました。値 {} 個",
+            now.cells.len()
+        )
+    };
     area.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
     let painter = ui.painter_at(rect.expand(4.0));
 

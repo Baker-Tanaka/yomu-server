@@ -205,6 +205,8 @@ pub struct SheafDraft {
     pub papers: Vec<DraftPaper>,
     pub skipped: Vec<SkippedPaper>,
     pub lineage: Option<SheafLineage>,
+    /// 論文グラフ（反映すると新しいツリーになる）
+    pub graph: Option<crate::sheaf_graph::SheafGraph>,
 }
 
 /// 前の案。

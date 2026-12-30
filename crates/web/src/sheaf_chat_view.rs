@@ -115,7 +115,7 @@ fn read_next(ctx: &egui::Context, id: i64, docs: &[ChatDoc]) {
     with(|s| s.reading = Some(doc.title.clone()));
     let ctx = ctx.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        let r = read(&doc).await;
+        let r = read_body(&doc.key, &doc.title).await;
         let current = with(|s| {
             if s.id != id {
                 return false;
@@ -138,12 +138,13 @@ fn read_next(ctx: &egui::Context, id: i64, docs: &[ChatDoc]) {
     });
 }
 
-async fn read(doc: &ChatDoc) -> Result<(), String> {
-    let paper = crate::api::fetch_paper_body(&doc.key).await?;
+/// 論文の本文を取ってきて、質問・照合に使えるように取り込む。
+pub async fn read_body(key: &str, title: &str) -> Result<(), String> {
+    let paper = crate::api::fetch_paper_body(key).await?;
     let passages = crate::dom::passages_of_html(&paper.html).ok_or("本文を読めません")?;
     crate::api::put_passages(&PassagesPut {
-        key: doc.key.clone(),
-        title: doc.title.clone(),
+        key: key.to_string(),
+        title: title.to_string(),
         passages,
     })
     .await?;

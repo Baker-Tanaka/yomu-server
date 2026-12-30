@@ -53,6 +53,11 @@ pub enum RunEvent {
     Conclusion {
         text: String,
     },
+    /// 系統図・論文グラフを書いた
+    Chart {
+        what: String,
+        title: String,
+    },
     /// ほかの処理が終わるのを待っている
     Waiting,
     /// 仕上がって、利用者の確認を待っている
@@ -113,6 +118,10 @@ impl RunEvent {
             // 見出しと本文を分けられるように、改行を残す
             Self::Conclusion { text } => Self::Conclusion {
                 text: clip_lines(text),
+            },
+            Self::Chart { what, title } => Self::Chart {
+                what: clip(what),
+                title: clip(title),
             },
             Self::Failed { message } => Self::Failed {
                 message: clip(message),
@@ -422,6 +431,10 @@ impl Stage {
                 self.conclusion = text.clone();
                 self.conclusion_at = at;
                 self.now = "結論の下書きを書きました".into();
+            }
+            RunEvent::Chart { what, title } => {
+                self.close_reading();
+                self.now = format!("{what}「{title}」を書きました");
             }
             RunEvent::Waiting => self.now = "ほかの処理が終わるのを待っています".into(),
             RunEvent::Ready => {

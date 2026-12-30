@@ -59,7 +59,9 @@ pub fn mark_chip(ui: &mut egui::Ui, p: &Palette, c: &SheafCell) {
         }
         QuoteCheck::NumbersDiffer => "引用は本文にありますが、値の数字が引用に出てきません",
         QuoteCheck::Missing => "引用が、手元の本文に見つかりません",
-        QuoteCheck::NoText => "この論文の本文が手元に無いので、照らせません（開くと取り込みます）",
+        QuoteCheck::NoText => {
+            "この論文の本文が手元に無いので、照らせません（取り込むと、自動で照らします）"
+        }
         QuoteCheck::NoQuote => "根拠の引用がありません",
     });
 }
@@ -96,6 +98,13 @@ pub fn page(
             ),
             p.error,
         );
+    }
+    if edit {
+        let title = |key: &str| {
+            let found = info.papers.iter().find(|x| x.key == key);
+            found.map_or_else(|| key.to_string(), |x| x.title.clone())
+        };
+        crate::quote_source::show(ui, p, &d.body.cells, &title);
     }
     editor(this, ui, p, info, d, busy);
     let query = crate::list_search::field(ui, p, "sheaf_table", "題名・値で探す");

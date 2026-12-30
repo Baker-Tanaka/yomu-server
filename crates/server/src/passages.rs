@@ -320,7 +320,7 @@ pub async fn put_passages(
     if req.key.starts_with("pdf:") {
         crate::biblio::valid_node_id(&state.db, user.id, &req.key).await?;
     }
-    replace(&state.db, user.id, &req).await?;
+    store(&state.db, user.id, &req).await?;
     let now = index_state(&state.db, user.id, &req.key).await?;
     if now.embedded < now.passages && !state.config.embed_model.is_empty() {
         let (state, key) = (state.clone(), req.key.clone());
@@ -331,6 +331,16 @@ pub async fn put_passages(
         });
     }
     Ok(Json(now))
+}
+
+/// 本文の段落を保存し、この論文の引用を照らし直す。
+pub async fn store(pool: &SqlitePool, user_id: i64, req: &PassagesPut) -> AppResult<()> {
+    replace(pool, user_id, req).await?;
+    // 照らし直せなくても、本文は使える
+    if let Err(e) = crate::sheaf_draft::recheck(pool, user_id, &req.key).await {
+        tracing::warn!(error = %e, "failed to check the quotes again");
+    }
+    Ok(())
 }
 
 /// 本文から作ったもの（要点など）を見せてよいか。PDF は、持っていて期限内のものだけ。

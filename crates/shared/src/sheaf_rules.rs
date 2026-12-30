@@ -115,6 +115,9 @@ pub fn changes(now: &SheafBody, draft: &SheafDraft) -> Vec<DraftChange> {
     if let Some(l) = &draft.lineage {
         push("lineage".into(), "系統図", "", &l.title);
     }
+    if let Some(g) = &draft.graph {
+        push("graph".into(), "論文グラフ", "", &g.name);
+    }
     out
 }
 

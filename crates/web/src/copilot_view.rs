@@ -204,8 +204,9 @@ pub fn show(ctx: &egui::Context, p: &Palette) {
         );
         ui.add_space(12.0);
         let options: Vec<(SheafTask, &str)> =
-            [SheafTask::Research, SheafTask::Update, SheafTask::Table]
+            SheafTask::ALL
                 .into_iter()
+                .filter(|t| *t != SheafTask::Revise)
                 .map(|t| (t, t.label()))
                 .collect();
         theme::segmented(ui, &mut ask.task, &options);

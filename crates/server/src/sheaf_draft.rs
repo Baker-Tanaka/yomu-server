@@ -12,6 +12,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use paper_reader_shared::agent::{ResearchPaper, ResearchStart, SkippedPaper, UndoResult};
 use paper_reader_shared::ai_import::{ImportManifest, MAX_IMPORT_PAPERS, check_manifest};
+use paper_reader_shared::library::{MAX_LIBRARY_NODES, MAX_TREE_NAME_CHARS};
 use paper_reader_shared::lineage_gen::{
     GeneratedLineage, GeneratedLink, GeneratedPaper, MAX_GENERATE_PAPERS, SourcePaper,
     chart_from_generated, paper_key, to_xml,
@@ -21,9 +22,10 @@ use paper_reader_shared::sheaf::{
     MAX_SHEAF_PAPERS, SheafDetail,
 };
 use paper_reader_shared::sheaf_body::{
-    self, DraftState, MAX_REQUEST_CHARS, SheafBody, SheafDraft, SheafLineage, clean_body,
-    conflicts, paper_change_id, revert,
+    self, DraftState, MAX_REQUEST_CHARS, SheafBody, SheafCell, SheafDraft, SheafLineage,
+    clean_body, conflicts, paper_change_id, revert,
 };
+use paper_reader_shared::sheaf_graph::{self, GraphNode, GraphPlan, SheafGraph};
 use sqlx::SqlitePool;
 
 use crate::AppState;
@@ -89,6 +91,75 @@ async fn store_draft(pool: &SqlitePool, user_id: i64, id: i64, s: &DraftState) -
     .bind(json)
     .fetch_one(pool)
     .await?)
+}
+
+/// 本文が手元に入った論文の引用を、比較表と下書きで照らし直す。
+/// 値は変わらないので、版（`rev`・`seq`）は進めない（見ている画面を「変わった」と断らない）。
+pub async fn recheck(pool: &SqlitePool, user_id: i64, key: &str) -> AppResult<()> {
+    let ids: Vec<i64> =
+        sqlx::query_scalar("SELECT sheaf_id FROM sheaf_papers WHERE user_id = ? AND item_key = ?")
+            .bind(user_id)
+            .bind(key)
+            .fetch_all(pool)
+            .await?;
+    for id in ids {
+        let (mut body, rev) = load_body(pool, id).await?;
+        if !check_paper(pool, user_id, &mut body.cells, key).await? {
+            continue;
+        }
+        let json = serde_json::to_string(&body).map_err(|e| AppError::Internal(e.into()))?;
+        // そのあいだに利用者が直していたら、そちらを残す（保存のときに照らしてある）
+        sqlx::query("UPDATE sheaves SET body = ? WHERE id = ? AND user_id = ? AND rev = ?")
+            .bind(json)
+            .bind(id)
+            .bind(user_id)
+            .bind(rev)
+            .execute(pool)
+            .await?;
+    }
+    // 社外秘の本文は、AI の下書きの照合には使わない
+    if crate::agent::hidden(pool, user_id).await?.contains(key) {
+        return Ok(());
+    }
+    let drafts: Vec<(i64, i64, String)> =
+        sqlx::query_as("SELECT sheaf_id, seq, json FROM sheaf_drafts WHERE user_id = ?")
+            .bind(user_id)
+            .fetch_all(pool)
+            .await?;
+    for (id, seq, json) in drafts.into_iter().filter(|d| d.2.contains(key)) {
+        let mut s: DraftState =
+            serde_json::from_str(&json).map_err(|e| AppError::Internal(e.into()))?;
+        if !check_paper(pool, user_id, &mut s.draft.cells, key).await? {
+            continue;
+        }
+        let json = serde_json::to_string(&s).map_err(|e| AppError::Internal(e.into()))?;
+        sqlx::query(
+            "UPDATE sheaf_drafts SET json = ? WHERE sheaf_id = ? AND user_id = ? AND seq = ?",
+        )
+        .bind(json)
+        .bind(id)
+        .bind(user_id)
+        .bind(seq)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+/// 1 つの論文のマスだけを照らす。結果が変わったら true。
+async fn check_paper(
+    pool: &SqlitePool,
+    user_id: i64,
+    cells: &mut [SheafCell],
+    key: &str,
+) -> AppResult<bool> {
+    let mut changed = false;
+    for c in cells.iter_mut().filter(|c| c.paper == key) {
+        let before = c.check;
+        check_cells(pool, user_id, std::slice::from_mut(c), &HashSet::new()).await?;
+        changed |= c.check != before;
+    }
+    Ok(changed)
 }
 
 async fn owned(pool: &SqlitePool, user: &CurrentUser, id: i64) -> AppResult<()> {
@@ -181,7 +252,16 @@ async fn write_with(
         &mut rejected,
     )
     .await?;
-    check(pool, id, &body, &mut state.draft, &mut rejected).await?;
+    check(
+        pool,
+        user.id,
+        hidden,
+        id,
+        &body,
+        &mut state.draft,
+        &mut rejected,
+    )
+    .await?;
     let seq = store_draft(pool, user.id, id, &state).await?;
     Ok(Written {
         name,
@@ -208,6 +288,7 @@ async fn merge(
     draft.conclusion = new.conclusion.or(draft.conclusion.take());
     draft.open_points = new.open_points.or(draft.open_points.take());
     draft.lineage = new.lineage.or(draft.lineage.take());
+    draft.graph = new.graph.map(clean_graph).or(draft.graph.take());
     let (body, _) = load_body(pool, id).await?;
     for c in new.columns {
         if body.columns.iter().any(|x| x.name == c.name) {
@@ -297,6 +378,8 @@ async fn merge(
 /// 反映できる形か（長さ・列の数・系統図）。だめなものを保存しない。
 async fn check(
     pool: &SqlitePool,
+    user_id: i64,
+    hidden: &HashSet<String>,
     id: i64,
     body: &SheafBody,
     draft: &mut SheafDraft,
@@ -321,6 +404,32 @@ async fn check(
         rejected.push(format!("系統図: {e}"));
         draft.lineage = None;
     }
+    if let Some(g) = draft.graph.take() {
+        let usable: HashSet<String> = keys
+            .iter()
+            .filter(|k| !hidden.contains(*k))
+            .cloned()
+            .collect();
+        match graph_plan(pool, user_id, &g, &usable).await? {
+            Ok(p) => {
+                for k in &p.unknown {
+                    rejected.push(format!(
+                        "論文グラフの {k}: この Sheaf にも下書きにも無い論文です"
+                    ));
+                }
+                for k in &p.elsewhere {
+                    rejected.push(format!(
+                        "論文グラフの {k}: もうほかのツリーにあるので、新しいツリーには入れません"
+                    ));
+                }
+                draft.graph = Some(SheafGraph {
+                    name: g.name,
+                    papers: p.nodes,
+                });
+            }
+            Err(e) => rejected.push(format!("論文グラフ: {e}")),
+        }
+    }
     Ok(())
 }
 
@@ -335,6 +444,60 @@ pub(crate) fn key_of(id: &str) -> String {
     .key()
 }
 
+/// 論文の指し方と名前をそろえる。
+fn clean_graph(g: SheafGraph) -> SheafGraph {
+    let name = paper_reader_shared::normalize_whitespace(&g.name);
+    let name: String = name.chars().take(MAX_TREE_NAME_CHARS).collect();
+    let key = |id: &str| {
+        if id.trim().is_empty() {
+            String::new()
+        } else {
+            key_of(id)
+        }
+    };
+    SheafGraph {
+        name: if name.is_empty() {
+            "AI の論文グラフ".into()
+        } else {
+            name
+        },
+        papers: g
+            .papers
+            .iter()
+            .take(MAX_LIBRARY_NODES)
+            .map(|n| GraphNode {
+                id: key(&n.id),
+                parent: key(&n.parent),
+            })
+            .filter(|n| !n.id.is_empty())
+            .collect(),
+    }
+}
+
+/// 論文グラフの下書きから、新しいツリーに入れるものを決める。`usable` は使ってよい論文。
+async fn graph_plan(
+    pool: &SqlitePool,
+    user_id: i64,
+    g: &SheafGraph,
+    usable: &HashSet<String>,
+) -> AppResult<Result<GraphPlan, String>> {
+    let taken: HashSet<String> = crate::library::list_nodes(pool, user_id)
+        .await?
+        .into_iter()
+        .map(|n| n.paper_id)
+        .collect();
+    let made = sheaf_graph::plan(g, usable, &taken);
+    if made
+        .as_ref()
+        .is_ok_and(|p| taken.len() + p.nodes.len() > MAX_LIBRARY_NODES)
+    {
+        return Ok(Err(format!(
+            "論文グラフに入れられるのは、ツリー全部で {MAX_LIBRARY_NODES} 件までです"
+        )));
+    }
+    Ok(made)
+}
+
 /// 系統図の下書きを XML にする。題名・著者は、Sheaf と下書きの論文から取る。
 async fn lineage_xml(
     pool: &SqlitePool,
@@ -342,18 +505,7 @@ async fn lineage_xml(
     draft: &SheafDraft,
     l: &SheafLineage,
 ) -> AppResult<Result<String, String>> {
-    let rows: Vec<(String, String, String)> =
-        sqlx::query_as("SELECT item_key, title, authors FROM sheaf_papers WHERE sheaf_id = ?")
-            .bind(id)
-            .fetch_all(pool)
-            .await?;
-    let mut known: HashMap<String, (String, Vec<String>)> = rows
-        .into_iter()
-        .map(|(k, t, a)| (k, (t, serde_json::from_str(&a).unwrap_or_default())))
-        .collect();
-    for p in &draft.papers {
-        known.insert(p.key(), (p.paper.title.clone(), p.paper.authors.clone()));
-    }
+    let mut known = known_papers(pool, id, draft).await?;
     let mut papers = Vec::new();
     let mut nodes = Vec::new();
     for n in &l.papers {
@@ -522,6 +674,14 @@ pub async fn apply_draft(
         ),
         None => None,
     };
+    let graph = draft.graph.as_ref().filter(|_| !skip.contains("graph"));
+    if let Some(g) = graph {
+        // 論文を取り込む前に、作れることを確かめる
+        graph_plan(pool, user.id, g, &keys)
+            .await?
+            .map_err(AppError::BadRequest)?;
+        crate::trees::check_room(pool, user.id).await?;
+    }
     let name: String = sqlx::query_scalar("SELECT name FROM sheaves WHERE id = ?")
         .bind(id)
         .fetch_one(pool)
@@ -572,6 +732,17 @@ pub async fn apply_draft(
         Some(x) => Some(crate::lineage::create_chart(pool, user.id, &x).await?.id),
         None => None,
     };
+    let tree = match graph {
+        // 取り込めなかった論文は入れない
+        Some(g) => match graph_plan(pool, user.id, g, &keys).await? {
+            Ok(p) => Some(make_tree(pool, user.id, id, draft, &g.name, p.nodes).await?),
+            Err(e) => {
+                out.failed.push(format!("論文グラフ: {e}"));
+                None
+            }
+        },
+        None => None,
+    };
     let after =
         clean_body(&sheaf_body::apply(&body, draft, &skip, &keys)).map_err(AppError::BadRequest)?;
     let json = |v: &SheafBody| serde_json::to_string(v).map_err(|e| AppError::Internal(e.into()));
@@ -601,11 +772,22 @@ pub async fn apply_draft(
             .execute(&mut *tx)
             .await?;
     }
+    if let Some((t, _)) = &tree {
+        sqlx::query("INSERT OR IGNORE INTO sheaf_items (sheaf_id, user_id, kind, ref_id) VALUES (?, ?, 'tree', ?)")
+            .bind(id)
+            .bind(user.id)
+            .bind(t)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let (tree_id, tree_json) = tree.unwrap_or_default();
     sqlx::query(
-        "UPDATE researches SET sheaf_id = ?, lineage_id = ?, before_json = ?, after_json = ?, linked = ? WHERE id = ?",
+        "UPDATE researches SET sheaf_id = ?, lineage_id = ?, tree_id = ?, tree_json = ?, before_json = ?, after_json = ?, linked = ? WHERE id = ?",
     )
     .bind(id)
     .bind(lineage.unwrap_or(0))
+    .bind(tree_id)
+    .bind(tree_json)
     .bind(json(&body)?)
     .bind(json(&after)?)
     .bind(serde_json::to_string(&linked_keys).map_err(|e| AppError::Internal(e.into()))?)
@@ -618,6 +800,61 @@ pub async fn apply_draft(
         .await?;
     tx.commit().await?;
     Ok(out)
+}
+
+/// 新しいツリーを作る。番号と、作ったときの形（戻すときに、手が入っていないかを確かめる）を返す。
+async fn make_tree(
+    pool: &SqlitePool,
+    user_id: i64,
+    sheaf: i64,
+    draft: &SheafDraft,
+    name: &str,
+    nodes: Vec<GraphNode>,
+) -> AppResult<(i64, String)> {
+    let known = known_papers(pool, sheaf, draft).await?;
+    let papers: Vec<crate::trees::NewNode> = nodes
+        .iter()
+        .map(|n| {
+            let (title, authors) = known.get(&n.id).cloned().unwrap_or_default();
+            crate::trees::NewNode {
+                title: if title.is_empty() {
+                    n.id.clone()
+                } else {
+                    title
+                },
+                authors,
+                node: n.clone(),
+            }
+        })
+        .collect();
+    let (id, name) = crate::trees::create_with(pool, user_id, name, &papers).await?;
+    let made = SheafGraph {
+        name,
+        papers: nodes,
+    };
+    let json = serde_json::to_string(&made).map_err(|e| AppError::Internal(e.into()))?;
+    Ok((id, json))
+}
+
+/// Sheaf と下書きの論文の、題名と著者。
+async fn known_papers(
+    pool: &SqlitePool,
+    id: i64,
+    draft: &SheafDraft,
+) -> AppResult<HashMap<String, (String, Vec<String>)>> {
+    let rows: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT item_key, title, authors FROM sheaf_papers WHERE sheaf_id = ?")
+            .bind(id)
+            .fetch_all(pool)
+            .await?;
+    let mut known: HashMap<String, (String, Vec<String>)> = rows
+        .into_iter()
+        .map(|(k, t, a)| (k, (t, serde_json::from_str(&a).unwrap_or_default())))
+        .collect();
+    for p in &draft.papers {
+        known.insert(p.key(), (p.paper.title.clone(), p.paper.authors.clone()));
+    }
+    Ok(known)
 }
 
 /// 反映を 1 回分戻す。そのあと手を入れた所は残す。

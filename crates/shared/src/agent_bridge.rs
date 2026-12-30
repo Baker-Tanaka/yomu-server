@@ -10,6 +10,7 @@ use crate::sheaf::AgentDraftPut;
 use crate::sheaf_body::{
     DraftPaper, LineageNode, SheafCell, SheafColumn, SheafDraft, SheafLineage,
 };
+use crate::sheaf_graph::{GraphNode, SheafGraph};
 
 pub const ADD_PAPERS: &str = "yomu_add_papers";
 /// 1 回に渡せる論文の数
@@ -143,7 +144,7 @@ pub fn tools() -> Vec<Tool> {
                         }),
                     ),
                     "lineage": {
-                        "type": "object", "description": "Optional lineage chart (系統図).",
+                        "type": "object", "description": "Optional lineage chart (系統図): method families over time. Becomes a new chart.",
                         "properties": {
                             "title": text("Title"),
                             "lanes": many("Method families (rows).", &["id", "name"], json!({
@@ -161,6 +162,14 @@ pub fn tools() -> Vec<Tool> {
                                 "type": text("direct, inferred or reuse"),
                                 "note": text("Why"),
                             })),
+                        },
+                    },
+                    "graph": {
+                        "type": "object", "description": "Optional paper graph (論文グラフ): a tree of which paper builds on which. Becomes a new tree; existing trees are not changed. A paper already in another tree is left out.",
+                        "properties": {
+                            "name": text("Name of the tree, up to 40 characters"),
+                            "papers": many("Papers in the tree.", &["id"], json!({
+                                "id": id(), "parent": text("Id of the paper it builds on. Omit for a root.") })),
                         },
                     },
                     "finish": { "type": "boolean", "description": "True when all work is ready. The call then waits (minutes) for the user." },
@@ -305,6 +314,16 @@ pub fn draft_put(tool: &str, args: &Value) -> Result<AgentDraftPut, String> {
                 })
                 .collect(),
             lineage,
+            graph: given(&args["graph"]).map(|g| SheafGraph {
+                name: s(&g["name"]),
+                papers: list(&g["papers"])
+                    .iter()
+                    .map(|x| GraphNode {
+                        id: s(&x["id"]),
+                        parent: s(&x["parent"]),
+                    })
+                    .collect(),
+            }),
             ..Default::default()
         },
     })

@@ -116,6 +116,7 @@ mod pdf_view;
 mod publish_dialog;
 #[cfg(target_arch = "wasm32")]
 mod qr_scan;
+mod quote_source;
 #[cfg(target_arch = "wasm32")]
 mod recent;
 #[cfg(target_arch = "wasm32")]

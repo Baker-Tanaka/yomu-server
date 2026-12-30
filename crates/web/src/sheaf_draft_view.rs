@@ -110,10 +110,15 @@ pub fn page(
                     .id_salt(("draft_before", &c.id))
                     .show(ui, |ui| ui.label(RichText::new(&c.before).color(p.weak)));
             }
-            if c.id == "conclusion" {
-                crate::sheaf_summary_view::markdown(ui, ("draft_conclusion", d.id), &c.after);
-            } else {
-                ui.label(RichText::new(&c.after).color(p.text));
+            match c.id.as_str() {
+                "conclusion" => {
+                    crate::sheaf_summary_view::markdown(ui, ("draft_conclusion", d.id), &c.after);
+                }
+                "graph" => graph(ui, p, s, &title),
+                "lineage" => lineage(ui, p, s, &title),
+                _ => {
+                    ui.label(RichText::new(&c.after).color(p.text));
+                }
             }
         });
         ui.add_space(6.0);
@@ -132,6 +137,7 @@ pub fn page(
         }
         ui.add_space(8.0);
     }
+    crate::quote_source::show(ui, p, &s.draft.cells, &title);
     cells(ui, p, d, s, &all, &mut skip, &clash, &title);
     if !s.draft.skipped.is_empty() {
         egui::CollapsingHeader::new(format!("AI が見送った論文 {}", s.draft.skipped.len()))
@@ -145,6 +151,89 @@ pub fn page(
     }
     with(|st| st.skip = skip);
     close || with(|st| std::mem::take(&mut st.later))
+}
+
+/// 論文グラフの下書き。親から子へ、枝を引いて段を下げる。
+fn graph(ui: &mut egui::Ui, p: &Palette, s: &DraftState, title: &dyn Fn(&str) -> String) {
+    let Some(g) = &s.draft.graph else { return };
+    ui.label(RichText::new(&g.name).size(theme::body()).color(p.text));
+    // 深さ優先に並べる（親は必ず先に来るので、輪にはならない）
+    let mut stack: Vec<(&str, usize)> = Vec::new();
+    let children = |parent: &str| {
+        let of: Vec<&str> = g
+            .papers
+            .iter()
+            .filter(|n| n.parent == parent)
+            .map(|n| n.id.as_str())
+            .collect();
+        of
+    };
+    stack.extend(children("").into_iter().rev().map(|id| (id, 0)));
+    // 段ごとの、いちばん最後に描いた行の高さ（枝をつなぐ）
+    let mut above: Vec<f32> = Vec::new();
+    while let Some((id, depth)) = stack.pop() {
+        const STEP: f32 = 22.0;
+        let left = ui.cursor().left();
+        let r = ui
+            .horizontal(|ui| {
+                ui.add_space(depth as f32 * STEP + 14.0);
+                ui.add(
+                    egui::Label::new(RichText::new(title(id)).size(theme::body()).color(p.text))
+                        .wrap(),
+                );
+            })
+            .response
+            .rect;
+        let y = r.top() + theme::body() * 0.75;
+        let x = |d: usize| left + d as f32 * STEP + 4.0;
+        let ink = egui::Stroke::new(1.3, p.accent);
+        if depth > 0 {
+            let from = above.get(depth - 1).copied().unwrap_or(y);
+            ui.painter().vline(x(depth - 1), from..=y, ink);
+            ui.painter().hline(x(depth - 1)..=x(depth), y, ink);
+        }
+        ui.painter()
+            .circle_filled(egui::pos2(x(depth), y), 3.0, p.accent);
+        above.truncate(depth);
+        above.push(y);
+        stack.extend(children(id).into_iter().rev().map(|c| (c, depth + 1)));
+    }
+}
+
+/// 系統図の下書き。系統ごとに、論文の省略名を並べる。
+fn lineage(ui: &mut egui::Ui, p: &Palette, s: &DraftState, title: &dyn Fn(&str) -> String) {
+    let Some(l) = &s.draft.lineage else { return };
+    ui.label(RichText::new(&l.title).size(theme::body()).color(p.text));
+    let name = |n: &paper_reader_shared::sheaf_body::LineageNode| {
+        if n.short.is_empty() {
+            title(&n.id)
+        } else {
+            n.short.clone()
+        }
+    };
+    let known = |id: &str| l.lanes.iter().any(|x| x.id == id);
+    for lane in &l.lanes {
+        let names: Vec<String> = l
+            .papers
+            .iter()
+            .filter(|n| n.lane == lane.id)
+            .map(name)
+            .collect();
+        if !names.is_empty() {
+            caption(ui, &lane.name, p.weak);
+            ui.label(RichText::new(names.join("、")).color(p.text));
+        }
+    }
+    let rest: Vec<String> = l
+        .papers
+        .iter()
+        .filter(|n| !known(&n.lane))
+        .map(name)
+        .collect();
+    if !rest.is_empty() {
+        ui.label(RichText::new(rest.join("、")).color(p.text));
+    }
+    caption(ui, &format!("関係 {} 本", l.links.len()), p.weak);
 }
 
 /// 論文の題名（Sheaf か、下書きの論文から）。

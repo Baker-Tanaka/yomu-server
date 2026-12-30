@@ -52,7 +52,10 @@ fn what_an_ai_sends_becomes_a_draft() {
     );
     assert_eq!(d.lineage.unwrap().papers[0].mark, "量産");
     let g = d.graph.unwrap();
-    assert_eq!((g.name.as_str(), g.papers[1].parent.as_str()), ("G", "2401.00001"));
+    assert_eq!(
+        (g.name.as_str(), g.papers[1].parent.as_str()),
+        ("G", "2401.00001")
+    );
 }
 
 #[test]

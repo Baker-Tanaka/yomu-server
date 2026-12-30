@@ -5,15 +5,18 @@
 //!   見る人は自分のマイライブラリなどには入れずに読む・開くだけにする
 //! - ツリーを消すと、中の論文は「マイツリー」に移る（業務のデータを消さない）。論文とその下の論文は一緒に別のツリーへ移せる
 
+use std::collections::HashSet;
+
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use paper_reader_shared::library::{
-    DEFAULT_TREE_ID, DEFAULT_TREE_NAME, MAX_TREES, MoveRequest, TreeInfo, TreePut, TreeUpdate,
-    TreesResponse, descendants, normalize_tree_name,
+    DEFAULT_TREE_ID, DEFAULT_TREE_NAME, MAX_TREE_NAME_CHARS, MAX_TREES, MoveRequest, TreeInfo,
+    TreePut, TreeUpdate, TreesResponse, descendants, normalize_tree_name,
 };
 use paper_reader_shared::sheaf::SheafKind;
+use paper_reader_shared::sheaf_graph::{GraphNode, SheafGraph};
 use sqlx::SqlitePool;
 
 use crate::AppState;
@@ -120,6 +123,127 @@ pub async fn create_tree(pool: &SqlitePool, uid: i64, name: &str) -> AppResult<i
     .await?;
     tx.commit().await?;
     Ok(id)
+}
+
+/// AI の下書きから作るツリーの論文。
+pub struct NewNode {
+    pub node: GraphNode,
+    pub title: String,
+    pub authors: Vec<String>,
+}
+
+/// あと 1 つツリーを作れるか。
+pub async fn check_room(pool: &SqlitePool, uid: i64) -> AppResult<()> {
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM library_trees WHERE owner_id = ?")
+        .bind(uid)
+        .fetch_one(pool)
+        .await?;
+    if n as usize >= MAX_TREES {
+        return Err(AppError::BadRequest(format!(
+            "ツリーは {MAX_TREES} 個までです。使わないものを消してください"
+        )));
+    }
+    Ok(())
+}
+
+/// 論文の入ったツリーを作る（同じ名前があれば番号を付ける）。もうツリーにある論文は動かさない。番号と名前を返す。
+pub async fn create_with(
+    pool: &SqlitePool,
+    uid: i64,
+    name: &str,
+    papers: &[NewNode],
+) -> AppResult<(i64, String)> {
+    let base = normalize_tree_name(name).map_err(AppError::BadRequest)?;
+    let taken: Vec<String> =
+        sqlx::query_scalar("SELECT lower(name) FROM library_trees WHERE owner_id = ?")
+            .bind(uid)
+            .fetch_all(pool)
+            .await?;
+    let free = |n: &str| n != DEFAULT_TREE_NAME && !taken.contains(&n.to_lowercase());
+    let numbered = |i: usize| {
+        let tail = format!(" {i}");
+        let head: String = base
+            .chars()
+            .take(MAX_TREE_NAME_CHARS - tail.len())
+            .collect();
+        format!("{}{tail}", head.trim_end())
+    };
+    let name = std::iter::once(base.clone())
+        .chain((2..=MAX_TREES + 2).map(numbered))
+        .find(|n| free(n))
+        .unwrap_or(base.clone());
+    let id = create_tree(pool, uid, &name).await?;
+    let mut tx = pool.begin().await?;
+    for p in papers {
+        let authors = serde_json::to_string(&p.authors).unwrap_or_else(|_| "[]".into());
+        sqlx::query(
+            "INSERT OR IGNORE INTO library_nodes (user_id, paper_id, parent_id, title, authors, summary, added_at, tree_id)
+             VALUES (?, ?, ?, ?, ?, '', ?, ?)",
+        )
+        .bind(uid)
+        .bind(&p.node.id)
+        .bind((!p.node.parent.is_empty()).then_some(&p.node.parent))
+        .bind(p.title.chars().take(500).collect::<String>())
+        .bind(authors)
+        .bind(now_secs())
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM library_suggestions WHERE user_id = ? AND paper_id = ?")
+            .bind(uid)
+            .bind(&p.node.id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok((id, name))
+}
+
+/// 下書きから作ったツリーを、論文ごと消す。名前・共有・中身のどれかに手が入っていれば残す（消したら true）。
+pub async fn remove_untouched(
+    pool: &SqlitePool,
+    uid: i64,
+    id: i64,
+    made: &SheafGraph,
+) -> AppResult<bool> {
+    let row: Option<(String, bool)> =
+        sqlx::query_as("SELECT name, shared <> 0 FROM library_trees WHERE id = ? AND owner_id = ?")
+            .bind(id)
+            .bind(uid)
+            .fetch_optional(pool)
+            .await?;
+    // 利用者が先に消していたら、それでよい
+    let Some((name, shared)) = row else {
+        return Ok(true);
+    };
+    let now: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT paper_id, parent_id FROM library_nodes WHERE user_id = ? AND tree_id = ?",
+    )
+    .bind(uid)
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    let now: HashSet<(String, String)> = now
+        .into_iter()
+        .map(|(k, p)| (k, p.unwrap_or_default()))
+        .collect();
+    let then: HashSet<(String, String)> = made
+        .papers
+        .iter()
+        .map(|n| (n.id.clone(), n.parent.clone()))
+        .collect();
+    if shared || name != made.name || now != then {
+        return Ok(false);
+    }
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM library_nodes WHERE user_id = ? AND tree_id = ?")
+        .bind(uid)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    delete_tree(pool, uid, id).await?;
+    Ok(true)
 }
 
 /// 自分の中で同じ名前（大文字・小文字を区別しない。「マイツリー」も含む）が無いか。

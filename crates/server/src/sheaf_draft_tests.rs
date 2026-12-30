@@ -4,10 +4,10 @@ use paper_reader_shared::agent::Decision;
 use paper_reader_shared::ai_import::ImportPaper;
 use paper_reader_shared::governance::Secrecy;
 use paper_reader_shared::sheaf::{SheafPaper, SheafPut, SheafUpdate};
-use paper_reader_shared::sheaf_graph::{GraphNode, SheafGraph};
 use paper_reader_shared::sheaf_body::{
     DraftPaper, LineageNode, QuoteCheck, SheafCell, SheafColumn, SheafLineage,
 };
+use paper_reader_shared::sheaf_graph::{GraphNode, SheafGraph};
 
 async fn sheaf(pool: &SqlitePool, ai: bool) -> i64 {
     let id = crate::sheaves::create(
@@ -512,7 +512,11 @@ async fn a_graph_becomes_a_new_tree_only_when_applied() {
         ],
     ));
     let w = write(&pool, &me, p).await.unwrap();
-    assert!(w.rejected.iter().any(|r| r.contains("2309.99999")), "{:?}", w.rejected);
+    assert!(
+        w.rejected.iter().any(|r| r.contains("2309.99999")),
+        "{:?}",
+        w.rejected
+    );
     assert_eq!(crate::trees::list_trees(&pool, &me).await.unwrap().len(), 1);
     let r = apply_draft(&pool, &me, id, &all()).await.unwrap();
     let trees = crate::trees::list_trees(&pool, &me).await.unwrap();
@@ -545,18 +549,30 @@ async fn existing_trees_are_never_changed_by_an_ai() {
         summary: String::new(),
         tree_id: 0,
     };
-    crate::library::save_node(&pool, 1, &node("2301.00001")).await.unwrap();
+    crate::library::save_node(&pool, 1, &node("2301.00001"))
+        .await
+        .unwrap();
     let mut p = put(id);
-    p.draft.graph = Some(graph("G", &[("2301.00001", ""), ("2301.00002", "2301.00001")]));
+    p.draft.graph = Some(graph(
+        "G",
+        &[("2301.00001", ""), ("2301.00002", "2301.00001")],
+    ));
     let w = write(&pool, &me, p).await.unwrap();
-    assert!(w.rejected.iter().any(|r| r.contains("ほかのツリー")), "{:?}", w.rejected);
+    assert!(
+        w.rejected.iter().any(|r| r.contains("ほかのツリー")),
+        "{:?}",
+        w.rejected
+    );
     // 同じ名前のツリーがあっても、作れる
     crate::trees::create_tree(&pool, 1, "G").await.unwrap();
     let r = apply_draft(&pool, &me, id, &all()).await.unwrap();
     assert_eq!(nodes_of(&pool, 0).await.len(), 1);
     let trees = crate::trees::list_trees(&pool, &me).await.unwrap();
     let t = trees.iter().find(|t| t.name == "G 2").unwrap();
-    assert_eq!(nodes_of(&pool, t.id).await, [("2301.00002".to_string(), None)]);
+    assert_eq!(
+        nodes_of(&pool, t.id).await,
+        [("2301.00002".to_string(), None)]
+    );
     // 反映のあとで手を入れたツリーは、戻しても残す
     let mut mine = node("2301.00009");
     mine.tree_id = t.id;
@@ -589,7 +605,11 @@ async fn quotes_are_checked_again_when_the_text_arrives() {
     let id = sheaf(&pool, true).await;
     write(&pool, &me, put(id)).await.unwrap();
     let checks = |cells: &[SheafCell]| -> Vec<QuoteCheck> {
-        cells.iter().filter(|c| c.paper == "2301.00001").map(|c| c.check).collect()
+        cells
+            .iter()
+            .filter(|c| c.paper == "2301.00001")
+            .map(|c| c.check)
+            .collect()
     };
     let draft = |d: Option<(DraftState, i64)>| d.unwrap();
     let (s, seq) = draft(load_draft(&pool, 1, id).await.unwrap());
@@ -602,7 +622,8 @@ async fn quotes_are_checked_again_when_the_text_arrives() {
                 title: "Old".into(),
                 passages: vec![paper_reader_shared::passage::Passage {
                     loc: 1,
-                    text: "We report an ionic conductivity of 9.4 mS/cm at room temperature.".into(),
+                    text: "We report an ionic conductivity of 9.4 mS/cm at room temperature."
+                        .into(),
                 }],
             };
             crate::passages::store(&pool, user, &put).await.unwrap();
@@ -618,13 +639,20 @@ async fn quotes_are_checked_again_when_the_text_arrives() {
     // 見ている下書きを「変わった」ことにはしない
     assert_eq!(now, seq);
     // 反映したあとの比較表でも同じ
-    sqlx::query("DELETE FROM doc_passages").execute(&pool).await.unwrap();
+    sqlx::raw_sql("DELETE FROM doc_passages; DELETE FROM doc_titles")
+        .execute(&pool)
+        .await
+        .unwrap();
     write(&pool, &me, put(id)).await.unwrap();
     apply_draft(&pool, &me, id, &all()).await.unwrap();
     let (body, rev) = load_body(&pool, id).await.unwrap();
     assert!(checks(&body.cells).contains(&QuoteCheck::NoText));
     text(1).await;
     let (body, after) = load_body(&pool, id).await.unwrap();
-    assert!(checks(&body.cells).contains(&QuoteCheck::Matched));
+    assert!(
+        checks(&body.cells).contains(&QuoteCheck::Matched),
+        "{:?}",
+        body.cells
+    );
     assert_eq!(rev, after);
 }

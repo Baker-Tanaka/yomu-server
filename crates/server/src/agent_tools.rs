@@ -111,7 +111,7 @@ pub async fn read_sheaf(
         "name": info.name,
         "question": body.question,
         "papers": papers.iter().map(|p| json!({ "id": p.key, "title": p.title })).collect::<Vec<_>>(),
-        "graphs": graphs(pool, user, &info, &hidden).await?,
+        "graphs": graphs(pool, user, &info, &hidden, scope).await?,
         "columns": body.columns,
         "last_applied_at": d.history.iter().find(|h| h.undone_at == 0).map(|h| h.created_at),
         "new_candidates": candidates(pool, user.id, &info, &hidden).await?,
@@ -178,6 +178,16 @@ pub async fn read_sheaf(
                     .retain(|x| !hidden.contains(&x.from) && !hidden.contains(&x.to));
                 c["lineage"] = json!(l);
             }
+            if let Some(g) = &s.draft.graph {
+                let mut g = g.clone();
+                g.papers.retain(|n| !hidden.contains(&n.id));
+                for n in &mut g.papers {
+                    if hidden.contains(&n.parent) {
+                        n.parent.clear();
+                    }
+                }
+                c["graph"] = json!(g);
+            }
             if !has_hidden {
                 c["conclusion"] = json!(s.draft.conclusion);
                 c["open_points"] = json!(s.draft.open_points);
@@ -242,17 +252,80 @@ fn cells(cells: &[SheafCell], scope: AgentScope) -> Value {
         .collect()
 }
 
-/// 紐づけたツリーの論文と、系統図の題名。
+/// 系統図の中身。社外秘の論文と、それにつながる線は除く。1 文の説明は、要点まで渡してよいときだけ付ける。
+async fn lineage(
+    pool: &SqlitePool,
+    user: &CurrentUser,
+    id: i64,
+    hidden: &HashSet<String>,
+    scope: AgentScope,
+) -> AppResult<Value> {
+    let d = crate::lineage::get_chart(pool, user, id).await?;
+    let owner: i64 = sqlx::query_scalar("SELECT owner_id FROM lineage_charts WHERE id = ?")
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
+    // 持ち主が社外秘にしているものも除く
+    let theirs = crate::agent::hidden(pool, owner).await?;
+    let closed = |k: &str| hidden.contains(k) || theirs.contains(k);
+    let name = |p: &paper_reader_shared::lineage::LineagePaper| {
+        key_of(&p.arxiv).unwrap_or_else(|| p.id.clone())
+    };
+    let papers: Vec<_> = d
+        .chart
+        .papers
+        .iter()
+        .filter(|p| !closed(&name(p)) && !closed(&p.id))
+        .take(MAX_NODES)
+        .collect();
+    let of = |id: &str| papers.iter().find(|p| p.id == id).map(|p| name(p));
+    let summaries = scope >= AgentScope::Summaries;
+    let nodes: Vec<Value> = papers
+        .iter()
+        .map(|p| {
+            let mark = d.chart.marks.iter().find(|m| m.id == p.mark).map(|m| &m.name);
+            let mut v = json!({ "id": name(p), "title": p.title, "short": p.short, "lane": p.lane, "year": p.year, "mark": mark });
+            if summaries {
+                v["summary"] = json!(p.summary);
+            }
+            v
+        })
+        .collect();
+    let links: Vec<Value> = d
+        .chart
+        .links
+        .iter()
+        .filter_map(|l| {
+            let mut v = json!({ "from": of(&l.from)?, "to": of(&l.to)?, "type": l.kind });
+            if summaries {
+                v["note"] = json!(l.note);
+            }
+            Some(v)
+        })
+        .collect();
+    let lanes: Vec<Value> = d
+        .chart
+        .lanes
+        .iter()
+        .map(|l| json!({ "id": l.id, "name": l.name }))
+        .collect();
+    Ok(
+        json!({ "kind": "lineage", "title": d.info.title, "lanes": lanes, "papers": nodes, "links": links }),
+    )
+}
+
+/// 紐づけたツリーの論文と、系統図。
 async fn graphs(
     pool: &SqlitePool,
     user: &CurrentUser,
     info: &SheafInfo,
     hidden: &HashSet<String>,
+    scope: AgentScope,
 ) -> AppResult<Vec<Value>> {
     let mut out = Vec::new();
     for e in &info.items {
         if e.kind == SheafKind::Lineage {
-            out.push(json!({ "kind": "lineage", "title": e.title }));
+            out.push(lineage(pool, user, e.id, hidden, scope).await?);
             continue;
         }
         let view = crate::trees::resolve(pool, user, Some(e.id)).await?;

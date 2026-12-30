@@ -256,15 +256,15 @@ pub async fn undo_keeping(
     open_research(pool, user_id, id).await?;
     let mut tx = pool.begin().await?;
     // 同時に 2 回押されても、1 回だけ戻す
-    let lineage: Option<i64> = sqlx::query_scalar(
-        "UPDATE researches SET undone_at = ? WHERE id = ? AND user_id = ? AND undone_at = 0 RETURNING lineage_id",
+    let made: Option<(i64, i64, String)> = sqlx::query_as(
+        "UPDATE researches SET undone_at = ? WHERE id = ? AND user_id = ? AND undone_at = 0 RETURNING lineage_id, tree_id, tree_json",
     )
     .bind(now_secs())
     .bind(id)
     .bind(user_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let lineage = lineage.ok_or_else(missing)?;
+    let (lineage, tree, tree_json) = made.ok_or_else(missing)?;
     let rows: Vec<AddedRow> = sqlx::query_as(
         "SELECT item_key, added_library, added_origin, added_tags, added_note FROM research_items
          WHERE research_id = ? AND decision = 'adopted'",
@@ -344,6 +344,12 @@ pub async fn undo_keeping(
             // 利用者が先に消していたら、それでよい
             Ok(()) | Err(AppError::NotFound(_)) => {}
             Err(e) => return Err(e),
+        }
+    }
+    if tree > 0 {
+        let made = serde_json::from_str(&tree_json).unwrap_or_default();
+        if !crate::trees::remove_untouched(pool, user_id, tree, &made).await? {
+            out.kept += 1;
         }
     }
     Ok((out, remained))

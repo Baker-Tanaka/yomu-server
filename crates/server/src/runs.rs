@@ -280,6 +280,26 @@ pub fn draft_events(sent: &SheafDraft, kept: &SheafDraft, finish: bool) -> Vec<R
             sure: k.check == QuoteCheck::Matched,
         });
     }
+    let charts = [
+        (
+            "系統図",
+            sent.lineage.is_some(),
+            kept.lineage.as_ref().map(|l| &l.title),
+        ),
+        (
+            "論文グラフ",
+            sent.graph.is_some(),
+            kept.graph.as_ref().map(|g| &g.name),
+        ),
+    ];
+    for (what, sent, title) in charts {
+        if let (true, Some(title)) = (sent, title) {
+            out.push(RunEvent::Chart {
+                what: what.into(),
+                title: title.clone(),
+            });
+        }
+    }
     if let Some(text) = &sent.conclusion {
         out.push(RunEvent::Conclusion { text: text.clone() });
     }

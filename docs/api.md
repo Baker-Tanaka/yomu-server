@@ -370,7 +370,7 @@
 
 ## 要点・質問・対訳・図・請求項
 
-- `PUT /api/passages` body: `{ key, title, passages: [{ loc, text }] }`・`GET /api/passages?key=` → `{ passages, embedded }`
+- `PUT /api/passages` body: `{ key, title, passages: [{ loc, text }] }`（保存すると、自分の Sheaf の比較表と下書きの、この論文の引用を照らし直す。版は進めない）・`GET /api/passages?key=` → `{ passages, embedded }`
 - `GET /api/card?key=`・`POST /api/card` body: `{ key, field, regenerate }`（`goal`・`method`・`result`・`limit`）→ `{ field, points: [{ text, sources: [{ loc, quote }], unsupported }] }`
 - `GET /api/ask` → 質問に使える文書、`POST /api/ask` body: `{ question, key?, tag? }`（SSE: sources / queued / started / token / done / error）
 - `GET /api/translation?key=`・`POST /api/translation` body: `{ key, seq }` → 1 段落の訳
@@ -388,7 +388,7 @@
 
 - `GET /api/agent/settings` → `{ prefs: { scope, paused }, policy: { enabled, max_scope } }`、`PUT /api/agent/settings` body: `{ scope, paused }`、`PUT /api/agent/policy`（Webアプリのアドミン）
 - `POST /api/agent/call` body: `{ tool, args, ai }` → `{ result, passed }`（読むツールと質問。範囲の不足・一時停止・無効は 403）
-- `POST /api/agent/draft` body: `{ sheaf_id, finish, draft: { ai, summary, question?, conclusion?, open_points?, columns, cells: [{ paper, column, value, quote }], papers: [{ paper, reason }], skipped, lineage? } }`
+- `POST /api/agent/draft` body: `{ sheaf_id, finish, draft: { ai, summary, question?, conclusion?, open_points?, columns, cells: [{ paper, column, value, quote }], papers: [{ paper, reason }], skipped, lineage?, graph?: { name, papers: [{ id, parent }] } } }`
   → `{ name, seq, revision, rejected, checks?, papers, cells, unverified, conflicts, changed }`（AI が下書きに書く。「AI に任せる」をオンにした自分の Sheaf だけ。`checks` は抜粋まで渡してよいときだけ）
 - `GET /api/agent/research`（過去の記録）、`DELETE /api/agent/research/<id>`、`POST /api/agent/research/<id>/undo`（Sheaf に反映したものは、中身も 1 回分戻す）
 - `GET /api/agent/seen` → `[{ ai, at }]`（自分が使った AI が、最後に動いた時刻。名前は自己申告）

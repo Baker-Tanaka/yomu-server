@@ -99,6 +99,7 @@ GET  /api/lineage / POST /api/lineage / GET・POST・DELETE /api/lineage/{id} / 
                                    generate（#110）は論文グラフのツリーの論文からローカル LLM が系統・省略名・関係を JSON で答え、題名・年月（arXiv の ID）はツリーから決めて作る
 GET  /api/sheaves / POST /api/sheaves / POST・DELETE /api/sheaves/{id}
                                  … Sheaf（#119）: 論文整理のまとまり。論文（マイライブラリと同じ鍵）と、論文グラフのツリー・系統図を紐づける。画面の論文グラフは Sheaf から開く（自分だけのもの。同じものを複数の Sheaf に入れてよい）。
+                                   AI の下書きには系統図と論文グラフ（shared の sheaf_graph）も入り、反映すると新しい図ができる（今あるツリーは変えない）。
                                    中身（問い・結論・比較表。shared の sheaf_body）は PUT …/{id}/body、AI の下書きは …/{id}/draft/apply・revise・restore。下書きの決まり（反映・差し戻し・引用の照合）は shared の sheaf_rules。
                                    反映は 1 回分ずつ researches に前後の中身を残して戻せる。共有（読むだけ）と AI には、社外秘の論文と、それがあるときの結論を出さない
                                    質問（#126）は …/{id}/chat（SSE）: その Sheaf の論文だけを根拠に答え、会話は聞いた本人のものとして sheaf_chats に残す（ほかの質問・チャットは保存しない）

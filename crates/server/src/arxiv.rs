@@ -9,7 +9,7 @@ pub enum UrlError {
     Invalid,
     #[error("https の URL のみ利用できます")]
     NotHttps,
-    #[error("このホストの URL は利用できません（許可: {0}）")]
+    #[error("このサイトの論文は、このサーバーでは開けません（開けるサイト: {0}）")]
     HostNotAllowed(String),
     #[error("ポート番号付きの URL は利用できません")]
     PortNotAllowed,

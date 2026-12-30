@@ -13,7 +13,8 @@ use axum::http::StatusCode;
 use axum::response::sse::Event;
 use paper_reader_shared::passage::{AskSource, MAX_QUESTION_CHARS, recent_turns};
 use paper_reader_shared::sheaf_chat::{
-    ChatDoc, ChatTurn, DocState, MAX_TURNS, SheafAsk, SheafChat, background, history, plain_numbers,
+    ChatDoc, ChatTurn, DocState, MAX_TURNS, SheafAsk, SheafChat, background, history,
+    plain_numbers, settle_citations,
 };
 use paper_reader_shared::sse_event;
 use sqlx::SqlitePool;
@@ -187,7 +188,7 @@ pub async fn post_chat(
     let mut llm = chat_stream_body(
         &cfg.llm_model,
         &format!(
-            "{}\n- 「この Sheaf の中身」は、利用者がまとめている途中の問い・結論・表です。使うときは「まとめによると」と書き、番号は付けない。（未確認）とある値は、確かめていない値だと書く。",
+            "{}\n- 「この Sheaf の中身」は、利用者がまとめている途中の問い・結論・表です。使うときは「まとめによると」と書き、番号は付けない。\n- 番号は、その文の論文から取った抜粋にだけ付ける。\n- 抜粋に無くても、まとめの表に答えがあれば、それを答える。「抜粋はありません」と書いたあとに答えを続けない。\n-（未確認）とある値は、確かめていない値だと書く。",
             ask::SYSTEM
         ),
         &format!("この Sheaf の中身:\n{known}\n抜粋:\n{excerpts}{terms}\n\n質問: {question}"),
@@ -195,6 +196,17 @@ pub async fn post_chat(
         cfg.llm_disable_thinking,
     );
     ask::push_history(&mut llm, &past);
+    let cited: Vec<(String, String)> = found[..n]
+        .iter()
+        .map(|f| {
+            let title = titles.iter().find(|t| t.0 == f.key);
+            (
+                title.map_or(f.title.clone(), |t| t.1.clone()),
+                f.text.clone(),
+            )
+        })
+        .collect();
+    let names: Vec<String> = titles.iter().map(|t| t.1.clone()).collect();
     let data = serde_json::to_string(&sources).map_err(|e| AppError::Internal(e.into()))?;
     let (tx, rx) = mpsc::channel::<Event>(64);
     tokio::spawn(async move {
@@ -204,7 +216,7 @@ pub async fn post_chat(
         let Some(answer) = ask::generate(&state, &llm, &tx).await else {
             return;
         };
-        let answer = plain_numbers(&answer);
+        let answer = settle_citations(&plain_numbers(&answer), &cited, &names);
         // 画面が読み直したときに載っているよう、残してから終わりを知らせる
         if let Err(e) = save(&state.db, user.id, id, &question, &answer, &sources).await {
             tracing::warn!(error = %e, "failed to keep the sheaf chat");

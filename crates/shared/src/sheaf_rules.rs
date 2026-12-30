@@ -287,57 +287,11 @@ pub fn check_quote(value: &str, quote: &str, texts: &[&str]) -> QuoteCheck {
     if wanted.chars().count() < MIN_QUOTE_LETTERS || !all.contains(&wanted) {
         return QuoteCheck::Missing;
     }
-    let half = |s: &str| expand_units(&s.chars().map(half_width).collect::<String>());
-    if crate::passage::unsupported_numbers(&half(value), &[&half(quote)]).is_empty() {
+    if crate::passage::unsupported_numbers(value, &[quote]).is_empty() {
         QuoteCheck::Matched
     } else {
         QuoteCheck::NumbersDiffer
     }
-}
-
-/// 「450万」「4.5 million」「12k」を同じ数の書き方にそろえる。
-fn expand_units(s: &str) -> String {
-    const UNITS: &[(&str, f64)] = &[
-        ("thousand", 1e3),
-        ("million", 1e6),
-        ("billion", 1e9),
-        ("万", 1e4),
-        ("億", 1e8),
-        ("兆", 1e12),
-        ("k", 1e3),
-        ("M", 1e6),
-    ];
-    let chars: Vec<char> = s.replace([',', '，'], "").chars().collect();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if !chars[i].is_ascii_digit() {
-            out.push(chars[i]);
-            i += 1;
-            continue;
-        }
-        let start = i;
-        while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
-            i += 1;
-        }
-        let number: String = chars[start..i].iter().collect();
-        let rest: String = chars[i..].iter().take(10).collect();
-        let tail = rest.trim_start();
-        // 「4.5 Meters」のような語の頭は単位にしない
-        let unit = UNITS.iter().find(|(u, _)| {
-            tail.strip_prefix(u).is_some_and(|after| {
-                !u.is_ascii() || !after.starts_with(|c: char| c.is_ascii_alphabetic())
-            })
-        });
-        match (unit, number.trim_end_matches('.').parse::<f64>()) {
-            (Some((u, scale)), Ok(v)) => {
-                out.push_str(&format!("{}", (v * scale).round()));
-                i += rest.chars().count() - tail.chars().count() + u.chars().count();
-            }
-            _ => out.push_str(&number),
-        }
-    }
-    out
 }
 
 /// 改行を残して整える（長すぎ・制御文字は Err）。

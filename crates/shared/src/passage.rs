@@ -125,12 +125,126 @@ pub fn chunk(raw: &[Passage]) -> Vec<Passage> {
 /// 答えの中の数のうち、根拠の段落に無いもの（作られた数かもしれないので、画面で注意を出す）。
 /// 1 桁の整数は、数え上げに使うので見ない。
 pub fn unsupported_numbers(answer: &str, sources: &[&str]) -> Vec<String> {
-    let clean = |s: &str| s.replace([',', '，'], "");
-    let known: Vec<String> = sources.iter().flat_map(|s| numbers(&clean(s))).collect();
+    // 「450万」と「4.5 million」、「12」と「twelve」を同じ数として比べる
+    let same = |s: &str| expand_units(&spelled_out(&s.replace([',', '，'], "")));
+    let known: Vec<String> = sources.iter().flat_map(|s| numbers(&same(s))).collect();
     let mut out: Vec<String> = Vec::new();
-    for n in numbers(&clean(answer)) {
+    for n in numbers(&same(answer)) {
         if n.len() > 1 && !known.contains(&n) && !out.contains(&n) {
             out.push(n);
+        }
+    }
+    out
+}
+
+/// 全角の数字を半角にし、英語の数詞（twelve・twenty-five）を数字にする。
+fn spelled_out(s: &str) -> String {
+    const ONES: [&str; 20] = [
+        "zero",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+    ];
+    const TENS: [&str; 8] = [
+        "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+    ];
+    let at = |list: &[&str], w: &str| list.iter().position(|x| x.eq_ignore_ascii_case(w));
+    let half: Vec<char> = s
+        .chars()
+        .map(|c| match c {
+            '０'..='９' => char::from(b'0' + (c as u32 - '０' as u32) as u8),
+            '．' => '.',
+            c => c,
+        })
+        .collect();
+    let word = |from: usize| -> String {
+        half[from.min(half.len())..]
+            .iter()
+            .take_while(|c| c.is_ascii_alphabetic())
+            .collect()
+    };
+    let mut out = String::new();
+    let mut i = 0;
+    while i < half.len() {
+        let w = word(i);
+        if w.is_empty() {
+            out.push(half[i]);
+            i += 1;
+            continue;
+        }
+        i += w.len();
+        if let Some(n) = at(&ONES, &w) {
+            out.push_str(&n.to_string());
+        } else if let Some(t) = at(&TENS, &w) {
+            let next = matches!(half.get(i), Some('-' | ' ')).then(|| word(i + 1));
+            let one = next.and_then(|w| at(&ONES[..10], &w).map(|n| (n, w.len())));
+            let (n, len) = one.filter(|(n, _)| *n > 0).unwrap_or((0, 0));
+            out.push_str(&((t + 2) * 10 + n).to_string());
+            i += if len > 0 { len + 1 } else { 0 };
+        } else {
+            out.push_str(&w);
+        }
+    }
+    out
+}
+
+/// 「450万」「4.5 million」「12k」を同じ数の書き方にそろえる。
+fn expand_units(s: &str) -> String {
+    const UNITS: &[(&str, f64)] = &[
+        ("thousand", 1e3),
+        ("million", 1e6),
+        ("billion", 1e9),
+        ("万", 1e4),
+        ("億", 1e8),
+        ("兆", 1e12),
+        ("k", 1e3),
+        ("M", 1e6),
+        ("B", 1e9),
+    ];
+    let chars: Vec<char> = s.replace([',', '，'], "").chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if !chars[i].is_ascii_digit() {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
+            i += 1;
+        }
+        let number: String = chars[start..i].iter().collect();
+        let rest: String = chars[i..].iter().take(10).collect();
+        let tail = rest.trim_start();
+        // 「4.5 Meters」のような語の頭は単位にしない
+        let unit = UNITS.iter().find(|(u, _)| {
+            tail.strip_prefix(u).is_some_and(|after| {
+                !u.is_ascii() || !after.starts_with(|c: char| c.is_ascii_alphabetic())
+            })
+        });
+        match (unit, number.trim_end_matches('.').parse::<f64>()) {
+            (Some((u, scale)), Ok(v)) => {
+                out.push_str(&format!("{}", (v * scale).round()));
+                i += rest.chars().count() - tail.chars().count() + u.chars().count();
+            }
+            _ => out.push_str(&number),
         }
     }
     out

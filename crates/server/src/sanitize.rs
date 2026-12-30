@@ -201,6 +201,31 @@ fn select_text(doc: &Html, selector: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// 本文を文字として読めるか。ページを画像にしただけの HTML（arXiv で変換できなかった論文）は読めない。
+pub fn has_readable_text(html: &str) -> bool {
+    const MIN_LETTERS: usize = 800;
+    const PAGES: usize = 2;
+    if html.matches("<img").count() < PAGES {
+        return true;
+    }
+    let mut letters = 0;
+    let mut inside = false;
+    for c in html.chars() {
+        match c {
+            '<' => inside = true,
+            '>' => inside = false,
+            c if !inside && c.is_alphanumeric() => {
+                letters += 1;
+                if letters >= MIN_LETTERS {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// ammonia で無害化する。相対 URL は `base` で絶対 URL に書き換える（`#...` はそのまま）。
 pub fn sanitize(html: &str, base: &Url) -> String {
     let base = base.clone();

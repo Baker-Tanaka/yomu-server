@@ -137,6 +137,22 @@ fn usable(paper: &str, asked: &[SheafColumn], answers: Vec<Answer>) -> Vec<Sheaf
     out
 }
 
+/// 直しの答えのうち、値の変わったマス。根拠の引用は前のものを残す。空の値は、マスを取り下げる。
+fn rewritten(old: &[SheafCell], answers: Vec<Answer>) -> Vec<SheafCell> {
+    let mut out: Vec<SheafCell> = Vec::new();
+    for a in answers {
+        let value = plain_numbers(a.value.trim());
+        let found = old.iter().find(|c| c.column == a.column.trim());
+        if let Some(c) = found
+            && c.value != value
+            && !out.iter().any(|x| x.column == c.column)
+        {
+            out.push(SheafCell { value, ..c.clone() });
+        }
+    }
+    out
+}
+
 /// 1 回の作業。
 struct Work {
     state: AppState,
@@ -176,7 +192,12 @@ impl Work {
         let draft = SheafDraft {
             ai: LOCAL_AI.into(),
             // 題名や中身は書かない（外の AI にも読める欄のため）
-            summary: "Sheaf の論文を読んで、表と結論を書きました".into(),
+            summary: if finish {
+                "Sheaf の論文を読んで、表と結論を書きました"
+            } else {
+                "途中までの下書きです"
+            }
+            .into(),
             ..draft
         };
         let put = AgentDraftPut {
@@ -244,7 +265,7 @@ impl Work {
         key: &str,
         asked: &[SheafColumn],
         vectors: &[Vec<f32>],
-    ) -> AppResult<()> {
+    ) -> AppResult<Vec<SheafCell>> {
         self.log(RunEvent::Reading { key: key.into() }).await;
         let only = HashSet::from([key.to_string()]);
         let mut found: Vec<passages::Found> = Vec::new();
@@ -266,7 +287,7 @@ impl Work {
         found.sort_by_key(|f| f.seq);
         found.dedup_by_key(|f| f.seq);
         if found.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let (excerpts, _) = passages::numbered(&found, EXCERPT_CHARS, false);
         let items: Vec<String> = asked
@@ -289,18 +310,10 @@ impl Work {
             Ok(a) => a,
             Err(e) => {
                 tracing::warn!(error = %e, "failed to read a paper for the sheaf");
-                return Ok(());
+                return Ok(Vec::new());
             }
         };
-        let cells = usable(key, asked, answers.cells);
-        if cells.is_empty() {
-            return Ok(());
-        }
-        let draft = SheafDraft {
-            cells,
-            ..Default::default()
-        };
-        self.write(draft, false).await
+        Ok(usable(key, asked, answers.cells))
     }
 
     async fn conclude(&self) -> AppResult<()> {
@@ -309,13 +322,18 @@ impl Work {
             .await?
             .map(|(s, _)| s.draft)
             .unwrap_or_default();
-        let keys: HashSet<String> = self.papers.iter().map(|p| p.0.clone()).collect();
-        let now = apply(&body, &draft, &HashSet::new(), &keys);
+        let now = apply(&body, &draft, &HashSet::new(), &self.keys());
         if now.cells.iter().all(|c| c.value.is_empty()) {
             return Err(AppError::NotFound(
                 "論文から、問いに関わる値を見つけられませんでした。問いか比べる項目を具体的にすると、見つかりやすくなります".into(),
             ));
         }
+        let draft = self.summarize(now, "").await?;
+        self.write(draft, true).await
+    }
+
+    /// 表から、結論と未解決の点を書く。`more` は、頼むことの付け足し。
+    async fn summarize(&self, now: SheafBody, more: &str) -> AppResult<SheafDraft> {
         let table = background(
             &SheafBody {
                 conclusion: String::new(),
@@ -326,7 +344,7 @@ impl Work {
         );
         let prompt = format!(
             "{table}\nこの表だけを根拠に、問いへの今の答えを conclusion に日本語 2〜4 文で書いてください。論文は題名で呼び、（未確認）の値は断定しません。\
-             表だけでは分からないことを、open_points に 3 つまでの短い問いで書いてください。"
+             表だけでは分からないことを、open_points に 3 つまでの短い問いで書いてください。{more}"
         );
         let format = schema(
             "summary",
@@ -337,17 +355,125 @@ impl Work {
             .chars()
             .take(MAX_CONCLUSION)
             .collect();
-        let draft = SheafDraft {
+        Ok(SheafDraft {
             conclusion: (!conclusion.is_empty()).then_some(conclusion),
             open_points: (!s.open_points.is_empty())
                 .then(|| s.open_points.into_iter().take(3).collect()),
             ..Default::default()
+        })
+    }
+
+    /// 直しの依頼に沿って、下書きを直す。最後に 1 度だけ書く（途中で止めても、依頼は残る）。
+    async fn revise(&self, body: &SheafBody, draft: &SheafDraft, request: &str) -> AppResult<()> {
+        let columns: Vec<SheafColumn> = apply(body, draft, &HashSet::new(), &self.keys()).columns;
+        if !columns.is_empty() {
+            let columns = columns.iter().map(|c| c.name.clone()).collect();
+            self.log(RunEvent::Plan { columns }).await;
+        }
+        let names: Vec<&str> = columns.iter().map(|c| c.name.as_str()).collect();
+        // 書き直すだけで済むか、論文を読み直すか
+        let prompt = format!(
+            "比較表の列: {}\n直しの依頼: {request}\n\n\
+             この依頼に応えるのに、論文をもう一度読んで値を探し直す列と、新しく足す列だけを columns に入れてください。\
+             単位・書き方・長さをそろえる、短くする、消すだけなら、読み直しは要らないので空にします。name は列の名前、hint は探す値です。",
+            names.join("、")
+        );
+        let format = schema(
+            "columns",
+            json!({ "columns": list_of(json!({ "name": { "type": "string" }, "hint": { "type": "string" } })) }),
+        );
+        let mut again: Columns = self.ask(&prompt, format).await?;
+        again.columns.retain(|c| !c.name.trim().is_empty());
+        again.columns.truncate(NEW_COLUMNS);
+        let mut vectors = Vec::new();
+        for c in &again.columns {
+            let words = format!("{} {} {request}", c.name, c.hint);
+            vectors.push(
+                passages::embed_query(&self.state, &words)
+                    .await
+                    .map_err(AppError::ServiceUnavailable)?,
+            );
+        }
+        let question = format!("{}\n直しの依頼: {request}", body.question);
+        let mut cells: Vec<SheafCell> = Vec::new();
+        for (key, _) in &self.papers {
+            let old: Vec<SheafCell> = draft
+                .cells
+                .iter()
+                .filter(|c| c.paper == *key)
+                .cloned()
+                .collect();
+            if !again.columns.is_empty() {
+                cells.extend(self.read(&question, key, &again.columns, &vectors).await?);
+            }
+            if old.is_empty() {
+                continue;
+            }
+            self.log(RunEvent::Reading { key: key.clone() }).await;
+            let list: Vec<String> = old
+                .iter()
+                .map(|c| format!("- {}: {}（根拠: {}）", c.column, c.value, c.quote))
+                .collect();
+            let prompt = format!(
+                "直しの依頼: {request}\n\n1 つの論文の、比較表のマス:\n{}\n\n\
+                 依頼のとおりに直すマスだけを cells に入れてください。column は列の名前のまま、value は直した値です。\
+                 値は今の値と根拠から分かることだけで書き、新しい数を作りません。依頼に関係の無いマスは入れません。消すように頼まれたマスは、value を空にします。quote は空で構いません。",
+                list.join("\n")
+            );
+            let format = schema(
+                "cells",
+                json!({ "cells": list_of(json!({
+                    "column": { "type": "string" }, "value": { "type": "string" }, "quote": { "type": "string" } })) }),
+            );
+            let answers: Cells = self.ask(&prompt, format).await?;
+            for c in rewritten(&old, answers.cells) {
+                if !cells
+                    .iter()
+                    .any(|x| x.paper == c.paper && x.column == c.column)
+                {
+                    cells.push(c);
+                }
+            }
+        }
+        let mut next = SheafDraft {
+            columns: again.columns,
+            ..draft.clone()
         };
-        self.write(draft, true).await
+        next.cells.retain(|c| {
+            !cells
+                .iter()
+                .any(|x| x.paper == c.paper && x.column == c.column)
+        });
+        next.cells.extend(cells.iter().cloned());
+        let table = apply(body, &next, &HashSet::new(), &self.keys());
+        let old = draft.conclusion.clone().unwrap_or_default();
+        let mut out = self.summarize(table, &format!(
+            "\n今の結論: {old}\n直しの依頼: {request}\n\n依頼と、直したあとの表に合わせて結論を直してください。直す所が無ければ、今の結論をそのまま書きます。"
+        )).await?;
+        out.columns = next.columns;
+        out.cells = cells;
+        self.write(out, true).await
+    }
+
+    fn keys(&self) -> HashSet<String> {
+        self.papers.iter().map(|p| p.0.clone()).collect()
     }
 
     async fn go(&self) -> AppResult<()> {
         let body = self.body().await?;
+        let state = sheaf_draft::load_draft(&self.state.db, self.user.id, self.sheaf)
+            .await?
+            .map(|(s, _)| s);
+        if let Some(s) = state.filter(|s| !s.request.is_empty()) {
+            for (key, title) in &self.papers {
+                self.log(RunEvent::Paper {
+                    key: key.clone(),
+                    title: title.clone(),
+                })
+                .await;
+            }
+            return self.revise(&body, &s.draft, &s.request).await;
+        }
         let columns = self.plan(&body).await?;
         for (key, title) in &self.papers {
             self.log(RunEvent::Paper {
@@ -375,7 +501,14 @@ impl Work {
                 .filter(|(n, _)| asked.iter().any(|c| c.name == *n))
                 .map(|(_, v)| v.clone())
                 .collect();
-            self.read(&body.question, key, &asked, &near).await?;
+            let cells = self.read(&body.question, key, &asked, &near).await?;
+            if !cells.is_empty() {
+                let draft = SheafDraft {
+                    cells,
+                    ..Default::default()
+                };
+                self.write(draft, false).await?;
+            }
         }
         self.conclude().await
     }

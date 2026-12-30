@@ -272,6 +272,62 @@ fn strip_links(s: &str) -> String {
     out
 }
 
+/// 引用の中の TeX の書き方を、読める文字にする（`$d_{\text{model}}$` → `d_model`）。数式を描けない所で使う。
+pub fn plain_tex(s: &str) -> String {
+    const SIGNS: &[(&str, &str)] = &[
+        ("times", "×"),
+        ("cdot", "·"),
+        ("leq", "≤"),
+        ("geq", "≥"),
+        ("le", "≤"),
+        ("ge", "≥"),
+        ("approx", "≈"),
+        ("sim", "~"),
+        ("pm", "±"),
+        ("to", "→"),
+        ("rightarrow", "→"),
+        ("infty", "∞"),
+        ("alpha", "α"),
+        ("beta", "β"),
+        ("gamma", "γ"),
+        ("delta", "δ"),
+        ("epsilon", "ε"),
+        ("lambda", "λ"),
+        ("mu", "μ"),
+        ("sigma", "σ"),
+        ("theta", "θ"),
+        ("pi", "π"),
+    ];
+    let paired = s.matches('$').count() >= 2 && s.matches('$').count() % 2 == 0;
+    if !paired && !s.contains('\\') {
+        return s.to_string();
+    }
+    let s = if paired {
+        s.replace('$', "")
+    } else {
+        s.to_string()
+    };
+    let mut out = String::new();
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' | '}' => {}
+            '\\' => {
+                let mut name = String::new();
+                while let Some(n) = chars.next_if(|n| n.is_ascii_alphabetic()) {
+                    name.push(n);
+                }
+                // 知らない命令（\text・\mathbb など）は、名前だけを除いて中身を残す
+                if let Some((_, sign)) = SIGNS.iter().find(|(n, _)| *n == name) {
+                    out.push_str(sign);
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    crate::normalize_whitespace(&out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

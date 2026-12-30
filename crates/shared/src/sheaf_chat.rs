@@ -154,6 +154,77 @@ pub fn background(body: &SheafBody, titles: &[(String, String)]) -> String {
     out.chars().take(MAX_BACKGROUND_CHARS).collect()
 }
 
+/// 題名の見分けに使う、頭の部分（副題の前まで）。短すぎる題名は使わない。
+fn title_head(title: &str) -> Option<String> {
+    const MIN: usize = 12;
+    let head = title.split([':', '：']).next().unwrap_or(title);
+    let head = if head.chars().count() < MIN {
+        title
+    } else {
+        head
+    };
+    let head = crate::normalize_whitespace(head).to_lowercase();
+    (head.chars().count() >= MIN).then_some(head)
+}
+
+/// 答えの番号が、別の論文の抜粋を指していたら直す。
+/// 文に出てくる題名の論文から、数の合う抜粋へ付け替える。無ければ番号を外し、まとめから書いたことを示す。
+/// `sources` は番号順の（題名, 抜粋）、`titles` は Sheaf の論文の題名。
+pub fn settle_citations(answer: &str, sources: &[(String, String)], titles: &[String]) -> String {
+    const NOTE: &str = "（まとめより。原文では確かめていません）";
+    let heads: Vec<String> = titles.iter().filter_map(|t| title_head(t)).collect();
+    let of: Vec<Option<String>> = sources.iter().map(|s| title_head(&s.0)).collect();
+    let mut lines = Vec::new();
+    for line in answer.split('\n') {
+        let flat = crate::normalize_whitespace(line).to_lowercase();
+        let named: Vec<&String> = heads.iter().filter(|h| flat.contains(h.as_str())).collect();
+        let fits = |n: usize| {
+            of.get(n - 1)
+                .is_some_and(|h| h.as_ref().is_some_and(|h| named.contains(&h)))
+        };
+        let mut out = String::new();
+        for sentence in line.split_inclusive('。') {
+            let mut said = String::new();
+            let mut rest = sentence;
+            while let Some((before, after)) = rest.split_once('[') {
+                said.push_str(before);
+                let cite = after
+                    .split_once(']')
+                    .and_then(|(n, tail)| Some((n.parse::<usize>().ok()?, tail)))
+                    .filter(|(n, _)| (1..=sources.len()).contains(n));
+                let Some((n, tail)) = cite else {
+                    said.push('[');
+                    rest = after;
+                    continue;
+                };
+                rest = tail;
+                if named.is_empty() || fits(n) {
+                    said.push_str(&format!("[{n}]"));
+                    continue;
+                }
+                let better = (1..=sources.len()).find(|m| {
+                    fits(*m)
+                        && crate::passage::unsupported_numbers(&said, &[&sources[*m - 1].1])
+                            .is_empty()
+                });
+                match better {
+                    Some(m) => said.push_str(&format!("[{m}]")),
+                    None => {
+                        said.truncate(said.trim_end().len());
+                        if !said.ends_with(NOTE) {
+                            said.push_str(NOTE);
+                        }
+                    }
+                }
+            }
+            said.push_str(rest);
+            out.push_str(&said);
+        }
+        lines.push(out);
+    }
+    lines.join("\n")
+}
+
 /// 数だけを囲んだ `$…$` を外す（小さい LLM は、ふつうの数にも数式の印を付けることがある）。
 pub fn plain_numbers(text: &str) -> String {
     let mut out = String::new();

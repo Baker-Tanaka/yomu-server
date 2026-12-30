@@ -81,7 +81,13 @@ pub fn parse_xml(xml: &str) -> Result<LineageChart, Vec<String>> {
         ..Default::default()
     };
     let doc = roxmltree::Document::parse_with_options(xml, options)
-        .map_err(|e| vec![format!("XML として読めません: {e}")])?;
+        .map_err(|e| {
+            let at = e.pos();
+            vec![format!(
+                "XML として読めません。{} 行目の {} 文字目のあたりで、書き方が崩れています（閉じていない <…>、抜けた \" や =、そのままの & など）",
+                at.row, at.col
+            )]
+        })?;
     let root = doc.root_element();
     if !root.has_tag_name("lineage") {
         return Err(vec!["いちばん外側の要素は <lineage> にしてください".into()]);

@@ -146,6 +146,21 @@ pub async fn recheck(pool: &SqlitePool, user_id: i64, key: &str) -> AppResult<()
     Ok(())
 }
 
+/// 起動のとき、合わなかった・本文が無かった引用を、いまの見分け方と手元の本文で照らし直す。
+pub async fn recheck_all(pool: &SqlitePool) -> AppResult<()> {
+    let pairs: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT DISTINCT p.user_id, p.item_key FROM sheaf_papers p JOIN sheaves s ON s.id = p.sheaf_id
+         WHERE (s.body LIKE '%numbers_differ%' OR s.body LIKE '%no_text%')
+           AND EXISTS (SELECT 1 FROM doc_passages d WHERE d.user_id = p.user_id AND d.item_key = p.item_key)",
+    )
+    .fetch_all(pool)
+    .await?;
+    for (user_id, key) in pairs {
+        recheck(pool, user_id, &key).await?;
+    }
+    Ok(())
+}
+
 /// 1 つの論文のマスだけを照らす。結果が変わったら true。
 async fn check_paper(
     pool: &SqlitePool,

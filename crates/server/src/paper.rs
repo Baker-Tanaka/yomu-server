@@ -98,7 +98,7 @@ pub async fn get_body(
 ) -> AppResult<Json<PaperResponse>> {
     let Query(q) = query.map_err(|_| AppError::BadRequest("id を指定してください".into()))?;
     if let Some(cached) = crate::db::get_paper(&state.db, &q.id).await? {
-        return Ok(Json(cached));
+        return readable(cached).map(Json);
     }
     if !paper_reader_shared::is_arxiv_id(&q.id) {
         return Err(AppError::NotFound(
@@ -113,7 +113,7 @@ pub async fn get_body(
 pub async fn load_arxiv_paper(state: &AppState, id: &str) -> AppResult<PaperResponse> {
     if let Some(cached) = crate::db::get_paper(&state.db, id).await? {
         tracing::debug!(%id, "paper cache hit");
-        return Ok(cached);
+        return readable(cached);
     }
     let source = arxiv::html_url(id);
     let source_url = Url::parse(&source).map_err(|e| AppError::Internal(e.into()))?;
@@ -122,8 +122,19 @@ pub async fn load_arxiv_paper(state: &AppState, id: &str) -> AppResult<PaperResp
         .map_err(|e| AppError::BadRequest(e.to_string()))?;
     let (final_url, body) = fetch_html(&state.http, source_url).await?;
     let paper = build_paper(id.to_string(), final_url, body, false).await?;
+    let paper = readable(paper)?;
     cache_paper(state, &paper).await;
     Ok(paper)
+}
+
+/// 文字の無い HTML は、HTML 版が無いのと同じに扱う（PDF で開く）。
+fn readable(paper: PaperResponse) -> AppResult<PaperResponse> {
+    if sanitize::has_readable_text(&paper.html) {
+        return Ok(paper);
+    }
+    Err(AppError::NotFound(
+        "この論文の HTML 版はページの画像だけで、文字がありません".into(),
+    ))
 }
 
 async fn cache_paper(state: &AppState, paper: &PaperResponse) {

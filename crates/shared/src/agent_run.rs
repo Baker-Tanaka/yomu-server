@@ -17,6 +17,10 @@ pub const PACE_STEP_MS: u32 = 110;
 /// この Mac の AI・Copilot の名前（記録と下書きに出す）
 pub const LOCAL_AI: &str = "この Mac の AI";
 pub const COPILOT_AI: &str = "GitHub Copilot";
+/// 台でまとめて動かすとき、全部がこの時間に収まるようにする（ミリ秒）
+pub const PACE_TOTAL_MS: u32 = 12_000;
+/// 外の AI から、この間なにも来なければ、ほかの画面の隅の知らせを消す（秒）
+pub const NOTICE_QUIET_SECS: i64 = 20;
 /// 外の AI から、この間なにも来なければ、動いていないとみなす（秒）
 pub const OUTSIDE_QUIET_SECS: i64 = 180;
 
@@ -163,6 +167,12 @@ impl AgentRun {
     pub fn live(&self, now: i64) -> bool {
         let last = self.started_at + self.entries.last().map_or(0, |e| i64::from(e.at / 1_000));
         !self.ended() && (self.inside() || now - last < OUTSIDE_QUIET_SECS)
+    }
+
+    /// いま手を動かしているか（隅の知らせを出すか）。
+    pub fn acting(&self, now: i64) -> bool {
+        let last = self.started_at + self.entries.last().map_or(0, |e| i64::from(e.at / 1_000));
+        self.live(now) && (self.inside() || now - last < NOTICE_QUIET_SECS)
     }
 
     /// サーバーの中で動く AI か（1 つの Sheaf で同時に 1 つだけ動かす）。
@@ -318,6 +328,8 @@ pub struct Stage {
     /// いましていること（1 文）
     pub now: String,
     pub ended: bool,
+    /// 仕上がって終わった（止めた・失敗したのではない）
+    pub ready: bool,
 }
 
 impl Stage {
@@ -451,6 +463,7 @@ impl Stage {
             }
         }
         self.ended = event.ends();
+        self.ready = matches!(event, RunEvent::Ready);
     }
 }
 
@@ -480,6 +493,13 @@ pub fn paced(entries: &[RunEntry]) -> Vec<RunEntry> {
             at: now,
             event: e.event.clone(),
         });
+    }
+    // まとめて書かれたものは、早送りにする
+    let total = out.last().map_or(0, |e| e.at);
+    if total > PACE_TOTAL_MS {
+        for e in &mut out {
+            e.at = (u64::from(e.at) * u64::from(PACE_TOTAL_MS) / u64::from(total)) as u32;
+        }
     }
     out
 }

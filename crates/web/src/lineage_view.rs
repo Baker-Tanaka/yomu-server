@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use paper_reader_shared::lineage::{
     Highlight, LayoutOptions, LineageChart, LineageDetail, LineageFilter, LineageInfo,
-    LineageLayout, LineagePut, LinkKind, display_name, edge_curve, lane_color, layout, mark_of,
+    LineageLayout, LineagePut, LinkKind, display_name, edge_path, lane_color, layout, mark_of,
     search, unlinked, visible, visible_links,
 };
 
@@ -1087,7 +1087,7 @@ fn draw_links(
         let (Some(na), Some(nb)) = (lay.node(a), lay.node(b)) else {
             continue;
         };
-        let pts = edge_curve(na, nb).map(|(x, y)| at(x, y));
+        let pts = edge_path(lay, na, nb).map(|(x, y)| at(x, y));
         let strong = hl.selected.is_some() && !hl.dimmed(a) && !hl.dimmed(b);
         let color = if hl.dimmed(a) || hl.dimmed(b) {
             p.weak.gamma_multiply(0.2)

@@ -236,6 +236,12 @@ async fn main() -> Result<()> {
     if let Err(e) = runs::close_orphans(&state.db, clock::now_ms()).await {
         tracing::warn!(error = %e, "failed to close unfinished agent runs");
     }
+    let pool = state.db.clone();
+    tokio::spawn(async move {
+        if let Err(e) = sheaf_draft::recheck_all(&pool).await {
+            tracing::warn!(error = %e, "failed to check the quotes again");
+        }
+    });
     watches::spawn_scheduler(state.clone());
     let app = router(state, &config);
     let listener = tokio::net::TcpListener::bind(config.bind_addr)

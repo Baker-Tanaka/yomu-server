@@ -268,9 +268,31 @@ pub async fn saved(
             .bind(key)
             .fetch_all(pool)
             .await?;
-    Ok(rows
+    let mut entries: Vec<CardEntry> = rows
         .iter()
-        .filter_map(|j| serde_json::from_str::<CardEntry>(j).ok())
+        .filter_map(|j| serde_json::from_str(j).ok())
+        .collect();
+    // 数の注意は、いまの見分け方で付け直す
+    let points = || entries.iter().flat_map(|e| &e.points);
+    if points().any(|p| !p.unsupported.is_empty()) {
+        let texts: Vec<(u32, String)> = passages::of_doc(pool, user_id, key)
+            .await?
+            .into_iter()
+            .map(|f| (f.loc, f.text))
+            .collect();
+        for p in entries.iter_mut().flat_map(|e| &mut e.points) {
+            let from: Vec<&str> = texts
+                .iter()
+                .filter(|(loc, _)| p.sources.iter().any(|s| s.loc == *loc))
+                .map(|(_, t)| t.as_str())
+                .collect();
+            if !from.is_empty() {
+                p.unsupported = unsupported_numbers(&p.text, &from);
+            }
+        }
+    }
+    Ok(entries
+        .into_iter()
         .filter_map(|e| {
             let points: Vec<CardPoint> = e
                 .points

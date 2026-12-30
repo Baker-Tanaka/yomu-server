@@ -73,7 +73,11 @@ impl SheafCell {
             return "確認済み";
         }
         if !self.by_ai {
-            return "自分で記入";
+            return match self.check {
+                QuoteCheck::Missing => "自分で記入・引用が原文に無い",
+                QuoteCheck::NumbersDiffer => "自分で記入・数値が引用に無い",
+                _ => "自分で記入",
+            };
         }
         match self.check {
             QuoteCheck::Matched => "原文と一致",
@@ -82,6 +86,11 @@ impl SheafCell {
             QuoteCheck::NoText => "原文が手元に無い",
             QuoteCheck::NoQuote => "根拠なし",
         }
+    }
+
+    /// 付けた引用が、原文か値と合っていない（だれが書いたかによらない）。
+    pub fn quote_problem(&self) -> bool {
+        !self.confirmed && matches!(self.check, QuoteCheck::Missing | QuoteCheck::NumbersDiffer)
     }
 
     /// 人の確かめが要るか。

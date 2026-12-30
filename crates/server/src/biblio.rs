@@ -50,6 +50,25 @@ pub async fn save(pool: &SqlitePool, user_id: i64, key: &str, b: &Biblio) -> App
     Ok(())
 }
 
+/// 著者の分からない arXiv の論文は、arXiv で引いて補う（引けなくても、分かる範囲で返す）。
+async fn resolve_online(state: &AppState, user_id: i64, key: &str) -> AppResult<Biblio> {
+    let mut b = resolve(&state.db, user_id, key).await?;
+    if !b.authors.is_empty() || !paper_reader_shared::is_arxiv_id(key) {
+        return Ok(b);
+    }
+    match state.searcher.lookup(&state.search_http, key).await {
+        Ok(Some(found)) => {
+            b.authors = found.authors;
+            if b.title.is_empty() {
+                b.title = found.title;
+            }
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!(error = %e, "could not look up the authors"),
+    }
+    Ok(b)
+}
+
 /// `GET /api/biblio?key=` — 保存した書誌。無ければ分かる範囲で作る。
 pub async fn get_biblio(
     State(state): State<AppState>,
@@ -58,7 +77,7 @@ pub async fn get_biblio(
 ) -> AppResult<Json<Biblio>> {
     let Query(q) = query.map_err(|_| AppError::BadRequest("key を指定してください".into()))?;
     let key = valid_tag_key(&q.key).map_err(AppError::BadRequest)?;
-    Ok(Json(resolve(&state.db, user.id, &key).await?))
+    Ok(Json(resolve_online(&state, user.id, &key).await?))
 }
 
 /// `PUT /api/biblio` — 書誌を書く（題名が空なら消す）。
@@ -146,6 +165,21 @@ pub async fn resolve(pool: &SqlitePool, user_id: i64, key: &str) -> sqlx::Result
         }
     };
     b.title = title.unwrap_or_default();
+    // マイライブラリに入れていなくても、ほかの所で著者を知っていれば使う
+    let authors: Option<String> = sqlx::query_scalar(
+        "SELECT authors FROM (
+           SELECT authors FROM sheaf_papers WHERE user_id = ?1 AND item_key = ?2
+           UNION ALL SELECT authors FROM library_nodes WHERE user_id = ?1 AND paper_id = ?2
+           UNION ALL SELECT authors FROM read_later WHERE user_id = ?1 AND paper_id = ?2)
+         WHERE authors NOT IN ('', '[]') LIMIT 1",
+    )
+    .bind(user_id)
+    .bind(key)
+    .fetch_optional(pool)
+    .await?;
+    b.authors = authors
+        .and_then(|a| serde_json::from_str(&a).ok())
+        .unwrap_or_default();
     Ok(b)
 }
 
@@ -185,7 +219,12 @@ pub async fn get_export(
     };
     let mut items = Vec::new();
     for key in &keys {
-        let b = resolve(&state.db, user.id, key).await?;
+        // 1 件だけのときは、足りない著者を arXiv で補う（まとめて書き出すときは、1 件ずつ問い合わせない）
+        let b = if keys.len() == 1 {
+            resolve_online(&state, user.id, key).await?
+        } else {
+            resolve(&state.db, user.id, key).await?
+        };
         if !b.title.is_empty() {
             items.push(b);
         }

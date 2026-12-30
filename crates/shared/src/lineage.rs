@@ -814,6 +814,62 @@ pub fn edge_curve(a: &NodeBox, b: &NodeBox) -> [(f32, f32); 4] {
 }
 
 /// XML・SVG の文字を逃がす。
+/// 曲線の `t`（0〜1）の点。
+fn curve_point(c: &[(f32, f32); 4], t: f32) -> (f32, f32) {
+    let u = 1.0 - t;
+    let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+    let sum = |f: fn(&(f32, f32)) -> f32| c.iter().zip(w).map(|(p, w)| f(p) * w).sum::<f32>();
+    (sum(|p| p.0), sum(|p| p.1))
+}
+
+/// 関係の線。ふつうの線がほかの箱の後ろを通るときは、上か下へよける
+/// （箱の後ろを通ると、その箱から出ている線に見える）。
+pub fn edge_path(lay: &LineageLayout, a: &NodeBox, b: &NodeBox) -> [(f32, f32); 4] {
+    const MARGIN: f32 = 1.5;
+    let hits = |c: &[(f32, f32); 4]| {
+        let points: Vec<(f32, f32)> = (1..48).map(|i| curve_point(c, i as f32 / 48.0)).collect();
+        lay.nodes
+            .iter()
+            .filter(|n| {
+                let ends = n.index == a.index || n.index == b.index;
+                let inside = |(x, y): &(f32, f32)| {
+                    *x > n.x - MARGIN
+                        && *x < n.x + n.w + MARGIN
+                        && *y > n.y - MARGIN
+                        && *y < n.y + n.h + MARGIN
+                };
+                !ends && points.iter().any(inside)
+            })
+            .count()
+    };
+    let direct = edge_curve(a, b);
+    let mut best = (hits(&direct), direct);
+    let (ax, bx) = (a.x + a.w / 2.0, b.x + b.w / 2.0);
+    let mut others = Vec::new();
+    // 箱の上か下から出て、相手の横へ入る
+    if b.x >= a.x + a.w {
+        let y2 = b.y + b.h / 2.0;
+        let y1 = if b.y >= a.y { a.y + a.h } else { a.y };
+        others.push([(ax, y1), (ax, y2), (ax + (b.x - ax) * 0.3, y2), (b.x, y2)]);
+    }
+    for k in [1.0, 1.8, 2.8, 4.0] {
+        let up = a.y.min(b.y) - k * a.h;
+        let down = (a.y + a.h).max(b.y + b.h) + k * a.h;
+        others.push([(ax, a.y), (ax, up), (bx, up), (bx, b.y)]);
+        others.push([(ax, a.y + a.h), (ax, down), (bx, down), (bx, b.y + b.h)]);
+    }
+    for c in others {
+        if best.0 == 0 {
+            break;
+        }
+        let n = hits(&c);
+        if n < best.0 {
+            best = (n, c);
+        }
+    }
+    best.1
+}
+
 pub fn escape_xml(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -931,7 +987,7 @@ pub fn to_svg(
         let (Some(na), Some(nb)) = (lay.node(a), lay.node(b)) else {
             continue;
         };
-        let [p0, p1, p2, p3] = edge_curve(na, nb);
+        let [p0, p1, p2, p3] = edge_path(lay, na, nb);
         let dash = match l.kind {
             LinkKind::Direct => "",
             LinkKind::Inferred => " stroke-dasharray=\"6 4\"",

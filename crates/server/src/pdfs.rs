@@ -586,6 +586,13 @@ pub async fn post_rename(
         .bind(id)
         .execute(&state.db)
         .await?;
+    // 「続きから」などに出す、見た論文の題名もそろえる
+    sqlx::query("UPDATE paper_visits SET title = ? WHERE user_id = ? AND paper_id = ?")
+        .bind(&title)
+        .bind(user.id)
+        .bind(format!("pdf-{id}"))
+        .execute(&state.db)
+        .await?;
     // 公開している PDF なら、共有された論文の題名もそろえる
     sqlx::query(
         "UPDATE shares SET title = ?1 WHERE owner_id = ?2 AND kind = 'pdf' AND revoked_at IS NULL

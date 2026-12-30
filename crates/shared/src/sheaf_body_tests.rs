@@ -326,3 +326,16 @@ fn numbers_written_with_different_units_match() {
         QuoteCheck::NumbersDiffer
     );
 }
+
+#[test]
+fn a_wrong_quote_is_shown_even_when_the_user_wrote_it() {
+    let mut c = cell("a", "値", "1");
+    c.by_ai = false;
+    assert_eq!(c.mark(), "自分で記入");
+    c.quote = "q".into();
+    c.check = QuoteCheck::Missing;
+    assert_eq!(c.mark(), "自分で記入・引用が原文に無い");
+    assert!(c.quote_problem() && !c.unverified());
+    c.check = QuoteCheck::Matched;
+    assert!(!c.quote_problem());
+}

@@ -1355,4 +1355,42 @@ mod tests {
         assert_eq!(LinkKind::parse("reuse"), Some(LinkKind::Reuse));
         assert_eq!(LinkKind::parse("?"), None);
     }
+
+    /// 線の上の点（端を除く）。
+    fn on_curve(c: [(f32, f32); 4]) -> Vec<(f32, f32)> {
+        (1..40).map(|i| curve_point(&c, i as f32 / 40.0)).collect()
+    }
+
+    #[test]
+    fn a_link_does_not_run_behind_a_box_in_between() {
+        let node = |index: usize, x: f32, y: f32| NodeBox {
+            index,
+            x,
+            y,
+            w: 100.0,
+            h: 20.0,
+        };
+        // a と b のあいだに m がある。同じ行・1 つ下の行・上の行
+        for by in [40.0, 100.0, 0.0] {
+            let lay = LineageLayout {
+                nodes: vec![node(0, 0.0, 40.0), node(1, 130.0, 40.0), node(2, 260.0, by)],
+                width: 400.0,
+                height: 160.0,
+                ..Default::default()
+            };
+            let c = edge_path(&lay, &lay.nodes[0], &lay.nodes[2]);
+            for (x, y) in on_curve(c) {
+                assert!(!lay.nodes[1].contains(x, y), "{by}: ({x}, {y})");
+            }
+        }
+        // 邪魔が無ければ、これまでと同じ線
+        let lay = LineageLayout {
+            nodes: vec![node(0, 0.0, 0.0), node(1, 130.0, 40.0)],
+            ..Default::default()
+        };
+        assert_eq!(
+            edge_path(&lay, &lay.nodes[0], &lay.nodes[1]),
+            edge_curve(&lay.nodes[0], &lay.nodes[1])
+        );
+    }
 }

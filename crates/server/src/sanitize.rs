@@ -442,4 +442,18 @@ mod tests {
         // 論文の中のリンク先は残す
         assert!(sanitize("<p id=\"S1.E1\">x</p>", &base()).contains("S1.E1"));
     }
+
+    #[test]
+    fn a_page_made_only_of_images_is_not_readable() {
+        let page = "<img src=\"p.png\" alt=\"page\">".repeat(15);
+        assert!(!has_readable_text(&format!(
+            "<article><h1>Untitled Document</h1>{page}</article>"
+        )));
+        let text = "<p>We propose a new network architecture based on attention.</p>".repeat(20);
+        assert!(has_readable_text(&format!(
+            "<article>{text}{page}</article>"
+        )));
+        // 図の無い短い本文は、短いだけなので読める
+        assert!(has_readable_text("<article><p>A short note.</p></article>"));
+    }
 }

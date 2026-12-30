@@ -368,4 +368,25 @@ mod tests {
             "1706.03762"
         );
     }
+
+    #[tokio::test]
+    async fn authors_are_found_even_when_the_paper_is_not_in_the_library() {
+        let pool = crate::test_db::empty().await;
+        sqlx::query("INSERT INTO sheaf_papers (sheaf_id, user_id, item_key, title, authors, added_at) VALUES (1, 1, '1706.03762', 'Attention', '[\"Ashish Vaswani\"]', 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            resolve(&pool, 1, "1706.03762").await.unwrap().authors,
+            ["Ashish Vaswani"]
+        );
+        // ほかの人のものは使わない
+        assert!(
+            resolve(&pool, 2, "1706.03762")
+                .await
+                .unwrap()
+                .authors
+                .is_empty()
+        );
+    }
 }

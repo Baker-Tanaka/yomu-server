@@ -386,4 +386,14 @@ mod tests {
         assert_eq!(note_preview("\n\n二行目から", 60), "二行目から");
         assert_eq!(note_preview("[論文](https://x)", 60), "論文");
     }
+
+    #[test]
+    fn formulas_in_a_quote_become_readable_text() {
+        assert_eq!(
+            plain_tex(r"dimension $d_{\text{model}}=512$ and $h=8$"),
+            "dimension d_model=512 and h=8"
+        );
+        assert_eq!(plain_tex(r"$\mathbb{R}^{n}$ \times 3"), "R^n × 3");
+        assert_eq!(plain_tex("costs $5"), "costs $5");
+    }
 }

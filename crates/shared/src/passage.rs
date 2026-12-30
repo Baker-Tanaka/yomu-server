@@ -500,4 +500,34 @@ mod tests {
             vec![(false, "数式なし".to_string())]
         );
     }
+
+    #[test]
+    fn the_same_amount_written_differently_is_supported() {
+        for (answer, source) in [
+            (
+                "対訳 450万文と 3600万文で学習",
+                "about 4.5 million sentence pairs and 36M sentences",
+            ),
+            ("12 時間、8 GPU", "trained for twelve hours on eight GPUs"),
+            ("25 層", "a stack of twenty-five layers"),
+            ("1.2億件", "120 million samples"),
+            ("13B のモデル", "13 billion parameters"),
+        ] {
+            assert!(
+                unsupported_numbers(answer, &[source]).is_empty(),
+                "{answer}: {:?}",
+                unsupported_numbers(answer, &[source])
+            );
+        }
+        assert_eq!(
+            unsupported_numbers("460万文", &["4.5 million pairs"]).len(),
+            1
+        );
+        assert_eq!(unsupported_numbers("14 時間", &["twelve hours"]), ["14"]);
+        // 語の一部は数として読まない
+        assert_eq!(
+            unsupported_numbers("10 件", &["attention and often"]),
+            ["10"]
+        );
+    }
 }

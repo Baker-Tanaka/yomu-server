@@ -234,3 +234,38 @@ fn writing_about_another_paper_ends_the_reading() {
     let log = [at(10, reading("a")), at(20, cell("a", "x", "1", true))];
     assert_eq!(stage(&log, 99).papers[0].state, PaperState::Reading);
 }
+
+#[test]
+fn a_big_batch_is_played_in_a_short_time() {
+    // まとめて書かれた 200 マス
+    let log: Vec<RunEntry> = (0..200)
+        .map(|i| at(5_000, cell("a", &format!("c{i}"), "1", true)))
+        .collect();
+    let r = paced(&log);
+    assert!(
+        r.last().unwrap().at <= PACE_TOTAL_MS,
+        "{}",
+        r.last().unwrap().at
+    );
+    assert!(r.windows(2).all(|w| w[0].at <= w[1].at));
+}
+
+#[test]
+fn a_stopped_run_is_not_called_finished() {
+    assert!(stage(&[at(0, reading("a")), at(9, RunEvent::Ready)], 99).ready);
+    let s = stage(&[at(0, reading("a")), at(9, RunEvent::Stopped)], 99);
+    assert!(s.ended && !s.ready);
+}
+
+#[test]
+fn an_old_notice_from_an_outside_ai_goes_away() {
+    let run = |ai: &str| AgentRun {
+        ai: ai.into(),
+        started_at: 1_000,
+        entries: vec![at(10_000, reading("a"))],
+        ..Default::default()
+    };
+    assert!(run("Claude").acting(1_015));
+    assert!(!run("Claude").acting(1_010 + NOTICE_QUIET_SECS));
+    assert!(run(LOCAL_AI).acting(5_000));
+}

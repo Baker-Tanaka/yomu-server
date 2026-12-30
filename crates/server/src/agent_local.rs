@@ -510,4 +510,42 @@ mod tests {
             ("値", "9.4 mS/cm")
         );
     }
+
+    #[test]
+    fn a_revision_changes_only_what_the_ai_rewrote() {
+        let old = [
+            SheafCell {
+                paper: "a".into(),
+                column: "時間".into(),
+                value: "12時間または3.5日".into(),
+                quote: "q".into(),
+                by_ai: true,
+                ..Default::default()
+            },
+            SheafCell {
+                paper: "a".into(),
+                column: "方式".into(),
+                value: "x".into(),
+                quote: "r".into(),
+                by_ai: true,
+                ..Default::default()
+            },
+        ];
+        let got = rewritten(
+            &old,
+            vec![
+                answer("時間", "3.5 日", ""),
+                answer("方式", "x", ""),
+                answer("無い列", "1", ""),
+            ],
+        );
+        assert_eq!(got.len(), 1);
+        // 根拠の引用は、前のものを残す
+        assert_eq!(
+            (got[0].value.as_str(), got[0].quote.as_str()),
+            ("3.5 日", "q")
+        );
+        // 消すように頼まれたマスは、空にして取り下げる
+        assert_eq!(rewritten(&old, vec![answer("方式", "", "")])[0].value, "");
+    }
 }

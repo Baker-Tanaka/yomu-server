@@ -336,4 +336,39 @@ mod tests {
         assert_eq!(of(&docs[1..]), Readiness::Nothing);
         assert_eq!(of(&[]), Readiness::Nothing);
     }
+
+    #[test]
+    fn a_citation_points_to_the_paper_the_sentence_is_about() {
+        let src = |title: &str, text: &str| (title.to_string(), text.to_string());
+        let sources = [
+            src(
+                "Attention Is All You Need",
+                "trained for 3.5 days on eight GPUs",
+            ),
+            src(
+                "Google's Neural Machine Translation System",
+                "it takes 6 days to train on 96 GPUs",
+            ),
+        ];
+        let titles = [
+            "Attention Is All You Need".to_string(),
+            "Google's Neural Machine Translation System".into(),
+        ];
+        // 別の論文の文に付いた番号は、その論文の、数の合う抜粋に付け替える
+        let a = "Google's Neural Machine Translation System は 6 日かかった [1]。";
+        assert!(settle_citations(a, &sources, &titles).contains("かかった [2]"));
+        // どの抜粋にも無ければ、番号を外して、まとめから書いたことを示す
+        let a = "Google's Neural Machine Translation System は約 11 週間 [1]。\nAttention は 3.5 日 [1]。";
+        let got = settle_citations(a, &sources, &titles);
+        assert!(
+            got.contains("約 11 週間（まとめより。原文では確かめていません）"),
+            "{got}"
+        );
+        assert!(got.contains("3.5 日 [1]"), "{got}");
+        // 題名が出てこない文は、そのまま
+        assert_eq!(
+            settle_citations("8 個の GPU [1]", &sources, &titles),
+            "8 個の GPU [1]"
+        );
+    }
 }

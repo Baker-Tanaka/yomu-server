@@ -10,6 +10,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::Stream;
 use paper_reader_shared::passage::recent_turns;
 use paper_reader_shared::passage::{AskRequest, AskScope, AskSource, MAX_QUESTION_CHARS};
+use paper_reader_shared::sheaf_sources::spread;
 use paper_reader_shared::sse_event;
 use paper_reader_shared::{ChatMessage, ChatRole};
 use tokio::sync::mpsc;
@@ -24,8 +25,8 @@ use crate::my_library::valid_tag_key;
 use crate::passages;
 
 const EXCERPTS: usize = 8;
-/// 1 つの文書から使う段落の数（全体に聞くとき。いろいろな文書を比べられるように）
-const PER_DOC: usize = 3;
+/// 1 つの文書から使う段落の数（全体に聞くとき。ほかの文書で枠が埋まらないときは、これより多く使う）
+const PER_DOC: usize = 2;
 const EXCERPT_CHARS: usize = 6_500;
 const MAX_TOKENS: u32 = 900;
 /// 本文を探す言葉。続きの質問でも探せるように、直前の問いを足す。
@@ -34,6 +35,24 @@ pub(crate) fn search_text(question: &str, history: &[ChatMessage]) -> String {
         Some(prev) => format!("{}\n{question}", prev.content),
         None => question.to_string(),
     }
+}
+
+/// 本文を探すための埋め込み。続きの質問は、前の質問とつなぐと前の話題のものばかりになるので、今の質問だけの分も返す。
+pub(crate) async fn question_vectors(
+    state: &AppState,
+    question: &str,
+    history: &[ChatMessage],
+) -> AppResult<Vec<Vec<f32>>> {
+    let mut texts = vec![question.to_string()];
+    if !history.is_empty() {
+        texts.push(search_text(question, history));
+    }
+    let mut out = Vec::new();
+    for text in &texts {
+        let v = passages::embed_query(state, text).await;
+        out.push(v.map_err(AppError::ServiceUnavailable)?);
+    }
+    Ok(out)
 }
 
 /// これまでの会話を、指示と今の質問のあいだに入れる。
@@ -161,25 +180,22 @@ pub async fn post_ask(
         ));
     }
     let history = recent_turns(&req.history);
-    let vector = passages::embed_query(&state, &search_text(&req.question, &history))
-        .await
-        .map_err(AppError::ServiceUnavailable)?;
-    let per_doc = if req.key.is_empty() {
-        PER_DOC
-    } else {
-        EXCERPTS
-    };
-    let mut found = passages::search(
-        &state.db,
-        user.id,
-        &vector,
-        &req.key,
-        req.tag.trim(),
-        EXCERPTS,
-        per_doc,
-    )
-    .await?;
-    found.retain(|f| f.score >= MIN_SCORE);
+    let mut lists = Vec::new();
+    for v in question_vectors(&state, &req.question, &history).await? {
+        let mut near = passages::search(
+            &state.db,
+            user.id,
+            &v,
+            &req.key,
+            req.tag.trim(),
+            EXCERPTS,
+            EXCERPTS,
+        )
+        .await?;
+        near.retain(|f| f.score >= MIN_SCORE);
+        lists.push(near);
+    }
+    let found = spread(&lists, |f| (f.key.clone(), f.seq), PER_DOC, EXCERPTS);
     if found.is_empty() {
         return Err(AppError::NotFound(
             "質問に近い文章が手元の文書にありませんでした。論文を開いて「この論文」の「質問に使う」で取り込むと、質問できるようになります".into(),

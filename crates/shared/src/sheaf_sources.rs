@@ -1,31 +1,156 @@
 //! Sheaf の質問（#126）で、何を根拠に添えるかを選ぶ決まり。
 //! 1 本の論文だけに偏らせず、まとめに出てくる論文の原文も入れる。
 
+use std::collections::{HashMap, HashSet};
+
+/// これより短い呼び名は、ふつうの語と見分けられないので使わない
+const MIN_NAME: usize = 4;
+
+/// 題名の「:」より前の呼び名（「Technical Report」は省く）。
+fn short_name(title: &str) -> Option<&str> {
+    let head = title.split([':', '：']).next().unwrap_or(title).trim();
+    let head = head.strip_suffix("Technical Report").unwrap_or(head).trim();
+    (head.chars().count() >= MIN_NAME).then_some(head)
+}
+
+/// `name` が、ほかの語の一部としてではなく出てくる場所。
+fn position(text: &str, name: &str) -> Option<usize> {
+    let part = |c: char| c.is_ascii_alphanumeric();
+    text.match_indices(name)
+        .map(|(at, _)| at)
+        .find(|at| !text[..*at].ends_with(part) && !text[at + name.len()..].starts_with(part))
+}
+
+/// 文章に、その題名の論文の呼び名が出てくるか。
+pub fn names(text: &str, title: &str) -> bool {
+    short_name(title).is_some_and(|n| position(text, n).is_some())
+}
+
 /// 文章に出てくる論文の鍵（出てくる順）。arXiv の ID か、題名の「:」より前の呼び名で見分ける。
-pub fn named_papers(_text: &str, _titles: &[(String, String)]) -> Vec<String> {
-    todo!()
+pub fn named_papers(text: &str, titles: &[(String, String)]) -> Vec<String> {
+    let mut found: Vec<(usize, &String)> = titles
+        .iter()
+        .filter_map(|(key, title)| {
+            let by_name = short_name(title).and_then(|n| position(text, n));
+            let at = [position(text, key), by_name].into_iter().flatten().min()?;
+            Some((at, key))
+        })
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, key)| key.clone()).collect()
+}
+
+/// 似ているかを見るための、2 文字ずつの組（ひらがなだけの組は、どの文にも出るので使わない）。
+fn pairs(text: &str) -> HashSet<[char; 2]> {
+    let hiragana = |c: char| ('\u{3041}'..='\u{309f}').contains(&c);
+    let chars: Vec<char> = text.to_lowercase().chars().collect();
+    chars
+        .windows(2)
+        .filter(|w| w.iter().all(|c| c.is_alphanumeric()) && !w.iter().all(|c| hiragana(*c)))
+        .map(|w| [w[0], w[1]])
+        .collect()
+}
+
+/// 空行で分けたかたまり。見出し（`#` と、太字だけの行）は、次のかたまりの頭に付ける。
+fn blocks(text: &str) -> Vec<String> {
+    let label = |s: &str| {
+        !s.contains('\n') && (s.starts_with('#') || (s.starts_with("**") && s.ends_with("**")))
+    };
+    let mut out = Vec::new();
+    let mut heads = String::new();
+    for b in text.split("\n\n").map(str::trim).filter(|b| !b.is_empty()) {
+        if !heads.is_empty() {
+            heads.push('\n');
+        }
+        heads.push_str(b);
+        if !label(b) {
+            out.push(std::mem::take(&mut heads));
+        }
+    }
+    out.extend((!heads.is_empty()).then_some(heads));
+    out
 }
 
 /// 長い文章から、質問に近いかたまりを選ぶ（並びはもとのまま。見出しは、その下のかたまりに付ける）。
 /// 質問が空か、近いものが無ければ、頭から。
-pub fn relevant(_text: &str, _question: &str, _budget: usize) -> String {
-    todo!()
+pub fn relevant(text: &str, question: &str, budget: usize) -> String {
+    let cut = |s: &str, n: usize| -> String { s.chars().take(n).collect() };
+    if text.chars().count() <= budget {
+        return text.to_string();
+    }
+    let asked = pairs(question);
+    let blocks = blocks(text);
+    let mut ranked: Vec<(usize, usize)> = blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (pairs(b).intersection(&asked).count(), i))
+        .filter(|(score, _)| *score > 0)
+        .collect();
+    if ranked.is_empty() {
+        return cut(text, budget);
+    }
+    ranked.sort_by_key(|(score, i)| (std::cmp::Reverse(*score), *i));
+    let mut left = budget;
+    let mut chosen: Vec<(usize, String)> = Vec::new();
+    for (_, i) in ranked {
+        if left == 0 {
+            break;
+        }
+        let part = cut(&blocks[i], left);
+        // かたまりのあいだの改行の分も数える
+        left = left.saturating_sub(part.chars().count() + 1);
+        chosen.push((i, part));
+    }
+    chosen.sort();
+    let parts: Vec<String> = chosen.into_iter().map(|(_, b)| b).collect();
+    parts.join("\n")
 }
 
 /// いくつかの探し方の結果（それぞれ近い順）から、交互に `k` 件を採る。
 /// はじめは 1 つの文書から `per_doc` 件までにし、余ったときだけ同じ文書から足す。`id` は（文書, 場所）。
 pub fn spread<T: Clone>(
-    _lists: &[Vec<T>],
-    _id: impl Fn(&T) -> (String, i64),
-    _per_doc: usize,
-    _k: usize,
+    lists: &[Vec<T>],
+    id: impl Fn(&T) -> (String, i64),
+    per_doc: usize,
+    k: usize,
 ) -> Vec<T> {
-    todo!()
+    let mut seen: HashSet<(String, i64)> = HashSet::new();
+    let mut used: HashMap<String, usize> = HashMap::new();
+    let mut out = Vec::new();
+    for cap in [per_doc, k] {
+        let mut rest: Vec<_> = lists.iter().map(|l| l.iter()).collect();
+        loop {
+            let before = out.len();
+            for list in &mut rest {
+                if out.len() >= k {
+                    return out;
+                }
+                let next = list.find(|x| {
+                    let at = id(x);
+                    !seen.contains(&at) && used.get(&at.0).copied().unwrap_or(0) < cap
+                });
+                if let Some(x) = next {
+                    let at = id(x);
+                    *used.entry(at.0.clone()).or_insert(0) += 1;
+                    seen.insert(at);
+                    out.push(x.clone());
+                }
+            }
+            if out.len() == before {
+                break;
+            }
+        }
+    }
+    out
 }
 
-/// 答えに付いた、番号ではない印（`[Sheaf]`・`[まとめ]`）を外す。
-pub fn without_marks(_answer: &str) -> String {
-    todo!()
+/// 答えに付いた、番号ではない印（`[Sheaf]`・`[まとめ]`・`[まとめによると]`）を外す。
+pub fn without_marks(answer: &str) -> String {
+    ["[Sheaf]", "[まとめ]", "[まとめによると]"]
+        .iter()
+        .fold(answer.to_string(), |text, mark| {
+            text.replace(&format!(" {mark}"), "").replace(mark, "")
+        })
 }
 
 #[cfg(test)]
@@ -112,5 +237,6 @@ mod tests {
             without_marks("NavGen [2609.30770] が近いです [Sheaf]。手順 [1][まとめ]："),
             "NavGen [2609.30770] が近いです。手順 [1]："
         );
+        assert_eq!(without_marks("上がった [まとめによると]。"), "上がった。");
     }
 }

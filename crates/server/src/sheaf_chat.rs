@@ -16,6 +16,7 @@ use paper_reader_shared::sheaf_chat::{
     ChatDoc, ChatTurn, DocState, MAX_TURNS, SheafAsk, SheafChat, background, history,
     plain_numbers, settle_citations,
 };
+use paper_reader_shared::sheaf_sources::{named_papers, spread, without_marks};
 use paper_reader_shared::sse_event;
 use sqlx::SqlitePool;
 use tokio::sync::mpsc;
@@ -26,10 +27,13 @@ use crate::auth::CurrentUser;
 use crate::clock::now_secs;
 use crate::error::{AppError, AppResult, json_body};
 use crate::explain::{chat_stream_body, send};
-use crate::passages;
+use crate::passages::{self, Found};
 
 const EXCERPTS: usize = 8;
-const PER_DOC: usize = 3;
+/// 1 本の論文から採る数（ほかの論文で枠が埋まらないときは、これより多く採る）
+const PER_DOC: usize = 2;
+/// 質問とまとめに名前が出てくる論文から、近い順に採る数
+const NAMED: usize = 4;
 const EXCERPT_CHARS: usize = 5_000;
 const MAX_TOKENS: u32 = 900;
 
@@ -127,6 +131,33 @@ async fn clear(pool: &SqlitePool, user_id: i64, id: i64) -> sqlx::Result<()> {
     Ok(())
 }
 
+/// 根拠にする段落: 質問（`vectors` のそれぞれ）に近いものと、名前の出てくる論文（`named`）の中で近いものを、交互に。
+async fn gather(
+    pool: &SqlitePool,
+    user_id: i64,
+    keys: &HashSet<String>,
+    vectors: &[Vec<f32>],
+    named: &[String],
+) -> sqlx::Result<Vec<Found>> {
+    let mut lists = Vec::new();
+    for (i, v) in vectors.iter().enumerate() {
+        lists.push(passages::search_within(pool, user_id, v, keys, EXCERPTS, EXCERPTS).await?);
+        if i == 0 && !named.is_empty() {
+            let only = named.iter().cloned().collect();
+            lists.push(passages::search_within(pool, user_id, v, &only, NAMED, 1).await?);
+        }
+    }
+    for list in &mut lists {
+        list.retain(|f| f.score >= MIN_SCORE);
+    }
+    Ok(spread(
+        &lists,
+        |f| (f.key.clone(), f.seq),
+        PER_DOC,
+        EXCERPTS,
+    ))
+}
+
 /// `GET /api/sheaves/{id}/chat`
 pub async fn get_chat(
     State(state): State<AppState>,
@@ -167,14 +198,12 @@ pub async fn post_chat(
     let titles = papers(&state.db, &user, id).await?;
     let keys: HashSet<String> = titles.iter().map(|t| t.0.clone()).collect();
     let past = recent_turns(&history(&turns(&state.db, user.id, id).await?));
-    let vector = passages::embed_query(&state, &ask::search_text(&question, &past))
-        .await
-        .map_err(AppError::ServiceUnavailable)?;
-    let mut found =
-        passages::search_within(&state.db, user.id, &vector, &keys, EXCERPTS, PER_DOC).await?;
-    found.retain(|f| f.score >= MIN_SCORE);
     let detail = crate::sheaf_content::detail(&state.db, &user, id).await?;
-    let known = background(&detail.body, &titles);
+    let joined = ask::search_text(&question, &past);
+    let known = background(&detail.body, &titles, &joined);
+    let vectors = ask::question_vectors(&state, &question, &past).await?;
+    let named = named_papers(&format!("{question}\n{known}"), &titles);
+    let found = gather(&state.db, user.id, &keys, &vectors, &named).await?;
     if found.is_empty() && known.is_empty() {
         return Err(AppError::NotFound(
             "この Sheaf の論文に、質問に近い文章がありませんでした。論文の本文を取り込んでから、もう一度聞いてください".into(),
@@ -188,7 +217,7 @@ pub async fn post_chat(
     let mut llm = chat_stream_body(
         &cfg.llm_model,
         &format!(
-            "{}\n- 「この Sheaf の中身」は、利用者がまとめている途中の問い・結論・表です。使うときは「まとめによると」と書き、番号は付けない。\n- 番号は、その文の論文から取った抜粋にだけ付ける。\n- 抜粋に無くても、まとめの表に答えがあれば、それを答える。「抜粋はありません」と書いたあとに答えを続けない。\n-（未確認）とある値は、確かめていない値だと書く。",
+            "{}\n- 「この Sheaf の中身」は、利用者がまとめている途中の問い・結論・表です。使うときは「まとめによると」と書き、番号は付けない。\n- 番号は、その文の論文から取った抜粋にだけ付ける。まとめに出てくる論文の抜粋があれば、抜粋で確かめて、その番号を付ける。\n- 答えに関わる抜粋が複数の論文にあれば、1 本に絞らず、論文ごとに分けて書く。\n- 抜粋に無くても、まとめの表に答えがあれば、それを答える。「抜粋はありません」と書いたあとに答えを続けない。\n-（未確認）とある値は、確かめていない値だと書く。",
             ask::SYSTEM
         ),
         &format!("この Sheaf の中身:\n{known}\n抜粋:\n{excerpts}{terms}\n\n質問: {question}"),
@@ -216,7 +245,7 @@ pub async fn post_chat(
         let Some(answer) = ask::generate(&state, &llm, &tx).await else {
             return;
         };
-        let answer = settle_citations(&plain_numbers(&answer), &cited, &names);
+        let answer = settle_citations(&plain_numbers(&without_marks(&answer)), &cited, &names);
         // 画面が読み直したときに載っているよう、残してから終わりを知らせる
         if let Err(e) = save(&state.db, user.id, id, &question, &answer, &sources).await {
             tracing::warn!(error = %e, "failed to keep the sheaf chat");

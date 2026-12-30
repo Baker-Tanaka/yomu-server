@@ -357,6 +357,7 @@ impl Work {
                 ..now
             },
             &self.papers,
+            "",
         );
         let prompt = format!(
             "{table}\nこの表だけを根拠に、問いへの今の答えを conclusion に日本語 2〜4 文で書いてください。論文は題名で呼び、（未確認）の値は断定しません。\

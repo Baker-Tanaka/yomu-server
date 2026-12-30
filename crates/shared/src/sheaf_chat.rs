@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::passage::{AskSource, IndexState};
 use crate::sheaf_body::SheafBody;
+use crate::sheaf_sources::{names, relevant};
 use crate::{ChatMessage, ChatRole};
 
 /// 1 人が 1 つの Sheaf に残す会話の数（超えたら古いものから消す）
@@ -107,7 +108,7 @@ pub struct SheafAsk {
     pub question: String,
 }
 
-/// これまでの会話を、LLM に渡す形にする（どこまで渡すかは `passage::recent_turns`）。
+/// これまでの会話を、LLM に渡す形にする（答えの番号は、今の抜粋の番号と取り違えるので外す。どこまで渡すかは `passage::recent_turns`）。
 pub fn history(turns: &[ChatTurn]) -> Vec<ChatMessage> {
     let message = |role, text: &str| ChatMessage {
         role,
@@ -118,18 +119,28 @@ pub fn history(turns: &[ChatTurn]) -> Vec<ChatMessage> {
         .flat_map(|t| {
             [
                 message(ChatRole::User, &t.question),
-                message(ChatRole::Assistant, &t.answer),
+                message(ChatRole::Assistant, &without_numbers(&t.answer)),
             ]
         })
         .collect()
 }
 
+/// 比較表があるときに、結論に使う長さの上限（長い結論で、表が入らなくならないように）
+const MAX_CONCLUSION_CHARS: usize = 1_200;
+
 /// Sheaf に書いてあること（問い・結論・未解決の点・比較表）。何も無ければ空。
-pub fn background(body: &SheafBody, titles: &[(String, String)]) -> String {
+/// 長い結論は、`question` に近いところを選ぶ（空なら頭から）。
+pub fn background(body: &SheafBody, titles: &[(String, String)], question: &str) -> String {
+    let room = if body.cells.is_empty() {
+        MAX_BACKGROUND_CHARS
+    } else {
+        MAX_CONCLUSION_CHARS
+    };
+    let conclusion = relevant(&body.conclusion, question, room);
     let mut out = String::new();
     for (label, text) in [
         ("知りたいこと", body.question.clone()),
-        ("今の結論", body.conclusion.clone()),
+        ("今の結論", conclusion),
         ("未解決の点", body.open_points.join(" / ")),
     ] {
         if !text.is_empty() {
@@ -154,17 +165,12 @@ pub fn background(body: &SheafBody, titles: &[(String, String)]) -> String {
     out.chars().take(MAX_BACKGROUND_CHARS).collect()
 }
 
-/// 題名の見分けに使う、頭の部分（副題の前まで）。短すぎる題名は使わない。
-fn title_head(title: &str) -> Option<String> {
+/// 文に、その題名の論文が出てくるか（副題の前までの題名か、短い呼び名）。`flat` は小文字にした文。
+fn mentions(line: &str, flat: &str, title: &str) -> bool {
     const MIN: usize = 12;
     let head = title.split([':', '：']).next().unwrap_or(title);
-    let head = if head.chars().count() < MIN {
-        title
-    } else {
-        head
-    };
     let head = crate::normalize_whitespace(head).to_lowercase();
-    (head.chars().count() >= MIN).then_some(head)
+    (head.chars().count() >= MIN && flat.contains(&head)) || names(line, title)
 }
 
 /// 答えの番号が、別の論文の抜粋を指していたら直す。
@@ -172,15 +178,14 @@ fn title_head(title: &str) -> Option<String> {
 /// `sources` は番号順の（題名, 抜粋）、`titles` は Sheaf の論文の題名。
 pub fn settle_citations(answer: &str, sources: &[(String, String)], titles: &[String]) -> String {
     const NOTE: &str = "（まとめより。原文では確かめていません）";
-    let heads: Vec<String> = titles.iter().filter_map(|t| title_head(t)).collect();
-    let of: Vec<Option<String>> = sources.iter().map(|s| title_head(&s.0)).collect();
     let mut lines = Vec::new();
     for line in answer.split('\n') {
         let flat = crate::normalize_whitespace(line).to_lowercase();
-        let named: Vec<&String> = heads.iter().filter(|h| flat.contains(h.as_str())).collect();
+        let named = titles.iter().any(|t| mentions(line, &flat, t));
         let fits = |n: usize| {
-            of.get(n - 1)
-                .is_some_and(|h| h.as_ref().is_some_and(|h| named.contains(&h)))
+            sources
+                .get(n - 1)
+                .is_some_and(|s| mentions(line, &flat, &s.0))
         };
         let mut out = String::new();
         for sentence in line.split_inclusive('。') {
@@ -198,7 +203,7 @@ pub fn settle_citations(answer: &str, sources: &[(String, String)], titles: &[St
                     continue;
                 };
                 rest = tail;
-                if named.is_empty() || fits(n) {
+                if !named || fits(n) {
                     said.push_str(&format!("[{n}]"));
                     continue;
                 }
@@ -317,7 +322,7 @@ mod tests {
             ("a".to_string(), "A の論文".to_string()),
             ("b".into(), "B".into()),
         ];
-        let t = background(&body(), &titles);
+        let t = background(&body(), &titles, "");
         for s in [
             "10 mS/cm",
             "硫化物系が有力",
@@ -328,7 +333,7 @@ mod tests {
         }
         // AI が書いて、まだ確かめていない値は、そう分かるように渡す
         assert!(t.contains("B: 伝導度 = 31（未確認）"), "{t}");
-        assert_eq!(background(&SheafBody::default(), &titles), "");
+        assert_eq!(background(&SheafBody::default(), &titles, ""), "");
     }
 
     #[test]
@@ -359,7 +364,10 @@ mod tests {
     fn a_long_background_is_cut_so_the_excerpts_still_fit() {
         let mut b = body();
         b.conclusion = "あ".repeat(10_000);
-        assert!(background(&b, &[]).chars().count() <= MAX_BACKGROUND_CHARS);
+        let t = background(&b, &[], "");
+        assert!(t.chars().count() <= MAX_BACKGROUND_CHARS);
+        // 長い結論があっても、表は残る
+        assert!(t.contains("伝導度 = 9.4"), "{t}");
     }
 
     #[test]
@@ -380,6 +388,8 @@ mod tests {
         let h = history(&[turn("Q1", "A1"), turn("Q2", "A2")]);
         let text: Vec<&str> = h.iter().map(|m| m.content.as_str()).collect();
         assert_eq!(text, ["Q1", "A1", "Q2", "A2"]);
+        // 前の答えの番号は、今の抜粋の番号とは別のもの。写されないように外す
+        assert_eq!(history(&[turn("Q", "高い [1]。")])[1].content, "高い。");
     }
 
     #[test]
@@ -436,6 +446,12 @@ mod tests {
             "{got}"
         );
         assert!(got.contains("3.5 日 [1]"), "{got}");
+        // 短い呼び名の論文でも、別の論文の番号は付け替える
+        let vla = [src("ImagiNav: Navigation", "a"), src("AsyncVLA: Edge", "b")];
+        let names = ["ImagiNav: Navigation".to_string(), "AsyncVLA: Edge".into()];
+        let a = "**AsyncVLA** は動画も使う予定 [1]。";
+        let got = settle_citations(a, &vla, &names);
+        assert_eq!(got, "**AsyncVLA** は動画も使う予定 [2]。");
         // 題名が出てこない文は、そのまま
         assert_eq!(
             settle_citations("8 個の GPU [1]", &sources, &titles),

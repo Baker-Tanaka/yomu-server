@@ -108,7 +108,7 @@
     （`/engage/chemrxiv/public-api/v1/items/<記事 ID>`）で PDF の URL と題名を引き、PDF を取って同じく `pdf` で返します（ファイル名 `chemrxiv-<記事 ID>.pdf`）
   - 取得先・リダイレクト先・API が返した PDF の URL は、すべて ALLOWED_HOSTS の https に限ります。PDF は `PDF_MAX_MB`・`PDF_STORE_MAX_MB` の範囲で保存します
   - サイトが自動アクセスを防ぐ仕組みで拒否したとき（HTTP 403 / 429 / 503、確認のページ）は 502 で、ブラウザで PDF を保存して
-    論文ライブラリの「📄 PDF」からアップロードするよう案内します。SSRN は扱いません
+    論文ライブラリの「手元の論文」の「PDF」からアップロードするよう案内します。SSRN は扱いません
   - HTML の結果は SQLite の `paper_cache` に論文 ID をキーとして保存します
 - `GET /api/dict?word=<単語>` → `{ query, headword, meanings: [string], related: [{ headword, meanings }] }`
   - 前後の記号と所有格の 's を除いて小文字化し、完全一致で検索します
@@ -408,7 +408,7 @@
 - `PUT /api/sheaves/<id>/body` body: `{ body, rev }`（`rev` が古ければ 409。引用の照合はサーバーでやり直す）
 - `POST /api/sheaves/<id>/draft/apply` body: `{ skip?: [変更の印], seq }`（`skip` を省くと、利用者の手が入っている所を残す。下書きが変わっていれば 409）
 - `GET /api/sheaves/<id>/chat` → `{ turns: [{ id, question, answer, sources, created_at }], docs: [{ key, title, state }] }`（`state` は `missing`・`preparing`・`ready`。#126）、
-  `POST` body: `{ question }`（SSE: sources / queued / started / token / done / error。その Sheaf の論文だけから探し、答え終わったら残す）、`DELETE`（自分の会話を消す）
+  `POST` body: `{ question }`（SSE: sources / queued / started / token / done / error。その Sheaf の論文だけから、今の質問・前の質問とつないだ文・まとめに名前の出る論文の 3 通りで探して交互に採る。答え終わったら残す）、`DELETE`（自分の会話を消す）
 - `GET /api/paper/body?id=` → 質問に使う本文（見た論文には残さない。HTML の全文が無ければ 404）
 - `POST …/draft/revise` body: `{ request }`、`POST …/draft/restore` body: `{ revision }`、`DELETE …/draft`
 - `POST /api/sheaves/<id>` に `ai`・`shared`・`groups` も渡せる。お知らせ（`/api/watches`）の `sheaf_id` で Sheaf に結びつける
